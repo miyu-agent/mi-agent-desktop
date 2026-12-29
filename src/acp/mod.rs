@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 #![forbid(unsafe_code)]
 
 pub mod protocol;
@@ -9,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 
-use rune::Waker;
+pub type Waker = Arc<dyn Fn() + Send + Sync>;
 use serde_json::{Value, json};
 
 use protocol::{
@@ -36,7 +37,7 @@ pub struct AcpClient {
     #[allow(dead_code)]
     child_pid: u32,
     tx_write: mpsc::Sender<String>,
-    rx_events: mpsc::Receiver<AcpEvent>,
+    rx_events: Mutex<mpsc::Receiver<AcpEvent>>,
     next_id: AtomicU64,
     pending: Arc<Mutex<HashMap<u64, PendingKind>>>,
 }
@@ -122,7 +123,7 @@ impl AcpClient {
             child: Mutex::new(Some(child)),
             child_pid,
             tx_write,
-            rx_events,
+            rx_events: Mutex::new(rx_events),
             next_id: AtomicU64::new(1),
             pending,
         };
@@ -136,7 +137,7 @@ impl AcpClient {
     }
 
     pub fn try_recv(&self) -> Option<AcpEvent> {
-        self.rx_events.try_recv().ok()
+        self.rx_events.lock().ok().and_then(|rx| rx.try_recv().ok())
     }
 
     fn send_req(&self, method: &str, params: Value, kind: PendingKind) {
@@ -156,6 +157,13 @@ impl AcpClient {
                 "clientInfo": {
                     "name": "litemiyu-desktop",
                     "version": env!("CARGO_PKG_VERSION"),
+                },
+                "clientCapabilities": {
+                    "_meta": {
+                        "litemiyu": {
+                            "shows": ["notices", "compaction"]
+                        }
+                    }
                 }
             }),
             PendingKind::Initialize,

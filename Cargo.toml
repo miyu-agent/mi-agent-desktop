@@ -1,22 +1,20 @@
 [package]
 name = "litemiyu-desktop"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
-license = "MIT"
-description = "Native Rust GUI desktop client for LiteMiyu (御剑) powered by Rune and ACP."
 
 [dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
-rune-markdown = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
-rune-highlights = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
+ab_glyph = "0.2"
+ash = "0.38"
+memmap2 = "0.9"
+rustix = { version = "1", features = ["event", "fs", "pipe"] }
 serde_json = "1"
-
-[profile.dev]
-opt-level = 1
-
-[profile.dev.package."*"]
-opt-level = 2
+wayland-client = "0.31"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
 
 [profile.release]
 lto = "thin"
 strip = "symbols"
+opt-level = "s"
+codegen-units = 1
