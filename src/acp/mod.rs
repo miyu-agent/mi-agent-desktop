@@ -22,7 +22,7 @@ use protocol::{
 enum PendingKind {
     Initialize,
     ListSessions,
-    OpenSession { cwd: String },
+    OpenSession { cwd: String, requested_id: Option<String> },
     LoadHistory { session_id: String },
     Prompt { session_id: String },
     ListPresets,
@@ -184,6 +184,7 @@ impl AcpClient {
             json!({ "cwd": cwd, "mcpServers": [] }),
             PendingKind::OpenSession {
                 cwd: cwd.to_owned(),
+                requested_id: None,
             },
         );
     }
@@ -203,6 +204,7 @@ impl AcpClient {
             }),
             PendingKind::OpenSession {
                 cwd: cwd.to_owned(),
+                requested_id: Some(session_id.to_owned()),
             },
         );
     }
@@ -464,12 +466,14 @@ fn handle_incoming(
             })
         }
         PendingKind::ListSessions => Some(AcpEvent::SessionsListed(parse_sessions(result))),
-        PendingKind::OpenSession { cwd } => {
+        PendingKind::OpenSession { cwd, requested_id } => {
             let session_id = result
                 .get("sessionId")
                 .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_owned();
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned)
+                .or(requested_id)
+                .unwrap_or_default();
             let config_options = result
                 .get("configOptions")
                 .map(parse_config_options)

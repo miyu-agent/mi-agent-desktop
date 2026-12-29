@@ -710,6 +710,37 @@ mod tests {
     }
 
     #[test]
+    fn test_session_load_preserves_replayed_items() {
+        let mut ui = UiState::new("/tmp".to_owned());
+        ui.apply_event(
+            AcpEvent::UserMessageChunk {
+                session_id: "s1".to_owned(),
+                text: "你好".to_owned(),
+            },
+            None,
+        );
+        ui.apply_event(
+            AcpEvent::AgentTextChunk {
+                session_id: "s1".to_owned(),
+                text: "在的".to_owned(),
+            },
+            None,
+        );
+        ui.apply_event(
+            AcpEvent::SessionOpened {
+                session_id: "s1".to_owned(),
+                cwd: "/tmp".to_owned(),
+                config_options: Vec::new(),
+                history_cursor: None,
+                has_more_history: false,
+            },
+            None,
+        );
+        assert_eq!(ui.active_session_id.as_deref(), Some("s1"));
+        assert_eq!(ui.items.len(), 2, "SessionOpened must not wipe replayed messages");
+    }
+
+    #[test]
     fn test_markdown_streaming_parse() {
         let md = "## Title\n\n- item 1\n\n```rust\nfn main() {}\n";
         let blocks = markdown::parse(md);

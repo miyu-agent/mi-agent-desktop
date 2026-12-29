@@ -77,6 +77,7 @@ pub struct UiState {
     pub jobs: Vec<JobItem>,
     pub loop_state: Option<LoopState>,
     pub streaming: bool,
+    pub pending_prompt: Option<String>,
 
     pub input: String,
     pub cursor: usize, // byte index (always char boundary)
@@ -101,7 +102,7 @@ impl UiState {
             palette,
             theme_override: None,
             sidebar_open: true,
-            drawer_open: true,
+            drawer_open: false,
             drawer_tab: DrawerTab::Context,
             connected: false,
             agent_label: "连接中…".to_owned(),
@@ -122,6 +123,7 @@ impl UiState {
             jobs: Vec::new(),
             loop_state: None,
             streaming: false,
+            pending_prompt: None,
             input: String::new(),
             cursor: 0,
             preedit: String::new(),
@@ -371,6 +373,7 @@ impl UiState {
                 self.config_options = config_options;
                 self.history_cursor = history_cursor;
                 self.has_more_history = has_more_history;
+                self.status_banner = None;
                 if let Some(s) = self.sessions.iter().find(|s| s.session_id == session_id) {
                     self.active_session_title = if s.title.is_empty() {
                         session_id.clone()
@@ -380,11 +383,13 @@ impl UiState {
                 } else {
                     self.active_session_title = "新会话".to_owned();
                 }
-                self.items.clear();
-                self.turn_usages.clear();
-                self.scroll_y = 0.0;
                 if let Some(c) = acp {
                     c.list_jobs(&session_id);
+                    if let Some(prompt) = self.pending_prompt.take() {
+                        self.streaming = true;
+                        c.send_prompt(&session_id, &prompt, &[]);
+                        c.list_sessions();
+                    }
                 }
             }
             AcpEvent::SessionHistoryLoaded { items, next_cursor, has_more, .. } => {
@@ -524,19 +529,41 @@ impl UiState {
                 self.active_session_title = "御剑 LiteMiyu".to_owned();
                 self.items.clear();
                 self.turn_usages.clear();
+                self.session_usage = SessionUsage::default();
+                self.jobs.clear();
                 self.history_cursor = None;
                 self.has_more_history = false;
+                self.pending_prompt = None;
                 self.scroll_y = 0.0;
                 self.composer_focused = true;
             }
             HitAction::OpenSession(id) => {
+                let sess_cwd = self
+                    .sessions
+                    .iter()
+                    .find(|s| s.session_id == id)
+                    .map(|s| s.cwd.clone())
+                    .filter(|c| !c.is_empty())
+                    .unwrap_or_else(|| self.cwd.clone());
+                self.active_session_id = Some(id.clone());
+                if let Some(s) = self.sessions.iter().find(|s| s.session_id == id) {
+                    self.active_session_title = if s.title.is_empty() {
+                        id.clone()
+                    } else {
+                        s.title.clone()
+                    };
+                }
+                self.items.clear();
+                self.turn_usages.clear();
+                self.session_usage = SessionUsage::default();
+                self.jobs.clear();
+                self.history_cursor = None;
+                self.has_more_history = false;
+                self.pending_prompt = None;
+                self.scroll_y = 0.0;
                 if let Some(c) = acp {
-                    c.load_session(&id, &self.cwd, 30);
+                    c.load_session(&id, &sess_cwd, 30);
                 } else {
-                    self.active_session_id = Some(id.clone());
-                    if let Some(s) = self.sessions.iter().find(|s| s.session_id == id) {
-                        self.active_session_title = s.title.clone();
-                    }
                     self.populate_demo_chat();
                 }
             }
@@ -638,6 +665,7 @@ impl UiState {
                 self.streaming = true;
                 c.send_prompt(sid, &text, &[]);
             } else {
+                self.pending_prompt = Some(text);
                 c.new_session(&self.cwd);
                 self.status_banner = Some("正在创建新会话…".to_owned());
             }
@@ -852,47 +880,20 @@ impl UiState {
     fn render_homepage(&mut self, scene: &mut Scene, fonts: &mut FontCache, area: Rect, p: &Palette) {
         let col_w = (area.w - 64.0).clamp(360.0, 680.0);
         let col_x = area.x + (area.w - col_w) * 0.5;
-        let top_y = area.y + (area.h * 0.16).clamp(34.0, 120.0);
+        let top_y = area.y + ((area.h - 240.0) * 0.42).clamp(48.0, 220.0);
 
         // Centered crescent moon emblem
         scene.moon(Rect::new(col_x + col_w * 0.5 - 22.0, top_y, 44.0, 44.0), p.primary, 1.0);
 
         let title = "御剑 LiteMiyu";
         let tw = scene.measure_logical(fonts, title, 28.0, FontFace::Sans);
-        scene.text(fonts, col_x + (col_w - tw) * 0.5, top_y + 58.0, title, 28.0, p.text, FontFace::Sans);
+        scene.text(fonts, col_x + (col_w - tw) * 0.5, top_y + 60.0, title, 28.0, p.text, FontFace::Sans);
 
-        let src_hint = if p.from_liuyue {
-            "CPU+GPU · 已联动流月配色 · 直连 litemiyu acp"
-        } else {
-            "CPU+GPU · Oklab 默认配色 · 直连 litemiyu acp"
-        };
-        let sw = scene.measure_logical(fonts, src_hint, 12.5, FontFace::Sans);
-        scene.text(fonts, col_x + (col_w - sw) * 0.5, top_y + 98.0, src_hint, 12.5, p.text_muted, FontFace::Sans);
-
-        let comp = Rect::new(col_x, top_y + 136.0, col_w, 96.0);
+        let comp = Rect::new(col_x, top_y + 114.0, col_w, 102.0);
         self.render_composer(scene, fonts, comp, p);
 
         if let Some(banner) = &self.status_banner {
             scene.text_ellipsis(fonts, col_x + 6.0, comp.bottom() + 10.0, col_w - 12.0, banner, 12.0, p.warning, FontFace::Sans);
-        }
-
-        let rec_y = comp.bottom() + 36.0;
-        if rec_y + 60.0 < area.bottom() {
-            scene.text(fonts, col_x + 6.0, rec_y, "最近会话", 12.0, p.text_muted, FontFace::Sans);
-            let mut y = rec_y + 24.0;
-            for sess in self.sessions.clone().into_iter().take(5) {
-                if y + 50.0 > area.bottom() - 18.0 {
-                    break;
-                }
-                let card = Rect::new(col_x, y, col_w, 46.0);
-                scene.fill_rounded(card, 14.0, if self.is_hovered(card) { p.card_hover } else { p.card }, 1.0);
-                let title = if sess.title.is_empty() { sess.session_id.as_str() } else { sess.title.as_str() };
-                scene.text_ellipsis(fonts, card.x + 16.0, card.y + 14.0, card.w - 120.0, title, 13.5, p.text, FontFace::Sans);
-                let time_w = scene.measure_logical(fonts, &sess.updated_at, 11.5, FontFace::Sans);
-                scene.text(fonts, card.right() - time_w - 16.0, card.y + 15.0, &sess.updated_at, 11.5, p.text_muted, FontFace::Sans);
-                self.hits.push(HitRegion { rect: card, action: HitAction::OpenSession(sess.session_id) });
-                y += 52.0;
-            }
         }
     }
 
