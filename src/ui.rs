@@ -43,6 +43,8 @@ pub enum HitAction {
     CompactNow,
     CycleModel,
     CyclePreset,
+    ToggleSystemPrompt,
+    ToggleRawMessages,
 }
 
 #[derive(Clone, Debug)]
@@ -78,14 +80,21 @@ pub struct UiState {
     pub loop_state: Option<LoopState>,
     pub streaming: bool,
     pub pending_prompt: Option<String>,
+    pub system_prompt: String,
+    pub system_prompt_expanded: bool,
+    pub raw_messages_expanded: bool,
 
     pub input: String,
     pub cursor: usize, // byte index (always char boundary)
     pub preedit: String,
     pub composer_focused: bool,
+    pub sidebar_scroll_y: f32,
+    pub max_sidebar_scroll_y: f32,
+    pub sidebar_rect: Rect,
     pub scroll_y: f32,
     pub max_scroll_y: f32,
     pub drawer_scroll_y: f32,
+    pub max_drawer_scroll_y: f32,
     pub pointer_x: f32,
     pub pointer_y: f32,
     pub hits: Vec<HitRegion>,
@@ -124,13 +133,20 @@ impl UiState {
             loop_state: None,
             streaming: false,
             pending_prompt: None,
+            system_prompt: String::new(),
+            system_prompt_expanded: false,
+            raw_messages_expanded: true,
             input: String::new(),
             cursor: 0,
             preedit: String::new(),
             composer_focused: true,
+            sidebar_scroll_y: 0.0,
+            max_sidebar_scroll_y: 0.0,
+            sidebar_rect: Rect::default(),
             scroll_y: 0.0,
             max_scroll_y: 0.0,
             drawer_scroll_y: 0.0,
+            max_drawer_scroll_y: 0.0,
             pointer_x: -1.0,
             pointer_y: -1.0,
             hits: Vec::with_capacity(96),
@@ -356,6 +372,7 @@ impl UiState {
                 if let Some(c) = acp {
                     c.list_sessions();
                     c.list_presets();
+                    c.get_system_prompt();
                 }
             }
             AcpEvent::SessionsListed(list) => {
@@ -367,13 +384,20 @@ impl UiState {
                 config_options,
                 history_cursor,
                 has_more_history,
+                preset_name,
             } => {
                 self.active_session_id = Some(session_id.clone());
                 self.cwd = cwd;
                 self.config_options = config_options;
                 self.history_cursor = history_cursor;
                 self.has_more_history = has_more_history;
+                if let Some(pn) = preset_name {
+                    self.active_preset = pn;
+                }
                 self.status_banner = None;
+                if !self.items.is_empty() {
+                    self.scroll_y = f32::MAX / 4.0;
+                }
                 if let Some(s) = self.sessions.iter().find(|s| s.session_id == session_id) {
                     self.active_session_title = if s.title.is_empty() {
                         session_id.clone()
@@ -471,7 +495,40 @@ impl UiState {
                 }
             }
             AcpEvent::UsageUpdated { session, turn, .. } => {
-                self.session_usage = session;
+                if session.context_used > 0 {
+                    self.session_usage.context_used = session.context_used;
+                }
+                if session.context_window > 0 {
+                    self.session_usage.context_window = session.context_window;
+                }
+                if session.compaction_line.is_some() {
+                    self.session_usage.compaction_line = session.compaction_line;
+                }
+                if session.context_state.is_some() {
+                    self.session_usage.context_state = session.context_state;
+                }
+                if session.cost.is_some() {
+                    self.session_usage.cost = session.cost;
+                }
+                if !session.parts.is_empty() {
+                    self.session_usage.parts = session.parts;
+                }
+                if session.total > 0 || session.input > 0 || session.output > 0 {
+                    self.session_usage.total = session.total;
+                    self.session_usage.input = session.input;
+                    self.session_usage.output = session.output;
+                    self.session_usage.cache_read = session.cache_read;
+                    self.session_usage.cache_write = session.cache_write;
+                    self.session_usage.compactions = session.compactions;
+                    self.session_usage.cache_breaks = session.cache_breaks;
+                } else if let Some(ref t) = turn {
+                    // Replay usage_update carries per-turn stats without session totals; accumulate them.
+                    self.session_usage.input += t.input;
+                    self.session_usage.output += t.output;
+                    self.session_usage.cache_read += t.cache_read;
+                    self.session_usage.cache_write += t.cache_write;
+                    self.session_usage.total = self.session_usage.input + self.session_usage.output;
+                }
                 if let Some(t) = turn {
                     self.turn_usages.push(t.clone());
                     if self.turn_usages.len() > 60 {
@@ -500,6 +557,9 @@ impl UiState {
             }
             AcpEvent::LoopUpdated { loop_state, .. } => {
                 self.loop_state = loop_state;
+            }
+            AcpEvent::PromptTextLoaded(text) => {
+                self.system_prompt = text;
             }
             AcpEvent::Error(e) | AcpEvent::Disconnected(e) => {
                 self.streaming = false;
@@ -640,6 +700,12 @@ impl UiState {
                     }
                 }
             }
+            HitAction::ToggleSystemPrompt => {
+                self.system_prompt_expanded = !self.system_prompt_expanded;
+            }
+            HitAction::ToggleRawMessages => {
+                self.raw_messages_expanded = !self.raw_messages_expanded;
+            }
         }
     }
 
@@ -678,7 +744,9 @@ impl UiState {
 
     pub fn scroll_at(&mut self, delta: f32) {
         if self.drawer_open && self.drawer_rect.contains(self.pointer_x, self.pointer_y) {
-            self.drawer_scroll_y = (self.drawer_scroll_y + delta).max(0.0);
+            self.drawer_scroll_y = (self.drawer_scroll_y + delta).clamp(0.0, self.max_drawer_scroll_y);
+        } else if self.sidebar_open && self.sidebar_rect.contains(self.pointer_x, self.pointer_y) {
+            self.sidebar_scroll_y = (self.sidebar_scroll_y + delta).clamp(0.0, self.max_sidebar_scroll_y);
         } else {
             self.scroll_y = (self.scroll_y + delta).clamp(0.0, self.max_scroll_y);
         }
@@ -694,12 +762,15 @@ impl UiState {
         let mut scene = Scene::new(p.bg, scale);
 
         let sidebar_w = if self.sidebar_open && width >= 680.0 { 256.0 } else { 0.0 };
-        let drawer_w = if self.drawer_open && width >= 900.0 { 316.0 } else { 0.0 };
+        let drawer_w = if self.drawer_open && width >= 900.0 { 344.0 } else { 0.0 };
         let pad = 10.0;
 
         if sidebar_w > 0.0 {
             let r = Rect::new(pad, pad, sidebar_w - pad, height - pad * 2.0);
+            self.sidebar_rect = r;
             self.render_sidebar(&mut scene, fonts, r, &p);
+        } else {
+            self.sidebar_rect = Rect::default();
         }
         if drawer_w > 0.0 {
             let r = Rect::new(width - drawer_w, pad, drawer_w - pad, height - pad * 2.0);
@@ -755,14 +826,21 @@ impl UiState {
         let list_top = area.y + 128.0;
         let list_bot = area.bottom() - 56.0;
         let clip = Rect::new(area.x + 4.0, list_top, area.w - 8.0, (list_bot - list_top).max(0.0));
+        let content_h = self.sessions.len() as f32 * 52.0;
+        self.max_sidebar_scroll_y = (content_h - clip.h).max(0.0);
+        self.sidebar_scroll_y = self.sidebar_scroll_y.clamp(0.0, self.max_sidebar_scroll_y);
         scene.push_clip(clip);
 
-        let mut y = list_top;
+        let mut y = list_top - self.sidebar_scroll_y;
         for sess in self.sessions.clone() {
-            if y > list_bot {
+            let row = Rect::new(area.x + 10.0, y, area.w - 20.0, 48.0);
+            if row.bottom() < list_top {
+                y += 52.0;
+                continue;
+            }
+            if row.y > list_bot {
                 break;
             }
-            let row = Rect::new(area.x + 10.0, y, area.w - 20.0, 48.0);
             let is_active = self.active_session_id.as_deref() == Some(sess.session_id.as_str());
             let hovered = self.is_hovered(row);
             if is_active {
@@ -774,18 +852,19 @@ impl UiState {
             }
             let text_x = if is_active { row.x + 25.0 } else { row.x + 12.0 };
             let title = if sess.title.is_empty() { sess.session_id.as_str() } else { sess.title.as_str() };
-            scene.text_ellipsis(fonts, text_x, row.y + 8.0, row.right() - text_x - 28.0, title, 13.0, p.text, FontFace::Sans);
+            scene.text_ellipsis(fonts, text_x, row.y + 7.0, row.right() - text_x - 28.0, title, 13.0, p.text, FontFace::Sans);
+            let short_t = fmt_short_time(&sess.updated_at);
             let meta = if sess.running {
-                format!("运行中 · {}", sess.updated_at)
+                format!("运行中 · {short_t}")
             } else {
-                sess.updated_at.clone()
+                short_t
             };
-            scene.text_ellipsis(fonts, text_x, row.y + 27.0, row.right() - text_x - 24.0, &meta, 11.0, p.text_muted, FontFace::Sans);
+            scene.text_ellipsis(fonts, text_x, row.y + 26.0, row.right() - text_x - 24.0, &meta, 11.0, p.text_muted, FontFace::Sans);
 
             if hovered {
                 let del_r = Rect::new(row.right() - 28.0, row.y + 12.0, 22.0, 22.0);
                 scene.fill_rounded(del_r, 8.0, p.button, 1.0);
-                scene.text(fonts, del_r.x + 7.0, del_r.y + 4.0, "×", 13.0, p.text_muted, FontFace::Sans);
+                scene.text(fonts, del_r.x + 7.0, text_y_centered(del_r, 13.0), "×", 13.0, p.text_muted, FontFace::Sans);
                 self.hits.push(HitRegion {
                     rect: del_r.intersect(clip),
                     action: HitAction::DeleteSession(sess.session_id.clone()),
@@ -804,16 +883,16 @@ impl UiState {
         let half = (area.w - 30.0) * 0.5;
         let t_btn = Rect::new(area.x + 12.0, fy, half, 34.0);
         scene.fill_rounded(t_btn, 12.0, if self.is_hovered(t_btn) { p.button_hover } else { p.card }, 1.0);
-        let t_lbl = if p.is_dark { "深色 · 切换" } else { "浅色 · 切换" };
-        let tw = scene.measure_logical(fonts, t_lbl, 11.5, FontFace::Sans);
-        scene.text(fonts, t_btn.x + (t_btn.w - tw) * 0.5, t_btn.y + 9.5, t_lbl, 11.5, p.text, FontFace::Sans);
+        let t_lbl = if p.is_dark { "深色" } else { "浅色" };
+        let tw = scene.measure_logical(fonts, t_lbl, 12.0, FontFace::Sans);
+        scene.text(fonts, t_btn.x + (t_btn.w - tw) * 0.5, text_y_centered(t_btn, 12.0), t_lbl, 12.0, p.text, FontFace::Sans);
         self.hits.push(HitRegion { rect: t_btn, action: HitAction::ToggleTheme });
 
         let b_btn = Rect::new(t_btn.right() + 6.0, fy, half, 34.0);
         scene.fill_rounded(b_btn, 12.0, p.card, 1.0);
         let bl = &self.backend_label;
         let bw = scene.measure_logical(fonts, bl, 11.5, FontFace::Mono);
-        scene.text(fonts, b_btn.x + (b_btn.w - bw) * 0.5, b_btn.y + 9.5, bl, 11.5, p.primary, FontFace::Mono);
+        scene.text(fonts, b_btn.x + (b_btn.w - bw) * 0.5, text_y_centered(b_btn, 11.5), bl, 11.5, p.primary, FontFace::Mono);
     }
 
     fn render_main(&mut self, scene: &mut Scene, fonts: &mut FontCache, area: Rect, p: &Palette) {
@@ -830,18 +909,26 @@ impl UiState {
 
         // Right-side pills
         let mut rx = area.right() - 18.0;
-        let dr_btn = Rect::new(rx - 74.0, area.y + 13.0, 74.0, 30.0);
+        let dr_lbl = if self.session_usage.context_window > 0 {
+            let pct = (self.session_usage.context_used as f32 / self.session_usage.context_window as f32 * 100.0).clamp(0.0, 100.0);
+            format!("上下文 {pct:.1}%")
+        } else {
+            "上下文".to_owned()
+        };
+        let dr_w = (scene.measure_logical(fonts, &dr_lbl, 12.0, FontFace::Sans) + 26.0).clamp(74.0, 128.0);
+        let dr_btn = Rect::new(rx - dr_w, area.y + 13.0, dr_w, 30.0);
         let dr_bg = if self.drawer_open { p.lit } else if self.is_hovered(dr_btn) { p.button_hover } else { p.card };
         scene.fill_rounded(dr_btn, 15.0, dr_bg, 1.0);
-        scene.text(fonts, dr_btn.x + 14.0, dr_btn.y + 7.5, "上下文", 12.0, p.text, FontFace::Sans);
+        let dlw = scene.measure_logical(fonts, &dr_lbl, 12.0, FontFace::Sans);
+        scene.text(fonts, dr_btn.x + (dr_btn.w - dlw) * 0.5, text_y_centered(dr_btn, 12.0), &dr_lbl, 12.0, p.text, FontFace::Sans);
         self.hits.push(HitRegion { rect: dr_btn, action: HitAction::ToggleDrawer });
         rx = dr_btn.x - 8.0;
 
         let preset_lbl = format!("预设 · {}", self.active_preset);
-        let pw = (scene.measure_logical(fonts, &preset_lbl, 11.5, FontFace::Sans) + 24.0).clamp(76.0, 150.0);
+        let pw = (scene.measure_logical(fonts, &preset_lbl, 11.5, FontFace::Sans) + 26.0).clamp(80.0, 160.0);
         let pr = Rect::new(rx - pw, area.y + 13.0, pw, 30.0);
         scene.fill_rounded(pr, 15.0, if self.is_hovered(pr) { p.button_hover } else { p.card }, 1.0);
-        scene.text_ellipsis(fonts, pr.x + 12.0, pr.y + 7.5, pr.w - 20.0, &preset_lbl, 11.5, p.text_muted, FontFace::Sans);
+        scene.text_ellipsis(fonts, pr.x + 12.0, text_y_centered(pr, 11.5), pr.w - 22.0, &preset_lbl, 11.5, p.text_muted, FontFace::Sans);
         self.hits.push(HitRegion { rect: pr, action: HitAction::CyclePreset });
         rx = pr.x - 8.0;
 
@@ -851,10 +938,10 @@ impl UiState {
             .find(|o| o.id == "model")
             .map(|o| o.current_value.clone())
             .unwrap_or_else(|| self.agent_label.clone());
-        let mw = (scene.measure_logical(fonts, &model_lbl, 11.5, FontFace::Mono) + 24.0).clamp(88.0, 190.0);
+        let mw = (scene.measure_logical(fonts, &model_lbl, 11.5, FontFace::Mono) + 26.0).clamp(88.0, 200.0);
         let mr = Rect::new(rx - mw, area.y + 13.0, mw, 30.0);
         scene.fill_rounded(mr, 15.0, if self.is_hovered(mr) { p.button_hover } else { p.card }, 1.0);
-        scene.text_ellipsis(fonts, mr.x + 12.0, mr.y + 8.0, mr.w - 20.0, &model_lbl, 11.5, p.text_muted, FontFace::Mono);
+        scene.text_ellipsis(fonts, mr.x + 12.0, text_y_centered(mr, 11.5), mr.w - 22.0, &model_lbl, 11.5, p.text_muted, FontFace::Mono);
         self.hits.push(HitRegion { rect: mr, action: HitAction::CycleModel });
         rx = mr.x - 16.0;
 
@@ -1123,12 +1210,13 @@ impl UiState {
         let body = Rect::new(area.x, area.y + 54.0, area.w, area.h - 62.0);
         scene.push_clip(body);
         let mut y = body.y + 4.0 - self.drawer_scroll_y;
+        let start_y = y;
 
         match self.drawer_tab {
             DrawerTab::Context => {
                 let u = self.session_usage.clone();
                 // opencode-desktop style Context Overview Card
-                let ov = Rect::new(area.x + 12.0, y, area.w - 24.0, 114.0);
+                let ov = Rect::new(area.x + 12.0, y, area.w - 24.0, 122.0);
                 scene.fill_rounded(ov, 16.0, p.card, 1.0);
 
                 let pct = if u.context_window > 0 {
@@ -1143,42 +1231,96 @@ impl UiState {
                     _ => ("正常", p.success),
                 };
                 scene.text(fonts, ov.x + 14.0, ov.y + 12.0, "上下文窗口", 12.0, p.text_muted, FontFace::Sans);
-                let badge = Rect::new(ov.right() - 64.0, ov.y + 10.0, 52.0, 20.0);
-                scene.fill_rounded(badge, 10.0, oklab_mix(p.card, state_col, 0.22), 1.0);
-                let bw = scene.measure_logical(fonts, state_lbl, 10.5, FontFace::Sans);
-                scene.text(fonts, badge.x + (badge.w - bw) * 0.5, badge.y + 3.5, state_lbl, 10.5, state_col, FontFace::Sans);
+                let badge = Rect::new(ov.right() - 66.0, ov.y + 10.0, 54.0, 22.0);
+                scene.fill_rounded(badge, 11.0, oklab_mix(p.card, state_col, 0.22), 1.0);
+                let bw = scene.measure_logical(fonts, state_lbl, 11.0, FontFace::Sans);
+                scene.text(fonts, badge.x + (badge.w - bw) * 0.5, text_y_centered(badge, 11.0), state_lbl, 11.0, state_col, FontFace::Sans);
 
                 let pct_text = format!("{:.1}%", pct * 100.0);
-                scene.text(fonts, ov.x + 14.0, ov.y + 36.0, &pct_text, 24.0, p.text, FontFace::Sans);
+                scene.text(fonts, ov.x + 14.0, ov.y + 34.0, &pct_text, 24.0, p.text, FontFace::Sans);
+                let rem = u.context_window.saturating_sub(u.context_used);
                 let raw_ctx = format!("{} / {}", fmt_tok(u.context_used), fmt_tok(u.context_window));
                 let rw = scene.measure_logical(fonts, &raw_ctx, 11.5, FontFace::Mono);
-                scene.text(fonts, ov.right() - rw - 14.0, ov.y + 46.0, &raw_ctx, 11.5, p.text_muted, FontFace::Mono);
+                scene.text(fonts, ov.right() - rw - 14.0, ov.y + 36.0, &raw_ctx, 11.5, p.text, FontFace::Mono);
+                let rem_lbl = format!("剩余 {}", fmt_tok(rem));
+                let rmw = scene.measure_logical(fonts, &rem_lbl, 10.5, FontFace::Sans);
+                scene.text(fonts, ov.right() - rmw - 14.0, ov.y + 53.0, &rem_lbl, 10.5, p.text_muted, FontFace::Sans);
 
                 // Progress bar with compaction line tick!
-                let bar = Rect::new(ov.x + 14.0, ov.y + 72.0, ov.w - 28.0, 10.0);
-                scene.fill_rounded(bar, 5.0, p.panel, 1.0);
+                let bar = Rect::new(ov.x + 14.0, ov.y + 74.0, ov.w - 28.0, 8.0);
+                scene.fill_rounded(bar, 4.0, p.panel, 1.0);
                 let fill_w = (bar.w * pct).max(if pct > 0.0 { 6.0 } else { 0.0 });
                 let fill_col = if pct > 0.85 { p.warning } else { p.primary };
-                scene.fill_rounded(Rect::new(bar.x, bar.y, fill_w, bar.h), 5.0, fill_col, 1.0);
+                scene.fill_rounded(Rect::new(bar.x, bar.y, fill_w, bar.h), 4.0, fill_col, 1.0);
                 if let Some(line_pct) = u.compaction_line {
                     let tx = bar.x + bar.w * (line_pct as f32 / 100.0).clamp(0.0, 1.0);
                     scene.fill_rounded(Rect::new(tx - 1.0, bar.y - 3.0, 2.0, bar.h + 6.0), 1.0, p.text_muted, 0.85);
                 }
 
                 // Compact now pill button
-                let cmp_btn = Rect::new(ov.x + 14.0, ov.y + 88.0, 88.0, 20.0);
-                scene.fill_rounded(cmp_btn, 10.0, if self.is_hovered(cmp_btn) { p.button_hover } else { p.button }, 1.0);
-                scene.text(fonts, cmp_btn.x + 10.0, cmp_btn.y + 3.0, "立即压缩", 10.5, p.text, FontFace::Sans);
+                let cmp_btn = Rect::new(ov.x + 14.0, ov.y + 90.0, 84.0, 22.0);
+                scene.fill_rounded(cmp_btn, 11.0, if self.is_hovered(cmp_btn) { p.button_hover } else { p.button }, 1.0);
+                let cw = scene.measure_logical(fonts, "立即压缩", 11.0, FontFace::Sans);
+                scene.text(fonts, cmp_btn.x + (cmp_btn.w - cw) * 0.5, text_y_centered(cmp_btn, 11.0), "立即压缩", 11.0, p.text, FontFace::Sans);
                 self.hits.push(HitRegion { rect: cmp_btn.intersect(body), action: HitAction::CompactNow });
 
                 if let Some(line_pct) = u.compaction_line {
                     let hint = format!("自动线 {line_pct}%");
                     let hw = scene.measure_logical(fonts, &hint, 10.5, FontFace::Sans);
-                    scene.text(fonts, ov.right() - hw - 14.0, ov.y + 91.0, &hint, 10.5, p.text_muted, FontFace::Sans);
+                    scene.text(fonts, ov.right() - hw - 14.0, ov.y + 94.0, &hint, 10.5, p.text_muted, FontFace::Sans);
                 }
-                y += 126.0;
+                y += 132.0;
 
-                // 2x2 Token Breakdown Grid
+                // opencode-desktop style Context Breakdown Card (Stacked bar + 5 categories)
+                let bd = compute_context_breakdown(&self.system_prompt, &self.items, u.context_used);
+                let bd_card = Rect::new(area.x + 12.0, y, area.w - 24.0, 174.0);
+                scene.fill_rounded(bd_card, 16.0, p.card, 1.0);
+                scene.text(fonts, bd_card.x + 14.0, bd_card.y + 12.0, "上下文构成拆解", 12.0, p.text_muted, FontFace::Sans);
+                let bd_tot_lbl = format!("约 {}", fmt_tok(bd.total));
+                let btw = scene.measure_logical(fonts, &bd_tot_lbl, 11.0, FontFace::Mono);
+                scene.text(fonts, bd_card.right() - btw - 14.0, bd_card.y + 12.5, &bd_tot_lbl, 11.0, p.text_muted, FontFace::Mono);
+
+                let cats = [
+                    ("系统提示词", bd.system, p.primary),
+                    ("用户消息", bd.user, p.success),
+                    ("助手正文", bd.assistant, p.tertiary),
+                    ("思考过程", bd.reasoning, p.warning),
+                    ("工具调用与输出", bd.tools, p.danger),
+                ];
+                // Multi-segment stacked bar
+                let sbar = Rect::new(bd_card.x + 14.0, bd_card.y + 36.0, bd_card.w - 28.0, 10.0);
+                scene.fill_rounded(sbar, 5.0, p.panel, 1.0);
+                if bd.total > 0 {
+                    let mut sx = sbar.x;
+                    for (_, tok, col) in cats {
+                        if tok == 0 {
+                            continue;
+                        }
+                        let seg_w = (sbar.w * (tok as f32 / bd.total as f32)).max(3.0).min(sbar.right() - sx);
+                        if seg_w > 0.5 {
+                            scene.fill_rounded(Rect::new(sx, sbar.y, seg_w, sbar.h), 4.0, col, 1.0);
+                            sx += seg_w + 1.5;
+                        }
+                    }
+                }
+                let mut ry = bd_card.y + 56.0;
+                for (name, tok, col) in cats {
+                    let share = if bd.total > 0 { tok as f32 / bd.total as f32 * 100.0 } else { 0.0 };
+                    scene.circle(bd_card.x + 18.0, ry + 7.5, 3.5, col);
+                    scene.text(fonts, bd_card.x + 28.0, ry, name, 11.5, p.text, FontFace::Sans);
+                    let right_txt = format!("{}  ({:.0}%)", fmt_tok(tok), share);
+                    let rtw = scene.measure_logical(fonts, &right_txt, 11.0, FontFace::Mono);
+                    scene.text(fonts, bd_card.right() - rtw - 14.0, ry + 0.5, &right_txt, 11.0, p.text_muted, FontFace::Mono);
+                    ry += 22.0;
+                }
+                y += 184.0;
+
+                // Cache efficiency bar + 2x2 Token Breakdown Grid
+                let cache_ratio = if u.input > 0 {
+                    (u.cache_read as f32 / u.input as f32).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
                 let gw = (area.w - 30.0) * 0.5;
                 let cells = [
                     ("输入", fmt_tok(u.input), p.primary),
@@ -1188,24 +1330,33 @@ impl UiState {
                 ];
                 for (i, (label, val, col)) in cells.iter().enumerate() {
                     let cx = area.x + 12.0 + (i % 2) as f32 * (gw + 6.0);
-                    let cy_c = y + (i / 2) as f32 * 56.0;
-                    let cr = Rect::new(cx, cy_c, gw, 50.0);
+                    let cy_c = y + (i / 2) as f32 * 60.0;
+                    let cr = Rect::new(cx, cy_c, gw, 54.0);
                     scene.fill_rounded(cr, 14.0, p.card, 1.0);
-                    scene.circle(cr.x + 14.0, cr.y + 16.0, 3.0, *col);
+                    scene.circle(cr.x + 14.0, cr.y + 15.5, 3.0, *col);
                     scene.text(fonts, cr.x + 22.0, cr.y + 9.0, label, 11.0, p.text_muted, FontFace::Sans);
-                    scene.text(fonts, cr.x + 14.0, cr.y + 27.0, val, 15.0, p.text, FontFace::Mono);
+                    scene.text(fonts, cr.x + 14.0, cr.y + 28.0, val, 15.5, p.text, FontFace::Mono);
                 }
-                y += 120.0;
+                y += 126.0;
 
                 // Summary stats rows
                 let cache_rate = if u.input > 0 {
-                    format!("{:.1}%", u.cache_read as f32 / u.input as f32 * 100.0)
+                    format!("{:.1}%", cache_ratio * 100.0)
                 } else {
                     "—".to_owned()
+                };
+                let avg_tps = {
+                    let valid: Vec<u64> = self.turn_usages.iter().map(|t| t.tokens_per_second).filter(|&v| v > 0).collect();
+                    if valid.is_empty() {
+                        "—".to_owned()
+                    } else {
+                        format!("{} tok/s", valid.iter().sum::<u64>() / valid.len() as u64)
+                    }
                 };
                 let stats = [
                     ("累计 Token", fmt_tok(u.total)),
                     ("缓存命中率", cache_rate),
+                    ("平均速度", avg_tps),
                     ("压缩次数", u.compactions.to_string()),
                     ("缓存断开", u.cache_breaks.to_string()),
                     ("费用估算", u.cost.unwrap_or_else(|| "—".to_owned())),
@@ -1213,26 +1364,102 @@ impl UiState {
                 for (k, v) in stats {
                     let row = Rect::new(area.x + 12.0, y, area.w - 24.0, 30.0);
                     scene.fill_rounded(row, 10.0, p.card, 1.0);
-                    scene.text(fonts, row.x + 12.0, row.y + 7.5, k, 11.5, p.text_muted, FontFace::Sans);
+                    scene.text(fonts, row.x + 12.0, text_y_centered(row, 11.5), k, 11.5, p.text_muted, FontFace::Sans);
                     let vw = scene.measure_logical(fonts, &v, 11.5, FontFace::Mono);
-                    scene.text(fonts, row.right() - vw - 12.0, row.y + 8.0, &v, 11.5, p.text, FontFace::Mono);
+                    scene.text(fonts, row.right() - vw - 12.0, text_y_centered(row, 11.5), &v, 11.5, p.text, FontFace::Mono);
                     y += 34.0;
+                }
+
+                // Collapsible System Prompt viewer (from _litemiyu/prompt/get)
+                if !self.system_prompt.is_empty() {
+                    y += 6.0;
+                    let sp_lines = if self.system_prompt_expanded {
+                        scene.wrap_logical(fonts, &self.system_prompt, area.w - 48.0, 11.0, FontFace::Mono)
+                    } else {
+                        Vec::new()
+                    };
+                    let sp_vis = sp_lines.len().min(18);
+                    let sp_h = if self.system_prompt_expanded { 34.0 + sp_vis as f32 * 16.0 + 10.0 } else { 34.0 };
+                    let sp_card = Rect::new(area.x + 12.0, y, area.w - 24.0, sp_h);
+                    scene.fill_rounded(sp_card, 12.0, p.card, 1.0);
+                    let caret = if self.system_prompt_expanded { "▾" } else { "▸" };
+                    let sp_lbl = format!("{caret} 系统提示词 · {} 字", self.system_prompt.chars().count());
+                    let hdr = Rect::new(sp_card.x, sp_card.y, sp_card.w, 34.0);
+                    scene.text(fonts, sp_card.x + 12.0, text_y_centered(hdr, 11.5), &sp_lbl, 11.5, p.text, FontFace::Sans);
+                    self.hits.push(HitRegion { rect: hdr.intersect(body), action: HitAction::ToggleSystemPrompt });
+                    if self.system_prompt_expanded {
+                        let mut sy = sp_card.y + 34.0;
+                        for ln in &sp_lines[..sp_vis] {
+                            scene.text_ellipsis(fonts, sp_card.x + 12.0, sy, sp_card.w - 24.0, ln, 11.0, p.text_muted, FontFace::Mono);
+                            sy += 16.0;
+                        }
+                    }
+                    y += sp_h + 8.0;
                 }
 
                 // Per-turn details section
                 y += 8.0;
                 scene.text(fonts, area.x + 16.0, y, "每轮明细", 12.0, p.text_muted, FontFace::Sans);
                 y += 22.0;
-                for tu in self.turn_usages.iter().rev().take(12) {
-                    let card = Rect::new(area.x + 12.0, y, area.w - 24.0, 52.0);
-                    scene.fill_rounded(card, 12.0, p.card, 1.0);
-                    scene.text_ellipsis(fonts, card.x + 12.0, card.y + 8.0, card.w - 72.0, &tu.model, 11.5, p.text, FontFace::Mono);
-                    let dt = format!("{:.1}s", tu.seconds);
-                    let dw = scene.measure_logical(fonts, &dt, 11.0, FontFace::Mono);
-                    scene.text(fonts, card.right() - dw - 12.0, card.y + 8.0, &dt, 11.0, p.text_muted, FontFace::Mono);
-                    let line2 = format!("{} ↑  {} ↓  {}/s", fmt_tok(tu.input), fmt_tok(tu.output), tu.tokens_per_second);
-                    scene.text_ellipsis(fonts, card.x + 12.0, card.y + 29.0, card.w - 24.0, &line2, 11.0, p.text_muted, FontFace::Mono);
-                    y += 58.0;
+                if self.turn_usages.is_empty() {
+                    scene.text(fonts, area.x + 16.0, y, "暂无单轮记录", 11.5, p.text_muted, FontFace::Sans);
+                    y += 24.0;
+                } else {
+                    for tu in self.turn_usages.iter().rev().take(12) {
+                        let card = Rect::new(area.x + 12.0, y, area.w - 24.0, 62.0);
+                        scene.fill_rounded(card, 12.0, p.card, 1.0);
+                        let short_model = tu.model.rsplit('/').next().unwrap_or(&tu.model);
+                        scene.text_ellipsis(fonts, card.x + 12.0, card.y + 8.0, card.w - 76.0, short_model, 11.5, p.text, FontFace::Mono);
+                        let dt = format!("{:.1}s", tu.seconds);
+                        let dw = scene.measure_logical(fonts, &dt, 11.0, FontFace::Mono);
+                        scene.text(fonts, card.right() - dw - 12.0, card.y + 8.0, &dt, 11.0, p.text_muted, FontFace::Mono);
+                        let t_cache = (tu.cache_read * 100).checked_div(tu.input).unwrap_or(0);
+                        let line2 = format!("↑{}  ↓{}  C{}%  {}/s", fmt_tok(tu.input), fmt_tok(tu.output), t_cache, tu.tokens_per_second);
+                        scene.text_ellipsis(fonts, card.x + 12.0, card.y + 27.0, card.w - 24.0, &line2, 11.0, p.text_muted, FontFace::Mono);
+                        // Mini cache hit bar
+                        let mbar = Rect::new(card.x + 12.0, card.y + 48.0, card.w - 24.0, 5.0);
+                        scene.fill_rounded(mbar, 2.5, p.panel, 1.0);
+                        if t_cache > 0 {
+                            let mw = (mbar.w * (t_cache as f32 / 100.0)).max(4.0);
+                            scene.fill_rounded(Rect::new(mbar.x, mbar.y, mw, mbar.h), 2.5, p.success, 0.9);
+                        }
+                        y += 68.0;
+                    }
+                }
+
+                // Raw Messages Token Breakdown (opencode-desktop style message inspector)
+                if !self.items.is_empty() {
+                    y += 8.0;
+                    let rm_hdr = Rect::new(area.x + 12.0, y, area.w - 24.0, 28.0);
+                    let caret = if self.raw_messages_expanded { "▾" } else { "▸" };
+                    let msg_count = self.items.iter().filter(|it| !matches!(it, TimelineItem::TurnUsage { .. })).count();
+                    let rm_lbl = format!("{caret} 原始消息构成 ({msg_count})");
+                    scene.text(fonts, rm_hdr.x + 4.0, text_y_centered(rm_hdr, 12.0), &rm_lbl, 12.0, p.text_muted, FontFace::Sans);
+                    self.hits.push(HitRegion { rect: rm_hdr.intersect(body), action: HitAction::ToggleRawMessages });
+                    y += 30.0;
+                    if self.raw_messages_expanded {
+                        let total_est = bd.total.max(1);
+                        for item in &self.items {
+                            let (role, col, preview, tok) = match item {
+                                TimelineItem::User { text } => ("用户", p.success, text.as_str(), est_tokens(text)),
+                                TimelineItem::Assistant { text } => ("助手", p.tertiary, text.as_str(), est_tokens(text)),
+                                TimelineItem::Thought { text, .. } => ("思考", p.warning, text.as_str(), est_tokens(text)),
+                                TimelineItem::ToolCall(tc) => ("工具", p.danger, tc.title.as_str(), est_tokens(&tc.raw_input) + est_tokens(&tc.output) + 24),
+                                TimelineItem::TurnUsage { .. } => continue,
+                            };
+                            let row = Rect::new(area.x + 12.0, y, area.w - 24.0, 42.0);
+                            scene.fill_rounded(row, 10.0, p.card, 1.0);
+                            scene.circle(row.x + 12.0, row.y + 13.5, 3.0, col);
+                            scene.text(fonts, row.x + 20.0, row.y + 6.5, role, 11.0, col, FontFace::Sans);
+                            let pct_m = tok as f32 / total_est as f32 * 100.0;
+                            let stat = format!("~{} ({:.0}%)", fmt_tok(tok), pct_m);
+                            let sw = scene.measure_logical(fonts, &stat, 10.5, FontFace::Mono);
+                            scene.text(fonts, row.right() - sw - 10.0, row.y + 7.0, &stat, 10.5, p.text_muted, FontFace::Mono);
+                            let one_line = preview.replace('\n', " ");
+                            scene.text_ellipsis(fonts, row.x + 12.0, row.y + 23.0, row.w - 24.0, &one_line, 11.0, p.text_muted, FontFace::Sans);
+                            y += 46.0;
+                        }
+                    }
                 }
             }
             DrawerTab::Subagents => {
@@ -1271,8 +1498,83 @@ impl UiState {
                 }
             }
         }
+        let total_drawer_h = (y - start_y) + 16.0;
+        self.max_drawer_scroll_y = (total_drawer_h - body.h).max(0.0);
+        self.drawer_scroll_y = self.drawer_scroll_y.clamp(0.0, self.max_drawer_scroll_y);
         scene.pop_clip();
     }
+}
+
+struct ContextBreakdown {
+    system: u64,
+    user: u64,
+    assistant: u64,
+    reasoning: u64,
+    tools: u64,
+    total: u64,
+}
+
+fn est_tokens(s: &str) -> u64 {
+    if s.is_empty() {
+        return 0;
+    }
+    let mut ascii = 0u64;
+    let mut non_ascii = 0u64;
+    for ch in s.chars() {
+        if ch.is_ascii() {
+            ascii += 1;
+        } else {
+            non_ascii += 1;
+        }
+    }
+    // Rough BPE heuristic: ~4 ASCII chars/token, ~1.5 CJK chars/token.
+    (ascii / 4 + (non_ascii * 2).div_ceil(3)).max(1)
+}
+
+fn compute_context_breakdown(system_prompt: &str, items: &[TimelineItem], reported_used: u64) -> ContextBreakdown {
+    let mut system = est_tokens(system_prompt);
+    let mut user = 0u64;
+    let mut assistant = 0u64;
+    let mut reasoning = 0u64;
+    let mut tools = 0u64;
+    for item in items {
+        match item {
+            TimelineItem::User { text } => user += est_tokens(text) + 4,
+            TimelineItem::Assistant { text } => assistant += est_tokens(text) + 4,
+            TimelineItem::Thought { text, .. } => reasoning += est_tokens(text) + 4,
+            TimelineItem::ToolCall(tc) => {
+                tools += est_tokens(&tc.raw_input) + est_tokens(&tc.output) + est_tokens(&tc.title) + 20;
+            }
+            TimelineItem::TurnUsage { .. } => {}
+        }
+    }
+    let raw_sum = system + user + assistant + reasoning + tools;
+    // If backend reports authoritative context_used > raw_sum (e.g. tool schemas / hidden system prompt),
+    // attribute the uncounted overhead to system/schemas so totals reconcile cleanly.
+    if reported_used > raw_sum {
+        system += reported_used - raw_sum;
+    }
+    let total = (system + user + assistant + reasoning + tools).max(reported_used);
+    ContextBreakdown {
+        system,
+        user,
+        assistant,
+        reasoning,
+        tools,
+        total,
+    }
+}
+
+fn text_y_centered(r: Rect, size_px: f32) -> f32 {
+    r.y + (r.h - size_px * 1.18) * 0.5
+}
+
+fn fmt_short_time(iso: &str) -> String {
+    // "2026-12-29T10:11:02.916Z" -> "12-29 10:11"
+    if iso.len() >= 16 && iso.as_bytes().get(4) == Some(&b'-') && iso.as_bytes().get(10) == Some(&b'T') {
+        return format!("{} {}", &iso[5..10], &iso[11..16]);
+    }
+    iso.to_owned()
 }
 
 fn fmt_tok(n: u64) -> String {

@@ -153,6 +153,7 @@ pub enum AcpEvent {
         config_options: Vec<ConfigOption>,
         history_cursor: Option<String>,
         has_more_history: bool,
+        preset_name: Option<String>,
     },
     SessionHistoryLoaded {
         session_id: String,
@@ -395,7 +396,11 @@ pub fn parse_session_usage(update: &Value) -> (SessionUsage, Option<TurnUsage>) 
 
     let lm = update.get("_meta").and_then(|m| m.get("litemiyu"));
     let sess = lm.and_then(|m| m.get("session"));
-    let turn = lm.and_then(|m| m.get("turn")).map(parse_turn_usage);
+    // In paginated history, `turn` can be an integer turn index instead of an object.
+    let turn = lm
+        .and_then(|m| m.get("turn"))
+        .filter(|v| v.is_object())
+        .map(parse_turn_usage);
 
     let mut usage = SessionUsage {
         context_used: used_top,

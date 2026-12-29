@@ -479,34 +479,44 @@ fn handle_incoming(
                 .map(parse_config_options)
                 .unwrap_or_default();
             let lm = result.get("_meta").and_then(|m| m.get("litemiyu"));
-            let history_cursor = lm
-                .and_then(|l| l.get("older").or_else(|| l.get("before")))
+            let hist = lm.and_then(|l| l.get("history"));
+            let history_cursor = hist
+                .and_then(|h| h.get("before").or_else(|| h.get("older")))
+                .or_else(|| lm.and_then(|l| l.get("older").or_else(|| l.get("before"))))
                 .and_then(Value::as_str)
                 .map(ToOwned::to_owned);
-            let has_more_history = history_cursor.is_some()
-                || lm
-                    .and_then(|l| l.get("hasMore"))
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
+            let has_more_history = hist
+                .and_then(|h| h.get("more").or_else(|| h.get("hasMore")))
+                .or_else(|| lm.and_then(|l| l.get("hasMore").or_else(|| l.get("more"))))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let preset_name = lm
+                .and_then(|l| l.get("preset"))
+                .and_then(|p| p.get("name").or_else(|| p.get("id")))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
             Some(AcpEvent::SessionOpened {
                 session_id,
                 cwd,
                 config_options,
                 history_cursor,
                 has_more_history,
+                preset_name,
             })
         }
         PendingKind::LoadHistory { session_id } => {
-            let next_cursor = result
-                .get("older")
-                .or_else(|| result.get("before"))
+            let hist = result.get("history").unwrap_or(result);
+            let next_cursor = hist
+                .get("before")
+                .or_else(|| hist.get("older"))
                 .and_then(Value::as_str)
                 .map(ToOwned::to_owned);
-            let has_more = next_cursor.is_some()
-                || result
-                    .get("hasMore")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
+            let has_more = hist
+                .get("more")
+                .or_else(|| hist.get("hasMore"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             let mut items = Vec::new();
             if let Some(updates) = result.get("updates").and_then(Value::as_array) {
                 for u in updates {

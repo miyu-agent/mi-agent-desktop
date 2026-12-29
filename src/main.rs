@@ -733,6 +733,7 @@ mod tests {
                 config_options: Vec::new(),
                 history_cursor: None,
                 has_more_history: false,
+                preset_name: None,
             },
             None,
         );
