@@ -1,149 +1,228 @@
+use crate::canvas::{Canvas, Rect, text_y_centered};
 use crate::font::{FontCache, FontFace};
-use crate::render::{Rect, Scene};
-use crate::theme::{Color, Palette, oklab_mix};
+use crate::theme::{Color, Palette};
 
 #[derive(Clone, Debug)]
 pub enum MdBlock {
     Heading { level: u8, text: String },
-    Paragraph(String),
-    Bullet(String),
-    Numbered { num: usize, text: String },
-    Quote(String),
-    Code { lang: String, code: String },
+    Paragraph { text: String },
+    Bullet { text: String },
+    Numbered { num: String, text: String },
+    Quote { text: String },
     Rule,
+    CodeBlock { lang: String, code: String, closed: bool },
     Table { headers: Vec<String>, rows: Vec<Vec<String>> },
 }
 
-pub fn parse(src: &str) -> Vec<MdBlock> {
+pub fn parse_streaming(src: &str) -> Vec<MdBlock> {
     let mut blocks = Vec::new();
     let lines: Vec<&str> = src.lines().collect();
     let mut i = 0;
 
     while i < lines.len() {
-        let raw = lines[i];
-        let trimmed = raw.trim_start();
-
+        let line = lines[i];
+        let trimmed = line.trim();
         if trimmed.is_empty() {
             i += 1;
             continue;
         }
 
-        // Fenced code block (supports streaming unclosed fences!)
         if let Some(rest) = trimmed.strip_prefix("```") {
             let lang = rest.trim().to_owned();
-            let mut code_lines = Vec::new();
+            let mut code = String::new();
+            let mut closed = false;
             i += 1;
             while i < lines.len() {
-                if lines[i].trim_start().starts_with("```") {
+                if lines[i].trim().starts_with("```") {
+                    closed = true;
                     i += 1;
                     break;
                 }
-                code_lines.push(lines[i]);
+                if !code.is_empty() {
+                    code.push('\n');
+                }
+                code.push_str(lines[i]);
                 i += 1;
             }
-            blocks.push(MdBlock::Code {
-                lang,
-                code: code_lines.join("\n"),
-            });
+            blocks.push(MdBlock::CodeBlock { lang, code, closed });
             continue;
         }
 
-        // Horizontal rule
-        if matches!(trimmed, "---" | "***" | "___") {
+        if trimmed.len() >= 3
+            && (trimmed.chars().all(|c| c == '-' || c == ' ')
+                || trimmed.chars().all(|c| c == '*' || c == ' '))
+            && trimmed.chars().filter(|&c| c == '-' || c == '*').count() >= 3
+        {
             blocks.push(MdBlock::Rule);
             i += 1;
             continue;
         }
 
-        // Headings
-        if let Some(h) = trimmed.strip_prefix("### ") {
-            blocks.push(MdBlock::Heading { level: 3, text: h.to_owned() });
-            i += 1;
-            continue;
+        if trimmed.starts_with('#') {
+            let level = trimmed.chars().take_while(|&c| c == '#').count().min(4) as u8;
+            let text = trimmed[level as usize..].trim().to_owned();
+            if !text.is_empty() {
+                blocks.push(MdBlock::Heading { level, text });
+                i += 1;
+                continue;
+            }
         }
-        if let Some(h) = trimmed.strip_prefix("## ") {
-            blocks.push(MdBlock::Heading { level: 2, text: h.to_owned() });
+
+        if let Some(q) = trimmed.strip_prefix('>') {
+            let mut body = q.trim_start().to_owned();
             i += 1;
-            continue;
-        }
-        if let Some(h) = trimmed.strip_prefix("# ") {
-            blocks.push(MdBlock::Heading { level: 1, text: h.to_owned() });
-            i += 1;
+            while i < lines.len() {
+                if let Some(next_q) = lines[i].trim().strip_prefix('>') {
+                    body.push('\n');
+                    body.push_str(next_q.trim_start());
+                    i += 1;
+                } else {
+                    break;
+                }
+            }
+            blocks.push(MdBlock::Quote { text: body });
             continue;
         }
 
-        // Blockquote
-        if let Some(q) = trimmed.strip_prefix("> ") {
-            blocks.push(MdBlock::Quote(q.to_owned()));
-            i += 1;
-            continue;
-        }
-
-        // Table (header | sep | rows...)
-        if trimmed.starts_with('|')
+        // Markdown table
+        if trimmed.contains('|')
             && i + 1 < lines.len()
-            && lines[i + 1].trim_start().starts_with('|')
-            && lines[i + 1].contains("---")
+            && is_table_sep(lines[i + 1].trim())
         {
             let headers = split_table_row(trimmed);
             i += 2;
             let mut rows = Vec::new();
-            while i < lines.len() && lines[i].trim_start().starts_with('|') {
-                rows.push(split_table_row(lines[i].trim_start()));
+            while i < lines.len() {
+                let r = lines[i].trim();
+                if r.is_empty() || !r.contains('|') {
+                    break;
+                }
+                rows.push(split_table_row(r));
                 i += 1;
             }
             blocks.push(MdBlock::Table { headers, rows });
             continue;
         }
 
-        // Unordered list
-        if let Some(li) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* ")) {
-            blocks.push(MdBlock::Bullet(li.to_owned()));
-            i += 1;
-            continue;
-        }
-
-        // Ordered list
-        if let Some((num_s, rest)) = trimmed.split_once(". ")
-            && !num_s.is_empty()
-            && num_s.chars().all(|c| c.is_ascii_digit())
-            && let Ok(num) = num_s.parse::<usize>()
+        if let Some(rest) = trimmed
+            .strip_prefix("- ")
+            .or_else(|| trimmed.strip_prefix("* "))
+            .or_else(|| trimmed.strip_prefix("• "))
         {
-            blocks.push(MdBlock::Numbered { num, text: rest.to_owned() });
+            blocks.push(MdBlock::Bullet { text: rest.to_owned() });
             i += 1;
             continue;
         }
 
-        // Paragraph (coalesce consecutive plain lines)
-        let mut para = vec![raw];
+        if let Some((num, rest)) = parse_numbered_list(trimmed) {
+            blocks.push(MdBlock::Numbered {
+                num: num.to_owned(),
+                text: rest.to_owned(),
+            });
+            i += 1;
+            continue;
+        }
+
+        // Paragraph
+        let mut para = line.to_owned();
         i += 1;
         while i < lines.len() {
-            let t = lines[i].trim_start();
-            if t.is_empty()
-                || t.starts_with("```")
-                || t.starts_with('#')
-                || t.starts_with("- ")
-                || t.starts_with("* ")
-                || t.starts_with("> ")
-                || t.starts_with('|')
+            let nt = lines[i].trim();
+            if nt.is_empty()
+                || nt.starts_with("```")
+                || nt.starts_with('#')
+                || nt.starts_with('>')
+                || nt.starts_with("- ")
+                || nt.starts_with("* ")
+                || parse_numbered_list(nt).is_some()
             {
                 break;
             }
-            para.push(lines[i]);
+            para.push('\n');
+            para.push_str(lines[i]);
             i += 1;
         }
-        blocks.push(MdBlock::Paragraph(para.join(" ")));
+        blocks.push(MdBlock::Paragraph { text: para });
     }
 
     blocks
 }
 
+fn is_table_sep(line: &str) -> bool {
+    line.contains('-')
+        && line.contains('|')
+        && line
+            .chars()
+            .all(|c| c == '|' || c == '-' || c == ':' || c == ' ')
+}
+
 fn split_table_row(line: &str) -> Vec<String> {
-    line.trim()
-        .trim_matches('|')
+    line.trim_matches('|')
         .split('|')
         .map(|s| s.trim().to_owned())
         .collect()
+}
+
+fn parse_numbered_list(line: &str) -> Option<(&str, &str)> {
+    let dot = line.find(". ")?;
+    if dot == 0 || dot > 4 {
+        return None;
+    }
+    let num = &line[..dot];
+    if num.chars().all(|c| c.is_ascii_digit()) {
+        Some((num, &line[dot + 2..]))
+    } else {
+        None
+    }
+}
+
+#[derive(Clone, Debug)]
+enum Span<'a> {
+    Normal(&'a str),
+    Bold(&'a str),
+    Code(&'a str),
+}
+
+fn parse_spans(line: &str) -> Vec<Span<'_>> {
+    let mut out = Vec::new();
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    let mut plain_start = 0;
+
+    while i < bytes.len() {
+        if bytes[i] == b'`'
+            && let Some(rel) = line[i + 1..].find('`')
+        {
+            if i > plain_start {
+                out.push(Span::Normal(&line[plain_start..i]));
+            }
+            out.push(Span::Code(&line[i + 1..i + 1 + rel]));
+            i = i + 2 + rel;
+            plain_start = i;
+            continue;
+        }
+        if i + 1 < bytes.len()
+            && bytes[i] == b'*'
+            && bytes[i + 1] == b'*'
+            && let Some(rel) = line[i + 2..].find("**")
+        {
+            if i > plain_start {
+                out.push(Span::Normal(&line[plain_start..i]));
+            }
+            out.push(Span::Bold(&line[i + 2..i + 2 + rel]));
+            i = i + 4 + rel;
+            plain_start = i;
+            continue;
+        }
+        i += 1;
+    }
+    if plain_start < line.len() {
+        out.push(Span::Normal(&line[plain_start..]));
+    }
+    if out.is_empty() {
+        out.push(Span::Normal(line));
+    }
+    out
 }
 
 pub struct CopyButtonHit {
@@ -151,278 +230,244 @@ pub struct CopyButtonHit {
     pub code: String,
 }
 
+/// Render Markdown into `canvas` at `(x, y)` within width `max_w`.
+/// Returns total rendered height and any code copy buttons inside `viewport`.
 #[allow(clippy::too_many_arguments)]
-pub fn render_blocks(
-    scene: &mut Scene,
+pub fn render_markdown(
+    canvas: &mut Canvas<'_>,
     fonts: &mut FontCache,
     x: f32,
-    mut y: f32,
-    w: f32,
+    y: f32,
+    max_w: f32,
     src: &str,
-    clip: Rect,
     p: &Palette,
-    copy_hits: &mut Vec<CopyButtonHit>,
-) -> f32 {
-    let blocks = parse(src);
+    viewport: Rect,
+    pointer: (f32, f32),
+) -> (f32, Vec<CopyButtonHit>) {
+    let blocks = parse_streaming(src);
+    let mut cy = y;
+    let mut copy_hits = Vec::new();
+
     for block in blocks {
         match block {
             MdBlock::Heading { level, text } => {
-                let (size, gap_top, gap_bot) = match level {
-                    1 => (20.0, 10.0, 8.0),
-                    2 => (17.0, 10.0, 6.0),
-                    _ => (15.0, 8.0, 5.0),
+                let sz = match level {
+                    1 => 19.0,
+                    2 => 16.5,
+                    _ => 15.0,
                 };
-                y += gap_top;
-                let line_h = size * 1.42;
-                let clean = strip_inline_md(&text);
-                for line in scene.wrap_logical(fonts, &clean, w, size, FontFace::Sans) {
-                    if y + line_h >= clip.y && y <= clip.bottom() {
-                        scene.text(fonts, x, y, &line, size, p.text, FontFace::Sans);
+                let lh = sz * 1.45;
+                cy += 6.0;
+                let clean = text.replace("**", "");
+                let lines = canvas.wrap(fonts, &clean, max_w, sz, FontFace::Sans);
+                for ln in lines {
+                    if cy + lh >= viewport.y && cy <= viewport.bottom() {
+                        canvas.text(fonts, x, cy, &ln, sz, p.text, FontFace::Sans);
                     }
-                    y += line_h;
+                    cy += lh;
                 }
-                y += gap_bot;
+                cy += 4.0;
             }
-            MdBlock::Paragraph(text) => {
-                y = render_inline_wrapped(scene, fonts, x, y, w, &text, 14.0, p.text, clip, p);
-                y += 8.0;
+            MdBlock::Paragraph { text } => {
+                let sz = 14.0;
+                let lh = 22.0;
+                let h = draw_rich_text(canvas, fonts, x, cy, max_w, &text, sz, lh, p.text, p, viewport);
+                cy += h + 8.0;
             }
-            MdBlock::Bullet(text) => {
-                if y + 20.0 >= clip.y && y <= clip.bottom() {
-                    scene.circle(x + 6.0, y + 9.0, 2.5, p.primary);
+            MdBlock::Bullet { text } => {
+                let sz = 14.0;
+                let lh = 22.0;
+                if cy + lh >= viewport.y && cy <= viewport.bottom() {
+                    canvas.circle(x + 7.0, cy + 9.0, 2.3, p.accent);
                 }
-                y = render_inline_wrapped(scene, fonts, x + 16.0, y, w - 16.0, &text, 14.0, p.text, clip, p);
-                y += 4.0;
+                let h = draw_rich_text(canvas, fonts, x + 18.0, cy, max_w - 18.0, &text, sz, lh, p.text, p, viewport);
+                cy += h + 4.0;
             }
             MdBlock::Numbered { num, text } => {
-                let prefix = format!("{num}.");
-                if y + 20.0 >= clip.y && y <= clip.bottom() {
-                    scene.text(fonts, x, y, &prefix, 13.5, p.primary, FontFace::Sans);
+                let sz = 14.0;
+                let lh = 22.0;
+                let lbl = format!("{num}.");
+                if cy + lh >= viewport.y && cy <= viewport.bottom() {
+                    canvas.text(fonts, x, cy, &lbl, sz, p.accent, FontFace::Mono);
                 }
-                y = render_inline_wrapped(scene, fonts, x + 22.0, y, w - 22.0, &text, 14.0, p.text, clip, p);
-                y += 4.0;
+                let h = draw_rich_text(canvas, fonts, x + 24.0, cy, max_w - 24.0, &text, sz, lh, p.text, p, viewport);
+                cy += h + 4.0;
             }
-            MdBlock::Quote(text) => {
-                let start_y = y;
-                let inner = render_inline_wrapped(
-                    scene,
-                    fonts,
-                    x + 14.0,
-                    y + 4.0,
-                    w - 20.0,
-                    &text,
-                    13.5,
-                    p.text_muted,
-                    clip,
-                    p,
-                );
-                let h = (inner - start_y) + 4.0;
-                if start_y + h >= clip.y && start_y <= clip.bottom() {
-                    scene.fill_rounded(Rect::new(x, start_y + 2.0, 3.0, (h - 4.0).max(8.0)), 1.5, p.primary, 0.7);
+            MdBlock::Quote { text } => {
+                let sz = 13.5;
+                let lh = 21.0;
+                let lines = canvas.wrap(fonts, &text, max_w - 18.0, sz, FontFace::Sans);
+                let h = lines.len() as f32 * lh;
+                if cy + h >= viewport.y && cy <= viewport.bottom() {
+                    canvas.fill_rounded(Rect::new(x, cy + 2.0, 2.5, (h - 4.0).max(12.0)), 1.2, p.border_focus);
+                    let mut ly = cy;
+                    for ln in &lines {
+                        canvas.text(fonts, x + 14.0, ly, ln, sz, p.text_dim, FontFace::Sans);
+                        ly += lh;
+                    }
                 }
-                y = inner + 8.0;
+                cy += h + 8.0;
             }
             MdBlock::Rule => {
-                if y + 12.0 >= clip.y && y <= clip.bottom() {
-                    scene.fill_rounded(Rect::new(x, y + 6.0, w, 1.0), 0.5, p.card_hover, 1.0);
+                if cy + 12.0 >= viewport.y && cy <= viewport.bottom() {
+                    canvas.fill_rect(Rect::new(x, cy + 5.0, max_w, 1.0), p.border);
                 }
-                y += 14.0;
+                cy += 12.0;
             }
-            MdBlock::Code { lang, code } => {
-                let code_lines: Vec<&str> = code.split('\n').collect();
-                let header_h = 30.0;
-                let line_h = 19.5;
-                let body_h = (code_lines.len() as f32).max(1.0) * line_h + 18.0;
-                let box_r = Rect::new(x, y, w, header_h + body_h);
-                if box_r.bottom() >= clip.y && box_r.y <= clip.bottom() {
-                    scene.fill_rounded(box_r, 14.0, p.code_bg, 1.0);
-                    // Header bar
-                    let hdr = Rect::new(box_r.x, box_r.y, box_r.w, header_h);
-                    scene.fill_rounded(hdr, 14.0, oklab_mix(p.code_bg, p.card, 0.55), 1.0);
-                    scene.fill_rect(Rect::new(box_r.x, box_r.y + header_h - 8.0, box_r.w, 8.0), oklab_mix(p.code_bg, p.card, 0.55));
-                    let lang_lbl = if lang.is_empty() { "code" } else { lang.as_str() };
-                    scene.text(fonts, box_r.x + 14.0, box_r.y + 8.0, lang_lbl, 11.5, p.text_muted, FontFace::Mono);
-
-                    // Copy button
-                    let copy_r = Rect::new(box_r.right() - 60.0, box_r.y + 4.0, 50.0, 22.0);
-                    scene.fill_rounded(copy_r, 7.0, p.button, 1.0);
-                    scene.text(fonts, copy_r.x + 12.0, copy_r.y + 4.0, "复制", 11.0, p.text, FontFace::Sans);
+            MdBlock::CodeBlock { lang, code, closed } => {
+                let hdr_h = 28.0;
+                let code_sz = 13.0;
+                let lh = 19.5;
+                let code_lines: Vec<String> = if code.is_empty() {
+                    vec![String::new()]
+                } else {
+                    canvas.wrap(fonts, &code, max_w - 24.0, code_sz, FontFace::Mono)
+                };
+                let box_h = hdr_h + code_lines.len() as f32 * lh + 14.0;
+                let rect = Rect::new(x, cy, max_w, box_h);
+                if rect.bottom() >= viewport.y && rect.y <= viewport.bottom() {
+                    canvas.fill_rounded(rect, 8.0, p.code_bg);
+                    canvas.stroke_rounded(rect, 8.0, 1.0, p.border);
+                    let hdr = Rect::new(rect.x, rect.y, rect.w, hdr_h);
+                    let lang_lbl = if lang.is_empty() {
+                        if closed { "code" } else { "streaming…" }
+                    } else {
+                        lang.as_str()
+                    };
+                    canvas.text(fonts, hdr.x + 12.0, text_y_centered(hdr, 11.5), lang_lbl, 11.5, p.text_dim, FontFace::Mono);
+                    let cp = Rect::new(hdr.right() - 56.0, hdr.y + 4.0, 46.0, 20.0);
+                    let cp_bg = if cp.contains(pointer.0, pointer.1) { p.surface_hover } else { p.surface };
+                    canvas.fill_rounded(cp, 6.0, cp_bg);
+                    let cw = canvas.measure(fonts, "复制", 11.0, FontFace::Sans);
+                    canvas.text(fonts, cp.x + (cp.w - cw) * 0.5, text_y_centered(cp, 11.0), "复制", 11.0, p.text_dim, FontFace::Sans);
                     copy_hits.push(CopyButtonHit {
-                        rect: copy_r.intersect(clip),
+                        rect: cp.intersect(viewport),
                         code: code.clone(),
                     });
 
-                    // Code lines with lightweight syntax tinting
-                    let mut cy = box_r.y + header_h + 9.0;
-                    for cl in &code_lines {
-                        if cy + line_h >= clip.y && cy <= clip.bottom() {
-                            draw_code_line(scene, fonts, box_r.x + 14.0, cy, box_r.w - 28.0, cl, p);
+                    canvas.fill_rect(Rect::new(rect.x + 1.0, rect.y + hdr_h, rect.w - 2.0, 1.0), p.border);
+
+                    let mut ly = rect.y + hdr_h + 7.0;
+                    for ln in &code_lines {
+                        if ly + lh >= viewport.y && ly <= viewport.bottom() {
+                            let tint = code_line_color(ln, p);
+                            canvas.text(fonts, rect.x + 12.0, ly, ln, code_sz, tint, FontFace::Mono);
                         }
-                        cy += line_h;
+                        ly += lh;
                     }
                 }
-                y += box_r.h + 10.0;
+                cy += box_h + 10.0;
             }
             MdBlock::Table { headers, rows } => {
                 let cols = headers.len().max(1);
-                let col_w = (w / cols as f32).max(60.0);
-                let row_h = 30.0;
-                let total_h = (rows.len() as f32 + 1.0) * row_h;
-                let tbl = Rect::new(x, y, w, total_h);
-                if tbl.bottom() >= clip.y && tbl.y <= clip.bottom() {
-                    scene.fill_rounded(tbl, 12.0, p.card, 1.0);
-                    scene.fill_rounded(Rect::new(x, y, w, row_h), 12.0, p.card_hover, 1.0);
-                    for (c, h) in headers.iter().enumerate() {
-                        scene.text_ellipsis(
-                            fonts,
-                            x + c as f32 * col_w + 10.0,
-                            y + 8.0,
-                            col_w - 16.0,
-                            &strip_inline_md(h),
-                            12.0,
-                            p.text,
-                            FontFace::Sans,
-                        );
+                let col_w = (max_w / cols as f32).max(60.0);
+                let row_h = 28.0;
+                let total_h = (rows.len() + 1) as f32 * row_h;
+                let rect = Rect::new(x, cy, max_w, total_h);
+                if rect.bottom() >= viewport.y && rect.y <= viewport.bottom() {
+                    canvas.fill_rounded(rect, 8.0, p.code_bg);
+                    canvas.stroke_rounded(rect, 8.0, 1.0, p.border);
+                    for (ci, h) in headers.iter().enumerate() {
+                        let cell = Rect::new(x + ci as f32 * col_w, cy, col_w, row_h);
+                        canvas.text_ellipsis(fonts, cell.x + 10.0, text_y_centered(cell, 12.5), col_w - 16.0, h, 12.5, p.accent, FontFace::Sans);
                     }
-                    for (ri, row) in rows.iter().enumerate() {
-                        let ry = y + (ri as f32 + 1.0) * row_h;
-                        if ri % 2 == 1 {
-                            scene.fill_rect(Rect::new(x + 2.0, ry, w - 4.0, row_h), oklab_mix(p.card, p.panel, 0.35));
-                        }
-                        for (c, cell) in row.iter().enumerate().take(cols) {
-                            scene.text_ellipsis(
-                                fonts,
-                                x + c as f32 * col_w + 10.0,
-                                ry + 8.0,
-                                col_w - 16.0,
-                                &strip_inline_md(cell),
-                                12.0,
-                                p.text_muted,
-                                FontFace::Sans,
-                            );
+                    canvas.fill_rect(Rect::new(x + 1.0, cy + row_h, max_w - 2.0, 1.0), p.border);
+                    for (ri, r) in rows.iter().enumerate() {
+                        let ry = cy + (ri + 1) as f32 * row_h;
+                        for (ci, val) in r.iter().take(cols).enumerate() {
+                            let cell = Rect::new(x + ci as f32 * col_w, ry, col_w, row_h);
+                            canvas.text_ellipsis(fonts, cell.x + 10.0, text_y_centered(cell, 12.5), col_w - 16.0, val, 12.5, p.text, FontFace::Sans);
                         }
                     }
                 }
-                y += total_h + 10.0;
+                cy += total_h + 10.0;
             }
         }
     }
-    y
-}
 
-fn draw_code_line(scene: &mut Scene, fonts: &mut FontCache, x: f32, y: f32, max_w: f32, line: &str, p: &Palette) {
-    let trimmed = line.trim_start();
-    let base_color = if trimmed.starts_with("//") || trimmed.starts_with('#') {
-        p.text_muted
-    } else if trimmed.starts_with("fn ")
-        || trimmed.starts_with("pub ")
-        || trimmed.starts_with("struct ")
-        || trimmed.starts_with("impl ")
-        || trimmed.starts_with("let ")
-        || trimmed.starts_with("def ")
-        || trimmed.starts_with("return ")
-        || trimmed.starts_with("if ")
-        || trimmed.starts_with("for ")
-    {
-        p.primary
-    } else if trimmed.contains('"') {
-        p.tertiary
-    } else {
-        p.text
-    };
-    scene.text_ellipsis(fonts, x, y, max_w, line, 12.5, base_color, FontFace::Mono);
+    ((cy - y).max(0.0), copy_hits)
 }
 
 #[allow(clippy::too_many_arguments)]
-fn render_inline_wrapped(
-    scene: &mut Scene,
+fn draw_rich_text(
+    canvas: &mut Canvas<'_>,
     fonts: &mut FontCache,
     x: f32,
-    mut y: f32,
-    w: f32,
+    y: f32,
+    max_w: f32,
     text: &str,
-    size: f32,
-    base_color: Color,
-    clip: Rect,
+    size_px: f32,
+    line_h: f32,
+    color: Color,
     p: &Palette,
+    viewport: Rect,
 ) -> f32 {
-    let line_h = size * 1.50;
-    let segments = split_inline_code(text);
-    // Flatten words while preserving inline code pill styling
-    let mut pen_x = x;
-    let max_x = x + w;
-
-    for (is_code, seg) in segments {
-        let clean = if is_code { seg } else { strip_emphasis(&seg) };
-        let face = if is_code { FontFace::Mono } else { FontFace::Sans };
-        let draw_size = if is_code { size * 0.90 } else { size };
-
-        if is_code {
-            let sw = scene.measure_logical(fonts, &clean, draw_size, face) + 10.0;
-            if pen_x + sw > max_x && pen_x > x {
-                pen_x = x;
-                y += line_h;
-            }
-            if y + line_h >= clip.y && y <= clip.bottom() {
-                scene.fill_rounded(Rect::new(pen_x, y + 1.0, sw, line_h - 2.0), 5.0, p.card_hover, 0.9);
-                scene.text(fonts, pen_x + 5.0, y + 2.0, &clean, draw_size, p.primary, face);
-            }
-            pen_x += sw + 2.0;
-            continue;
-        }
-
-        // Character-aware wrapping for smooth CJK + English streaming text
-        let mut run = String::new();
-        let mut run_w = 0.0;
-        for ch in clean.chars() {
-            let ch_s = ch.to_string();
-            let cw = scene.measure_logical(fonts, &ch_s, draw_size, face);
-            if pen_x + run_w + cw > max_x && (pen_x > x || !run.is_empty()) {
-                if !run.is_empty() && y + line_h >= clip.y && y <= clip.bottom() {
-                    scene.text(fonts, pen_x, y, &run, draw_size, base_color, face);
+    let mut cy = y;
+    for raw_line in text.split('\n') {
+        let spans = parse_spans(raw_line);
+        let mut cx = x;
+        for span in spans {
+            match span {
+                Span::Normal(s) | Span::Bold(s) => {
+                    let is_bold = matches!(span, Span::Bold(_));
+                    let col = if is_bold { p.text } else { color };
+                    for ch in s.chars() {
+                        let mut buf = [0u8; 4];
+                        let cs = ch.encode_utf8(&mut buf);
+                        let adv = canvas.measure(fonts, cs, size_px, FontFace::Sans);
+                        if cx + adv > x + max_w && cx > x {
+                            cx = x;
+                            cy += line_h;
+                        }
+                        if cy + line_h >= viewport.y && cy <= viewport.bottom() {
+                            canvas.text(fonts, cx, cy, cs, size_px, col, FontFace::Sans);
+                            if is_bold {
+                                canvas.text(fonts, cx + 0.5, cy, cs, size_px, col, FontFace::Sans);
+                            }
+                        }
+                        cx += adv;
+                    }
                 }
-                run.clear();
-                run_w = 0.0;
-                pen_x = x;
-                y += line_h;
+                Span::Code(s) => {
+                    let csz = (size_px - 1.0).max(11.0);
+                    let w = canvas.measure(fonts, s, csz, FontFace::Mono) + 10.0;
+                    if cx + w > x + max_w && cx > x {
+                        cx = x;
+                        cy += line_h;
+                    }
+                    if cy + line_h >= viewport.y && cy <= viewport.bottom() {
+                        let pill = Rect::new(cx, cy - 1.0, w.min(max_w), line_h - 3.0);
+                        canvas.fill_rounded(pill, 4.0, p.code_bg);
+                        canvas.text_ellipsis(fonts, pill.x + 5.0, text_y_centered(pill, csz), pill.w - 8.0, s, csz, p.accent, FontFace::Mono);
+                    }
+                    cx += w + 2.0;
+                }
             }
-            run.push(ch);
-            run_w += cw;
         }
-        if !run.is_empty() {
-            if y + line_h >= clip.y && y <= clip.bottom() {
-                scene.text(fonts, pen_x, y, &run, draw_size, base_color, face);
-            }
-            pen_x += run_w;
-        }
+        cy += line_h;
     }
-    y + line_h
+    (cy - y).max(line_h)
 }
 
-fn split_inline_code(src: &str) -> Vec<(bool, String)> {
-    let mut out = Vec::new();
-    let mut in_code = false;
-    let mut cur = String::new();
-    for ch in src.chars() {
-        if ch == '`' {
-            if !cur.is_empty() {
-                out.push((in_code, std::mem::take(&mut cur)));
-            }
-            in_code = !in_code;
-        } else {
-            cur.push(ch);
-        }
+fn code_line_color(line: &str, p: &Palette) -> Color {
+    let t = line.trim_start();
+    if t.starts_with("//") || t.starts_with('#') || t.starts_with("--") {
+        p.text_faint
+    } else if t.starts_with('+') && !t.starts_with("+++") {
+        p.success
+    } else if t.starts_with('-') && !t.starts_with("---") {
+        p.danger
+    } else if t.starts_with("fn ")
+        || t.starts_with("pub ")
+        || t.starts_with("let ")
+        || t.starts_with("use ")
+        || t.starts_with("def ")
+        || t.starts_with("struct ")
+        || t.starts_with("impl ")
+        || t.starts_with("return ")
+    {
+        p.accent
+    } else {
+        p.text
     }
-    if !cur.is_empty() {
-        out.push((in_code, cur));
-    }
-    out
-}
-
-fn strip_emphasis(s: &str) -> String {
-    s.replace("**", "").replace("__", "")
-}
-
-pub fn strip_inline_md(s: &str) -> String {
-    s.replace("**", "").replace("__", "").replace('`', "")
 }

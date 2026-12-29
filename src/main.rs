@@ -1,9 +1,7 @@
 mod acp;
+mod canvas;
 mod font;
-mod gpu;
 mod markdown;
-mod render;
-mod shm;
 mod theme;
 mod ui;
 
@@ -16,19 +14,19 @@ use rustix::io::{read, write};
 use rustix::pipe::{PipeFlags, pipe_with};
 use wayland_client::protocol::wl_buffer::WlBuffer;
 use wayland_client::protocol::wl_compositor::WlCompositor;
-use wayland_client::protocol::wl_keyboard::{KeyState, WlKeyboard};
-use wayland_client::protocol::wl_pointer::{Axis, ButtonState, WlPointer};
+use wayland_client::protocol::wl_keyboard::{self, KeyState, WlKeyboard};
+use wayland_client::protocol::wl_pointer::{self, ButtonState, WlPointer};
 use wayland_client::protocol::wl_registry::WlRegistry;
-use wayland_client::protocol::wl_seat::{Capability, WlSeat};
+use wayland_client::protocol::wl_seat::{self, Capability, WlSeat};
 use wayland_client::protocol::wl_shm::WlShm;
 use wayland_client::protocol::wl_shm_pool::WlShmPool;
 use wayland_client::protocol::wl_surface::WlSurface;
-use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop};
+use wayland_client::{Connection, Dispatch, QueueHandle, WEnum, delegate_noop};
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1;
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::WpFractionalScaleV1;
 use wayland_protocols::wp::text_input::zv3::client::zwp_text_input_manager_v3::ZwpTextInputManagerV3;
 use wayland_protocols::wp::text_input::zv3::client::zwp_text_input_v3::{
-    ChangeCause, ContentHint, ContentPurpose, ZwpTextInputV3,
+    self, ContentHint, ContentPurpose, ZwpTextInputV3,
 };
 use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
@@ -41,18 +39,12 @@ use wayland_protocols::xdg::shell::client::xdg_toplevel::XdgToplevel;
 use wayland_protocols::xdg::shell::client::xdg_wm_base::XdgWmBase;
 
 use crate::acp::AcpClient;
+use crate::canvas::{Canvas, ShmSurface};
 use crate::font::FontCache;
-use crate::gpu::VulkanRenderer;
-use crate::shm::ShmFallback;
 use crate::ui::UiState;
 
-const INITIAL_W: u32 = 1280;
-const INITIAL_H: u32 = 820;
-
-enum Backend {
-    Vulkan(Box<VulkanRenderer>),
-    Shm(Box<ShmFallback>),
-}
+const INITIAL_W: u32 = 1120;
+const INITIAL_H: u32 = 760;
 
 struct App {
     compositor: Option<WlCompositor>,
@@ -74,7 +66,7 @@ struct App {
     viewport: Option<WpViewport>,
     frac_scale: Option<WpFractionalScaleV1>,
 
-    backend: Backend,
+    shm_surface: ShmSurface,
     fonts: FontCache,
     ui: UiState,
     acp: Option<AcpClient>,
@@ -102,33 +94,19 @@ impl App {
         if !self.configured || self.closed {
             return;
         }
+        let (Some(shm), Some(surface)) = (&self.shm, &self.surface) else { return };
         let (pw, ph) = self.phys_size();
         if let Some(vp) = &self.viewport {
             vp.set_destination(self.logical_w as i32, self.logical_h as i32);
         }
-
-        let scene = self.ui.build_scene(&mut self.fonts, self.logical_w as f32, self.logical_h as f32, self.scale);
-
-        match &mut self.backend {
-            Backend::Vulkan(vk) => {
-                vk.mark_resize(pw, ph);
-                if let Err(e) = vk.render(&scene, &mut self.fonts) {
-                    eprintln!("Vulkan render error ({e}), falling back to wl_shm");
-                    self.backend = Backend::Shm(Box::default());
-                    self.ui.backend_label = "wl_shm".to_owned();
-                    self.dirty = true;
-                    return;
-                }
-            }
-            Backend::Shm(shm_fb) => {
-                let (Some(shm), Some(surface)) = (&self.shm, &self.surface) else { return };
-                if let Ok(buf) = shm_fb.render(shm, qh, pw, ph, &scene, &self.fonts) {
-                    surface.attach(Some(buf), 0, 0);
-                    surface.damage_buffer(0, 0, pw as i32, ph as i32);
-                    surface.commit();
-                }
-            }
-        }
+        let Ok((buf, pixels)) = self.shm_surface.acquire(shm, qh, pw, ph) else {
+            return;
+        };
+        let mut canvas = Canvas::new(pixels, pw, ph, self.scale, self.ui.palette.bg);
+        self.ui.render(&mut canvas, &mut self.fonts, self.logical_w as f32, self.logical_h as f32);
+        surface.attach(Some(buf), 0, 0);
+        surface.damage_buffer(0, 0, pw as i32, ph as i32);
+        surface.commit();
         self.dirty = false;
     }
 
@@ -139,7 +117,7 @@ impl App {
             ti.set_content_type(ContentHint::None, ContentPurpose::Normal);
             let r = self.ui.composer_rect;
             if r.w > 0.0 && r.h > 0.0 {
-                ti.set_cursor_rectangle(r.x as i32 + 18, r.y as i32 + 16, 2, 20);
+                ti.set_cursor_rectangle(r.x as i32 + 32, r.y as i32 + 16, 2, 20);
             }
             ti.commit();
         } else {
@@ -188,10 +166,8 @@ impl Dispatch<WlBuffer, usize> for App {
         _conn: &Connection,
         _qh: &QueueHandle<Self>,
     ) {
-        if matches!(event, wayland_client::protocol::wl_buffer::Event::Release)
-            && let Backend::Shm(fb) = &mut state.backend
-        {
-            fb.mark_released(*data);
+        if matches!(event, wayland_client::protocol::wl_buffer::Event::Release) {
+            state.shm_surface.mark_released(*data);
         }
     }
 }
@@ -265,15 +241,18 @@ impl Dispatch<XdgToplevel, ()> for App {
     ) {
         match event {
             wayland_protocols::xdg::shell::client::xdg_toplevel::Event::Configure { width, height, .. } => {
-                let w = if width > 0 { width as u32 } else { state.logical_w };
-                let h = if height > 0 { height as u32 } else { state.logical_h };
-                if w != state.logical_w || h != state.logical_h {
-                    state.logical_w = w;
-                    state.logical_h = h;
-                    state.dirty = true;
+                if width > 0 && height > 0 {
+                    let (w, h) = (width as u32, height as u32);
+                    if w != state.logical_w || h != state.logical_h {
+                        state.logical_w = w;
+                        state.logical_h = h;
+                        state.dirty = true;
+                    }
                 }
             }
-            wayland_protocols::xdg::shell::client::xdg_toplevel::Event::Close => state.closed = true,
+            wayland_protocols::xdg::shell::client::xdg_toplevel::Event::Close => {
+                state.closed = true;
+            }
             _ => {}
         }
     }
@@ -283,12 +262,12 @@ impl Dispatch<WlSeat, ()> for App {
     fn event(
         state: &mut Self,
         seat: &WlSeat,
-        event: wayland_client::protocol::wl_seat::Event,
+        event: wl_seat::Event,
         _data: &(),
         _conn: &Connection,
         qh: &QueueHandle<Self>,
     ) {
-        if let wayland_client::protocol::wl_seat::Event::Capabilities { capabilities: WEnum::Value(caps) } = event {
+        if let wl_seat::Event::Capabilities { capabilities: WEnum::Value(caps) } = event {
             if caps.contains(Capability::Pointer) && state.pointer.is_none() {
                 state.pointer = Some(seat.get_pointer(qh, ()));
             }
@@ -308,30 +287,24 @@ impl Dispatch<WlPointer, ()> for App {
     fn event(
         state: &mut Self,
         _pointer: &WlPointer,
-        event: wayland_client::protocol::wl_pointer::Event,
+        event: wl_pointer::Event,
         _data: &(),
         _conn: &Connection,
         _qh: &QueueHandle<Self>,
     ) {
-        use wayland_client::protocol::wl_pointer::Event;
         match event {
-            Event::Enter { surface_x, surface_y, .. } | Event::Motion { surface_x, surface_y, .. } => {
-                let nx = surface_x as f32;
-                let ny = surface_y as f32;
-                let prev = state.ui.hit_test(state.ui.pointer_x, state.ui.pointer_y);
-                state.ui.pointer_x = nx;
-                state.ui.pointer_y = ny;
-                if prev != state.ui.hit_test(nx, ny) {
-                    state.dirty = true;
-                }
+            wl_pointer::Event::Motion { surface_x, surface_y, .. } => {
+                state.ui.pointer_x = surface_x as f32;
+                state.ui.pointer_y = surface_y as f32;
+                state.dirty = true;
             }
-            Event::Leave { .. } => {
+            wl_pointer::Event::Leave { .. } => {
                 state.ui.pointer_x = -1.0;
                 state.ui.pointer_y = -1.0;
                 state.dirty = true;
             }
-            Event::Button { button, state: WEnum::Value(ButtonState::Pressed), .. } => {
-                if button == 272
+            wl_pointer::Event::Button { button, state: WEnum::Value(ButtonState::Pressed), .. } => {
+                if button == 0x110
                     && let Some(action) = state.ui.hit_test(state.ui.pointer_x, state.ui.pointer_y)
                 {
                     let acp_ref = state.acp.as_ref();
@@ -340,8 +313,8 @@ impl Dispatch<WlPointer, ()> for App {
                     state.dirty = true;
                 }
             }
-            Event::Axis { axis: WEnum::Value(Axis::VerticalScroll), value, .. } => {
-                state.ui.scroll_at(value as f32 * 2.5);
+            wl_pointer::Event::Axis { axis: WEnum::Value(wl_pointer::Axis::VerticalScroll), value, .. } => {
+                state.ui.scroll_at((value as f32) * 3.0);
                 state.dirty = true;
             }
             _ => {}
@@ -352,26 +325,28 @@ impl Dispatch<WlPointer, ()> for App {
 impl Dispatch<WlKeyboard, ()> for App {
     fn event(
         state: &mut Self,
-        _kb: &WlKeyboard,
-        event: wayland_client::protocol::wl_keyboard::Event,
+        _keyboard: &WlKeyboard,
+        event: wl_keyboard::Event,
         _data: &(),
         _conn: &Connection,
         _qh: &QueueHandle<Self>,
     ) {
-        use wayland_client::protocol::wl_keyboard::Event;
         match event {
-            Event::Enter { .. } => state.update_text_input(),
-            Event::Modifiers { mods_depressed, .. } => {
+            wl_keyboard::Event::Modifiers { mods_depressed, .. } => {
                 state.shift_down = (mods_depressed & 1) != 0;
                 state.ctrl_down = (mods_depressed & 4) != 0;
             }
-            Event::Key { key, state: WEnum::Value(KeyState::Pressed), .. } => {
+            wl_keyboard::Event::Key { key, state: WEnum::Value(KeyState::Pressed), .. } => {
                 if state.ctrl_down {
                     match key {
-                        16 => { state.closed = true; return; } // Ctrl+Q
                         48 => { state.ui.sidebar_open = !state.ui.sidebar_open; state.dirty = true; return; } // Ctrl+B
-                        23 => { state.ui.drawer_open = !state.ui.drawer_open; state.dirty = true; return; } // Ctrl+I
                         20 => { state.ui.toggle_theme(); state.dirty = true; return; } // Ctrl+T
+                        49 => {
+                            let acp_ref = state.acp.as_ref();
+                            state.ui.handle_action(ui::HitAction::NewSession, acp_ref);
+                            state.dirty = true;
+                            return;
+                        } // Ctrl+N
                         47 => { state.ui.paste_from_clipboard(); state.dirty = true; return; } // Ctrl+V
                         22 => { state.ui.clear_to_start(); state.dirty = true; return; } // Ctrl+U
                         _ => {}
@@ -387,7 +362,7 @@ impl Dispatch<WlKeyboard, ()> for App {
                     107 => { state.ui.cursor = state.ui.input.len(); state.dirty = true; } // End
                     104 => { state.ui.scroll_at(-240.0); state.dirty = true; } // PageUp
                     109 => { state.ui.scroll_at(240.0); state.dirty = true; } // PageDown
-                    28 => {
+                    28 | 96 => {
                         if state.shift_down {
                             state.ui.insert_text("\n");
                         } else {
@@ -397,8 +372,7 @@ impl Dispatch<WlKeyboard, ()> for App {
                         state.dirty = true;
                     }
                     _ => {
-                        if state.ui.composer_focused
-                            && !state.ctrl_down
+                        if !state.ctrl_down
                             && let Some(ch) = evdev_to_ascii(key, state.shift_down)
                         {
                             let mut buf = [0u8; 4];
@@ -408,6 +382,7 @@ impl Dispatch<WlKeyboard, ()> for App {
                     }
                 }
             }
+            wl_keyboard::Event::Enter { .. } => state.update_text_input(),
             _ => {}
         }
     }
@@ -416,37 +391,28 @@ impl Dispatch<WlKeyboard, ()> for App {
 impl Dispatch<ZwpTextInputV3, ()> for App {
     fn event(
         state: &mut Self,
-        ti: &ZwpTextInputV3,
-        event: wayland_protocols::wp::text_input::zv3::client::zwp_text_input_v3::Event,
+        _ti: &ZwpTextInputV3,
+        event: zwp_text_input_v3::Event,
         _data: &(),
         _conn: &Connection,
         _qh: &QueueHandle<Self>,
     ) {
-        use wayland_protocols::wp::text_input::zv3::client::zwp_text_input_v3::Event;
         match event {
-            Event::Enter { .. } => {
-                ti.enable();
-                ti.set_text_change_cause(ChangeCause::InputMethod);
-                ti.commit();
-            }
-            Event::Leave { .. } => {
-                ti.disable();
-                ti.commit();
-            }
-            Event::PreeditString { text, .. } => {
+            zwp_text_input_v3::Event::Enter { .. } => state.update_text_input(),
+            zwp_text_input_v3::Event::PreeditString { text, .. } => {
                 state.pending_preedit = Some(text.unwrap_or_default());
             }
-            Event::CommitString { text: Some(t) } => {
-                state.pending_commit = Some(t);
+            zwp_text_input_v3::Event::CommitString { text } => {
+                state.pending_commit = text;
             }
-            Event::Done { .. } => {
-                if let Some(pre) = state.pending_preedit.take() {
-                    state.ui.preedit = pre;
+            zwp_text_input_v3::Event::Done { .. } => {
+                if let Some(p) = state.pending_preedit.take() {
+                    state.ui.preedit = p;
                     state.dirty = true;
                 }
-                if let Some(commit) = state.pending_commit.take() {
+                if let Some(c) = state.pending_commit.take() {
                     state.ui.preedit.clear();
-                    state.ui.insert_text(&commit);
+                    state.ui.insert_text(&c);
                     state.dirty = true;
                 }
             }
@@ -455,35 +421,23 @@ impl Dispatch<ZwpTextInputV3, ()> for App {
     }
 }
 
-fn evdev_to_ascii(key: u32, shift: bool) -> Option<char> {
-    let ch = match (key, shift) {
-        (2, false) => '1', (2, true) => '!', (3, false) => '2', (3, true) => '@',
-        (4, false) => '3', (4, true) => '#', (5, false) => '4', (5, true) => '$',
-        (6, false) => '5', (6, true) => '%', (7, false) => '6', (7, true) => '^',
-        (8, false) => '7', (8, true) => '&', (9, false) => '8', (9, true) => '*',
-        (10, false) => '9', (10, true) => '(', (11, false) => '0', (11, true) => ')',
-        (12, false) => '-', (12, true) => '_', (13, false) => '=', (13, true) => '+',
-        (16, false) => 'q', (16, true) => 'Q', (17, false) => 'w', (17, true) => 'W',
-        (18, false) => 'e', (18, true) => 'E', (19, false) => 'r', (19, true) => 'R',
-        (20, false) => 't', (20, true) => 'T', (21, false) => 'y', (21, true) => 'Y',
-        (22, false) => 'u', (22, true) => 'U', (23, false) => 'i', (23, true) => 'I',
-        (24, false) => 'o', (24, true) => 'O', (25, false) => 'p', (25, true) => 'P',
-        (26, false) => '[', (26, true) => '{', (27, false) => ']', (27, true) => '}',
-        (30, false) => 'a', (30, true) => 'A', (31, false) => 's', (31, true) => 'S',
-        (32, false) => 'd', (32, true) => 'D', (33, false) => 'f', (33, true) => 'F',
-        (34, false) => 'g', (34, true) => 'G', (35, false) => 'h', (35, true) => 'H',
-        (36, false) => 'j', (36, true) => 'J', (37, false) => 'k', (37, true) => 'K',
-        (38, false) => 'l', (38, true) => 'L', (39, false) => ';', (39, true) => ':',
-        (40, false) => '\'', (40, true) => '"', (41, false) => '`', (41, true) => '~',
-        (43, false) => '\\', (43, true) => '|', (44, false) => 'z', (44, true) => 'Z',
-        (45, false) => 'x', (45, true) => 'X', (46, false) => 'c', (46, true) => 'C',
-        (47, false) => 'v', (47, true) => 'V', (48, false) => 'b', (48, true) => 'B',
-        (49, false) => 'n', (49, true) => 'N', (50, false) => 'm', (50, true) => 'M',
-        (51, false) => ',', (51, true) => '<', (52, false) => '.', (52, true) => '>',
-        (53, false) => '/', (53, true) => '?', (57, _) => ' ',
+fn evdev_to_ascii(code: u32, shift: bool) -> Option<char> {
+    let pair = match code {
+        2 => ('1', '!'), 3 => ('2', '@'), 4 => ('3', '#'), 5 => ('4', '$'), 6 => ('5', '%'),
+        7 => ('6', '^'), 8 => ('7', '&'), 9 => ('8', '*'), 10 => ('9', '('), 11 => ('0', ')'),
+        12 => ('-', '_'), 13 => ('=', '+'),
+        16 => ('q', 'Q'), 17 => ('w', 'W'), 18 => ('e', 'E'), 19 => ('r', 'R'), 20 => ('t', 'T'),
+        21 => ('y', 'Y'), 22 => ('u', 'U'), 23 => ('i', 'I'), 24 => ('o', 'O'), 25 => ('p', 'P'),
+        26 => ('[', '{'), 27 => (']', '}'),
+        30 => ('a', 'A'), 31 => ('s', 'S'), 32 => ('d', 'D'), 33 => ('f', 'F'), 34 => ('g', 'G'),
+        35 => ('h', 'H'), 36 => ('j', 'J'), 37 => ('k', 'K'), 38 => ('l', 'L'),
+        39 => (';', ':'), 40 => ('\'', '"'), 41 => ('`', '~'), 43 => ('\\', '|'),
+        44 => ('z', 'Z'), 45 => ('x', 'X'), 46 => ('c', 'C'), 47 => ('v', 'V'), 48 => ('b', 'B'),
+        49 => ('n', 'N'), 50 => ('m', 'M'), 51 => (',', '<'), 52 => ('.', '>'), 53 => ('/', '?'),
+        57 => (' ', ' '),
         _ => return None,
     };
-    Some(ch)
+    Some(if shift { pair.1 } else { pair.0 })
 }
 
 fn find_litemiyu_bin() -> String {
@@ -502,43 +456,24 @@ fn find_litemiyu_bin() -> String {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args: Vec<String> = env::args().collect();
-    let mut scene: Option<String> = None;
-    let mut force_shm = false;
-    let mut i = 1;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--scene" if i + 1 < args.len() => {
-                scene = Some(args[i + 1].clone());
-                i += 2;
-            }
-            "--backend" if i + 1 < args.len() => {
-                force_shm = args[i + 1] == "shm";
-                i += 2;
-            }
-            _ => i += 1,
-        }
-    }
-
-    let cwd = env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| ".".to_owned());
+    let cwd = env::current_dir()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| ".".to_owned());
     let fonts = FontCache::load()?;
     let (wake_rx, wake_tx): (OwnedFd, OwnedFd) = pipe_with(PipeFlags::CLOEXEC | PipeFlags::NONBLOCK)?;
     let wake_tx = Arc::new(wake_tx);
 
     let mut ui = UiState::new(cwd);
-    let acp = if let Some(sc) = scene {
-        ui.load_demo_scene(&sc);
-        None
-    } else {
-        let tx = Arc::clone(&wake_tx);
-        let waker: acp::Waker = Arc::new(move || { let _ = write(&*tx, &[1u8]); });
-        let bin = find_litemiyu_bin();
-        match AcpClient::spawn(&bin, Some(waker)) {
-            Ok(client) => Some(client),
-            Err(e) => {
-                ui.status_banner = Some(e);
-                None
-            }
+    let tx = Arc::clone(&wake_tx);
+    let waker: acp::Waker = Arc::new(move || {
+        let _ = write(&*tx, &[1u8]);
+    });
+    let bin = find_litemiyu_bin();
+    let acp = match AcpClient::spawn(&bin, Some(waker)) {
+        Ok(client) => Some(client),
+        Err(e) => {
+            ui.status_banner = Some(e);
+            None
         }
     };
 
@@ -566,7 +501,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         decoration: None,
         viewport: None,
         frac_scale: None,
-        backend: Backend::Shm(Box::default()),
+        shm_surface: ShmSurface::default(),
         fonts,
         ui,
         acp,
@@ -592,7 +527,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let xdg_toplevel = xdg_surface.get_toplevel(&qh, ());
     xdg_toplevel.set_title("御剑 LiteMiyu".to_owned());
     xdg_toplevel.set_app_id("litemiyu-desktop".to_owned());
-    xdg_toplevel.set_min_size(680, 500);
+    xdg_toplevel.set_min_size(640, 480);
 
     if let Some(mgr) = &app.decoration_mgr {
         let dec = mgr.get_toplevel_decoration(&xdg_toplevel, &qh, ());
@@ -604,26 +539,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if let Some(fm) = &app.frac_scale_mgr {
         app.frac_scale = Some(fm.get_fractional_scale(&surface, &qh, ()));
-    }
-
-    // Initialize Vulkan CPU+GPU renderer (auto-fallback to wl_shm on error)
-    if !force_shm {
-        let wl_disp = conn.backend().display_ptr().cast();
-        let wl_surf = surface.id().as_ptr().cast();
-        let (pw, ph) = app.phys_size();
-        match unsafe { VulkanRenderer::new(wl_disp, wl_surf, pw, ph) } {
-            Ok(vk) => {
-                app.backend = Backend::Vulkan(Box::new(vk));
-                app.ui.backend_label = "Vulkan".to_owned();
-            }
-            Err(e) => {
-                eprintln!("Vulkan unavailable ({e}), using wl_shm fallback");
-                app.backend = Backend::Shm(Box::default());
-                app.ui.backend_label = "wl_shm".to_owned();
-            }
-        }
-    } else {
-        app.ui.backend_label = "wl_shm".to_owned();
     }
 
     surface.commit();
@@ -684,29 +599,28 @@ mod tests {
     use std::time::{Duration, Instant};
 
     #[test]
-    fn test_liuyue_palette_loads() {
-        let p = theme::Palette::load_with_fallback(None);
-        // Should have clear luminance separation between panel and card
-        assert_ne!(p.panel, p.card);
-        assert_ne!(p.card, p.card_hover);
-    }
-
-    #[test]
     fn test_font_em_scale_cjk_and_latin() {
         let mut fonts = FontCache::load().expect("fonts");
-        let cjk = fonts.glyph_mut('中', 14.0, font::FontFace::Sans);
-        // True 1:1 em square: CJK fullwidth '中' advance should be ~14.0px (not ~9.7px)
+        let cjk = fonts.glyph('中', 14.0, font::FontFace::Sans);
         assert!(
             (cjk.advance - 14.0).abs() < 1.0,
             "expected CJK '中' advance ~14.0px, got {}",
             cjk.advance
         );
-        let lat = fonts.glyph_mut('A', 14.0, font::FontFace::Sans);
+        let lat = fonts.glyph('A', 14.0, font::FontFace::Sans);
         assert!(
             lat.advance > 8.0 && lat.advance < 12.0,
             "expected Latin 'A' advance ~9-10px, got {}",
             lat.advance
         );
+    }
+
+    #[test]
+    fn test_markdown_streaming_parse() {
+        let md = "## 标题\n\n- 列表项\n\n```rust\nfn main() {\n";
+        let blocks = markdown::parse_streaming(md);
+        assert_eq!(blocks.len(), 3);
+        assert!(matches!(blocks[2], markdown::MdBlock::CodeBlock { closed: false, .. }));
     }
 
     #[test]
@@ -733,68 +647,64 @@ mod tests {
                 config_options: Vec::new(),
                 history_cursor: None,
                 has_more_history: false,
-                preset_name: None,
+                preset_name: Some("全部功能".to_owned()),
             },
             None,
         );
         assert_eq!(ui.active_session_id.as_deref(), Some("s1"));
-        assert_eq!(ui.items.len(), 2, "SessionOpened must not wipe replayed messages");
+        assert_eq!(ui.active_preset, "全部功能");
+        assert_eq!(ui.items.len(), 2);
     }
 
     #[test]
-    fn test_markdown_streaming_parse() {
-        let md = "## Title\n\n- item 1\n\n```rust\nfn main() {}\n";
-        let blocks = markdown::parse(md);
-        assert!(blocks.len() >= 3);
-    }
-
-    #[test]
-    fn test_scene_and_cpu_fallback_render() {
-        let mut fonts = FontCache::load().expect("load system fonts");
-        let mut ui = UiState::new("/tmp".to_owned());
-        ui.load_demo_scene("chat");
-        let scene = ui.build_scene(&mut fonts, 1280.0, 820.0, 1.0);
-        assert!(!scene.cmds.is_empty());
-        assert!(!ui.hits.is_empty());
-        let mut px = vec![0u32; 640 * 480];
-        shm::rasterize_scene(&mut px, 640, 480, &scene, &fonts);
-        assert!(px.iter().any(|&c| c != scene.bg.0));
+    fn test_cpu_canvas_renders_home_and_chat() {
+        let mut fonts = FontCache::load().expect("fonts");
+        let mut ui = UiState::new("/home/shorin".to_owned());
+        let mut buf = vec![0u32; 960 * 640];
+        let mut canvas = Canvas::new(&mut buf, 960, 640, 1.0, ui.palette.bg);
+        ui.render(&mut canvas, &mut fonts, 960.0, 640.0);
+        assert!(buf.iter().any(|&px| px != ui.palette.bg.to_xrgb()));
     }
 
     #[test]
     fn test_acp_handshake_isolated() {
         let bin = find_litemiyu_bin();
-        if !std::path::Path::new(&bin).exists() {
-            return;
-        }
-        let tmp = format!("/tmp/litemiyu-desk-test-{}", std::process::id());
-        let _ = std::fs::remove_dir_all(&tmp);
-        std::fs::create_dir_all(&tmp).unwrap();
-        let envs = [
-            ("HOME", tmp.as_str()),
-            ("XDG_CONFIG_HOME", tmp.as_str()),
-            ("XDG_DATA_HOME", tmp.as_str()),
-        ];
-        let client = AcpClient::spawn_with_env(&bin, None, &envs).expect("spawn litemiyu acp");
+        let tmp = format!("/tmp/litemiyu-cpu-test-{}", std::process::id());
+        let _ = std::fs::create_dir_all(format!("{tmp}/.config"));
+        let _ = std::fs::create_dir_all(format!("{tmp}/.local/share"));
+        let client = AcpClient::spawn_with_env(
+            &bin,
+            None,
+            &[
+                ("HOME", &tmp),
+                ("XDG_CONFIG_HOME", &format!("{tmp}/.config")),
+                ("XDG_DATA_HOME", &format!("{tmp}/.local/share")),
+            ],
+        )
+        .expect("spawn litemiyu acp");
+
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut connected = false;
         let mut listed = false;
-        while Instant::now() < deadline && !(connected && listed) {
-            while let Some(ev) = client.try_recv() {
+        while Instant::now() < deadline && !listed {
+            if let Some(ev) = client.try_recv() {
                 match ev {
                     AcpEvent::Connected { .. } => {
                         connected = true;
                         client.list_sessions();
                     }
-                    AcpEvent::SessionsListed(_) => listed = true,
+                    AcpEvent::SessionsListed(_) => {
+                        listed = true;
+                    }
                     _ => {}
                 }
+            } else {
+                std::thread::sleep(Duration::from_millis(10));
             }
-            std::thread::sleep(Duration::from_millis(20));
         }
         drop(client);
         let _ = std::fs::remove_dir_all(&tmp);
-        assert!(connected, "expected Connected event from litemiyu acp");
-        assert!(listed, "expected SessionsListed event from litemiyu acp");
+        assert!(connected, "ACP initialize did not complete");
+        assert!(listed, "ACP session/list did not return");
     }
 }

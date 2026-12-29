@@ -1,20 +1,18 @@
 [package]
 name = "litemiyu-desktop"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 
 [dependencies]
 ab_glyph = "0.2"
-ash = "0.38"
 memmap2 = "0.9"
-rustix = { version = "1", features = ["event", "fs", "pipe"] }
+rustix = { version = "1", features = ["event", "fs", "mm", "pipe", "stdio"] }
 serde_json = "1"
 wayland-client = "0.31"
-wayland-backend = { version = "0.3", features = ["client_system"] }
 wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
 
 [profile.release]
 lto = "thin"
-strip = "symbols"
-opt-level = "s"
 codegen-units = 1
+opt-level = "s"
+strip = "symbols"
