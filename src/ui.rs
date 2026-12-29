@@ -31,9 +31,19 @@ pub enum HitAction {
     ToggleItem(usize),
     CopyCode(String),
     FocusComposer,
+    TogglePlusMenu,
+    PickAttachment,
+    PickWorkdir,
+    RemoveAttachment(usize),
     SendOrCancel,
     CompactNow,
     CycleModel,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PickerRequest {
+    Attachment,
+    Workdir(String),
 }
 
 #[derive(Clone, Debug)]
@@ -63,6 +73,11 @@ pub struct UiState {
     pub session_usage: SessionUsage,
     pub streaming: bool,
     pub pending_prompt: Option<String>,
+    pub pending_prompt_files: Vec<String>,
+    pub attachments: Vec<String>,
+    pub plus_menu_open: bool,
+    pub plus_btn_rect: Rect,
+    pub pending_picker: Option<PickerRequest>,
 
     pub input: String,
     pub cursor: usize,
@@ -104,6 +119,11 @@ impl UiState {
             session_usage: SessionUsage::default(),
             streaming: false,
             pending_prompt: None,
+            pending_prompt_files: Vec::new(),
+            attachments: Vec::new(),
+            plus_menu_open: false,
+            plus_btn_rect: Rect::default(),
+            pending_picker: None,
             input: String::new(),
             cursor: 0,
             preedit: String::new(),
@@ -245,8 +265,9 @@ impl UiState {
                 if let Some(c) = acp
                     && let Some(prompt) = self.pending_prompt.take()
                 {
+                    let files = std::mem::take(&mut self.pending_prompt_files);
                     self.streaming = true;
-                    c.send_prompt(&session_id, &prompt, &[]);
+                    c.send_prompt_with_files(&session_id, &prompt, &files);
                     c.list_sessions();
                 }
             }
@@ -388,6 +409,9 @@ impl UiState {
     }
 
     pub fn handle_action(&mut self, action: HitAction, acp: Option<&AcpClient>) {
+        if !matches!(action, HitAction::TogglePlusMenu) {
+            self.plus_menu_open = false;
+        }
         match action {
             HitAction::ToggleSidebar => self.sidebar_open = !self.sidebar_open,
             HitAction::ToggleTheme => self.toggle_theme(),
@@ -399,6 +423,8 @@ impl UiState {
                 self.history_cursor = None;
                 self.has_more_history = false;
                 self.pending_prompt = None;
+                self.pending_prompt_files.clear();
+                self.attachments.clear();
                 self.streaming = false;
                 self.scroll_y = 0.0;
                 self.composer_focused = true;
@@ -470,6 +496,21 @@ impl UiState {
                 }
             }
             HitAction::FocusComposer => self.composer_focused = true,
+            HitAction::TogglePlusMenu => {
+                self.plus_menu_open = !self.plus_menu_open;
+                self.composer_focused = true;
+            }
+            HitAction::PickAttachment => {
+                self.pending_picker = Some(PickerRequest::Attachment);
+            }
+            HitAction::PickWorkdir => {
+                self.pending_picker = Some(PickerRequest::Workdir(self.cwd.clone()));
+            }
+            HitAction::RemoveAttachment(idx) => {
+                if idx < self.attachments.len() {
+                    self.attachments.remove(idx);
+                }
+            }
             HitAction::SendOrCancel => self.submit_or_cancel(acp),
             HitAction::CompactNow => {
                 if let (Some(c), Some(sid)) = (acp, &self.active_session_id) {
@@ -496,6 +537,7 @@ impl UiState {
     }
 
     pub fn submit_or_cancel(&mut self, acp: Option<&AcpClient>) {
+        self.plus_menu_open = false;
         if self.streaming {
             if let (Some(c), Some(sid)) = (acp, &self.active_session_id) {
                 c.cancel_prompt(sid);
@@ -504,25 +546,72 @@ impl UiState {
             return;
         }
         let text = self.input.trim().to_owned();
-        if text.is_empty() {
+        if text.is_empty() && self.attachments.is_empty() {
             return;
         }
         self.input.clear();
         self.cursor = 0;
         self.preedit.clear();
         self.toast = None;
-        self.items.push(TimelineItem::User { text: text.clone() });
+        let files = std::mem::take(&mut self.attachments);
+        let display_text = if files.is_empty() {
+            text.clone()
+        } else {
+            let names: Vec<&str> = files
+                .iter()
+                .map(|p| std::path::Path::new(p).file_name().and_then(|s| s.to_str()).unwrap_or(p.as_str()))
+                .collect();
+            if text.is_empty() {
+                format!("[附件: {}]", names.join(", "))
+            } else {
+                format!("{text}\n[附件: {}]", names.join(", "))
+            }
+        };
+        self.items.push(TimelineItem::User { text: display_text });
         self.scroll_y = f32::MAX / 4.0;
 
         if let Some(c) = acp {
             if let Some(sid) = &self.active_session_id {
                 self.streaming = true;
-                c.send_prompt(sid, &text, &[]);
+                c.send_prompt_with_files(sid, &text, &files);
             } else {
                 self.pending_prompt = Some(text);
+                self.pending_prompt_files = files;
                 c.new_session(&self.cwd);
                 self.status_banner = Some("正在创建会话…".to_owned());
             }
+        }
+    }
+
+    pub fn add_attachments(&mut self, paths: Vec<String>) {
+        let mut added = 0usize;
+        for p in paths {
+            let trimmed = p.trim();
+            if !trimmed.is_empty() && !self.attachments.iter().any(|x| x == trimmed) {
+                self.attachments.push(trimmed.to_owned());
+                added += 1;
+            }
+        }
+        if added > 0 {
+            self.toast = Some(format!("已添加 {added} 个附件"));
+            self.composer_focused = true;
+        }
+    }
+
+    pub fn set_workdir(&mut self, dir: String) {
+        let trimmed = dir.trim();
+        if !trimmed.is_empty() {
+            self.cwd = trimmed.to_owned();
+            self.toast = Some(format!("工作目录: {}", shorten_home(&self.cwd)));
+            self.composer_focused = true;
+        }
+    }
+
+    fn composer_height(&self, base: f32) -> f32 {
+        if self.attachments.is_empty() {
+            base
+        } else {
+            base + 30.0
         }
     }
 
@@ -570,6 +659,10 @@ impl UiState {
             self.hits.truncate(sidebar_hits);
             canvas.fill_rect(main_rect, p.bg);
             self.render_main(canvas, fonts, main_rect, &p);
+        }
+
+        if self.plus_menu_open {
+            self.render_plus_menu(canvas, fonts, &p);
         }
 
         if let Some(toast) = self.toast.clone() {
@@ -703,7 +796,7 @@ impl UiState {
     fn render_home(&mut self, canvas: &mut Canvas<'_>, fonts: &mut FontCache, area: Rect, p: &Palette) {
         let col_w = (area.w - 64.0).clamp(320.0, 680.0);
         let col_x = area.x + (area.w - col_w) * 0.5;
-        let comp_h = 84.0;
+        let comp_h = self.composer_height(96.0);
         let comp_y = area.y + ((area.h - comp_h - 36.0) * 0.45).max(40.0);
 
         let comp = Rect::new(col_x, comp_y, col_w, comp_h);
@@ -725,7 +818,7 @@ impl UiState {
     /// TUI-inspired conversation view: timeline + bottom composer + bottom status line.
     fn render_chat(&mut self, canvas: &mut Canvas<'_>, fonts: &mut FontCache, area: Rect, p: &Palette) {
         let status_h = 26.0;
-        let comp_h = 76.0;
+        let comp_h = self.composer_height(88.0);
         let pad_bot = 8.0;
         let col_w = (area.w - 56.0).clamp(320.0, 780.0);
         let col_x = area.x + (area.w - col_w) * 0.5;
@@ -904,13 +997,31 @@ impl UiState {
         self.hits.push(HitRegion { rect, action: HitAction::FocusComposer });
 
         // TUI prompt chevron ❯
-        canvas.text(fonts, rect.x + 14.0, rect.y + 15.0, "❯", 14.0, p.accent, FontFace::Mono);
+        canvas.text(fonts, rect.x + 14.0, rect.y + 13.0, "❯", 14.0, p.accent, FontFace::Mono);
 
-        // Send / Stop button
-        let btn = Rect::new(rect.right() - 72.0, rect.bottom() - 36.0, 60.0, 26.0);
+        // Bottom-left "+" menu button
+        let plus_btn = Rect::new(rect.x + 12.0, rect.bottom() - 34.0, 26.0, 26.0);
+        self.plus_btn_rect = plus_btn;
+        let plus_active = self.plus_menu_open || self.is_hovered(plus_btn);
+        canvas.fill_rounded(plus_btn, 6.0, if plus_active { p.surface_hover } else { p.bg });
+        canvas.stroke_rounded(plus_btn, 6.0, 1.0, if self.plus_menu_open { p.accent } else { p.border });
+        let pw = canvas.measure(fonts, "+", 15.0, FontFace::Mono);
+        canvas.text(
+            fonts,
+            plus_btn.x + (plus_btn.w - pw) * 0.5,
+            text_y_centered(plus_btn, 15.0),
+            "+",
+            15.0,
+            if self.plus_menu_open { p.accent } else { p.text },
+            FontFace::Mono,
+        );
+        self.hits.push(HitRegion { rect: plus_btn, action: HitAction::TogglePlusMenu });
+
+        // Send / Stop button (bottom-right)
+        let btn = Rect::new(rect.right() - 72.0, rect.bottom() - 34.0, 60.0, 26.0);
         let (btn_bg, btn_fg, btn_lbl) = if self.streaming {
             (p.danger, p.bg, "停止")
-        } else if self.input.trim().is_empty() {
+        } else if self.input.trim().is_empty() && self.attachments.is_empty() {
             (p.surface_hover, p.text_faint, "发送")
         } else {
             (p.accent, p.bg, "发送")
@@ -920,20 +1031,51 @@ impl UiState {
         canvas.text(fonts, btn.x + (btn.w - bw) * 0.5, text_y_centered(btn, 12.0), btn_lbl, 12.0, btn_fg, FontFace::Sans);
         self.hits.push(HitRegion { rect: btn, action: HitAction::SendOrCancel });
 
+        // Optional attachment chips row above bottom bar
+        if !self.attachments.is_empty() {
+            let mut cx = rect.x + 12.0;
+            let cy = rect.bottom() - 62.0;
+            let max_x = rect.right() - 12.0;
+            let files = self.attachments.clone();
+            for (idx, path) in files.iter().enumerate() {
+                let name = std::path::Path::new(path)
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(path.as_str());
+                let lbl = format!("◇ {name}");
+                let lw = canvas.measure(fonts, &lbl, 11.5, FontFace::Sans).min(150.0);
+                let chip_w = lw + 28.0;
+                if cx + chip_w > max_x {
+                    let more = format!("+{}", files.len() - idx);
+                    canvas.text(fonts, cx + 2.0, cy + 4.0, &more, 11.5, p.text_dim, FontFace::Mono);
+                    break;
+                }
+                let chip = Rect::new(cx, cy, chip_w, 22.0);
+                canvas.fill_rounded(chip, 5.0, p.bg);
+                canvas.stroke_rounded(chip, 5.0, 1.0, p.border);
+                canvas.text_ellipsis(fonts, chip.x + 7.0, text_y_centered(chip, 11.5), lw, &lbl, 11.5, p.text_dim, FontFace::Sans);
+                let rm = Rect::new(chip.right() - 18.0, chip.y + 1.0, 16.0, 20.0);
+                let rm_col = if self.is_hovered(rm) { p.danger } else { p.text_faint };
+                canvas.text(fonts, rm.x + 4.0, text_y_centered(rm, 12.0), "×", 12.0, rm_col, FontFace::Sans);
+                self.hits.push(HitRegion { rect: rm, action: HitAction::RemoveAttachment(idx) });
+                cx += chip_w + 6.0;
+            }
+        }
+
         let text_x = rect.x + 32.0;
-        let text_w = (rect.w - 114.0).max(80.0);
+        let text_w = (rect.w - 48.0).max(80.0);
         if self.input.is_empty() && self.preedit.is_empty() {
-            canvas.text(fonts, text_x, rect.y + 15.0, "发消息，Enter 发送，Shift+Enter 换行…", 13.5, p.text_faint, FontFace::Sans);
+            canvas.text(fonts, text_x, rect.y + 13.0, "发消息，Enter 发送，Shift+Enter 换行…", 13.5, p.text_faint, FontFace::Sans);
             if self.composer_focused {
-                canvas.fill_rounded(Rect::new(text_x, rect.y + 15.0, 1.8, 17.0), 0.9, p.accent);
+                canvas.fill_rounded(Rect::new(text_x, rect.y + 13.0, 1.8, 17.0), 0.9, p.accent);
             }
         } else {
             let before = &self.input[..self.cursor];
             let after = &self.input[self.cursor..];
             let display = format!("{before}{}{after}", self.preedit);
             let lines = canvas.wrap(fonts, &display, text_w, 14.0, FontFace::Sans);
-            let start = lines.len().saturating_sub(3);
-            let mut ty = rect.y + 14.0;
+            let start = lines.len().saturating_sub(2);
+            let mut ty = rect.y + 12.0;
             for (li, line) in lines[start..].iter().enumerate() {
                 canvas.text(fonts, text_x, ty, line, 14.0, p.text, FontFace::Sans);
                 if self.composer_focused && start + li == lines.len() - 1 {
@@ -942,6 +1084,33 @@ impl UiState {
                 }
                 ty += 20.0;
             }
+        }
+    }
+
+    fn render_plus_menu(&mut self, canvas: &mut Canvas<'_>, fonts: &mut FontCache, p: &Palette) {
+        let menu_w = 160.0;
+        let row_h = 32.0;
+        let pad = 4.0;
+        let menu_h = row_h * 2.0 + pad * 2.0;
+        let menu_x = self.plus_btn_rect.x;
+        let menu_y = (self.plus_btn_rect.y - menu_h - 6.0).max(8.0);
+        let menu = Rect::new(menu_x, menu_y, menu_w, menu_h);
+
+        canvas.fill_rounded(menu, 8.0, p.surface);
+        canvas.stroke_rounded(menu, 8.0, 1.0, p.border_focus);
+
+        let items = [
+            ("◇", "附件", HitAction::PickAttachment),
+            ("›", "工作目录", HitAction::PickWorkdir),
+        ];
+        for (i, (icon, label, action)) in items.into_iter().enumerate() {
+            let row = Rect::new(menu.x + pad, menu.y + pad + i as f32 * row_h, menu.w - pad * 2.0, row_h);
+            if self.is_hovered(row) {
+                canvas.fill_rounded(row, 6.0, p.surface_hover);
+            }
+            canvas.text(fonts, row.x + 12.0, text_y_centered(row, 13.0), icon, 13.0, p.accent, FontFace::Mono);
+            canvas.text(fonts, row.x + 32.0, text_y_centered(row, 13.0), label, 13.0, p.text, FontFace::Sans);
+            self.hits.push(HitRegion { rect: row, action });
         }
     }
 

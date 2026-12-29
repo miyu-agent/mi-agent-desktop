@@ -247,6 +247,46 @@ impl AcpClient {
         );
     }
 
+    pub fn send_prompt_with_files(&self, session_id: &str, text: &str, files: &[String]) {
+        let mut blocks = Vec::new();
+        if !text.is_empty() {
+            blocks.push(json!({ "type": "text", "text": text }));
+        }
+        for path in files {
+            let p = std::path::Path::new(path);
+            let name = p
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or(path.as_str());
+            if let Some(mime) = image_mime(p)
+                && let Ok(bytes) = std::fs::read(p)
+                && bytes.len() <= 20 * 1024 * 1024
+            {
+                blocks.push(json!({
+                    "type": "image",
+                    "mimeType": mime,
+                    "data": encode_base64(&bytes),
+                }));
+            } else {
+                blocks.push(json!({
+                    "type": "resource_link",
+                    "uri": format!("file://{path}"),
+                    "name": name,
+                }));
+            }
+        }
+        self.send_req(
+            "session/prompt",
+            json!({
+                "sessionId": session_id,
+                "prompt": blocks,
+            }),
+            PendingKind::Prompt {
+                session_id: session_id.to_owned(),
+            },
+        );
+    }
+
     pub fn cancel_prompt(&self, session_id: &str) {
         let line = build_notification("session/cancel", json!({ "sessionId": session_id }));
         let _ = self.tx_write.send(line);
@@ -410,6 +450,33 @@ impl Drop for AcpClient {
                 let _ = child.wait();
             }
     }
+}
+
+fn image_mime(path: &std::path::Path) -> Option<&'static str> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "webp" => Some("image/webp"),
+        "gif" => Some("image/gif"),
+        _ => None,
+    }
+}
+
+fn encode_base64(input: &[u8]) -> String {
+    const TBL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TBL[((n >> 18) & 63) as usize] as char);
+        out.push(TBL[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 { TBL[((n >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TBL[(n & 63) as usize] as char } else { '=' });
+    }
+    out
 }
 
 fn handle_incoming(

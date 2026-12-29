@@ -41,7 +41,16 @@ use wayland_protocols::xdg::shell::client::xdg_wm_base::XdgWmBase;
 use crate::acp::AcpClient;
 use crate::canvas::{Canvas, ShmSurface};
 use crate::font::FontCache;
-use crate::ui::UiState;
+use std::process::Command;
+use std::sync::mpsc;
+use crate::ui::{PickerRequest, UiState};
+
+enum PickerResult {
+    Attachments(Vec<String>),
+    Workdir(String),
+    Cancelled,
+    Error(String),
+}
 
 const INITIAL_W: u32 = 1120;
 const INITIAL_H: u32 = 760;
@@ -70,6 +79,10 @@ struct App {
     fonts: FontCache,
     ui: UiState,
     acp: Option<AcpClient>,
+    waker: acp::Waker,
+    picker_tx: mpsc::Sender<PickerResult>,
+    picker_rx: mpsc::Receiver<PickerResult>,
+    picker_busy: bool,
 
     logical_w: u32,
     logical_h: u32,
@@ -124,6 +137,56 @@ impl App {
             ti.disable();
             ti.commit();
         }
+    }
+
+    fn maybe_spawn_picker(&mut self) {
+        let Some(req) = self.ui.pending_picker.take() else { return };
+        if self.picker_busy {
+            return;
+        }
+        self.picker_busy = true;
+        let tx = self.picker_tx.clone();
+        let waker = Arc::clone(&self.waker);
+        std::thread::spawn(move || {
+            let res = run_native_picker(req);
+            let _ = tx.send(res);
+            waker();
+        });
+    }
+}
+
+fn run_native_picker(req: PickerRequest) -> PickerResult {
+    let mut cmd = Command::new("zenity");
+    match &req {
+        PickerRequest::Attachment => {
+            cmd.args(["--file-selection", "--multiple", "--separator=\n", "--title=选择附件"]);
+        }
+        PickerRequest::Workdir(dir) => {
+            let initial = format!("{}/", dir.trim_end_matches('/'));
+            cmd.args(["--file-selection", "--directory", "--title=选择工作目录", "--filename", &initial]);
+        }
+    }
+    match cmd.output() {
+        Ok(out) if out.status.success() => {
+            let s = String::from_utf8_lossy(&out.stdout);
+            match req {
+                PickerRequest::Attachment => {
+                    let paths: Vec<String> = s
+                        .lines()
+                        .map(str::trim)
+                        .filter(|l| !l.is_empty())
+                        .map(ToOwned::to_owned)
+                        .collect();
+                    if paths.is_empty() { PickerResult::Cancelled } else { PickerResult::Attachments(paths) }
+                }
+                PickerRequest::Workdir(_) => {
+                    let dir = s.trim().to_owned();
+                    if dir.is_empty() { PickerResult::Cancelled } else { PickerResult::Workdir(dir) }
+                }
+            }
+        }
+        Ok(_) => PickerResult::Cancelled,
+        Err(e) => PickerResult::Error(format!("无法打开文件选择器 (zenity): {e}")),
     }
 }
 
@@ -304,13 +367,17 @@ impl Dispatch<WlPointer, ()> for App {
                 state.dirty = true;
             }
             wl_pointer::Event::Button { button, state: WEnum::Value(ButtonState::Pressed), .. } => {
-                if button == 0x110
-                    && let Some(action) = state.ui.hit_test(state.ui.pointer_x, state.ui.pointer_y)
-                {
-                    let acp_ref = state.acp.as_ref();
-                    state.ui.handle_action(action, acp_ref);
-                    state.update_text_input();
-                    state.dirty = true;
+                if button == 0x110 {
+                    if let Some(action) = state.ui.hit_test(state.ui.pointer_x, state.ui.pointer_y) {
+                        let acp_ref = state.acp.as_ref();
+                        state.ui.handle_action(action, acp_ref);
+                        state.maybe_spawn_picker();
+                        state.update_text_input();
+                        state.dirty = true;
+                    } else if state.ui.plus_menu_open {
+                        state.ui.plus_menu_open = false;
+                        state.dirty = true;
+                    }
                 }
             }
             wl_pointer::Event::Axis { axis: WEnum::Value(wl_pointer::Axis::VerticalScroll), value, .. } => {
@@ -353,7 +420,12 @@ impl Dispatch<WlKeyboard, ()> for App {
                     }
                 }
                 match key {
-                    1 => { state.ui.preedit.clear(); state.ui.toast = None; state.dirty = true; } // Esc
+                    1 => {
+                        state.ui.plus_menu_open = false;
+                        state.ui.preedit.clear();
+                        state.ui.toast = None;
+                        state.dirty = true;
+                    } // Esc
                     14 => { state.ui.backspace(); state.dirty = true; } // Backspace
                     111 => { state.ui.delete_forward(); state.dirty = true; } // Delete
                     105 => { state.ui.move_left(); state.dirty = true; } // Left
@@ -469,13 +541,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let _ = write(&*tx, &[1u8]);
     });
     let bin = find_litemiyu_bin();
-    let acp = match AcpClient::spawn(&bin, Some(waker)) {
+    let acp = match AcpClient::spawn(&bin, Some(Arc::clone(&waker))) {
         Ok(client) => Some(client),
         Err(e) => {
             ui.status_banner = Some(e);
             None
         }
     };
+    let (picker_tx, picker_rx) = mpsc::channel();
 
     let conn = Connection::connect_to_env()?;
     let mut event_queue = conn.new_event_queue::<App>();
@@ -505,6 +578,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         fonts,
         ui,
         acp,
+        waker,
+        picker_tx,
+        picker_rx,
+        picker_busy: false,
         logical_w: INITIAL_W,
         logical_h: INITIAL_H,
         scale: 1.0,
@@ -563,6 +640,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             for ev in drained {
                 let acp_ref = app.acp.as_ref();
                 app.ui.apply_event(ev, acp_ref);
+            }
+            app.dirty = true;
+        }
+
+        while let Ok(res) = app.picker_rx.try_recv() {
+            app.picker_busy = false;
+            match res {
+                PickerResult::Attachments(paths) => app.ui.add_attachments(paths),
+                PickerResult::Workdir(dir) => app.ui.set_workdir(dir),
+                PickerResult::Cancelled => {}
+                PickerResult::Error(msg) => app.ui.toast = Some(msg),
             }
             app.dirty = true;
         }
@@ -664,6 +752,42 @@ mod tests {
         let mut canvas = Canvas::new(&mut buf, 960, 640, 1.0, ui.palette.bg);
         ui.render(&mut canvas, &mut fonts, 960.0, 640.0);
         assert!(buf.iter().any(|&px| px != ui.palette.bg.to_xrgb()));
+    }
+
+    #[test]
+    fn test_plus_menu_and_attachments() {
+        let mut fonts = FontCache::load().expect("fonts");
+        let mut ui = UiState::new("/home/shorin".to_owned());
+        let mut buf = vec![0u32; 960 * 640];
+        {
+            let mut canvas = Canvas::new(&mut buf, 960, 640, 1.0, ui.palette.bg);
+            ui.render(&mut canvas, &mut fonts, 960.0, 640.0);
+        }
+        let pb = ui.plus_btn_rect;
+        assert!(pb.w > 0.0 && pb.h > 0.0);
+        let act = ui.hit_test(pb.x + pb.w * 0.5, pb.y + pb.h * 0.5);
+        assert_eq!(act, Some(ui::HitAction::TogglePlusMenu));
+        ui.handle_action(ui::HitAction::TogglePlusMenu, None);
+        assert!(ui.plus_menu_open);
+
+        {
+            let mut canvas = Canvas::new(&mut buf, 960, 640, 1.0, ui.palette.bg);
+            ui.render(&mut canvas, &mut fonts, 960.0, 640.0);
+        }
+        assert!(ui.hits.iter().any(|h| h.action == ui::HitAction::PickAttachment));
+        assert!(ui.hits.iter().any(|h| h.action == ui::HitAction::PickWorkdir));
+
+        ui.handle_action(ui::HitAction::PickAttachment, None);
+        assert!(!ui.plus_menu_open);
+        assert_eq!(ui.pending_picker, Some(PickerRequest::Attachment));
+
+        ui.add_attachments(vec!["/tmp/a.png".to_owned(), "/tmp/a.png".to_owned(), "/tmp/b.rs".to_owned()]);
+        assert_eq!(ui.attachments.len(), 2);
+        ui.handle_action(ui::HitAction::RemoveAttachment(0), None);
+        assert_eq!(ui.attachments, vec!["/tmp/b.rs".to_owned()]);
+
+        ui.set_workdir("/tmp/proj".to_owned());
+        assert_eq!(ui.cwd, "/tmp/proj");
     }
 
     #[test]
