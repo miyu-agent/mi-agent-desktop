@@ -187,7 +187,7 @@ impl App {
     /// Keys go to it.
     pub fn in_web(&self) -> bool { self.focus == Focus::Web && self.page == Page::Talk && self.dialog.is_none() && self.picker.is_none() && self.panel.tab == Tab::Web && self.has_out() }
     /// The page itself is under this point.
-    pub fn on_web(&self, x: f32, y: f32) -> bool { self.web.on != 0 && self.dialog.is_none() && self.picker.is_none() && self.web.tab().is_some_and(|t| !t.crashed && t.url != "about:blank") && self.rect("web").is_some_and(|r| x >= r[0] && y >= r[1] && x < r[0] + r[2] && y < r[1] + r[3]) && !self.covered(x, y) }
+    pub fn on_web(&self, x: f32, y: f32) -> bool { self.web.on != 0 && self.picker.is_none() && self.web.tab().is_some_and(|t| !t.crashed && t.url != "about:blank") && self.hit(x, y).is_some_and(|e| e.key == "web") }
     pub fn web_cursor(&self) -> Cursor { shape(&self.web.cursor) }
     fn web_at(&self, x: f32, y: f32) -> (f32, f32) { let r = self.rect("web").unwrap_or_default(); (x - r[0], y - r[1]) }
     /// Opens something there, and brings that into sight.

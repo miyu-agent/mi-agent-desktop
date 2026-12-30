@@ -1236,7 +1236,7 @@ impl App {
     pub fn hit(&self, x: f32, y: f32) -> Option<&El> { let want = |e: &El| e.action.is_some(); self.over.hit(x, y, &want).or_else(|| self.mid.hit(x, y, &want)).or_else(|| self.base.hit(x, y, &want)) }
     fn in_menu(&self, x: f32, y: f32) -> Option<Option<&El>> { let (_, r, e) = self.shown.as_ref().filter(|s| self.menu.as_ref().is_some_and(|m| m.id == s.0))?; (x >= r[0] && y >= r[1] && x < r[0] + r[2] && y < r[1] + r[3]).then(|| e.hit(x - r[0] + AROUND, y - r[1] + AROUND, &|e| e.action.is_some())) }
     fn on_flow(&self, x: f32, y: f32) -> bool { self.page == Page::Talk && matches!(self.shows(), Shows::Talk) && self.flow.has(x, y) && !self.covered(x, y) && self.mid.hit(x, y, &|e| e.action.is_some()).is_none() }
-    pub fn covered(&self, x: f32, y: f32) -> bool { self.over.hit(x, y, &|e| e.action.is_some()).is_some() }
+    fn covered(&self, x: f32, y: f32) -> bool { self.over.hit(x, y, &|e| e.action.is_some()).is_some() }
     /// It's in the text at the right.
     fn on_leaf(&self, x: f32, y: f32) -> bool { reads(&self.dialog, &self.raw, &self.panel.leaf, self.panel.tab).is_some() && self.rect("leaf").is_some() && self.panel.flow.has(x, y) && if matches!(self.dialog, Some(Dialog::Raw)) { self.over.hit(x, y, &|e| e.action.is_some()).is_some_and(|e| e.key == "dialog") } else { !self.covered(x, y) } }
     /// The text that's under a point: the conversation, or what's at the right.
