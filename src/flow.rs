@@ -734,9 +734,8 @@ pub fn is_net(u: &str) -> bool { ["https://", "http://", "mailto:"].iter().any(|
 /// Which file a link opens, seen from a folder, and where in it.
 fn near(u: &str, dir: &std::path::Path) -> String {
     if u.starts_with('#') { return "跳到这个标题".into(); }
-    // As it's written may be how it's called, but most of the time that's an address.
     let v = paths::aims(u, dir);
-    let Some((p, s)) = v.iter().find(|a| a.1.is_some()).map(|a| &a.1).and_then(|s| v.iter().rev().find(|a| a.1 == *s)).or(v.get(1)).or(v.first()) else { return shown(u) };
+    let Some((p, s)) = paths::likely(&v) else { return shown(u) };
     format!("{}{}", crate::keep::short(&paths::plainly(p).to_string_lossy()), match s { Some(paths::Spot::Line(n)) => format!("，第 {n} 行"), Some(paths::Spot::Title(_)) => "，跳到标题".into(), None => String::new() })
 }
 /// Where a link leads, so that it can be seen before it's pressed. A name before the host only makes it look like another one.

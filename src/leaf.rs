@@ -11,7 +11,7 @@ use crate::flow::Flow;
 use crate::git::{File, How, Of, Repo};
 use crate::keep::short;
 use crate::panel::{Panel, Tab};
-use crate::paths::{Spot, among, aims};
+use crate::paths::{Spot, aims, among, likely};
 use crate::say::SEP;
 use crate::search::{Told, outline};
 use crate::signs::Sign;
@@ -56,7 +56,7 @@ pub fn get(go: Go, with: &str) -> Came {
             let v = aims(to, dir);
             match v.iter().find(|a| a.0.exists()) {
                 Some((p, spot)) => get(Go::File { path: p.canonicalize().unwrap_or_else(|_| p.clone()), spot: spot.clone(), of: None }, with),
-                None => Came::None(v.into_iter().map(|a| a.0).next_back().unwrap_or_default()),
+                None => Came::None(likely(&v).map(|a| a.0.clone()).unwrap_or_default()),
             }
         }
         Go::File { path, .. } => {
@@ -77,7 +77,7 @@ pub fn get(go: Go, with: &str) -> Came {
             let (v, lost) = past(&whence.session, *goes);
             let all: Vec<&Made> = v.iter().map(|p| &*p.made).collect();
             let (m, s) = turns::sum(&all, &turns::stores());
-            let (n, about) = (format!("{} 个文件的改动", m.items.len()), join(["整个会话".into(), format!("{} 轮合在一起", v.len()), whence.name.clone()]));
+            let (n, about) = (format!("{} 个文件的改动", m.items.len()), join(["整个会话".into(), format!("{} 轮{}", v.len(), if v.len() > 1 { "合在一起" } else { "" }), whence.name.clone()]));
             with_lines(here(go, n, about, None, Some(if lost.is_empty() { s } else { format!("> {lost}\n\n{s}") })), m.lines())
         }
         Go::Git { root, file: Some(f), of, from } => {

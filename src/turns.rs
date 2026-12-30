@@ -326,6 +326,31 @@ mod tests {
         assert_eq!(Made { items: vec![i("a", How::New), i("b", How::Changed)], trees: None }.lines(), Some((4, 6)));
     }
     #[test]
+    fn turns_are_put_together() {
+        let d = std::env::temp_dir().join(format!("lmd-turns-sum-{}", std::process::id()));
+        let (a, stores) = (d.join("a"), d.join("stores"));
+        std::fs::create_dir_all(&a).unwrap();
+        let a = a.canonicalize().unwrap();
+        sh(&a, "git init -q -b main .; printf '1\\n2\\n3\\n' > old; seq 50 > b; echo x > same; git add .; git commit -qm 1");
+        let mut s = shot(&a, &stores).unwrap();
+        let mut turn = |c: &str| { sh(&a, c); let (n, v) = since(&s, &stores).unwrap(); let m = Made { items: v.into_iter().map(|f| Item { path: a.join(&f.path), size: Some(1), change: Some(f) }).collect(), trees: Some((s.clone(), n.tree.clone())) }; s = n; m };
+        let one = turn("echo 1 > new; echo 1 > temp; echo 4 >> old; echo y > same");
+        let two = turn("echo 2 >> new; git mv b c; echo 5 >> old");
+        let three = turn("rm temp; echo x > same; echo 3 >> new");
+        let (m, t) = sum(&[&one, &two, &three], &stores);
+        let mut v: Vec<File> = m.items.iter().filter_map(|i| i.change.clone()).collect();
+        v.sort_by(|a, b| a.path.cmp(&b.path));
+        // What came and went isn't there, and neither is what's as it was.
+        assert_eq!(said(&v), "Rc +0-0, Anew +3-0, Mold +2-0");
+        assert!(t.contains("+4\n+5\n") && !t.contains("temp") && t.contains("b → c"), "{t}");
+        assert_eq!(said(&sum(&[&one], &stores).0.items.iter().filter_map(|i| i.change.clone()).collect::<Vec<_>>()), "Anew +1-0, Mold +1-0, Msame +1-1, Atemp +1-0");
+        // Once what was kept is gone, that's said.
+        std::fs::remove_dir_all(&stores).unwrap();
+        assert!(sum(&[&one], &stores).1.contains("已经清理") && told(&one, None, &stores).contains("已经清理"));
+        assert!(sum(&[], &stores).1.contains("没有保存"));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+    #[test]
     fn what_a_turn_changed() {
         let d = std::env::temp_dir().join(format!("lmd-turns-{}", std::process::id()));
         let stores = d.join("stores");

@@ -155,6 +155,8 @@ pub fn aims(u: &str, dir: &Path) -> Vec<(PathBuf, Option<Spot>)> {
     v
 }
 
+/// Which of those is meant, as far as that can be told without looking for them. What's written may be how a file is called, but most of the time it's an address, and a place in it is one.
+pub fn likely(v: &[(PathBuf, Option<Spot>)]) -> Option<&(PathBuf, Option<Spot>)> { v.iter().find(|a| a.1.is_some()).and_then(|s| v.iter().rev().find(|a| a.1 == s.1)).or(v.get(1)).or(v.first()) }
 /// As one would say it: without going up and down again.
 pub fn plainly(p: &Path) -> PathBuf { use std::path::Component::*; let mut o = PathBuf::new(); for c in p.components() { match c { ParentDir if matches!(o.components().next_back(), Some(Normal(_))) => { o.pop(); } CurDir => {} c => o.push(c) } } o }
 
@@ -218,6 +220,8 @@ mod tests {
         assert_eq!(at("main.rs:7")[1], "/d/e/main.rs :7");
         assert_eq!(at("~/x")[0], qingqi::home().join("x").display().to_string());
         assert_eq!(at("a.md?raw=1#一")[..].last().unwrap(), "/d/e/a.md #一");
+        let best = |u: &str| likely(&aims(u, Path::new("/d"))).map(|a| a.0.display().to_string()).unwrap_or_default();
+        assert_eq!([best("a%20b.md#x"), best("a.rs:3"), best("a%20b"), best("a")], ["/d/a b.md", "/d/a.rs", "/d/a b", "/d/a"]);
         assert_eq!(plainly(Path::new("/a/b/../c/./d")), Path::new("/a/c/d"));
         assert!(at("vscode://file/x").is_empty() && at("javascript:alert(1)").is_empty() && at("").is_empty() && scheme("tel:-1") == Some("tel"));
         assert_eq!([slug("一、怎么 用 it's (A_b)"), slug("C++ & Rust")], ["一怎么-用-its-a_b", "c--rust"]);

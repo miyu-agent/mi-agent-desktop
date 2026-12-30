@@ -673,7 +673,7 @@ impl App {
             Cmd::Large(p) => self.dialog = Some(Dialog::Picture(p)),
             Cmd::Outside(p) => self.act(Do::Outside(p), w),
             Cmd::Edit(p, n) => { let (with, t, w) = (self.set.own.opener.clone(), self.to.clone(), self.waker.clone()); std::thread::spawn(move || { if t.send(Msg::Opened(crate::editor::open(&with, &p, n).map(|()| false))).is_ok() { w.wake(); } }); }
-            Cmd::Follow(u) => { let d = self.link_dir(self.in_leaf); self.follow_link(&u, d, w); }
+            Cmd::Follow(u) => { self.follow_link(&u, self.in_leaf, w); }
             Cmd::CopyPicture(p) => {
                 let (g, t, w) = (self.ground(&p), self.to.clone(), self.waker.clone());
                 std::thread::spawn(move || { t.send(Msg::Clip(pics::png(&p, g).map(|b| vec![("image/png".into(), b)]))).ok(); w.wake(); });
@@ -983,26 +983,24 @@ impl App {
             Act::Place(p) => if let Some(d) = p.parent() { self.outside(d.into()); },
             Act::Turn(id) => { self.figs.turn(id); self.panel.flow.stay(); self.panel.flow.again(); }
             Act::Fetch(u) => { self.pics.fetch(&u); self.panel.flow.stay(); self.panel.flow.renew(); }
-            Act::Link(u) => { let d = self.link_dir(true); self.follow_link(&u, d, w); }
+            Act::Link(u) => self.follow_link(&u, true, w),
             _ => {}
         }
     }
-    /// From where on links lead: the folder the file at the right is in, or the one the session is in.
-    fn link_dir(&self, leaf: bool) -> PathBuf { if leaf && let Some(d) = self.panel.leaf.as_ref().and_then(|l| l.file.as_ref()?.parent()) { d.into() } else { PathBuf::from(self.place()) } }
-    /// Has a browser or a mail program open what's for them. A file is shown at the right if there's something of it to be seen there. Anything else could run something here.
-    fn follow_link(&mut self, u: &str, dir: PathBuf, w: &mut Window) {
+    /// Has a browser or a mail program open what's for them. A file is shown at the right if there's something of it to be seen there. Anything else could run something here. It leads on from the folder of the file at the right, if it's in there, or from the one the session is in.
+    fn follow_link(&mut self, u: &str, inside: bool, w: &mut Window) {
         if crate::flow::is_net(u) { return self.cmd(Cmd::Link(u.into()), w); }
         // Only what's read at the right has titles to go to.
         if let Some(t) = u.strip_prefix('#') {
-            let here = self.is_reading() && self.panel.leaf.as_ref().is_some_and(|l| l.file.as_ref().and_then(|f| f.parent()) == Some(&*dir));
-            let Some(l) = self.panel.leaf.as_ref().filter(|_| here) else { return self.tell("没有找到这个标题") };
+            let Some(l) = self.panel.leaf.as_ref().filter(|_| inside) else { return self.tell("没有找到这个标题") };
             let at = (l.go.clone(), self.panel.flow.scroll.at);
             self.panel.was.push(at);
             self.panel.next.clear();
-            if let Some((_, Some(s))) = crate::paths::aims(&format!("x#{t}"), &dir).into_iter().next() { self.panel.flow.aim(s); }
+            if let Some((_, Some(s))) = crate::paths::aims(&format!("x#{t}"), std::path::Path::new("/")).into_iter().next() { self.panel.flow.aim(s); }
             return;
         }
         if let Some(s) = crate::paths::scheme(u) { return self.tell(format!("不能打开 {s}: 开头的链接，右键可以复制它")); }
+        let dir = self.panel.leaf.as_ref().filter(|_| inside).and_then(|l| l.file.as_ref()?.parent()).map_or_else(|| PathBuf::from(self.place()), Into::into);
         self.visit(Go::Link { to: u.into(), dir }, Step::New(None));
     }
     /// What a session is called.
@@ -1068,7 +1066,7 @@ impl App {
             Act::Diff(n) => { if let Some((made, whence)) = made { self.visit(Go::Turn { made, one: n.map(|n| n as usize), whence }, Step::New(None)); } None }
             Act::Place(p) => { if let Some(d) = p.parent() { self.outside(d.into()); } None }
             Act::Fetch(u) => { self.pics.fetch(&u); self.flow.stay(); self.flow.renew(); None }
-            Act::Link(u) => { let d = self.link_dir(false); self.follow_link(&u, d, w); None }
+            Act::Link(u) => { self.follow_link(&u, false, w); None }
         };
         if let Some(t) = copied { w.copy_text(&t); self.tell(format!("已复制 {} 个字符", t.chars().count())); }
     }
@@ -1743,7 +1741,10 @@ impl Program for App {
         if m.find.is_some() && let Some(f) = e.find(&|e| e.key == "menu-find").and_then(|e| e.field.as_ref()).filter(|f| f.focused) { let c = f.caret; w.set_ime(Some([c[0] - AROUND + place[0], c[1] - AROUND + place[1], c[2], c[3]])); }
         self.shown = Some((id, place, e));
     }
-    fn idle(&mut self) { if !self.has_out() && self.menu.is_none() && self.git.busy.is_none() { self.git.rest(); } if let Some(s) = self.desk.current() { self.flow.forget(&s.turns); } self.flow.rest(); self.panel.flow.rest(); self.signs.forget(); self.pics.rest(); self.figs.rest(); qingqi::memory::release(); }
+    fn idle(&mut self) { if !self.has_out() && self.menu.is_none() && self.git.busy.is_none() { self.git.rest(); } if let Some(s) = self.desk.current() { self.flow.forget(&s.turns); } self.flow.rest(); self.panel.flow.rest();
+        // What isn't in sight is laid out again when it is.
+        if !self.is_reading() && self.panel.leaf.as_ref().is_some_and(|l| !matches!(l.go, Go::Output(_))) && !matches!(self.dialog, Some(Dialog::Raw)) { self.panel.flow = Flow::read(self.panel.flow.scroll.at); }
+        self.signs.forget(); self.pics.rest(); self.figs.rest(); qingqi::memory::release(); }
 }
 impl App {
     /// Has everything that's on its way go on. True while something still is.
