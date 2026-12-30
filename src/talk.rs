@@ -11,7 +11,7 @@ pub fn own(v: &Value) -> &Value { &v["_meta"]["litemiyu"] }
 fn str(v: &Value) -> &str { v.as_str().unwrap_or_default() }
 
 #[derive(Clone, PartialEq, Debug)]
-pub struct File { pub name: String, pub picture: bool }
+pub struct File { pub name: String, pub picture: bool, /** Where it is, if that's known. */ pub src: Option<std::path::PathBuf> }
 #[derive(Clone, PartialEq, Debug)]
 pub enum From { User { text: String, files: Vec<File> }, /** Something in the background, with a line for each. */ Woke(Vec<String>), /** A command, which only leaves a note. */ Nobody }
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -19,7 +19,7 @@ pub enum Kind { Think, Command, View, Agent, Wait, Other }
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum State { /** What it's to do is still being written. */ Prepares, Runs, Done, Failed, /** It was stopped. */ Cut }
 #[derive(Clone, Debug)]
-pub struct Step { pub id: String, pub kind: Kind, pub title: String, /** That's what the model wrote about it, and not only what kind of thing it does. */ pub told: bool, /** What it's about, such as a file. */ pub about: String, pub command: String, /** What was thought, or what came out. */ pub text: String, pub state: State, pub since: Option<Instant>, /** In seconds. */ pub took: Option<f32>, /** The user wants to see all of it. */ pub open: bool }
+pub struct Step { pub id: String, pub kind: Kind, pub title: String, /** That's what the model wrote about it, and not only what kind of thing it does. */ pub told: bool, /** What it's about, such as a file. */ pub about: String, pub command: String, /** What was thought, or what came out. */ pub text: String, /** The pictures it was about, or that came of it, as they were written. */ pub pics: Vec<String>, pub state: State, pub since: Option<Instant>, /** In seconds. */ pub took: Option<f32>, /** The user wants to see all of it. */ pub open: bool }
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Tell { /** Something goes on. */ Busy, Packed, Info, Warn, Woke }
 #[derive(Clone, Debug)]
@@ -82,7 +82,10 @@ fn named(s: &mut Step, u: &Value) {
     // LiteMiyu only gives the tool's own name for this one, and calls it so in the terminal.
     if s.kind == Kind::Wait { (s.title, s.about) = (if u["status"] == "pending" { "准备定时触发" } else { "定时触发" }.into(), clean(str(&raw["reason"])).trim().into()); }
     if s.title.is_empty() { s.title = str(&u["name"]).into(); }
+    s.pics = Some(str(&raw["path"])).filter(|p| s.kind == Kind::View && crate::pics::is_called_so(p)).map(|p| vec![p.to_owned()]).unwrap_or_default();
 }
+/// LiteMiyu keeps the pictures that other tools make, and says where in what the model gets to read.
+fn saved(text: &str) -> Vec<String> { text.lines().filter_map(|l| { let (a, b) = l.strip_prefix("[image/")?.strip_suffix(". Use view to see it]")?.split_once(" bytes, saved to ")?; (a.contains(", ") && b.starts_with('/')).then(|| b.to_owned()) }).take(12).collect() }
 fn kind(u: &Value) -> Kind {
     match str(&u["name"]) { "schedule_wakeup" => Kind::Wait, "agent" => Kind::Agent, "view" => Kind::View, _ => match str(&u["kind"]) { "execute" => Kind::Command, "read" if u["name"].is_null() => Kind::View, "think" => Kind::Think, _ => Kind::Other } }
 }
@@ -134,7 +137,7 @@ pub fn take(turns: &mut Vec<Turn>, u: &Value, live: bool) -> bool {
         "user_message_chunk" => {
             let woke = &ours["woke"];
             let c = &u["content"];
-            let file = match str(&c["type"]) { "resource_link" => Some(File { name: str(&c["name"]).into(), picture: str(&c["mimeType"]).starts_with("image/") }), "image" => Some(File { name: "图片".into(), picture: true }), _ => None };
+            let file = match str(&c["type"]) { "resource_link" => Some(File { name: str(&c["name"]).into(), picture: str(&c["mimeType"]).starts_with("image/"), src: qingqi::from_uri(str(&c["uri"])) }), "image" => Some(File { name: "图片".into(), picture: true, src: None }), _ => None };
             if woke.is_object() {
                 let mut v = causes(&woke["causes"]);
                 if v.is_empty() { v.push(text()); }
@@ -152,7 +155,7 @@ pub fn take(turns: &mut Vec<Turn>, u: &Value, live: bool) -> bool {
             let s = text();
             let v = t.steps();
             if let Some(l) = v.last_mut().filter(|l| l.kind == Kind::Think && l.state == State::Runs) { l.text += &s; }
-            else if !s.trim().is_empty() { v.push(Step { id: String::new(), kind: Kind::Think, title: String::new(), told: false, about: String::new(), command: String::new(), text: s.trim_start().into(), state: State::Runs, since: live.then(Instant::now), took: None, open: false }); }
+            else if !s.trim().is_empty() { v.push(Step { id: String::new(), kind: Kind::Think, title: String::new(), told: false, about: String::new(), command: String::new(), text: s.trim_start().into(), pics: vec![], state: State::Runs, since: live.then(Instant::now), took: None, open: false }); }
             if !live && let Some(m) = ours["tookMs"].as_f64() && let Some(l) = v.last_mut() { l.took = Some(m as f32 / 1e3); }
         }
         "agent_message_chunk" => {
@@ -179,12 +182,13 @@ pub fn take(turns: &mut Vec<Turn>, u: &Value, live: bool) -> bool {
                 // One that's over without ever having been there is nothing to show.
                 if what == "tool_call_update" && u["title"].is_null() { return false; }
                 let k = kind(u);
-                t.steps().push(Step { id: id.into(), kind: k, title: String::new(), told: false, about: String::new(), command: String::new(), text: String::new(), state: State::Runs, since: None, took: None, open: false });
+                t.steps().push(Step { id: id.into(), kind: k, title: String::new(), told: false, about: String::new(), command: String::new(), text: String::new(), pics: vec![], state: State::Runs, since: None, took: None, open: false });
             }
             let s = t.step(id).unwrap();
             if u["title"].is_string() { named(s, u); }
             let ran = ours["ranMs"].as_f64().or(ours["tookMs"].as_f64()).map(|m| m as f32 / 1e3);
             let out = words(&u["content"]);
+            if s.kind == Kind::Other && out.contains(", saved to /") { s.pics = saved(&out); }
             if !out.is_empty() { s.text = out; }
             match str(&u["status"]) {
                 "pending" => s.state = State::Prepares,
@@ -223,6 +227,15 @@ mod tests {
     fn all(lines: &str, live: bool) -> Vec<Turn> { let mut v = vec![]; if live { v.push(Turn::user("目录里有什么？", vec![])); } for l in lines.lines().filter(|l| !l.trim().is_empty()) { take(&mut v, &serde_json::from_str(l.trim()).unwrap(), live); } v }
     fn steps(t: &Turn, i: usize) -> &[Step] { if let Part::Steps { v, .. } = &t.parts[i] { v } else { panic!("{t:?}") } }
 
+    #[test]
+    fn pictures_that_steps_are_about() {
+        let v = all(r#"
+            {"sessionUpdate":"tool_call","toolCallId":"1/a","title":"查看 图/a b.svg","name":"view","kind":"read","status":"in_progress","rawInput":{"path":"图/a b.svg"}}
+            {"sessionUpdate":"tool_call","toolCallId":"1/b","title":"查看 a.rs","name":"view","kind":"read","status":"in_progress","rawInput":{"path":"a.rs"}}
+            {"sessionUpdate":"tool_call","toolCallId":"1/c","title":"画图","name":"mcp__x__draw","kind":"other","status":"in_progress","rawInput":{}}
+            {"sessionUpdate":"tool_call_update","toolCallId":"1/c","status":"completed","content":[{"type":"content","content":{"type":"text","text":"好了\n[image/png, 12 bytes, saved to /tmp/x. y/1.png. Use view to see it]\n[image/png, 12 bytes, could not be saved: no]"}}]}"#, true);
+        assert_eq!(steps(&v[0], 0).iter().map(|s| s.pics.clone()).collect::<Vec<_>>(), [vec!["图/a b.svg"], vec![], vec!["/tmp/x. y/1.png"]]);
+    }
     /// From the document about the interface.
     #[test]
     fn a_turn_as_it_happens() {
@@ -266,7 +279,7 @@ mod tests {
             {"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"已经完成。"},"_meta":{"litemiyu":{"turn":9}}}
             {"sessionUpdate":"usage_update","used":1230,"size":128000,"_meta":{"litemiyu":{"session":{},"turn":9}}}"#, false);
         assert_eq!(v.iter().map(|t| t.id).collect::<Vec<_>>(), [Some(4), Some(9)]);
-        assert_eq!(v[0].from, From::User { text: "在后台运行一个短任务".into(), files: vec![File { name: "a.png".into(), picture: true }] });
+        assert_eq!(v[0].from, From::User { text: "在后台运行一个短任务".into(), files: vec![File { name: "a.png".into(), picture: true, src: Some("/a.png".into()) }] });
         assert_eq!((steps(&v[0], 0)[0].took, steps(&v[0], 0)[0].state, steps(&v[0], 0)[1].took, steps(&v[0], 0)[1].title.as_str()), (Some(1.5), State::Done, Some(0.018), "执行命令"));
         assert_eq!((v[1].from.clone(), v[1].said().as_str(), v[1].end.clone()), (From::Woke(vec!["后台命令完成 · 编译 · 0s".into()]), "已经完成。", None));
     }

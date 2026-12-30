@@ -29,7 +29,7 @@ impl Words {
 #[derive(Clone, PartialEq, Debug, Hash)]
 pub enum Sign { Dot, Number(u32), Box(bool) }
 #[derive(Clone, PartialEq, Debug, Hash)]
-pub enum Block { Title(u8, Words), Text(Words), Code { lang: String, text: String }, List(Vec<(Sign, Vec<Block>)>), Quote(Vec<Block>), Table { head: Vec<Words>, rows: Vec<Vec<Words>>, /** Which columns are at the right. */ end: Vec<bool> }, Line }
+pub enum Block { Title(u8, Words), Text(Words), Code { lang: String, text: String }, List(Vec<(Sign, Vec<Block>)>), /** Pictures that stand by themselves: what each is of, and where it is. */ Pics(Vec<(String, String)>), Quote(Vec<Block>), Table { head: Vec<Words>, rows: Vec<Vec<Words>>, /** Which columns are at the right. */ end: Vec<bool> }, Line }
 
 fn indent(l: &str) -> usize { l.bytes().take_while(|b| *b == b' ' || *b == b'\t').map(|b| if b == b'\t' { 4 } else { 1 }).sum() }
 /// Without so many columns of space in front.
@@ -116,12 +116,19 @@ fn blocks(v: &[&str], deep: u8) -> Vec<Block> {
         let mut n = 1;
         while let Some(l) = v.get(i + n) { if l.trim().is_empty() || fence(l).is_some() || title(l).is_some() || is_line(l) || l.trim_start().starts_with('>') && deep < DEEP || item(l).is_some() && deep < DEEP { break; } n += 1; }
         // People who write Chinese and English alike break lines where they want them.
-        out.push(Block::Text(words(&v[i..i + n].iter().map(|l| l.trim()).collect::<Vec<_>>().join("\n"))));
+        let t = v[i..i + n].iter().map(|l| l.trim()).collect::<Vec<_>>().join("\n");
+        out.push(pics(&t).map_or_else(|| Block::Text(words(&t)), Block::Pics));
         i += n;
     }
     out
 }
 
+/// The pictures in a paragraph, if there's nothing else in it.
+fn pics(s: &str) -> Option<Vec<(String, String)>> {
+    let (mut v, mut t) = (vec![], s.trim());
+    while !t.is_empty() { let (name, to, n) = link(t.strip_prefix('!').filter(|r| r.starts_with('['))?)?; v.push((words(name).text, to.to_owned())); t = t[1 + n..].trim_start(); }
+    (!v.is_empty()).then_some(v)
+}
 /// The marks in a paragraph. One that isn't closed stays as it was written.
 pub fn words(s: &str) -> Words { let mut w = Words::default(); inline(s, Mark::default(), &mut w, 0); w }
 fn inline(s: &str, m: Mark, w: &mut Words, deep: u8) {
@@ -274,11 +281,19 @@ mod tests {
         v.iter().map(|b| match b {
             Block::Title(n, w) => format!("h{n} {}", plain(w)), Block::Text(w) => plain(w).replace('\n', "/"), Block::Code { lang, text } => format!("code {lang}: {}", text.replace('\n', "/")), Block::Line => "---".into(),
             Block::List(v) => format!("[{}]", v.iter().map(|(s, b)| format!("{} {}", match s { Sign::Dot => "-".into(), Sign::Number(n) => format!("{n}."), Sign::Box(on) => if *on { "x" } else { "o" }.into() }, show(b))).collect::<Vec<_>>().join("; ")),
+            Block::Pics(v) => format!("pics {v:?}"),
             Block::Quote(b) => format!("> {}", show(b)), Block::Table { head, rows, end } => format!("table {} / {} {end:?}", head.iter().map(plain).collect::<Vec<_>>().join(","), rows.iter().map(|r| r.iter().map(plain).collect::<Vec<_>>().join(",")).collect::<Vec<_>>().join(" / ")),
         }).collect::<Vec<_>>().join(" | ")
     }
     fn is(s: &str, want: &str) { assert_eq!(show(&read(s)), want, "{s:?}"); }
 
+    #[test]
+    fn pictures_by_themselves() {
+        is("![图 `a`](a.png)\n![](<b c.svg> \"x\")", "pics [(\"图 a\", \"a.png\"), (\"\", \"b c.svg\")]");
+        is("看 ![图](a.png)", "看 <a.png|图>");
+        is("- ![图](a.png)", "[- pics [(\"图\", \"a.png\")]]");
+        is("![图](a.png", "![图](a.png");
+    }
     #[test]
     fn long_texts_take_no_time() {
         let from = std::time::Instant::now();

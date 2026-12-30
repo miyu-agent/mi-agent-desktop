@@ -5,6 +5,7 @@ use std::process::{Command, Stdio};
 
 use serde_json::{Value, json};
 
+use crate::pics;
 use crate::talk::File;
 
 /// How large a picture may be, which LiteMiyu says.
@@ -26,7 +27,7 @@ fn base64(b: &[u8]) -> String {
     s
 }
 /// What kind of picture it is, and how large, if it's one that models can see.
-fn picture(b: &[u8]) -> Option<(&'static str, u32, u32)> {
+pub fn picture(b: &[u8]) -> Option<(&'static str, u32, u32)> {
     let be = |i: usize| Some(u32::from_be_bytes(b.get(i..i + 4)?.try_into().ok()?));
     let le = |i: usize, n: usize| Some(b.get(i..i + n)?.iter().rev().fold(0u32, |a, b| a << 8 | *b as u32));
     if b.starts_with(b"\x89PNG\r\n\x1a\n") { return Some(("image/png", be(16)?, be(20)?)); }
@@ -53,11 +54,13 @@ fn picture(b: &[u8]) -> Option<(&'static str, u32, u32)> {
 }
 
 /// A picture that's only in memory. One that's too large is made smaller, if there's a program that can.
-pub fn paste(b: Vec<u8>, l: Limit) -> Result<Added, String> { shown("图片".into(), b, l) }
-fn shown(name: String, b: Vec<u8>, l: Limit) -> Result<Added, String> {
+pub fn paste(b: Vec<u8>, l: Limit) -> Result<Added, String> { shown("图片".into(), b, l, None) }
+/// `at` is the file it's in. One that's in none gets one, so that it can be looked at.
+fn shown(name: String, b: Vec<u8>, l: Limit, at: Option<&Path>) -> Result<Added, String> {
     let (kind, w, h) = picture(&b).ok_or("不是可以发送的图片格式")?;
     let (b, kind) = if w.max(h) > l.side || b.len() > l.bytes { (smaller(&b, l)?, "image/jpeg") } else { (b, kind) };
-    Ok(Added { file: File { name, picture: true }, block: json!({"type": "image", "mimeType": kind, "data": base64(&b)}) })
+    let src = at.map(Path::to_path_buf).or_else(|| pics::keep(&b));
+    Ok(Added { file: File { name, picture: true, src }, block: json!({"type": "image", "mimeType": kind, "data": base64(&b)}) })
 }
 fn smaller(b: &[u8], l: Limit) -> Result<Vec<u8>, String> {
     use std::io::Write;
@@ -78,13 +81,13 @@ pub fn add(p: &Path, l: Limit) -> Result<Added, String> {
     let m = std::fs::metadata(p).map_err(|_| format!("读取不了 {name}"))?;
     let kind = p.extension().map(|e| e.to_string_lossy().to_lowercase());
     // So much is read before it's known whether it's one. A larger one would take long to send in any size.
-    if m.is_file() && m.len() < 64 << 20 && matches!(kind.as_deref(), Some("png" | "jpg" | "jpeg" | "gif" | "webp")) && let Ok(b) = std::fs::read(p) && let Ok(a) = shown(name.clone(), b, l) { return Ok(a); }
-    Ok(Added { file: File { name: name.clone(), picture: false }, block: json!({"type": "resource_link", "name": name, "uri": qingqi::to_uri(p)}) })
+    if m.is_file() && m.len() < 64 << 20 && matches!(kind.as_deref(), Some("png" | "jpg" | "jpeg" | "gif" | "webp")) && let Ok(b) = std::fs::read(p) && let Ok(a) = shown(name.clone(), b, l, Some(p)) { return Ok(a); }
+    Ok(Added { file: File { name: name.clone(), picture: false, src: Some(p.into()) }, block: json!({"type": "resource_link", "name": name, "uri": qingqi::to_uri(p)}) })
 }
 /// What's in a message that comes back.
 pub fn back(v: &Value) -> Option<Added> {
     let name = v["name"].as_str().unwrap_or("图片");
-    match v["type"].as_str()? { "resource_link" => Some(Added { file: File { name: name.into(), picture: v["mimeType"].as_str().is_some_and(|m| m.starts_with("image/")) }, block: v.clone() }), "image" => Some(Added { file: File { name: "图片".into(), picture: true }, block: v.clone() }), _ => None }
+    match v["type"].as_str()? { "resource_link" => Some(Added { file: File { name: name.into(), picture: v["mimeType"].as_str().is_some_and(|m| m.starts_with("image/")), src: v["uri"].as_str().and_then(qingqi::from_uri) }, block: v.clone() }), "image" => Some(Added { file: File { name: "图片".into(), picture: true, src: None }, block: v.clone() }), _ => None }
 }
 
 #[cfg(test)]

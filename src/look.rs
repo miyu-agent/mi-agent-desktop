@@ -25,6 +25,9 @@ keys! {
     lines = "command-lines", 1.0, 100.0, 3.0, "时间线里每条命令最多显示几行，点开可以看全部";
     think = "thinking-lines", 1.0, 100.0, 7.0, "正在思考时最多显示几行";
     output = "output-height", 80.0, 4000.0, 280.0, "点开一步以后，输出最高多少，更长的可以在里面滚动";
+    thumb = "thumbnail-height", 0.0, 1000.0, 120.0, "时间线里的图片，没有点开时最高多少，0 为不显示";
+    sent = "sent-picture-height", 40.0, 2000.0, 200.0, "发送的图片最高多少";
+    picture = "picture-height", 40.0, 4000.0, 420.0, "回答里和点开以后的图片最高多少";
     composer = "composer-height", 60.0, 1000.0, 220.0, "输入框最高多少";
     fold = "fold-ms", 0.0, 2000.0, 360.0, "步骤收起和展开的时间，毫秒";
     frames = "answer-frames", 5.0, 240.0, 60.0, "回答逐步显示时每秒最多画几次";
@@ -104,7 +107,7 @@ pub struct Tone {
     /** Text that's less important, and even less. */ pub dim: Color, pub faint: Color, /** Text in the theme's colour. */ pub link: Color,
     /** Behind buttons and fields, a field in use, under the pointer, and pressed. */ pub soft: Color, pub used: Color, pub over: Color, pub press: Color,
     /** Between things, and around what's on top. */ pub line: Color, pub edge: Color, /** The line of time. */ pub rail: Color,
-    /** Behind code. */ pub code: Color, /** What's chosen, and text that's selected. */ pub pick: Color, pub select: Color, /** Over what's behind a dialog. */ pub shade: Color,
+    /** Behind code. */ pub code: Color, /** What's chosen, and text that's selected. */ pub pick: Color, /** One of several that something is to be done with. */ pub picked: Color, pub select: Color, /** Over what's behind a dialog. */ pub shade: Color,
 }
 
 pub fn a(c: Color, by: f32) -> Color { [c[0], c[1], c[2], (by * 255.0).round() as u8] }
@@ -141,7 +144,7 @@ pub fn tone(t: &Theme, shade: Shade) -> Tone {
         chrome, view, ink, accent, on, menu, bad: clear(bad, ink, &on_all), warn: clear(warn, ink, &on_all), ok: clear(ok, ink, &on_all),
         dim: readable(ink, 0.86, &on_all), faint: readable(ink, 0.72, &on_all), link: clear(mix(ink, accent, 0.8), ink, &on_all),
         soft: a(ink, 0.08), used: a(ink, 0.11), over: a(ink, 0.10), press: a(ink, 0.15), line: a(ink, 0.09), edge: a(ink, 0.12), rail: mix(view, ink, 0.2),
-        code, pick: a(accent, 0.26), select: a(accent, 0.35), shade: if dark { [0, 0, 0, 0x99] } else { [0x1c, 0x24, 0x2c, 0x59] },
+        code, pick: a(accent, 0.26), picked: a(accent, 0.16), select: a(accent, 0.35), shade: if dark { [0, 0, 0, 0x99] } else { [0x1c, 0x24, 0x2c, 0x59] },
     }
 }
 

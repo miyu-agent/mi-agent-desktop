@@ -257,7 +257,7 @@ impl Desk {
             "_litemiyu/session/woke" => if v["state"] == "started" {
                 let mut t = Turn::new(From::Woke(causes(&v["causes"])));
                 t.id = v["turn"].as_i64();
-                (s.busy, s.woke) = (Some(Instant::now()), Some(t.key));
+                (s.busy, s.woke, s.at) = (Some(Instant::now()), Some(t.key), unix());
                 // A message that was sent just before is only answered after this.
                 let i = s.turns.iter().position(|t| t.parts.is_empty() && s.asked.as_ref().is_some_and(|a| a.0 == t.key)).unwrap_or(s.turns.len());
                 s.turns.insert(i, t);
@@ -267,6 +267,7 @@ impl Desk {
                 if let Some(t) = s.turns.iter_mut().find(|t| t.key == k) { if v["error"].is_object() { t.fail = Some(fail(str(&v["error"]["message"]), str(&v["error"]["data"]["class"]))); s.mark = true; } if cut { t.end = Some(End { cut, line: String::new() }); } }
                 over(s, k, cut || v["error"].is_object());
                 self.after(&id, cut || v["error"].is_object());
+                self.list();
             },
             "_litemiyu/session/jobs" => s.jobs = v["running"]["commands"].as_u64().unwrap_or(0) + v["running"]["agents"].as_u64().unwrap_or(0),
             "_litemiyu/session/loop" => { let l = &v["loop"]; s.timer = l.is_object().then(|| Timer { once: l["pace"] == "once", every: l["every"].as_u64(), what: if l["auto"] == true { String::new() } else { str(&l["prompt"]).trim().into() }, next: l["next"].as_i64(), count: l["count"].as_u64().unwrap_or(0) }); }
@@ -542,14 +543,14 @@ mod tests {
         d.say("n", note("一"));
         let key = d.get("n").unwrap().turns[0].key;
         d.answer(About::Say("n".into(), key), Ok(json!({"stopReason": "end_turn", "_meta": {"litemiyu": {"turn": 1}}})));
-        let file = |i| Added { file: crate::talk::File { name: "a".into(), picture: true }, block: kept(i) };
-        let new = Added { file: crate::talk::File { name: "b".into(), picture: false }, block: json!({"type": "resource_link", "name": "b", "uri": "file:///b"}) };
+        let file = |i| Added { file: crate::talk::File { name: "a".into(), picture: true, src: None }, block: kept(i) };
+        let new = Added { file: crate::talk::File { name: "b".into(), picture: false, src: Some("/b".into()) }, block: json!({"type": "resource_link", "name": "b", "uri": "file:///b"}) };
         let back = json!({"turns": [1], "prompt": [{"type": "text", "text": "一"}, {"type": "resource_link", "name": "x", "uri": "file:///x"}, {"type": "resource_link", "name": "y", "uri": "file:///y"}]});
         d.edit("n", 1, Note { text: "二".into(), files: vec![file(1), new.clone()] });
         d.answer(About::Undo("n".into()), Ok(back));
         // The first file wasn't wanted any more.
         let s = d.get("n").unwrap();
-        assert_eq!((s.turns.len(), s.busy.is_some(), s.draft.is_empty(), s.turns[0].from.clone()), (1, true, true, From::User { text: "二".into(), files: vec![crate::talk::File { name: "y".into(), picture: false }, new.file.clone()] }));
+        assert_eq!((s.turns.len(), s.busy.is_some(), s.draft.is_empty(), s.turns[0].from.clone()), (1, true, true, From::User { text: "二".into(), files: vec![crate::talk::File { name: "y".into(), picture: false, src: Some("/y".into()) }, new.file.clone()] }));
         let key = s.turns[0].key;
         d.answer(About::Say("n".into(), key), Ok(json!({"stopReason": "end_turn", "_meta": {"litemiyu": {"turn": 2}}})));
         // It can't be taken back: what was written isn't lost, and the message stays.

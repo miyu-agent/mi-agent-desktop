@@ -13,8 +13,9 @@ use qingqi::window::Cursor;
 use crate::bend::{Bend, STEP, ease};
 use crate::look::{Look, Set, Tone, a};
 use crate::page::{self, Act, Chunk, Fold, Put, Way};
+use crate::pics::{Pics, Seen as Shows};
 use crate::rich::Rich;
-use crate::signs::{Signs, TURN, TURNS};
+use crate::signs::{Sign, Signs, TURN, TURNS};
 use crate::say;
 use crate::talk::{From, Part, Turn};
 
@@ -48,7 +49,7 @@ const FLIGHT: f32 = 0.34;
 #[derive(Clone, PartialEq)]
 struct Of { w: f32, k: f32, look: Look, tone: Tone, set: Set }
 
-pub struct View<'a> { pub p: &'a mut Painter, pub k: f32, /** In points. */ pub rect: [f32; 4], pub look: &'a Look, pub tone: &'a Tone, pub set: &'a Set, pub signs: &'a Signs, /** The last turn is still going on. */ pub busy: bool, /** It waits before it tries again. */ pub waits: bool, pub pointer: Option<(f32, f32)>, /** Something covers it from here on down, in points. */ pub floor: f32 }
+pub struct View<'a> { pub p: &'a mut Painter, pub k: f32, /** In points. */ pub rect: [f32; 4], pub look: &'a Look, pub tone: &'a Tone, pub set: &'a Set, pub signs: &'a Signs, pub pics: &'a Pics, /** Where the session is. */ pub dir: &'a std::path::Path, /** The last turn is still going on. */ pub busy: bool, /** It waits before it tries again. */ pub waits: bool, pub pointer: Option<(f32, f32)>, /** Something covers it from here on down, in points. */ pub floor: f32 }
 
 pub struct Flow {
     sheets: HashMap<u32, Sheet>, of: Option<Of>, epoch: u32, pub scroll: Scroll,
@@ -80,6 +81,11 @@ const BELOW_IT: f32 = 4.0;
 pub fn turning(since: Instant) -> (u32, Duration) { let (ms, one) = (since.elapsed().as_millis() as u32, TURN / TURNS); (ms / one % TURNS, Duration::from_millis((one - ms % one) as u64)) }
 fn sooner(a: &mut Option<Duration>, d: Duration) { *a = Some(a.map_or(d, |a| a.min(d))); }
 
+/// What's behind a picture that something shines through: what's drawn in it can always be told from it.
+pub fn behind(clear: Option<f32>, t: &Tone) -> qingqi::el::Color {
+    let dark = t.view[0] < 128;
+    match clear { Some(l) if dark && l < 0.3 => [0xe6, 0xe8, 0xeb, 255], Some(l) if !dark && l > 0.78 => [0x3a, 0x40, 0x47, 255], _ => t.code }
+}
 /// Room between what's written and the sides, in points.
 fn side(w: f32) -> f32 { if w < 600.0 { 18.0 } else { 30.0 } }
 const TOP: f32 = 16.0;
@@ -101,6 +107,8 @@ pub fn glow(v: &mut [qingqi::paint::Quad], x: f32, wide: f32, since: Instant, lo
 impl Flow {
     // ---------- Where it is ----------
 
+    /// All of it is laid out again, as something it depends on has changed.
+    pub fn renew(&mut self) { self.epoch += 1; }
     /// Follows the newest from now on: up to where the answer begins, or all the way.
     pub fn follow(&mut self, all: bool) { (self.stick, self.hold, self.fresh, self.up, self.trip) = (true, !all, false, false, None); }
     /// Goes to a turn.
@@ -120,7 +128,7 @@ impl Flow {
     /// What's before it may be wanted soon.
     pub fn is_near_top(&self) -> bool { self.scroll.at < 200.0 && !self.stick }
     pub fn has(&self, x: f32, y: f32) -> bool { let r = self.rect; x >= r[0] && y >= r[1] && x < r[0] + r[2] && y < r[1] + r[3] }
-    fn moved(&mut self, by: f32) { self.trip = None; if by < 0.0 { (self.stick, self.hold) = (false, false); } else if by > 0.0 && !self.stick { self.up = true; } }
+    fn moved(&mut self, by: f32) { self.trip = None; if by < 0.0 || by > 0.0 && self.hold { (self.stick, self.hold) = (false, false); } if by > 0.0 && !self.stick { self.up = true; } }
     pub fn wheel(&mut self, dy: f32, wheel: bool, end: bool) {
         // A place that scrolls by itself comes first, as long as there's more in it.
         let (x, y) = (self.at.0 * self.k, self.at.1 * self.k);
@@ -165,7 +173,7 @@ impl Flow {
             let (new, old) = (want.iter().find(|w| w.0 == key).map(|w| w.1), folds.get(&key).map(|f| &f.0));
             new.or(old.map(|f| f.end())).is_some_and(|f| f > 0.0) || qingqi::design::motion() && old.is_some_and(|f| f.now() > 0.0)
         };
-        s.chunks = page::turn(&mut Way { p: v.p, k: v.k, w: self.of.as_ref().unwrap().w, look: v.look, tone: v.tone, set: v.set }, t, last, live, v.waits && last, shown, &old);
+        s.chunks = page::turn(&mut Way { p: v.p, k: v.k, w: self.of.as_ref().unwrap().w, look: v.look, tone: v.tone, set: v.set, pics: v.pics, dir: v.dir }, t, last, live, v.waits && last, shown, &old);
         s.of = of;
         for (key, to, long, new) in want { let f = self.folds.entry(key).or_insert_with(|| (Bend::new(if new { to } else { 0.0 }, long), false)); if f.0.end() != to { f.0.lasts(long); f.0.go(to); f.1 = self.stick; } }
         // What comes while someone looks on comes gently.
@@ -414,6 +422,22 @@ impl Flow {
                 }
                 Put::Fill { at, round, color } => { let q = on(*at); v.p.rect([q[0].round(), q[1].round(), q[2].round().max(1.0), q[3].round().max(1.0)], *round, a(*color, color[3] as f32 / 255.0 * s.back)); }
                 Put::Sign { at, sign, color } => { let i = v.signs.get(*sign, at[2].round() as u32); v.p.picture(&i, on(*at), *color); }
+                Put::Shot { at, shot, round } => {
+                    let q = on(*at);
+                    // It's only made once it can be seen.
+                    if q[1] >= v.p.clip[3] || q[1] + q[3] <= v.p.clip[1] { continue; }
+                    match v.pics.see(shot, q[2], q[3], *round) {
+                        Shows::Here(i, f, clear) => {
+                            if f < 1.0 { sooner(next, Duration::ZERO); }
+                            if f < 1.0 || clear.is_some() { v.p.rect(q, *round, behind(clear, v.tone)); }
+                            v.p.picture(&i, q, [255, 255, 255, (f * 255.0) as u8]);
+                            // Where it has the page's own colour, it still ends somewhere.
+                            v.p.outline(q, *round, k.round().max(1.0), { let c = v.tone.ink; [c[0], c[1], c[2], 26] });
+                        }
+                        Shows::Waits(i) => { v.p.rect(q, *round, v.tone.code); if let Some(i) = i { v.p.picture(&i, q, [255; 4]); } }
+                        Shows::Bad => { v.p.rect(q, *round, v.tone.code); let s = (18.0 * k).min(q[2]).min(q[3]); let i = v.signs.get(Sign::Pic, s.round() as u32); v.p.picture(&i, [q[0] + (q[2] - s) / 2.0, q[1] + (q[3] - s) / 2.0, s, s], v.tone.faint); }
+                    }
+                }
                 Put::Spin { at, color } => { let (n, d) = turning(self.since); let i = v.signs.spin(n, at[2].round() as u32); v.p.picture(&i, on(*at), *color); if qingqi::design::motion() { sooner(next, d); } }
                 Put::Clock { at, since, tail, style, color } => { let l = v.p.line(&(say::clock(since.elapsed().as_secs()) + tail), *style); v.p.text(&l, *style, s.x + at[0], s.y + at[1], *color); sooner(next, Duration::from_millis(1000 - since.elapsed().as_millis() as u64 % 1000)); }
                 Put::Pane { at, id, ord, rich } => {
@@ -440,7 +464,9 @@ impl Flow {
         v.p.clip = old;
         // It goes on below, unless that's the end.
         if self.away() > 1.0 && self.flight.is_none() {
-            let (h, n) = (22.0 * k, 11);
+            let h = (22.0 * k).round();
+            // A step for each pixel: on a picture, fewer can be told apart.
+            let n = h as usize;
             let y = (r[1] + r[3]) * k - h;
             for i in 0..n { let (a0, a1) = ((y + h * i as f32 / n as f32).round(), (y + h * (i + 1) as f32 / n as f32).round()); v.p.rect([r[0] * k, a0, r[2] * k, a1 - a0], 0.0, a(v.tone.view, (i as f32 + 0.5) / n as f32)); }
         }
@@ -606,15 +632,15 @@ mod tests {
     use crate::look::{Shade, look, tone};
     use crate::talk::{End, File, Kind, State, Step};
 
-    struct Place { p: Painter, look: Look, tone: Tone, set: Set, signs: Signs, flow: Flow, w: f32, h: f32, busy: bool }
+    struct Place { p: Painter, look: Look, tone: Tone, set: Set, signs: Signs, pics: Pics, dir: std::path::PathBuf, flow: Flow, w: f32, h: f32, busy: bool }
     impl Place {
-        fn new() -> Self { qingqi::design::set_motion(false); let set = Set::default(); Place { p: Painter::new("sans-serif"), look: look(set.nums, 1.0), tone: tone(&qingqi::theme::load(), Shade::Dark), set, signs: Signs::default(), flow: Flow::default(), w: 700.0, h: 400.0, busy: false } }
-        fn view(&mut self) -> (View<'_>, &mut Flow) { (View { p: &mut self.p, k: 1.0, rect: [0.0, 0.0, self.w, self.h], look: &self.look, tone: &self.tone, set: &self.set, signs: &self.signs, busy: self.busy, waits: false, pointer: None, floor: f32::MAX }, &mut self.flow) }
+        fn new() -> Self { qingqi::design::set_motion(false); let set = Set::default(); Place { p: Painter::new("sans-serif"), look: look(set.nums, 1.0), tone: tone(&qingqi::theme::load(), Shade::Dark), set, signs: Signs::default(), pics: Pics::new(None), dir: "/".into(), flow: Flow::default(), w: 700.0, h: 400.0, busy: false } }
+        fn view(&mut self) -> (View<'_>, &mut Flow) { (View { p: &mut self.p, k: 1.0, rect: [0.0, 0.0, self.w, self.h], look: &self.look, tone: &self.tone, set: &self.set, signs: &self.signs, pics: &self.pics, dir: &self.dir, busy: self.busy, waits: false, pointer: None, floor: f32::MAX }, &mut self.flow) }
         fn draw(&mut self, t: &[Turn]) -> Option<Duration> { self.p.begin(self.w, self.h); let (mut v, f) = self.view(); f.draw(&mut v, t) }
         fn calm(&mut self, t: &[Turn]) { for _ in 0..200 { if self.draw(t).is_none_or(|d| d > Duration::ZERO) { return; } } panic!("never calm") }
         fn copy(&mut self, t: &[Turn]) -> String { let (mut v, f) = self.view(); f.copy(&mut v, t) }
     }
-    fn step(kind: Kind, title: &str, state: State) -> Step { Step { id: title.into(), kind, title: title.into(), told: true, about: "a.rs".into(), command: "ls -l\nls".into(), text: "one\ntwo".into(), state, since: None, took: Some(1.2), open: false } }
+    fn step(kind: Kind, title: &str, state: State) -> Step { Step { id: title.into(), kind, title: title.into(), told: true, about: "a.rs".into(), command: "ls -l\nls".into(), text: "one\ntwo".into(), pics: vec![], state, since: None, took: Some(1.2), open: false } }
     fn turn(n: usize, said: &str) -> Turn { let mut t = Turn::user(&format!("问题 {n}"), vec![]); t.id = Some(n as i64); t.parts = vec![Part::Steps { v: vec![step(Kind::Command, "看看", State::Done), step(Kind::View, "读", State::Failed)], open: None, span: (0.0, 0.0) }, Part::Say(said.into())]; t.end = Some(End { cut: false, line: "12:00".into() }); t }
     const SAID: &str = "# 一\n\n第一段，**很** `重` 要。\n\n- 甲\n- 乙\n\n```rust\nfn a() {}\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n";
 
@@ -660,11 +686,15 @@ mod tests {
         p.calm(&t);
         let first = p.flow.seen.iter().find(|s| s.chunk.answer).unwrap().y;
         assert!(p.flow.away() > 500.0 && (first - 36.0).abs() < 1.5, "{first}");
-        // It stays when it's over, and goes on when that's wanted.
+        // It stays when it's over, and goes on when that's wanted: as far as it's scrolled, or to the end.
         p.busy = false;
         t[1].touch();
         p.calm(&t);
         assert!(p.flow.away() > 500.0);
+        let at = p.flow.scroll.at;
+        p.flow.page(0.5);
+        p.calm(&t);
+        assert!(p.flow.scroll.at > at + 100.0 && p.flow.away() > 24.0 && !p.flow.stick, "{at} {}", p.flow.scroll.at);
         p.flow.follow(true);
         p.calm(&t);
         assert!(p.flow.away() < 1.0);
@@ -754,7 +784,7 @@ mod tests {
     #[test]
     fn everything_there_can_be() {
         let mut p = Place::new();
-        let mut a = Turn::user("", vec![File { name: "a.png".into(), picture: true }, File { name: "很长的名字".repeat(20), picture: false }]);
+        let mut a = Turn::user("", vec![File { name: "a.png".into(), picture: true, src: None }, File { name: "很长的名字".repeat(20), picture: false, src: None }]);
         a.parts = vec![Part::Note { how: crate::talk::Tell::Busy, text: "正在压缩".into(), id: "1".into() }, Part::User("再问".into()), Part::Steps { v: vec![Step { since: Some(Instant::now()), took: None, text: "想\n".repeat(50), ..step(Kind::Think, "", State::Runs) }, Step { open: true, text: "很长\n".repeat(500), ..step(Kind::Agent, "派出", State::Done) }, step(Kind::Wait, "等", State::Cut), step(Kind::Other, "搜", State::Prepares)], open: Some(true), span: (0.0, 0.0) }];
         a.fail = Some(crate::talk::Fail { class: "auth".into(), title: "密钥无效".into(), about: "401\n...".into() });
         let b = Turn::new(From::Woke(vec!["构建完成".into(), "测试完成".into()]));
@@ -763,5 +793,29 @@ mod tests {
         (p.w, p.h, p.busy) = (700.0, 900.0, false);
         p.flow.follow(true);
         assert!(p.draw(&[a]).is_some_and(|d| d <= Duration::from_millis(1000)));
+    }
+    #[test]
+    fn a_step_shows_its_picture_and_more_of_it_once_it_is_open() {
+        let mut p = Place::new();
+        p.dir = std::env::temp_dir().join(format!("lmd-flow-{}", std::process::id()));
+        std::fs::create_dir_all(&p.dir).unwrap();
+        std::fs::write(p.dir.join("a.svg"), "<svg width='800' height='400'/>").unwrap();
+        let mut t = turn(1, "好");
+        let mut s = step(Kind::View, "查看", State::Done);
+        (s.command, s.text, s.pics) = (String::new(), "<svg/>".into(), vec!["a.svg".into(), "no.png".into()]);
+        t.parts[0] = Part::Steps { v: vec![s], open: Some(true), span: (0.0, 0.0) };
+        t.parts[1] = Part::Say("![图](a.svg)\n\n![远](https://a.b/c.png)\n\n![没有](no.png)".into());
+        let v = |p: &Place| p.flow.seen.iter().flat_map(|s| &s.chunk.puts).filter_map(|q| if let Put::Shot { at, .. } = q { Some((at[2], at[3])) } else { None }).collect::<Vec<_>>();
+        p.h = 4000.0;
+        p.calm(std::slice::from_ref(&t));
+        // It's small in the steps, and as large as there's room for in the answer.
+        assert_eq!(v(&p), [(240.0, 120.0), (640.0, 320.0)]);
+        if let Part::Steps { v, .. } = &mut t.parts[0] { v[0].open = true; }
+        t.touch();
+        p.calm(std::slice::from_ref(&t));
+        assert_eq!(v(&p), [(616.0, 308.0), (640.0, 320.0)]);
+        let acts: Vec<_> = p.flow.seen.iter().flat_map(|s| &s.chunk.hits).map(|h| h.act.clone()).collect();
+        assert!(acts.contains(&Act::Fetch("https://a.b/c.png".into())) && acts.contains(&Act::Show(p.dir.join("a.svg"))) && !acts.contains(&Act::Fetch("no.png".into())));
+        std::fs::remove_dir_all(&p.dir).ok();
     }
 }

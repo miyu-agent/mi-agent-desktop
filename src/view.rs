@@ -7,9 +7,10 @@ use qingqi::paint::Painter;
 use crate::app::{App, Dialog, Do, Focus, Page, Shape};
 use crate::bend::mark;
 use crate::desk::{Session, Stage, unix};
-use crate::flow::turning;
+use crate::flow::{behind, turning};
 use crate::keep::{name, short};
 use crate::look::{a, mix};
+use crate::pics::{Seen, Shot};
 use crate::say::{SEP, context};
 use crate::signs::Sign;
 
@@ -39,50 +40,79 @@ impl App {
 
     // ---------- The sidebar ----------
 
-    fn has_mark(&self, s: &Session) -> bool { s.busy.is_some() || s.jobs > 0 || s.mark || self.keep.unread.contains(&s.id) }
-    fn mark(&self, s: &Session) -> El {
-        let e = row().size(16.0, 16.0).center();
-        if s.busy.is_some() || s.jobs > 0 { e.child(self.spin(15.0)) } else if s.mark { e.child(self.sign(Sign::Bad, 15.0, self.tone.bad)) } else if self.keep.unread.contains(&s.id) { e.child(el::el().size(7.0, 7.0).radius(3.5).fill(self.tone.accent)) } else { e }
+    /// What goes on in a session, or waits to be looked at: its sign, and how that's said.
+    fn mark(&self, s: &Session) -> Option<(El, String, Color)> {
+        let t = &self.tone;
+        Some(if s.busy.is_some() { (self.spin(15.0), "运行中".into(), t.link) }
+        else if s.jobs > 0 { (self.spin(15.0), format!("{} 个后台任务", s.jobs), t.link) }
+        else if s.mark { (self.sign(Sign::Bad, 15.0, t.bad), "出错".into(), t.bad) }
+        else if self.keep.unread.contains(&s.id) { (el::el().size(7.0, 7.0).radius(3.5).fill(t.accent), "未读".into(), t.link) }
+        else if let Some(n) = &s.timer { (self.sign(Sign::Clock, 14.0, t.dim), format!("{}{}", if n.once { "定时触发" } else { "循环" }, n.next.map_or(String::new(), |n| format!(" {}", moment(n, false)))), t.dim) }
+        else { return None })
     }
-    /// One in the sidebar, which is `inside` something by so much.
+    /// One in the sidebar, which is `inside` something by so much. What goes on in it is at its end, where its button is under the pointer: neither moves its title.
     fn session(&self, s: &Session, inside: f32) -> El {
         let (l, t) = (&self.look, &self.tone);
         let (key, more) = (format!("s-{}", s.id), format!("m-{}", s.id));
         let on = self.page == Page::Talk && self.desk.now.as_ref() == Some(&s.id);
         let open = self.menu.as_ref().is_some_and(|m| m.from == crate::menu::From::Button(more.clone()));
         let hot = self.hot == key || self.hot == more || open;
+        let picked = self.picked.contains(&s.id);
         let title = named(&s.title);
-        let mut e = row().key(&*key).label(&*title).w_full().h(l.h34).pl(10.0 + inside).pr(if hot { 4.0 } else { 10.0 }).gap(10.0).radius(l.r10).center_y().fill(if hot && !on && self.hot != key { t.over } else { [0; 4] }).hover(if on { [0; 4] } else { t.over }).on_press(Do::Open(s.id.clone())).child(self.mark(s)).child(self.t(title, t.ink).grow(1.0));
-        if hot { e = e.child(self.button(Sign::More, 26.0, l.r6, 15.0, &more, "更多", Do::More(s.id.clone()))); }
+        let end = if hot { self.button(Sign::More, 26.0, l.r6, 15.0, &more, "更多", Do::More(s.id.clone())) } else { row().size(26.0, 26.0).center().children(self.mark(s).map(|m| m.0)) };
+        let e = row().key(&*key).label(&*title).w_full().h(l.h34).pl(10.0 + inside).pr(4.0).gap(6.0).radius(l.r10).center_y().fill(if picked && !on { t.picked } else if hot && !on && self.hot != key { t.over } else { [0; 4] }).hover(if on { [0; 4] } else { t.over }).on_press(Do::Open(s.id.clone())).child(self.t(title, t.ink).grow(1.0)).child(end);
         col().w_full().pb(1.0).child(e)
+    }
+    /// The sessions in the sidebar, from top to bottom: those that are pinned, those of each project, and all others with when they were used.
+    fn shelves(&self) -> (Vec<&Session>, Vec<(&String, Vec<&Session>)>, Vec<(usize, &Session)>) {
+        let k = &self.keep;
+        let day = midnight();
+        (k.pins.iter().filter_map(|p| self.desk.listed().find(|s| s.id == *p)).collect(),
+            k.projects.iter().map(|d| (d, self.desk.listed().filter(|s| s.dir == *d && !k.pins.contains(&s.id)).take(MOST).collect())).collect(),
+            self.desk.listed().filter(|s| !k.projects.contains(&s.dir) && !k.pins.contains(&s.id)).take(MOST).map(|s| (if s.at >= day { 0 } else if s.at >= day - 6 * 86400 { 1 } else { 2 }, s)).collect())
+    }
+    /// Those that can be seen in the sidebar, or on the page of all, in their order.
+    pub fn order(&self, page: bool) -> Vec<String> {
+        if page { return self.found().iter().map(|s| s.id.clone()).collect(); }
+        let (pins, projects, rest) = self.shelves();
+        pins.into_iter().chain(projects.into_iter().filter(|p| self.keep.open.contains(p.0)).flat_map(|p| p.1)).chain(rest.into_iter().map(|r| r.1)).map(|s| s.id.clone()).collect()
+    }
+    /// Those on the page of all that are looked for.
+    fn found(&self) -> Vec<&Session> {
+        let f = self.find.text.trim().to_lowercase();
+        self.desk.listed().filter(|s| match self.filter { 1 => s.busy.is_some() || s.jobs > 0, 2 => self.keep.unread.contains(&s.id) || s.mark, 3 => s.timer.is_some(), _ => true } && (f.is_empty() || s.title.to_lowercase().contains(&f) || s.dir.to_lowercase().contains(&f))).collect()
+    }
+    /// What can be done with several at once.
+    fn several(&self) -> El {
+        let (l, t) = (&self.look, &self.tone);
+        let pins = self.picked.iter().all(|p| self.keep.pins.contains(p));
+        row().key("several").on_press(Do::Nothing).w_full().h(l.h38).pl(12.0).pr(3.0).gap(2.0).center_y().radius(l.r12).fill(t.soft)
+            .child(self.t(format!("已选 {} 个", self.picked.len()), t.ink).grow(1.0))
+            .child(self.button(Sign::Pin, l.h32, l.r10, 15.0, "pin-all", if pins { "取消置顶" } else { "置顶" }, Do::PinAll))
+            .child(self.button(Sign::Bin, l.h32, l.r10, 15.0, "delete-all", "删除…（Delete）", Do::DeleteAll))
+            .child(self.button(Sign::Close, l.h32, l.r10, 14.0, "pick-none", "取消选择（Esc）", Do::PickNone))
     }
     fn group(&self, s: &str) -> El { row().w_full().h(38.0).pt(8.0).pl(10.0).center_y().child(self.small(s, self.tone.faint)) }
     fn side(&self, w: f32, h: f32) -> El {
         let (l, t, k) = (&self.look, &self.tone, &self.keep);
         let nav = |s: Sign, label: &str, keys: &str, key: &str, on: bool, act: Do| row().key(key).label(label).w_full().h(l.h34).px(10.0).gap(10.0).radius(l.r10).center_y().hover(if on { [0; 4] } else { t.over }).on_press(act).child(self.sign(s, 17.0, t.dim)).child(self.t(label, t.ink).grow(1.0)).children((self.hot == key && !keys.is_empty()).then(|| self.small(keys, t.faint)));
-        let is_in = |s: &Session| k.projects.contains(&s.dir);
+        let (pins, projects, rest) = self.shelves();
         let mut v: Vec<El> = vec![];
-        let pins: Vec<&Session> = k.pins.iter().filter_map(|p| self.desk.listed().find(|s| s.id == *p)).collect();
         if !pins.is_empty() { v.push(self.group("置顶")); v.extend(pins.iter().map(|s| self.session(s, 0.0))); }
-        if !k.projects.is_empty() {
-            v.push(self.group("项目"));
-            for d in &k.projects {
-                let (key, new, open) = (format!("p-{d}"), format!("pn-{d}"), k.open.contains(d));
-                let hot = self.hot == key || self.hot == new;
-                v.push(col().w_full().pb(1.0).child(row().key(&*key).label(name(d)).w_full().h(l.h34).pl(10.0).pr(4.0).gap(10.0).radius(l.r10).center_y().fill(if hot && self.hot != key { t.over } else { [0; 4] }).hover(t.over).on_press(Do::Project(d.clone())).child(self.sign(if open { Sign::Dirs } else { Sign::Dir }, 16.0, t.link)).child(self.t(name(d), t.ink).grow(1.0)).children(hot.then(|| self.button(Sign::Plus, 26.0, l.r6, 14.0, &new, "在这个项目里新建会话", Do::New(Some(d.clone())))))));
-                // They come out from below it.
-                let f = self.opens.get(d).map_or(open as u8 as f32, |b| b.now());
-                if f <= 0.0 { continue; }
-                let mut c: Vec<El> = self.desk.listed().filter(|s| s.dir == *d && !k.pins.contains(&s.id)).take(MOST).map(|s| self.session(s, INSIDE)).collect();
-                if c.is_empty() { c.push(row().w_full().h(28.0).pl(36.0 + INSIDE).center_y().child(self.small("还没有会话", t.faint))); }
-                if f >= 1.0 { v.extend(c); } else { let all = if c.len() == 1 && self.desk.listed().all(|s| s.dir != *d || k.pins.contains(&s.id)) { 28.0 } else { c.len() as f32 * (l.h34 + 1.0) }; v.push(col().w_full().h((all * f).round()).scroll(0.0).children(c).shown(f)); }
-            }
+        if !projects.is_empty() { v.push(self.group("项目")); }
+        for (d, all) in projects {
+            let (key, new, open) = (format!("p-{d}"), format!("pn-{d}"), k.open.contains(d));
+            let hot = self.hot == key || self.hot == new;
+            v.push(col().w_full().pb(1.0).child(row().key(&*key).label(name(d)).w_full().h(l.h34).pl(10.0).pr(4.0).gap(10.0).radius(l.r10).center_y().fill(if hot && self.hot != key { t.over } else { [0; 4] }).hover(t.over).on_press(Do::Project(d.clone())).child(self.sign(if open { Sign::Dirs } else { Sign::Dir }, 16.0, t.link)).child(self.t(name(d), t.ink).grow(1.0)).children(hot.then(|| self.button(Sign::Plus, 26.0, l.r6, 14.0, &new, "在这个项目里新建会话", Do::New(Some(d.clone())))))));
+            // They come out from below it.
+            let f = self.opens.get(d).map_or(open as u8 as f32, |b| b.now());
+            if f <= 0.0 { continue; }
+            let high = if all.is_empty() { 28.0 } else { all.len() as f32 * (l.h34 + 1.0) };
+            let c: Vec<El> = if all.is_empty() { vec![row().w_full().h(28.0).pl(10.0 + INSIDE).center_y().child(self.small("还没有会话", t.faint))] } else { all.iter().map(|s| self.session(s, INSIDE)).collect() };
+            if f >= 1.0 { v.extend(c); } else { v.push(col().w_full().h((high * f).round()).scroll(0.0).children(c).shown(f)); }
         }
-        let (day, now) = (midnight(), unix());
-        let _ = now;
         let mut of = None;
-        for s in self.desk.listed().filter(|s| !is_in(s) && !k.pins.contains(&s.id)).take(MOST) {
-            let g = if s.at >= day { 0 } else if s.at >= day - 6 * 86400 { 1 } else { 2 };
+        for (g, s) in rest {
             if of != Some(g) { of = Some(g); v.push(self.group(["今天", "近 7 天", "更早"][g])); }
             v.push(self.session(s, 0.0));
         }
@@ -97,6 +127,7 @@ impl App {
                 .child(nav(Sign::Chats, "全部会话", "Ctrl+K", "nav-all", self.page == Page::All, Do::Page(Page::All)))
                 .child(nav(Sign::Dir, "项目", "", "nav-projects", self.page == Page::Projects, Do::Page(Page::Projects))))
             .child(col().w_full().grow(1.0).key("list").px(8.0).pb(14.0).scroll(self.list.at).child(mark("list", now.as_deref(), l.r10, t.pick)).children(v))
+            .children((!self.picked.is_empty() && self.page != Page::All).then(|| row().w_full().px(8.0).child(self.several())))
             .child(row().w_full().h(l.h38 + 16.0).px(8.0).center_y().child(el::el().grow(1.0)).child(self.button(if dark { Sign::Sun } else { Sign::Moon }, l.h38, l.r12, 17.0, "look", if dark { "换成浅色" } else { "换成深色" }, Do::Look)))
     }
 
@@ -118,10 +149,40 @@ impl App {
     // ---------- The field at the bottom ----------
 
     pub fn letters(&self) -> Letters { Letters { size: self.look.t3, line: self.look.t3 * 1.55 } }
-    fn chip(&self, name: &str, pic: bool, i: usize) -> El {
+    fn chip(&self, f: &crate::talk::File, i: usize) -> El {
         let (l, t) = (&self.look, &self.tone);
-        let key = format!("file-{i}");
+        let (key, name, pic) = (format!("file-{i}"), f.name.as_str(), f.picture);
+        if let Some(s) = f.src.as_ref().and_then(|p| self.pics.of(p)) {
+            let (w, h) = s.fit(72.0 * self.k, 40.0 * self.k);
+            return row().h(48.0).pl(4.0).pr(4.0).gap(8.0).radius(l.r10).center_y().fill(t.soft).child(self.shot(&s, w, h, l.r6).key(format!("shot-{i}")).label("查看大图").hint("查看大图").on_press(Do::Show(s.file.clone()))).child(text(name, l.t3, t.ink).cut(Cut::Middle)).child(self.button(Sign::Close, 24.0, l.r6, 12.0, &key, "移除", Do::Unfile(i)));
+        }
         row().h(32.0).pl(10.0).pr(4.0).gap(6.0).radius(l.r6).center_y().fill(t.soft).child(self.sign(if pic { Sign::Pic } else { Sign::File }, 14.0, t.dim)).child(text(name, l.t3, t.ink).cut(Cut::Middle)).child(self.button(Sign::Close, 24.0, l.r6, 12.0, &key, "移除", Do::Unfile(i)))
+    }
+    /// A picture in so many pixels.
+    fn shot(&self, s: &Shot, w: f32, h: f32, round: f32) -> El {
+        let t = &self.tone;
+        let e = el::el().size(w / self.k, h / self.k).radius(round);
+        let of = |i, f: f32| picture(Some(i), 1.0, [255, 255, 255, (f * 255.0) as u8]).size(w / self.k, h / self.k).pin(Some(0.0), Some(0.0), None, None);
+        match self.pics.see(s, w, h, round * self.k) {
+            Seen::Here(i, f, clear) => { if f < 1.0 { self.comes.set(true); } if f < 1.0 || clear.is_some() { e.fill(behind(clear, t)) } else { e }.child(of(i, f)) }
+            Seen::Waits(i) => e.fill(t.code).children(i.map(|i| of(i, 1.0))),
+            Seen::Bad => e.fill(t.code).center().child(self.sign(Sign::Pic, 16.0, t.faint)),
+        }
+    }
+    /// One picture over all the rest, as large as there's room for.
+    fn large(&self, p: &std::path::Path, s: &Shape) -> El {
+        let (l, t) = (&self.look, &self.tone);
+        const TOP: f32 = 56.0;
+        let name = p.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let about = self.pics.of(p);
+        let size = about.as_ref().map(|s| if s.any { String::new() } else { format!("{} × {}", s.w, s.h) }).unwrap_or_default();
+        let e = col().key("shade").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(t.shade).on_press(Do::No)
+            .child(row().w_full().h(TOP).pl(16.0).pr(9.0).gap(4.0).center_y().fill(mix(t.view, t.ink, 0.04)).key("picture-bar").on_press(Do::Nothing).child(self.sign(Sign::Pic, 16.0, t.dim)).child(row().grow(1.0).pl(6.0).gap(10.0).center_y().child(text(name, l.t3, t.ink).cut(Cut::Middle)).child(self.small(size, t.dim))).child(self.plain("用其他程序打开", None, "outside", Do::Outside(p.into()))).child(self.button(Sign::Close, l.h38, l.r12, 16.0, "no", "关闭（Esc）", Do::No)));
+        let room = col().w_full().grow(1.0).center();
+        e.child(match about {
+            Some(o) => { let (w, h) = o.fit((s.w - 32.0).max(40.0) * self.k, (s.h - TOP - 32.0).max(40.0) * self.k); room.child(self.shot(&o, w, h, l.r10).key("picture").on_press(Do::Nothing)) }
+            None => room.child(self.t("这个文件已经不在了", t.dim)),
+        })
     }
     fn dock(&self, w: f32, high: f32, home: bool) -> El {
         let (l, t) = (&self.look, &self.tone);
@@ -164,7 +225,7 @@ impl App {
         if !self.files.is_empty() {
             // As many in a row as there's room for.
             let mut rows: Vec<El> = vec![];
-            for (i, c) in self.files.chunks(((w / 190.0) as usize).max(1)).enumerate() { rows.push(row().w_full().px(8.0).pt(8.0).gap(6.0).children(c.iter().enumerate().map(|(j, f)| self.chip(&f.file.name, f.file.picture, i * ((w / 190.0) as usize).max(1) + j)))); }
+            for (i, c) in self.files.chunks(((w / 190.0) as usize).max(1)).enumerate() { rows.push(row().w_full().px(8.0).pt(8.0).gap(6.0).children(c.iter().enumerate().map(|(j, f)| self.chip(&f.file, i * ((w / 190.0) as usize).max(1) + j)))); }
             b = b.children(rows);
         }
         let model = s.or(self.desk.fresh.as_deref().and_then(|f| self.desk.get(f))).map(|s| (&s.model, &s.effort)).filter(|m| !m.0.now.is_empty());
@@ -221,23 +282,23 @@ impl App {
     fn all(&self, w: f32, h: f32) -> El {
         let (l, t) = (&self.look, &self.tone);
         let w = w.min(740.0);
-        let f = self.find.text.trim().to_lowercase();
-        let v: Vec<&Session> = self.desk.listed().filter(|s| match self.filter { 1 => s.busy.is_some() || s.jobs > 0, 2 => self.keep.unread.contains(&s.id) || s.mark, _ => true } && (f.is_empty() || s.title.to_lowercase().contains(&f) || s.dir.to_lowercase().contains(&f))).collect();
+        let v = self.found();
         let seg = |i: u8, s: &str| row().key(format!("filter-{i}")).label(s).h(l.h32).px(12.0).center_y().radius((l.r10 - 2.0).max(0.0)).hover(t.over).on_press(Do::Filter(i)).child(self.t(s, if self.filter == i { t.ink } else { t.dim }));
         let used = self.focus == Focus::Find && self.dialog.is_none();
         let top = l.t1 * 1.5 + 18.0 + l.h38 + 12.0 + l.h32 + 4.0 + 12.0;
         let e = col().w(w).px(24.0)
             .child(col().w_full().h(top).child(row().h(l.t1 * 1.5 + 18.0).pb(14.0).pt(4.0).pl(12.0).child(text("全部会话", l.t1, t.ink).bold()))
                 .child(row().w_full().h(l.h38).px(12.0).radius(l.r12).center_y().fill(if used { t.used } else { t.soft }).key("find").on_press(Do::Find).child(field(&self.find, "搜索会话", l.t3, t.ink, t.faint, t.select).key("find-text").w_full()))
-                .child(row().h(l.h32 + 28.0).pt(12.0).pb(12.0).child(row().h(l.h32 + 4.0).padding(2.0).radius(l.r10).fill(t.soft).child(mark("filter", Some(&format!("filter-{}", self.filter)), (l.r10 - 2.0).max(0.0), t.pick)).child(seg(0, "全部")).child(seg(1, "运行中")).child(seg(2, "未读")))));
+                .child(row().h(l.h32 + 28.0).pt(12.0).pb(12.0).child(row().h(l.h32 + 4.0).padding(2.0).radius(l.r10).fill(t.soft).child(mark("filter", Some(&format!("filter-{}", self.filter)), (l.r10 - 2.0).max(0.0), t.pick)).child(seg(0, "全部")).child(seg(1, "运行中")).child(seg(2, "未读")).child(seg(3, "定时")))));
         if v.is_empty() { return col().w_full().grow(1.0).key("page").center_x().child(e.child(row().w_full().h(80.0).center().child(self.t(if self.desk.listed { "没有找到" } else { "正在读取" }, t.dim)))); }
         // Only those in sight are there.
         let from = (((self.pages.at - top) / ROW).floor().max(0.0) as usize).min(v.len());
         let to = (from + (h / ROW) as usize + 2).min(v.len());
         let (day, year) = (midnight(), unix() - 300 * 86400);
         let rows = v[from..to].iter().map(|s| {
-            let when = when(s.at, day, year);
-            row().key(format!("s-{}", s.id)).label(named(&s.title)).w_full().h(ROW).px(12.0).gap(8.0).radius(l.r10).center_y().hover(t.over).on_press(Do::Open(s.id.clone())).child(col().grow(1.0).child(self.t(named(&s.title), t.ink)).child(text(if self.keep.projects.contains(&s.dir) { name(&s.dir) } else { short(&s.dir) }, l.t4, t.dim).cut(Cut::Path))).children(self.has_mark(s).then(|| self.mark(s))).child(self.small(when, t.dim))
+            let mark = self.mark(s).map(|(e, said, c)| row().gap(6.0).center_y().child(row().size(16.0, 16.0).center().child(e)).child(self.small(said, c)));
+            let title = named(&s.title);
+            row().key(format!("a-{}", s.id)).label(&*title).w_full().h(ROW).px(12.0).gap(12.0).radius(l.r10).center_y().fill(if self.picked.contains(&s.id) { t.picked } else { [0; 4] }).hover(t.over).on_press(Do::Open(s.id.clone())).child(col().grow(1.0).child(self.t(title, t.ink)).child(text(if self.keep.projects.contains(&s.dir) { name(&s.dir) } else { short(&s.dir) }, l.t4, t.dim).cut(Cut::Path))).children(mark).child(row().w(l.t4 * 6.2).child(el::el().grow(1.0)).child(self.small(when(s.at, day, year), t.dim)))
         });
         col().w_full().grow(1.0).key("page").center_x().scroll(self.pages.at).child(e.child(el::el().h(from as f32 * ROW).w_full()).children(rows).child(el::el().h((v.len() - to) as f32 * ROW + 32.0).w_full()))
     }
@@ -272,7 +333,7 @@ impl App {
         let w = s.stage;
         let mut o = col().w(w).h(s.h).child(self.head(s));
         o = match self.page {
-            Page::All => o.child(self.all(w, s.h - HEAD).shown(self.came.now())),
+            Page::All => o.child(self.all(w, s.h - HEAD).shown(self.came.now())).children((!self.picked.is_empty()).then(|| row().w_full().center_x().px(24.0).pt(6.0).pb(14.0).child(row().w((w - 48.0).min(360.0)).child(self.several())))),
             Page::Projects => o.child(self.projects(w).shown(self.came.now())),
             Page::Talk => match self.shows() {
                 Shows::Down(why) => o.child(self.middle(w, "LiteMiyu 没有在运行", why, vec![self.main("重新启动", "restart", Do::Restart)])),
@@ -335,14 +396,17 @@ impl App {
         })))
     }
     fn dialog(&self, d: &Dialog, s: &Shape) -> El {
+        if let Dialog::Picture(p) = d { return self.large(p, s); }
         let (l, t) = (&self.look, &self.tone);
         let w = 420.0f32.min(s.w - 28.0);
         let (title, about, yes, bad): (String, String, &str, bool) = match d {
             Dialog::Undo { turns, .. } => ("撤回这条消息？".into(), format!("{}消息放回输入框。AI 已经改过的文件不会恢复。", if *turns > 1 { format!("它和后面的 {} 轮会从对话里移除，", turns - 1) } else { "这一轮会从对话里移除，".into() }), "撤回", false),
             Dialog::Redo { turns, .. } => ("重新运行这条消息？".into(), format!("它后面的 {} 轮会从对话里移除，然后重新回答。AI 已经改过的文件不会恢复。", turns - 1), "重新运行", false),
             Dialog::Delete(i) => (format!("删除“{}”？", named(self.desk.get(i).map_or("", |s| &s.title)).chars().take(40).collect::<String>()), "会话和它派出的子代理的会话会从硬盘上删除，不能恢复。项目里的文件不受影响。".into(), "删除", true),
+            Dialog::DeleteAll(v) => (format!("删除这 {} 个会话？", v.len()), "这些会话和它们派出的子代理的会话会从硬盘上删除，不能恢复。项目里的文件不受影响。".into(), "删除", true),
             Dialog::Rename(_) => ("重命名".into(), String::new(), "改名", false),
             Dialog::Costs { text, .. } => ("切换预设".into(), text.clone(), "切换", false),
+            Dialog::Picture(_) => Default::default(),
             Dialog::Quit(n) => ("现在退出？".into(), format!("还有 {n} 个会话在工作，退出以后它们会停止。已经完成的内容不会丢失。"), "退出", true),
         };
         let mut e = col().key("dialog").w(w).padding(22.0).radius(l.r16).fill(t.menu).border(t.edge).shadow(40.0).on_press(Do::Nothing).child(text(title, l.t2, t.ink).bold().cut(Cut::Wrap(3)).w_full());
@@ -354,7 +418,7 @@ impl App {
     }
 }
 /// So far to the right is what's in a project.
-const INSIDE: f32 = 12.0;
+const INSIDE: f32 = 14.0;
 /// So many sessions of a kind are in the sidebar. All of them have a page.
 const MOST: usize = 60;
 

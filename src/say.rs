@@ -54,7 +54,7 @@ pub fn steps(v: &[Step], span: f32, zh: bool) -> Vec<(String, bool)> {
 
 /// The sign of a step, as in the terminal: from Nerd Fonts, and what it uses for other fonts.
 pub fn sign(kind: Kind, bad: bool) -> [char; 2] {
-    if bad { ['\u{f00d}', '✗'] } else { match kind { Kind::Command => ['\u{f489}', '$'], Kind::View => ['\u{f0f6}', '⚙'], Kind::Think => ['\u{ee99}', '✳'], Kind::Wait => ['\u{f017}', '◷'], Kind::Agent | Kind::Other => ['\u{f0ad}', '⚙'] } }
+    if bad { ['\u{f00d}', '✗'] } else { match kind { Kind::Command => ['\u{f489}', '$'], Kind::View => ['\u{f0f6}', '⚙'], Kind::Think => ['\u{f0768}', '✳'], Kind::Wait => ['\u{f017}', '◷'], Kind::Agent | Kind::Other => ['\u{f0ad}', '⚙'] } }
 }
 /// How something in the background ended, from the line that LiteMiyu has for it. None when it was only stopped, or is something else.
 pub fn ended(line: &str) -> Option<bool> {
@@ -87,7 +87,7 @@ pub fn pulse(d: Duration, seed: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn step(kind: Kind, state: State) -> Step { Step { id: String::new(), kind, title: "看看".into(), told: false, about: String::new(), command: String::new(), text: String::new(), state, since: None, took: Some(1.0), open: false } }
+    fn step(kind: Kind, state: State) -> Step { Step { id: String::new(), kind, title: "看看".into(), told: false, about: String::new(), command: String::new(), text: String::new(), pics: vec![], state, since: None, took: Some(1.0), open: false } }
     fn line(v: &[Step], s: f32, zh: bool) -> String { steps(v, s, zh).into_iter().map(|p| p.0).collect::<Vec<_>>().join(SEP) }
 
     #[test]

@@ -1,0 +1,310 @@
+//! Pictures in the conversation: which files are some, how large they are, and what they look like at the size they're shown in.
+//! They're read by a helper that can do nothing else, and forgotten soon after they're out of sight.
+//! One that's somewhere on the net is only fetched once the user asks for it, as asking for it tells whoever has it that it was looked at.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, UNIX_EPOCH};
+
+use qingqi::paint::Pixels;
+use qingqi::pictures::{Got, LIMIT, Pictures, Want};
+use qingqi::window::Waker;
+
+use crate::files::picture;
+
+/// Files that are called like this are pictures, if there's something in them that says so too.
+const ENDS: [&str; 12] = ["png", "jpg", "jpeg", "jpe", "gif", "webp", "svg", "svgz", "bmp", "avif", "ico", "jxl"];
+pub fn is_called_so(p: &str) -> bool { p.rsplit_once('.').is_some_and(|(_, e)| ENDS.iter().any(|x| e.eq_ignore_ascii_case(x))) }
+/// Larger files aren't read, and no more than this is fetched.
+const MOST: u64 = 64 << 20;
+const FAR: u64 = 20 << 20;
+/// So many bytes of what isn't in sight are kept, for when it is again.
+const SPARE: usize = 6 << 20;
+/// How long a picture takes to show once it's there, in seconds.
+const COMES: f32 = 0.16;
+/// Their numbers begin where those of the signs can't be.
+const FIRST: u32 = 1 << 30;
+
+/// A picture in a file, as the file is now.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Shot { /** Changes with the file. */ pub id: u64, pub file: PathBuf, /** In its own pixels. */ pub w: u32, pub h: u32, /** It's as sharp at any size. */ pub any: bool }
+impl Shot {
+    /// How large it is where there's so much room, in pixels. Only what's drawn anew at any size is made larger.
+    pub fn fit(&self, w: f32, h: f32) -> (f32, f32) {
+        let (a, b) = (self.w.max(1) as f32, self.h.max(1) as f32);
+        let k = (w / a).min(h / b);
+        let k = if self.any { k } else { k.min(1.0) };
+        ((a * k).round().max(1.0), (b * k).round().max(1.0))
+    }
+}
+/// What a file is by now: something else once it changes, and 0 if there's none.
+fn stamp(p: &Path) -> u64 {
+    // A pipe or a device would keep us waiting.
+    let Ok(m) = std::fs::metadata(p) else { return 0 };
+    if !m.is_file() || m.len() == 0 || m.len() > MOST { return 0; }
+    let mut h = DefaultHasher::new();
+    (p, m.len(), m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok())).hash(&mut h);
+    h.finish().max(1)
+}
+/// How large an SVG wants to be: as it says, or else the shape of what's in it.
+fn drawn(s: &str) -> Option<(u32, u32)> {
+    let s = &s[s.find("<svg")?..];
+    let s = &s[..s.find('>')?];
+    let of = |k: &str| { let i = s.match_indices(k).find(|(i, _)| s[..*i].ends_with(char::is_whitespace) && s[i + k.len()..].trim_start().starts_with('='))?.0; let r = s[i + k.len()..].trim_start()[1..].trim_start(); let q = r.chars().next().filter(|c| matches!(c, '"' | '\''))?; r[1..].split(q).next() };
+    let n = |v: &str| v.trim().trim_end_matches("px").parse::<f32>().ok().filter(|v| *v >= 1.0 && *v < 1e5);
+    let whole = |a: f32, b: f32| (a.round() as u32, b.round() as u32);
+    if let (Some(a), Some(b)) = (of("width").and_then(n), of("height").and_then(n)) { return Some(whole(a, b)); }
+    let v: Vec<f32> = of("viewBox")?.split([' ', ',']).filter_map(|v| v.parse().ok()).collect();
+    if let [_, _, a, b] = v[..] && a > 0.0 && b > 0.0 { // Small numbers would lose the shape.
+        let k = (100.0 / a.min(b)).max(1.0); Some(whole(a * k, b * k)) } else { None }
+}
+/// It was taken with the camera on its side, and is shown upright.
+fn is_turned(b: &[u8]) -> bool {
+    let Some(i) = b.windows(6).take(4096).position(|w| w == b"Exif\0\0") else { return false };
+    let t = &b[i + 6..];
+    let little = t.starts_with(b"II");
+    let two = |i: usize| t.get(i..i + 2).map(|v| { let v = [v[0], v[1]]; if little { u16::from_le_bytes(v) } else { u16::from_be_bytes(v) } });
+    let four = |i: usize| Some(if little { two(i)? as usize | (two(i + 2)? as usize) << 16 } else { (two(i)? as usize) << 16 | two(i + 2)? as usize });
+    let Some(at) = four(4) else { return false };
+    (0..two(at).unwrap_or(0) as usize).find_map(|n| { let e = at + 2 + n * 12; (two(e)? == 0x112).then(|| two(e + 8))? }).is_some_and(|v| (5..=8).contains(&v))
+}
+fn look(p: &Path, id: u64) -> Option<Shot> {
+    let mut b = vec![];
+    std::fs::File::open(p).ok()?.take(1 << 20).read_to_end(&mut b).ok()?;
+    let of = |(w, h): (u32, u32), any: bool| (w > 0 && h > 0).then(|| Shot { id, file: p.into(), w, h, any });
+    if let Some((k, w, h)) = picture(&b) { return of(if k == "image/jpeg" && is_turned(&b) { (h, w) } else { (w, h) }, false); }
+    let end = p.extension()?.to_str()?.to_ascii_lowercase();
+    match &*end {
+        "svg" => { let s = String::from_utf8_lossy(&b); s.contains("<svg").then(|| of(drawn(&s).unwrap_or((300, 150)), true))? }
+        "svgz" => of((300, 300), true),
+        "bmp" if b.starts_with(b"BM") => { let n = |i: usize| b.get(i..i + 4).map(|v| i32::from_le_bytes(v.try_into().unwrap()).unsigned_abs()); of((n(18)?, n(22)?), false) }
+        // How large those are only their libraries know. They're put in the middle of the room there is.
+        "avif" | "ico" | "jxl" => of((1024, 768), false),
+        _ => None,
+    }
+}
+
+enum Is { /** Set once it isn't wanted any more. */ Waits(Arc<AtomicBool>), Here { p: Rc<Pixels>, since: Instant, /** Much of what's behind it can be seen, and how light the rest is. */ clear: Option<f32> }, Bad }
+struct Kept { is: Is, seen: u64 }
+/// What a picture looks like now.
+pub enum Seen { /** Nothing yet, or an earlier one of another size. */ Waits(Option<Rc<Pixels>>), /** How visible it is by now, and what it needs behind it. */ Here(Rc<Pixels>, f32, Option<f32>), Bad }
+/// A picture on the net.
+#[derive(Clone, PartialEq, Debug, Hash)]
+pub enum Net { /** Nobody has asked for it. */ Off, Comes, Here(PathBuf), Bad }
+
+type Key = (u64, u32, u32);
+#[derive(Default)]
+struct News { got: Vec<Got>, net: Vec<(String, Option<PathBuf>)> }
+pub struct Pics { kept: RefCell<HashMap<Key, Kept>>, asked: RefCell<HashMap<u32, (Key, f32)>>, shots: RefCell<HashMap<PathBuf, (u64, Option<Rc<Shot>>)>>, nets: RefCell<HashMap<String, Net>>, frame: Cell<u64>, next: Cell<u32>, helper: RefCell<Option<Pictures>>, news: Arc<Mutex<News>>, waker: Option<Waker> }
+
+/// Where what's fetched or pasted is, until it's no longer needed.
+pub fn folder() -> PathBuf { qingqi::cache_dir().join("litemiyu-desktop/pictures") }
+/// Forgets what was put there days ago.
+pub fn tidy() {
+    let old = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|t| t > Duration::from_secs(3 * 86400));
+    for e in std::fs::read_dir(folder()).into_iter().flatten().flatten() { if old(&e.path()) { std::fs::remove_file(e.path()).ok(); } }
+}
+/// Keeps a picture that's only in memory in a file, which only the user can read.
+pub fn keep(b: &[u8]) -> Option<PathBuf> {
+    use std::io::Write;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    let mut h = DefaultHasher::new();
+    b.hash(&mut h);
+    let end = match picture(b) { Some((k, ..)) => &k["image/".len()..], None if String::from_utf8_lossy(&b[..b.len().min(4096)]).contains("<svg") => "svg", None => return None };
+    let d = folder();
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&d).ok()?;
+    let p = d.join(format!("{:016x}.{end}", h.finish()));
+    if p.exists() { return Some(p); }
+    // Another window may be at the same.
+    let new = d.join(format!("{:016x}.{}.new", h.finish(), std::process::id()));
+    std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&new).and_then(|mut f| f.write_all(b)).and_then(|()| std::fs::rename(&new, &p)).inspect_err(|_| { std::fs::remove_file(&new).ok(); }).ok()?;
+    Some(p)
+}
+fn fetch(url: &str) -> Option<PathBuf> {
+    let most = FAR.to_string();
+    // Nothing of the user's goes along: no cookies, no name, and not where it was found.
+    let mut c = Command::new("curl").args(["-q", "-fsSL", "--proto", "=https,http", "--proto-redir", "=https,http", "--max-redirs", "5", "--connect-timeout", "10", "--max-time", "40", "--max-filesize", &most, "--", url]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let mut b = vec![];
+    // Not every server says how much it's going to send.
+    let read = c.stdout.take()?.take(FAR + 1).read_to_end(&mut b);
+    if b.len() as u64 > FAR { c.kill().ok(); }
+    if !c.wait().ok()?.success() || read.is_err() || b.len() as u64 > FAR { return None; }
+    keep(&b)
+}
+
+impl Pics {
+    pub fn new(waker: Option<Waker>) -> Self { Pics { kept: Default::default(), asked: Default::default(), shots: Default::default(), nets: Default::default(), frame: Cell::new(1), next: Cell::new(FIRST), helper: RefCell::new(None), news: Default::default(), waker } }
+    /// The picture in a file, if it's one.
+    pub fn of(&self, p: &Path) -> Option<Rc<Shot>> {
+        let id = stamp(p);
+        if id == 0 { return None; }
+        if let Some((i, s)) = self.shots.borrow().get(p) && *i == id { return s.clone(); }
+        let s = look(p, id).map(Rc::new);
+        self.shots.borrow_mut().insert(p.into(), (id, s.clone()));
+        s
+    }
+    /// The one something written means: a path from this folder on, or an address.
+    pub fn named(&self, s: &str, dir: &Path) -> Option<Rc<Shot>> {
+        if let Net::Here(p) = self.net(s) { return self.of(&p); }
+        self.of(&whole(s, dir)?)
+    }
+    pub fn net(&self, url: &str) -> Net { self.nets.borrow().get(url).cloned().unwrap_or(Net::Off) }
+    /// Gets one from the net, as the user has asked for it.
+    pub fn fetch(&self, url: &str) {
+        if !is_far(url) || matches!(self.net(url), Net::Comes | Net::Here(_)) { return; }
+        self.nets.borrow_mut().insert(url.into(), Net::Comes);
+        let (n, w, u) = (self.news.clone(), self.waker.clone(), url.to_owned());
+        std::thread::spawn(move || { let p = fetch(&u); n.lock().unwrap().net.push((u, p)); if let Some(w) = w { w.wake(); } });
+    }
+    /// What it looks like in so many pixels, with corners as round as that. It's asked for if it isn't there.
+    pub fn see(&self, s: &Shot, w: f32, h: f32, round: f32) -> Seen {
+        let (w, h) = ((w.round() as u32).clamp(1, 8000), (h.round() as u32).clamp(1, 8000));
+        let key = (s.id, w, h);
+        let mut kept = self.kept.borrow_mut();
+        if let Some(k) = kept.get_mut(&key) {
+            k.seen = self.frame.get();
+            match &k.is { Is::Here { p, since, clear } => return Seen::Here(p.clone(), if qingqi::design::motion() { (since.elapsed().as_secs_f32() / COMES).min(1.0) } else { 1.0 }, *clear), Is::Bad => return Seen::Bad, Is::Waits(_) => {} }
+        } else {
+            let stop = Arc::new(AtomicBool::new(false));
+            kept.insert(key, Kept { is: Is::Waits(stop.clone()), seen: self.frame.get() });
+            let id = self.next.replace(self.next.get() + 1);
+            self.asked.borrow_mut().insert(id, (key, round));
+            let mut o = self.helper.borrow_mut();
+            let (n, wake) = (self.news.clone(), self.waker.clone());
+            // Without a window nobody would look at it.
+            if self.waker.is_none() { return Seen::Waits(None); }
+            // One that has as much room across as down would be made square.
+            o.get_or_insert_with(|| Pictures::with(|| { let mut c = Command::new("/proc/self/exe"); c.arg("--pictures"); c }, |_| LIMIT, move |g| { n.lock().unwrap().got.push(g); if let Some(w) = &wake { w.wake(); } })).ask(Want { id, file: s.file.clone(), px: w, high: if h == w { h + 1 } else { h }, mask: false, stop: Some(stop) });
+        }
+        // The nearest of those there are stands in for it.
+        let o = kept.iter_mut().filter(|(k, v)| k.0 == s.id && matches!(v.is, Is::Here { .. })).min_by_key(|(k, _)| k.1.abs_diff(w));
+        Seen::Waits(o.and_then(|(_, v)| { v.seen = self.frame.get(); if let Is::Here { p, .. } = &v.is { Some(p.clone()) } else { None } }))
+    }
+    /// Takes in what has come. True if there was something, and the addresses that something has come of.
+    pub fn take(&self) -> (bool, bool) {
+        let n = std::mem::take(&mut *self.news.lock().unwrap());
+        let any = !n.got.is_empty();
+        for g in n.got {
+            let Some((key, round)) = self.asked.borrow_mut().remove(&g.id) else { continue };
+            let mut kept = self.kept.borrow_mut();
+            let Some(k) = kept.get_mut(&key) else { continue };
+            // One that was given up on is asked for again if it's wanted after all.
+            if g.data.is_empty() { if matches!(&k.is, Is::Waits(s) if s.load(Relaxed)) { kept.remove(&key); } else { k.is = Is::Bad; } continue; }
+            let (mut d, clear) = (g.data, None);
+            let clear = shine(&d).or(clear);
+            if clear.is_none() { corners(&mut d, g.w as usize, g.h as usize, round); }
+            k.is = Is::Here { p: Rc::new(Pixels::apart(g.id, g.w, g.h, d)), since: Instant::now(), clear };
+        }
+        let net = !n.net.is_empty();
+        for (u, p) in n.net { self.nets.borrow_mut().insert(u, p.map_or(Net::Bad, Net::Here)); }
+        (any, net)
+    }
+    /// A frame has been drawn: what wasn't in it is only kept for a while.
+    pub fn drawn(&self) {
+        let now = self.frame.get();
+        self.frame.set(now + 1);
+        self.shed(now, SPARE);
+    }
+    fn shed(&self, now: u64, spare: usize) {
+        let mut kept = self.kept.borrow_mut();
+        for k in kept.values_mut().filter(|k| k.seen < now) { if let Is::Waits(s) = &k.is { s.store(true, Relaxed); } }
+        let size = |k: &Kept| if let Is::Here { p, .. } = &k.is { p.data.len() } else { 0 };
+        let mut v: Vec<(u64, Key, usize)> = kept.iter().filter(|(_, k)| k.seen < now && !matches!(k.is, Is::Waits(_))).map(|(i, k)| (k.seen, *i, size(k))).collect();
+        v.sort_by_key(|v| std::cmp::Reverse(v.0));
+        let mut all = 0;
+        for (_, i, n) in v { all += n; if all > spare { kept.remove(&i); } }
+    }
+    /// Keeps only what's in sight.
+    pub fn rest(&self) { self.shed(self.frame.get().saturating_sub(1), 0); self.shots.borrow_mut().clear(); }
+}
+pub fn is_far(s: &str) -> bool { s.starts_with("https://") || s.starts_with("http://") }
+/// The file something written means, from this folder on.
+pub fn whole(s: &str, dir: &Path) -> Option<PathBuf> {
+    if s.starts_with("file:") { return qingqi::from_uri(s); }
+    if s.is_empty() || s.contains("://") || s.starts_with("data:") { return None; }
+    let p = if let Some(r) = s.strip_prefix("~/") { qingqi::home().join(r) } else { dir.join(s) };
+    if p.exists() || !s.contains('%') { return Some(p); }
+    // Addresses in Markdown may be written like those on the net.
+    qingqi::from_uri(&format!("file://{}", p.to_str()?))
+}
+
+/// How light what can be seen of a picture is, if much of what's behind it can be seen too.
+fn shine(d: &[u8]) -> Option<f32> {
+    let (mut n, mut open, mut ink, mut light) = (0u32, 0u32, 0.0f32, 0.0f32);
+    for p in d.as_chunks::<4>().0.iter().step_by((d.len() / 4 / 20_000).max(1)) {
+        n += 1;
+        if p[3] < 128 { open += 1; }
+        ink += p[3] as f32;
+        light += p[0] as f32 * 0.07 + p[1] as f32 * 0.72 + p[2] as f32 * 0.21;
+    }
+    // The corners of a screenshot may be open too.
+    (open * 20 > n).then(|| if ink > 0.0 { light / ink } else { 0.5 })
+}
+/// Takes away what's outside of round corners.
+fn corners(d: &mut [u8], w: usize, h: usize, round: f32) {
+    let r = round.min(w as f32 / 2.0).min(h as f32 / 2.0);
+    if r < 1.0 { return; }
+    let n = r.ceil() as usize;
+    for y in 0..n { for x in 0..n {
+        let (a, b) = (r - x as f32 - 0.5, r - y as f32 - 0.5);
+        let on = if a <= 0.0 || b <= 0.0 { 1.0 } else { (r - (a * a + b * b).sqrt() + 0.5).clamp(0.0, 1.0) };
+        if on >= 1.0 { continue; }
+        for (x, y) in [(x, y), (w - 1 - x, y), (x, h - 1 - y), (w - 1 - x, h - 1 - y)] { for c in &mut d[(y * w + x) * 4..][..4] { *c = (*c as f32 * on).round() as u8; } }
+    } }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn an_svg_says_how_large_it_is() {
+        assert_eq!(drawn("<?xml?>\n<svg width=\"24px\" stroke-width='3' height='12'>"), Some((24, 12)));
+        assert_eq!(drawn("<svg xmlns=\"x\" viewBox=\"0 0 24 12\" width=\"100%\">"), Some((200, 100)));
+        assert_eq!((drawn("<svg stroke-width=\"3\">"), drawn("<html>")), (None, None));
+    }
+    #[test]
+    fn only_what_can_be_drawn_anew_is_made_larger() {
+        let s = |any| Shot { id: 1, file: "a".into(), w: 100, h: 50, any };
+        assert_eq!((s(false).fit(400.0, 400.0), s(true).fit(400.0, 400.0), s(false).fit(50.0, 400.0)), ((100.0, 50.0), (400.0, 200.0), (50.0, 25.0)));
+    }
+    #[test]
+    fn files_are_found_as_they_are_written() {
+        let d = std::env::temp_dir().join(format!("pics-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let svg = d.join("一 张.svg");
+        std::fs::write(&svg, "<svg width='10' height='20'/>").unwrap();
+        let p = Pics::new(None);
+        for s in ["一 张.svg", "./一 张.svg", "%E4%B8%80%20%E5%BC%A0.svg", &qingqi::to_uri(&svg)] { assert_eq!(p.named(s, &d).map(|s| (s.w, s.h)), Some((10, 20)), "{s}"); }
+        assert!(p.named("https://a.b/一 张.svg", &d).is_none() && p.named("", &d).is_none() && p.named(".", &d).is_none());
+        let old = p.named("一 张.svg", &d).unwrap();
+        std::fs::write(&svg, "<svg width='100' height='20'/>").unwrap();
+        let new = p.named("一 张.svg", &d).unwrap();
+        assert!(new.w == 100 && new.id != old.id);
+        std::fs::write(d.join("a.png"), "no picture").unwrap();
+        assert!(p.named("a.png", &d).is_none());
+        std::fs::remove_dir_all(&d).ok();
+        assert!(p.named("一 张.svg", &d).is_none());
+    }
+    #[test]
+    fn one_taken_on_its_side_is_known() {
+        let mut b = b"\xff\xd8\xff\xe1\0\x22Exif\0\0MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0".to_vec();
+        assert!(is_turned(&b));
+        let n = b.len(); b[n - 3] = 1;
+        assert!(!is_turned(&b) && !is_turned(b"\xff\xd8"));
+    }
+    #[test]
+    fn what_shines_through_and_what_does_not() {
+        let mut d = [10u8, 20, 30, 255].repeat(400);
+        assert_eq!(shine(&d), None);
+        corners(&mut d, 20, 20, 6.0);
+        assert!(d[3] == 0 && d[(19 * 20 + 19) * 4 + 3] == 0 && d[(10 * 20 + 10) * 4 + 3] == 255 && d[10 * 4 + 3] == 255);
+        assert_eq!(shine(&[0u8, 0, 0, 0].repeat(300).into_iter().chain([0, 0, 0, 255].repeat(100)).collect::<Vec<_>>()), Some(0.0));
+    }
+}

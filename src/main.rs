@@ -9,6 +9,7 @@ mod look;
 mod md;
 mod menu;
 mod page;
+mod pics;
 mod portal;
 mod rich;
 mod say;
@@ -21,6 +22,7 @@ fn main() {
     let arg = |i: usize| std::env::args().nth(i).unwrap_or_default();
     match arg(1).as_str() {
         "" => {}
+        "--pictures" => return qingqi::pictures::serve(false, |_| None),
         "--choose" => return portal::serve(&arg(2), &arg(3)),
         "--settings" => return print!("{}", look::reference()),
         "--version" => return println!("litemiyu-desktop {}", env!("CARGO_PKG_VERSION")),

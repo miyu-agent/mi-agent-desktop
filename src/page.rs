@@ -12,6 +12,7 @@ use qingqi::paint::{Line, Painter};
 
 use crate::look::{Look, Set, Tone, a, mix};
 use crate::md::{self, Block, Tint};
+use crate::pics::{Net, Pics, Shot, is_far};
 use crate::rich::{self, Rich, Span, plain};
 use crate::signs::Sign;
 use crate::say::{self, SEP};
@@ -19,7 +20,7 @@ use crate::talk::{File, From, Kind, Part, State, Step, Tell, Turn, span};
 
 /// What a press on something in the conversation does.
 #[derive(Clone, PartialEq, Debug)]
-pub enum Act { /** The steps of a part are shown or not. */ Group(u32), /** So is everything about one of them. */ Step(u32, u32), Link(Box<str>), Copy(Rc<str>), CopyAsk, CopyTurn, Undo, /** Has the message answered once more. */ Redo, Edit, Again, Model }
+pub enum Act { /** The steps of a part are shown or not. */ Group(u32), /** So is everything about one of them. */ Step(u32, u32), Link(Box<str>), Copy(Rc<str>), /** A picture, as large as there's room for. */ Show(std::path::PathBuf), /** One from the net. */ Fetch(Box<str>), CopyAsk, CopyTurn, Undo, /** Has the message answered once more. */ Redo, Edit, Again, Model }
 /// Something that can be pressed.
 pub struct Hit { pub at: [f32; 4], pub act: Act, pub hint: &'static str, /** Which sign it has, how large, where, and its colour otherwise and under the pointer. Without the first it's only there under the pointer. */ pub sign: Option<(Sign, [f32; 4], Option<Color>, Color)>, /** Behind it under the pointer. */ pub over: Color, pub round: f32, /** Only there while the pointer is on the part it's in. */ pub shy: bool }
 pub enum Put {
@@ -33,6 +34,7 @@ pub enum Put {
     Tail { at: [f32; 4], line: Rc<Line>, style: Style, color: Color },
     Fill { at: [f32; 4], round: f32, color: Color },
     Sign { at: [f32; 4], sign: Sign, color: Color },
+    Shot { at: [f32; 4], shot: Rc<Shot>, round: f32 },
     /// One that comes and goes.
     Breath { at: [f32; 2], line: Rc<Line>, style: Style, color: Color },
     /// One that turns.
@@ -53,13 +55,27 @@ impl Fold {
     pub fn is_steps(self) -> bool { matches!(self, Fold::Steps | Fold::Body(_) | Fold::Shut(_)) }
 }
 /// Whether something is there while a step isn't open. `now` when others may still follow it.
-pub fn has_shut(s: &Step, now: bool) -> bool { !s.open && if s.kind == Kind::Think { now && !s.text.trim().is_empty() } else { !s.command.is_empty() && s.state != State::Prepares && s.kind != Kind::Agent } }
+pub fn has_shut(s: &Step, now: bool) -> bool { !s.open && if s.kind == Kind::Think { now && !s.text.trim().is_empty() } else { shows(s) || !s.command.is_empty() && s.state != State::Prepares && s.kind != Kind::Agent } }
+/// There are pictures that belong to it, once it's over.
+fn shows(s: &Step) -> bool { !s.pics.is_empty() && s.state == State::Done }
 /// Others may still follow these steps.
 pub fn goes_on(t: &Turn, part: usize, live: bool) -> bool { live && part + 1 == t.parts.len() || matches!(&t.parts[part], Part::Steps { v, .. } if v.iter().any(Step::is_on)) }
 pub struct Chunk { of: u64, /** Which part of the turn it's of. */ pub part: u32, /** Which of that part's. */ pub sub: u32, pub h: f32, pub puts: Vec<Put>, pub hits: Vec<Hit>, pub fold: Fold, /** Where the links of its texts lead to, with the text's number. */ links: Vec<(u64, Box<str>)>, /** An answer begins with it. */ pub answer: bool }
 
 /// Everything that how things are laid out depends on.
-pub struct Way<'a> { pub p: &'a mut Painter, /** Pixels per point. */ pub k: f32, /** In pixels. */ pub w: f32, pub look: &'a Look, pub tone: &'a Tone, pub set: &'a Set }
+pub struct Way<'a> { pub p: &'a mut Painter, /** Pixels per point. */ pub k: f32, /** In pixels. */ pub w: f32, pub look: &'a Look, pub tone: &'a Tone, pub set: &'a Set, pub pics: &'a Pics, /** Where the session is. */ pub dir: &'a std::path::Path }
+impl Way<'_> {
+    /// Changes with the pictures in an answer, as they're now.
+    fn state(&self, b: &Block) -> u64 {
+        match b {
+            Block::Pics(v) => hash(&v.iter().map(|(_, s)| (self.pics.net(s), self.pics.named(s, self.dir).map(|s| s.id))).collect::<Vec<_>>()),
+            Block::Quote(v) => v.iter().fold(0, |n, b| n ^ self.state(b)),
+            Block::List(v) => v.iter().flat_map(|v| &v.1).fold(0, |n, b| n.rotate_left(1) ^ self.state(b)),
+            _ => 0,
+        }
+    }
+    fn ids(&self, s: &Step) -> Vec<Option<u64>> { if shows(s) { s.pics.iter().map(|p| self.pics.named(p, self.dir).map(|s| s.id)).collect() } else { vec![] } }
+}
 
 /// More of what a command wrote isn't laid out.
 const MOST: usize = 200_000;
@@ -85,14 +101,14 @@ pub fn turn(w: &mut Way, t: &Turn, last: bool, live: bool, waits: bool, shown: i
         out.push(Rc::new(pen.c));
     };
     match &t.from {
-        From::User { text, files } => put(w, 0, 0, hash(&(text, files.iter().map(|f| (&f.name, f.picture)).collect::<Vec<_>>(), t.id.is_some())), Fold::No, &mut |p| p.asked(text, files, t.id.is_some())),
+        From::User { text, files } => put(w, 0, 0, hash(&(text, files.iter().map(|f| (&f.name, f.picture, f.src.as_ref().and_then(|p| w.pics.of(p)).map(|s| s.id))).collect::<Vec<_>>(), t.id.is_some())), Fold::No, &mut |p| p.asked(text, files, t.id.is_some())),
         From::Woke(v) => for (i, s) in v.iter().enumerate() { put(w, 0, i as u32, hash(&(1, s)), Fold::No, &mut |p| p.note(Tell::Woke, s)); },
         From::Nobody => {}
     }
     for (i, part) in t.parts.iter().enumerate() {
         let n = i as u32 + 1;
         match part {
-            Part::Say(s) => { let v = md::read(s); let last = v.len(); for (j, b) in v.iter().enumerate() { put(w, n, j as u32, hash(&(b, j == 0, j + 1 == last)), Fold::No, &mut |p| p.answer(b, j == 0, j + 1 == last)); } }
+            Part::Say(s) => { let v = md::read(s); let last = v.len(); for (j, b) in v.iter().enumerate() { put(w, n, j as u32, hash(&(b, j == 0, j + 1 == last, w.state(b))), Fold::No, &mut |p| p.answer(b, j == 0, j + 1 == last)); } }
             Part::User(s) => put(w, n, 0, hash(&(2, s)), Fold::No, &mut |p| p.asked(s, &[], false)),
             Part::Note { how, text, .. } => put(w, n, 0, hash(&(how, text)), Fold::No, &mut |p| p.note(*how, text)),
             Part::Steps { v, span: s, .. } => {
@@ -108,8 +124,8 @@ pub fn turn(w: &mut Way, t: &Turn, last: bool, live: bool, waits: bool, shown: i
                     let of = if s.kind == Kind::Think { hash(&(of, &s.text)) } else { of } ^ hash(&s.since.map(|t| format!("{t:?}")));
                     put(w, n, j * 3 + 1, of, Fold::Steps, &mut |p| p.step(i as u32, j, s, first, end, now));
                     // What isn't to be there any more stays as it was until it's folded up.
-                    if shown(i, Fold::Shut(j)) { put(w, n, j * 3 + 2, hash(&(7, &s.command, if s.kind == Kind::Think { &s.text } else { "" })), Fold::Shut(j), &mut |p| p.shut(t.key, i as u32, j, s)); }
-                    if shown(i, Fold::Body(j)) { put(w, n, j * 3 + 3, hash(&(5, s.kind, &s.command, &s.text, s.state)), Fold::Body(j), &mut |p| p.body(t.key, i as u32, j, s)); }
+                    if shown(i, Fold::Shut(j)) { put(w, n, j * 3 + 2, hash(&(7, &s.command, if s.kind == Kind::Think { &s.text } else { "" }, w.ids(s))), Fold::Shut(j), &mut |p| p.shut(t.key, i as u32, j, s)); }
+                    if shown(i, Fold::Body(j)) { put(w, n, j * 3 + 3, hash(&(5, s.kind, &s.command, &s.text, s.state, w.ids(s))), Fold::Body(j), &mut |p| p.body(t.key, i as u32, j, s)); }
                 } }
                 put(w, n, 1 << 19, 5, Fold::No, &mut |p| p.c.h = p.px(10.0));
             }
@@ -123,7 +139,7 @@ pub fn turn(w: &mut Way, t: &Turn, last: bool, live: bool, waits: bool, shown: i
         let again = last && matches!(t.from, From::User { .. });
         put(w, n, 1, hash(&(&f.class, &f.title, &f.about, again)), Fold::No, &mut |p| p.fail(&f.title, &f.about, again));
     }
-    if let Some(e) = t.end.as_ref().filter(|e| e.cut || !e.line.is_empty()) { let said = t.parts.iter().any(|p| matches!(p, Part::Say(_))); put(w, n, 2, hash(&(e.cut, &e.line, said)), Fold::No, &mut |p| p.end(&e.line, said)); }
+    if let Some(e) = t.end.as_ref().filter(|e| e.cut || !e.line.is_empty()) { let said = t.parts.iter().any(|p| matches!(p, Part::Say(_))); let again = t.id.is_some() && matches!(t.from, From::User { .. }); put(w, n, 2, hash(&(e.cut, &e.line, said, again)), Fold::No, &mut |p| p.end(&e.line, said, again)); }
     out
 }
 
@@ -174,11 +190,45 @@ impl Pen<'_, '_> {
         self.c.hits.push(Hit { at: [x, y, s, s], act, hint, sign: Some((sign, [x + (s - i) / 2.0, y + (s - i) / 2.0, i, i], Some(t.faint), t.ink)), over: t.over, round: self.px(self.w.look.r6), shy });
     }
 
+    /// Pictures beside each other, each no larger than that, and in as many rows as it takes. Says how high all of it is.
+    fn shots(&mut self, v: &[Rc<Shot>], x: f32, y: f32, w: f32, (most, high): (f32, f32), end: bool) -> f32 {
+        let l = *self.w.look;
+        let (gap, round) = (self.px(8.0), self.px(l.r10));
+        let mut rows: Vec<Vec<(Rc<Shot>, (f32, f32))>> = vec![];
+        let mut used = f32::MAX;
+        for s in v {
+            // One that's drawn is as large as it says, but a small sign is still worth a look.
+            let own = if s.any { (self.px(l.n.thumb) / s.h.max(1) as f32).max(self.w.k) } else { f32::MAX };
+            let d = s.fit(most.min(w).min(s.w as f32 * own), high.min(s.h as f32 * own));
+            if used + d.0 > w { rows.push(vec![]); used = 0.0; }
+            used += d.0 + gap;
+            rows.last_mut().unwrap().push((s.clone(), d));
+        }
+        let mut at = 0.0;
+        for r in rows {
+            let tall = r.iter().map(|s| s.1.1).fold(0.0, f32::max);
+            let mut x = if end { x + w - r.iter().map(|s| s.1.0 + gap).sum::<f32>() + gap } else { x };
+            for (s, d) in r {
+                let q = [x.round(), (y + at).round(), d.0, d.1];
+                self.c.hits.push(Hit { at: q, act: Act::Show(s.file.clone()), hint: "查看大图", sign: None, over: [0; 4], round, shy: false });
+                self.c.puts.push(Put::Shot { at: q, shot: s, round });
+                x += d.0 + gap;
+            }
+            at += tall + gap;
+        }
+        (at - gap).max(0.0)
+    }
+    fn of(&self, s: &Step) -> Vec<Rc<Shot>> { if shows(s) { s.pics.iter().filter_map(|p| self.w.pics.named(p, self.w.dir)).collect() } else { vec![] } }
+
     /// What the user wrote, at the right.
     fn asked(&mut self, text: &str, files: &[File], known: bool) {
         let (w, t, l) = (self.w.w, self.w.tone, *self.w.look);
         let most = (w * 0.78).min(self.px(620.0));
         let mut y = 0.0;
+        let (mut shots, mut rest) = (vec![], vec![]);
+        for f in files { match f.src.as_ref().and_then(|p| self.w.pics.of(p)) { Some(s) => shots.push(s), None => rest.push(f) } }
+        let files = rest;
+        if !shots.is_empty() { y += self.shots(&shots, w - most, 0.0, most, (self.px(360.0), self.px(l.n.sent)), true) + self.px(6.0); }
         if !files.is_empty() {
             let (high, pad, gap, i) = (self.px(32.0), self.px(10.0), self.px(6.0), self.px(14.0));
             // From the right, and on to another line when there's no more room.
@@ -214,7 +264,7 @@ impl Pen<'_, '_> {
         }
         let s = self.px(28.0);
         let mut x = w;
-        if known { for (sign, act, hint) in [(Sign::Undo, Act::Undo, "撤回到这里"), (Sign::Again, Act::Redo, "重新运行"), (Sign::Pen, Act::Edit, "编辑后重新发送")] { x -= s; self.button(sign, x, y, act, hint, true); } }
+        if known { for (sign, act, hint) in [(Sign::Undo, Act::Undo, "撤回到这里"), (Sign::Pen, Act::Edit, "编辑后重新发送")] { x -= s; self.button(sign, x, y, act, hint, true); } }
         if !text.is_empty() { self.button(Sign::Copy, x - s, y, Act::CopyAsk, "复制", true); }
         self.c.h = y + self.px(28.0);
     }
@@ -360,6 +410,8 @@ impl Pen<'_, '_> {
             self.c.puts.push(Put::Roll { at: [left, -self.px(3.0), w - left, high], id: hash(&(turn, part, n)), rich: r });
             y += high + self.px(5.0);
         } else {
+            let shots = self.of(s);
+            if !shots.is_empty() && l.n.thumb >= 1.0 { y += self.shots(&shots, left, 0.0, w - left, (self.px(l.n.thumb * 2.0), self.px(l.n.thumb)), false) + self.px(4.0); }
             let rest = self.command(s).1;
             if !rest.is_empty() {
                 let (high, mono) = (self.px(l.t4 * 1.6), self.style(l.t4, false, true));
@@ -396,9 +448,13 @@ impl Pen<'_, '_> {
                 }
                 y += self.px(5.0);
             }
+            let shots = self.of(s);
+            if !shots.is_empty() { y += self.shots(&shots, left, y, w - left, (w - left, self.px(l.n.picture)), false) + self.px(8.0); }
             let (px, py) = (self.px(12.0), self.px(9.0));
             let body = if s.kind == Kind::Agent && !s.command.is_empty() { format!("{}\n\n{}", s.command, s.text) } else { s.text.clone() };
             let (body, rest) = clip(body.trim_end());
+            // A picture is all that came of it.
+            if body.is_empty() && !shots.is_empty() { let y = y.ceil(); self.rail(0.0, y); self.c.h = y; return; }
             y += self.px(2.0);
             let back = self.c.puts.len();
             let h = if body.is_empty() {
@@ -452,12 +508,13 @@ impl Pen<'_, '_> {
         }
         self.c.h = y + high + self.px(6.0);
     }
-    fn end(&mut self, line: &str, said: bool) {
+    fn end(&mut self, line: &str, said: bool, again: bool) {
         let (t, st, high) = (self.w.tone, self.style(self.w.look.t4, false, false), self.px(28.0));
-        let room = self.w.w - self.px(36.0);
+        let room = self.w.w - self.px(64.0);
         let line = self.cut(if line.is_empty() { "已中断" } else { line }, st, room, Cut::End);
-        let x = self.parts(&[(line, st, t.faint)], 0.0, high, false, "\n\n");
-        if said { self.button(Sign::Copy, x + self.px(4.0), 0.0, Act::CopyTurn, "复制回答", false); }
+        let mut x = self.parts(&[(line, st, t.faint)], 0.0, high, false, "\n\n") + self.px(4.0);
+        if said { self.button(Sign::Copy, x, 0.0, Act::CopyTurn, "复制回答", false); x += high; }
+        if again { self.button(Sign::Again, x, 0.0, Act::Redo, "重新运行", false); }
         self.c.h = high;
     }
 
@@ -547,7 +604,33 @@ impl Pen<'_, '_> {
                 h
             }
             Block::Table { head, rows, end } => self.table(head, rows, end, x, y, w),
+            Block::Pics(v) => {
+                let shots: Vec<_> = v.iter().map(|(_, s)| self.w.pics.named(s, self.w.dir)).collect();
+                let there: Vec<_> = shots.iter().flatten().cloned().collect();
+                let mut at = if there.is_empty() { 0.0 } else { self.shots(&there, x, y, w, (w, self.px(l.n.picture)), false) + self.px(8.0) };
+                for ((name, src), _) in v.iter().zip(&shots).filter(|s| s.1.is_none()) { at += self.absent(name, src, x, y + at, w) + self.px(8.0); }
+                at - self.px(8.0)
+            }
         }
+    }
+    /// Stands for a picture that isn't here: it's on the net, or there's none.
+    fn absent(&mut self, name: &str, src: &str, x: f32, y: f32, w: f32) -> f32 {
+        let (t, l) = (self.w.tone, *self.w.look);
+        let (high, pad, i, st, small) = (self.px(l.h36 + 4.0), self.px(12.0), self.px(15.0), self.base(), self.style(l.t4, false, false));
+        let far = is_far(src);
+        let (what, color) = match self.w.pics.net(src) { _ if !far => ("找不到这个文件", t.faint), Net::Comes => ("正在下载", t.dim), Net::Bad => ("没有下载成功，再试一次", t.bad), _ => ("下载并显示", t.link) };
+        // Whose it is comes before what it's called: that's who will know.
+        let from = if far { src.split_once("://").map_or(src, |s| s.1).split(['/', '?', '#']).next().unwrap_or_default().rsplit('@').next().unwrap_or_default() } else { src };
+        let (end, wide) = (self.wide(what, small), w.min(self.px(560.0)));
+        self.c.puts.push(Put::Fill { at: [x, y, wide, high], round: self.px(l.r12), color: t.code });
+        self.sign(Sign::Pic, 15.0, x + pad, y, high, t.dim);
+        let (mut at, stop) = (x + pad + i + self.px(9.0), x + wide - pad - end - self.px(14.0));
+        let name = if name.trim().is_empty() { "图片" } else { name.trim() };
+        at += self.label(name, st, t.ink, at, y, high, ((stop - at) * 0.6).max(0.0)) + self.px(9.0);
+        self.label(from, small, t.faint, at, y, high, (stop - at).max(0.0));
+        self.label(what, small, color, x + wide - pad - end, y, high, f32::MAX);
+        if far && self.w.pics.net(src) != Net::Comes { self.c.hits.push(Hit { at: [x, y, wide, high], act: Act::Fetch(src.into()), hint: "", sign: None, over: t.over, round: self.px(l.r12), shy: false }); }
+        high
     }
     fn blocks(&mut self, v: &[Block], x: f32, y: f32, w: f32) -> f32 {
         let mut at = 0.0;

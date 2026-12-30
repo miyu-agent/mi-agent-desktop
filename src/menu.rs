@@ -16,7 +16,7 @@ use crate::say::{SEP, clock, count, part};
 type El = el::El<Do>;
 
 #[derive(Clone, PartialEq, Debug)]
-pub enum Cmd { Pin(String), Rename(String), CopyId(String), Delete(String), Model(String), Effort(String), Dir(String), OtherDir, Preset(String), /** It's written into the field. */ Slash(String), /** It's sent at once. */ Say(&'static str), Files, Pictures, Copy, All(/** Of the field, not of the conversation. */ bool), Paste, Show(String), CopyDir(String), NewIn(String), Project(String), StopTimer(String), /** What this program does itself, by its name. */ Own(&'static str) }
+pub enum Cmd { Pin(String), Rename(String), CopyId(String), Delete(String), PinAll, DeleteAll, Model(String), Effort(String), Dir(String), OtherDir, Preset(String), /** It's written into the field. */ Slash(String), /** It's sent at once. */ Say(&'static str), Files, Pictures, Copy, All(/** Of the field, not of the conversation. */ bool), Paste, Show(String), CopyDir(String), NewIn(String), Project(String), StopTimer(String), /** What this program does itself, by its name. */ Own(&'static str) }
 #[derive(Clone, PartialEq, Debug)]
 pub struct Entry { pub label: String, pub sign: Option<Sign>, /** At the right: a key, or what there is to say about it. */ pub key: String, /** It's one of several, and whether it's the one. */ pub tick: Option<bool>, pub bad: bool, pub off: bool, pub cmd: Cmd }
 #[derive(Clone, PartialEq, Debug)]
@@ -36,6 +36,8 @@ pub fn session(s: &Session, k: &Keep) -> Vec<Row> {
     let busy = s.busy.is_some();
     vec![entry(if k.pins.contains(&id) { "取消置顶" } else { "置顶" }, Sign::Pin, Cmd::Pin(id.clone())), with(entry("重命名…", Sign::Pen, Cmd::Rename(id.clone())), |e| e.off = busy), entry("复制会话编号", Sign::Copy, Cmd::CopyId(id.clone())), Row::Line, with(entry("删除…", Sign::Bin, Cmd::Delete(id)), |e| e.bad = true)]
 }
+/// The same for several at once.
+pub fn several(v: &[String], k: &Keep) -> Vec<Row> { vec![entry(if v.iter().all(|i| k.pins.contains(i)) { "取消置顶" } else { "置顶" }, Sign::Pin, Cmd::PinAll), Row::Line, with(entry(&format!("删除 {} 个会话…", v.len()), Sign::Bin, Cmd::DeleteAll), |e| e.bad = true)] }
 /// So many models can be looked through at once.
 const MANY: usize = 12;
 /// What's compared when something is looked for: `opus 5.5` is `claude-opus-5-5` too.

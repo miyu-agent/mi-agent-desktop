@@ -1,6 +1,6 @@
 # Maintainer: shorin
 pkgname=litemiyu-desktop
-pkgver=0.4.0.r20.gee43c64
+pkgver=0.4.0.r21.gf185fb6
 pkgrel=1
 pkgdesc='A window for LiteMiyu: conversations, steps and models'
 arch=('x86_64')
@@ -10,6 +10,9 @@ optdepends=('litemiyu: what does the work; one that is in ~/.local/bin will do a
             'vulkan-driver: draw with the GPU'
             'xdg-desktop-portal: choose files and folders'
             'xdg-utils: open links and folders'
+            'librsvg: show pictures that are drawn, such as SVG'
+            'gdk-pixbuf2: show other pictures'
+            'curl: fetch pictures that are on the web, once that is asked for'
             'imagemagick: attach pictures that are too large, or of a kind that models cannot read'
             'ttf-nerd-fonts-symbols: the signs before the steps, as in the terminal')
 # The smallest build also needs a nightly Rust with its source: rustup component add rust-src
