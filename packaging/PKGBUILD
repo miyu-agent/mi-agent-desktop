@@ -1,0 +1,72 @@
+# Maintainer: shorin
+pkgname=litemiyu-desktop
+pkgver=0.4.0.r0.g0000000
+pkgrel=1
+pkgdesc='A window for LiteMiyu: conversations, steps and models'
+arch=('x86_64')
+license=('custom')
+depends=('glibc' 'libgcc' 'wayland' 'fontconfig' 'freetype2' 'harfbuzz' 'libxkbcommon' 'hicolor-icon-theme')
+optdepends=('litemiyu: what does the work; one that is in ~/.local/bin will do as well'
+            'vulkan-driver: draw with the GPU'
+            'xdg-desktop-portal: choose files and folders'
+            'xdg-utils: open links and folders'
+            'imagemagick: attach pictures that are too large, or of a kind that models cannot read'
+            'ttf-nerd-fonts-symbols: the signs before the steps, as in the terminal')
+# The smallest build also needs a nightly Rust with its source: rustup component add rust-src
+makedepends=('cargo' 'git' 'lld' 'librsvg')
+# The last commit of the checkout this file is in, and of qingqi beside it. Until qingqi's branch `area` is published it can't come from anywhere else.
+_here=$(dirname "$(dirname "$(realpath "${BASH_SOURCE[0]}")")")
+source=("$pkgname::git+file://$_here"
+        "qingqi::git+file://${QINGQI:-$(dirname "$_here")/qingqi}")
+sha256sums=('SKIP' 'SKIP')
+options=('!debug')
+
+pkgver() {
+  cd "$pkgname"
+  printf '%s.r%s.g%s' "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)" "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+}
+
+prepare() {
+  cd "$pkgname"
+  mkdir -p .cargo
+  cat > .cargo/config.toml <<END
+[patch."https://github.com/Shorin-Linux/qingqi"]
+qingqi = { path = "$srcdir/qingqi/crates/ui" }
+qingqi-core = { path = "$srcdir/qingqi/crates/core" }
+END
+  cargo fetch --locked --target "$CARCH-unknown-linux-gnu"
+}
+
+build() {
+  cd "$pkgname"
+  export CARGO_TARGET_DIR=target
+  local target="$CARCH-unknown-linux-gnu" std="$(rustc --print sysroot)/lib/rustlib/src/rust/library/Cargo.lock"
+  export RUSTFLAGS="-Clink-arg=-fuse-ld=lld -Clink-arg=-Wl,-z,relro,-z,now,-z,pack-relative-relocs,--icf=all"
+  if [[ $(rustc --version) == *nightly* && -f $std ]]; then
+    # Builds the standard library too, for size and without the text of panics.
+    RUSTFLAGS+=" -Zunstable-options -Cpanic=immediate-abort -Cforce-unwind-tables=no" CARGO_PROFILE_RELEASE_PANIC=immediate-abort \
+      cargo build --locked --release --target "$target" -Z panic-immediate-abort -Z build-std=std,panic_abort -Z build-std-features=optimize_for_size
+  else
+    cargo build --frozen --release --target "$target"
+  fi
+}
+
+check() {
+  cd "$pkgname"
+  export CARGO_TARGET_DIR=target
+  # Built without what only makes the program small, which takes half the time.
+  CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 cargo test --frozen --release
+}
+
+package() {
+  cd "$pkgname"
+  install -Dm755 "target/$CARCH-unknown-linux-gnu/release/litemiyu-desktop" -t "$pkgdir/usr/bin"
+  install -Dm644 data/litemiyu-desktop.desktop -t "$pkgdir/usr/share/applications"
+  install -Dm644 data/settings.conf -t "$pkgdir/usr/share/doc/$pkgname"
+  install -Dm644 data/litemiyu-desktop.svg -t "$pkgdir/usr/share/icons/hicolor/scalable/apps"
+  local size
+  for size in 16 24 32 48 64 128 256; do
+    install -d "$pkgdir/usr/share/icons/hicolor/${size}x$size/apps"
+    rsvg-convert -w $size -h $size data/litemiyu-desktop.svg -o "$pkgdir/usr/share/icons/hicolor/${size}x$size/apps/litemiyu-desktop.png"
+  done
+}

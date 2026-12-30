@@ -8,6 +8,14 @@
 
 git、后台命令和子代理的列表、设置界面还没有。界面只有中文。
 
+## 安装
+
+```sh
+cd packaging && makepkg -si
+```
+
+装好以后，从程序菜单打开“LiteMiyu”，或者运行 `litemiyu-desktop`。它使用已经安装的 `litemiyu`，找不到时再看 `~/.local/bin`。清气要和这个目录放在一起，或者用 `QINGQI=目录` 指定。
+
 ## 运行
 
 ```sh

@@ -34,7 +34,10 @@ pub struct Link<T> { child: Option<Child>, to: Option<mpsc::Sender<String>>, fro
 impl<T> Link<T> {
     /// Starts it. `wake` is called from another thread whenever there's something to be heard. What it says on stderr goes into `log`.
     pub fn open(program: &str, log: Option<std::fs::File>, wake: impl Fn() + Send + 'static) -> Result<Self, String> {
-        let mut c = Command::new(program);
+        // What was put there by hand isn't found by programs that the desktop starts, on some systems.
+        let own = qingqi::home().join(".local/bin").join(program);
+        let known = program.contains('/') || std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(program).is_file()));
+        let mut c = if !known && own.is_file() { Command::new(own) } else { Command::new(program) };
         c.arg("acp").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(log.map_or_else(Stdio::null, Stdio::from));
         let mut child = c.spawn().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { format!("找不到程序 {program}") } else { format!("{program} 无法启动：{e}") })?;
         let (mut stdin, stdout) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
