@@ -11,6 +11,8 @@ mod git;
 mod graph;
 mod head;
 mod keep;
+mod lanes;
+mod logo;
 mod look;
 mod md;
 mod menu;

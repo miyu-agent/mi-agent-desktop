@@ -8,7 +8,7 @@ use crate::app::{App, Dialog, Do, Focus, Page, Shape};
 use crate::bend::mark;
 use crate::desk::{Session, Stage, unix};
 use crate::flow::{behind, turning};
-use crate::git::{How, Op};
+use crate::git::Op;
 use crate::head::Head;
 use crate::keep::{name, short};
 use crate::look::{a, mix, over};
@@ -546,9 +546,9 @@ impl App {
             Dialog::Rename(_) => ("重命名".into(), String::new(), "改名", false),
             Dialog::Costs { text, .. } => ("切换预设".into(), text.clone(), "切换", false),
             Dialog::Picture(_) | Dialog::Help | Dialog::Raw => Default::default(),
-            Dialog::Switch(op, n) => (if matches!(op, Op::Branch(_)) { "新建并切换分支？" } else { "切换分支？" }.into(), format!("有 {n} 个会话正在这个仓库里工作，切换以后它们用到的文件会跟着变。"), "切换", false),
-            Dialog::Push { to, n, new } => (format!("推送到 {to}？"), if *n == 0 { "会在远程仓库里新建这个分支，其他人可以看到。".into() } else { format!("会把 {n} 个提交上传到远程仓库{}，其他人可以看到。", if *new { "的新分支" } else { "" }) }, "推送", false),
-            Dialog::DropFile(f) => ("放弃这个文件的改动？".into(), format!("{} 会{}。", f.path, if f.how == How::New { "移到回收站" } else { "恢复成暂存的或者上一次提交的内容，不能撤销" }), "放弃改动", true),
+            Dialog::Switch(op, n) => (if matches!(op, Op::Branch(_) | Op::BranchAt(..)) { "新建并切换分支？" } else { "切换分支？" }.into(), format!("有 {n} 个会话正在这个仓库里工作，切换以后它们用到的文件会跟着变。"), "切换", false),
+            Dialog::BranchAt(id) => ("新建分支".into(), format!("从提交 {} 开始，建好以后切换过去。", &id[..id.len().min(7)]), "新建", false),
+            Dialog::Git { title, about, yes, bad, .. } => (title.clone(), about.clone(), yes, *bad),
             Dialog::Said(s) => ("git 没有完成".into(), s.clone(), "好", false),
             Dialog::Quit(n) => ("现在退出？".into(), format!("还有 {n} 个会话在工作，退出以后它们会停止。已经完成的内容不会丢失。"), "退出", true),
         };
@@ -556,9 +556,9 @@ impl App {
         if let Dialog::Raw = d { return self.raw(s); }
         let mut e = col().key("dialog").w(w).padding(22.0).radius(l.r16).fill(t.menu).border(t.edge).shadow(40.0).on_press(Do::Nothing).child(text(title, l.t2, t.ink).bold().cut(Cut::Wrap(3)).w_full());
         if !about.is_empty() { e = e.child(text(about, l.t3, t.dim).cut(Cut::Wrap(12)).line(l.t3 * 1.5).w_full().pt(8.0)); }
-        if let Dialog::Rename(_) = d { e = e.child(col().w_full().pt(12.0).child(row().w_full().h(l.h38).px(12.0).radius(l.r10).center_y().fill(t.used).key("name").on_press(Do::Name).child(field(&self.name, "标题", l.t3, t.ink, t.faint, t.select).key("name-text").w_full()))); }
+        if let Dialog::Rename(_) | Dialog::BranchAt(_) = d { let hint = if matches!(d, Dialog::Rename(_)) { "标题" } else { "分支的名字" }; e = e.child(col().w_full().pt(12.0).child(row().w_full().h(l.h38).px(12.0).radius(l.r10).center_y().fill(t.used).key("name").on_press(Do::Name).child(field(&self.name, hint, l.t3, t.ink, t.faint, t.select).key("name-text").w_full()))); }
         let go = if bad { row().h(l.h36).px(14.0).radius(l.r10).center_y().key("yes").label(yes).fill(t.soft).hover(t.over).press(t.press).on_press(Do::Yes).child(self.t(yes, t.bad).bold()) } else { self.main(yes, "yes", Do::Yes) };
-        e = e.child(row().w_full().pt(16.0).gap(8.0).child(el::el().grow(1.0)).children((!matches!(d, Dialog::Said(_))).then(|| self.plain("取消", None, "no", Do::No))).child(go));
+        e = e.child(row().w_full().pt(16.0).gap(8.0).child(el::el().grow(1.0)).children((!matches!(d, Dialog::Said(_))).then(|| self.plain("取消", None, "no", Do::No))).children(matches!(d, Dialog::Git { always: true, .. }).then(|| self.plain("总是这样", None, "always", Do::Git(crate::changes::Go::Always)))).child(go));
         self.shaded(e)
     }
 }
@@ -596,6 +596,8 @@ pub fn moment(ms: i64, long: bool) -> String {
 }
 /// The day of something that's long ago.
 pub fn day(at: i64) -> String { let m = parts(at); format!("{}-{:02}-{:02}", m.tm_year + 1900, m.tm_mon + 1, m.tm_mday) }
+/// The day and the time of something.
+pub fn exact(at: i64) -> String { let m = parts(at); format!("{} {:02}:{:02}", day(at), m.tm_hour, m.tm_min) }
 /// When something was, as it's said in a list.
 fn when(at: i64, day: i64, year: i64) -> String {
     let m = parts(at);
