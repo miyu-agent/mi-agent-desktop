@@ -84,7 +84,7 @@ impl App {
             page = page.child(self.sign(Sign::Web, 28.0, t.faint)).child(text("输入网址，或者让 AI 打开一个。你和 AI 看到的是同一个页面", l.t3, t.dim).cut(Cut::Wrap(3)).text_center().w_full());
         } else if tab.is_some_and(|t| t.crashed) {
             page = page.child(self.t("这个网页崩溃了", t.dim)).child(self.plain("重新加载", Some(Sign::Again), "web-reload", Do::Web(Act::Step("reload"))));
-        } else { page = page.child(self.spin(20.0)); }
+        } else if b.frame.is_none() { page = page.child(self.spin(20.0)); }
         // The corners of what lies over the rest are round, and a frame's aren't.
         if self.fits() { e.child(page) } else { e.child(col().w_full().grow(1.0).px(8.0).pb(8.0).child(page)) }
     }
