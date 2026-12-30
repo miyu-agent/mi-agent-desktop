@@ -352,7 +352,7 @@ impl Flow {
                     if rich.high() > q[3] + 0.5 { for g in &mut v.p.quads[from..] { let t = ((g.rect[1] + g.rect[3] - q[1]) / (line * 1.6)).clamp(0.0, 1.0); g.color[3] = (g.color[3] as f32 * t) as u8; } }
                 }
                 Put::Fill { at, round, color } => { let q = on(*at); v.p.rect([q[0].round(), q[1].round(), q[2].round().max(1.0), q[3].round().max(1.0)], *round, *color); }
-                Put::Sign { at, sign, color, soft } => { let i = v.signs.get(*sign, at[2].round() as u32); v.p.picture(&i, on(*at), bright(*v.tone, *soft, *color)); }
+                Put::Sign { at, sign, color } => { let i = v.signs.get(*sign, at[2].round() as u32); v.p.picture(&i, on(*at), *color); }
                 Put::Spin { at, color } => { let (n, d) = turning(self.since); let i = v.signs.spin(n, at[2].round() as u32); v.p.picture(&i, on(*at), *color); if qingqi::design::motion() { sooner(next, d); } }
                 Put::Clock { at, since, tail, style, color } => { let l = v.p.line(&(say::clock(since.elapsed().as_secs()) + tail), *style); v.p.text(&l, *style, s.x + at[0], s.y + at[1], *color); sooner(next, Duration::from_millis(1000 - since.elapsed().as_millis() as u64 % 1000)); }
                 Put::Pane { at, id, ord, rich } => {

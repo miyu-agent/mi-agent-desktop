@@ -158,9 +158,9 @@ impl App {
         // Both are the same round button. Only what can be pressed has a colour of its own.
         let d = l.h32 - 4.0;
         let round = |s: El| row().size(d, d).radius(d / 2.0).center().child(s);
-        if busy { tools = tools.child(round(el::el().size(9.0, 9.0).radius(2.5).fill(t.ink)).key("stop").label("中断").hint("中断（按两次 Esc）").fill(t.soft).hover(t.over).press(t.press).on_press(Do::Stop)); }
+        if busy { tools = tools.child(round(el::el().size(10.0, 10.0).radius(3.0).fill(t.ink)).key("stop").label("中断").hint("中断（按两次 Esc）").fill(t.soft).hover(t.over).press(t.press).on_press(Do::Stop)); }
         if !busy || !empty {
-            let send = round(self.sign(Sign::Send, 15.0, if empty { t.faint } else { t.on })).label("发送");
+            let send = round(self.sign(Sign::Send, 16.0, if empty { t.faint } else { t.on })).label("发送");
             tools = tools.child(row().pl(4.0).child(if empty { send.fill(t.soft) } else { send.key("send").hint(if busy { "排队发送" } else { "发送（Enter）" }).fill(t.accent).hover(a(t.on, 0.1)).press(a(t.on, 0.18)).on_press(Do::Send) }));
         }
         b = b.child(col().w_full().h(high + FIELD[1] + FIELD[3]).pl(FIELD[0]).pt(FIELD[1]).pr(FIELD[2]).pb(FIELD[3]).key("say").on_press(Do::Say).child(el::el().key("text").w_full().h(high))).child(tools);
@@ -174,9 +174,9 @@ impl App {
         let b = |key: &str, hint: &str, act: Do| { let on = self.menu.as_ref().is_some_and(|m| m.from == crate::menu::From::Button(key.into())); row().key(key).label(hint).hint(hint).h(28.0).px(10.0).gap(6.0).radius(l.r10).center_y().fill(if on { t.over } else { [0; 4] }).hover(t.over).on_press(act) };
         let mut e = e;
         if self.desk.presets.len() > 1 && !s.preset.1.is_empty() { e = e.child(b("preset", "预设", Do::Preset).child(self.sign(Sign::Set, 13.0, t.dim)).child(self.small(s.preset.1.as_str(), t.dim))); }
-        e = e.child(b("where", "工作目录", Do::Where).child(self.sign(Sign::Dir, 14.0, t.dim)).child(text(short(&s.dir), l.t4, t.dim).cut(Cut::Path)));
+        // The folder is what gets shorter when there's no room for all of it.
+        e = e.child(row().grow(1.0).center_y().child(b("where", "工作目录", Do::Where).child(self.sign(Sign::Dir, 14.0, t.dim)).child(text(short(&s.dir), l.t4, t.dim).cut(Cut::Path))));
         if s.jobs > 0 { e = e.child(row().h(28.0).px(10.0).gap(6.0).center_y().child(self.spin(14.0)).child(self.small(format!("{} 个后台命令", s.jobs), t.dim))); }
-        e = e.child(el::el().grow(1.0));
         let u = &s.usage;
         if u.used > 0 {
             let near = u.size > 0 && u.used * 800 >= u.size * u.line.unwrap_or(80) * 7;

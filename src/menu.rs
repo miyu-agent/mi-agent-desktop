@@ -122,6 +122,8 @@ impl Menu {
         true
     }
     pub fn is_measured(&self) -> bool { self.size.is_some() && self.cols > 0 }
+    /// Has it measured again.
+    pub fn forget(&mut self) { (self.size, self.cols) = (None, 0); }
     /// How large it is, in a window this high.
     pub fn measure(&mut self, p: &mut Painter, k: f32, l: &Look, window: f32) {
         let mut wide = |s: &str, size: f32| p.line(s, Style { size: (size * k * 64.0) as i32, bold: false, mono: false }).width / k;

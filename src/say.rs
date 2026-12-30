@@ -24,7 +24,7 @@ pub fn tokens(text: &str) -> String { if text.is_empty() { String::new() } else 
 /// So much of it, with one more digit where that isn't a whole one: `54.7%`.
 pub fn part(n: u64, of: u64) -> String { tenths(even(n * 1000, of.max(1))) + "%" }
 
-/// What there is in the context: `4.1k/128k(3.3%)`.
+/// What there is in the context: `4.1k/128k(3.2%)`.
 pub fn context(used: u64, size: u64) -> String { if size > 0 { format!("{}/{}({})", count(used), count(size), part(used, size)) } else { count(used) } }
 
 /// Between the parts of a line.
@@ -55,6 +55,11 @@ pub fn steps(v: &[Step], span: f32, zh: bool) -> Vec<(String, bool)> {
 /// The sign of a step, as in the terminal: from Nerd Fonts, and what it uses for other fonts.
 pub fn sign(kind: Kind, bad: bool) -> [char; 2] {
     if bad { ['\u{f00d}', '✗'] } else { match kind { Kind::Command => ['\u{f489}', '$'], Kind::View => ['\u{f0f6}', '⚙'], Kind::Think => ['\u{ee99}', '✳'], Kind::Wait => ['\u{f017}', '◷'], Kind::Agent | Kind::Other => ['\u{f0ad}', '⚙'] } }
+}
+/// How something in the background ended, from the line that LiteMiyu has for it. None when it was only stopped, or is something else.
+pub fn ended(line: &str) -> Option<bool> {
+    let is = |v: [&str; 4]| v.iter().any(|s| line.starts_with(s));
+    if is(["后台命令完成", "子代理完成", "Background command done", "Subagent done"]) { Some(true) } else if is(["后台命令失败", "子代理出错", "Background command failed", "Subagent stopped on an error"]) { Some(false) } else { None }
 }
 /// The sign of what came to pass in the background, and of a packed context.
 pub const DONE: [char; 2] = ['●'; 2];
@@ -115,6 +120,7 @@ mod tests {
     #[test]
     fn signs_and_the_context() {
         assert_eq!([sign(Kind::Command, false)[0], sign(Kind::Think, false)[1], sign(Kind::View, true)[0]], ['\u{f489}', '✳', '\u{f00d}']);
+        assert_eq!([ended("后台命令完成 · 找出测试失败的原因 · 3s"), ended("后台命令失败 · 编译"), ended("测试失败了两个，修改完成")], [Some(true), Some(false), None]);
         assert_eq!([context(4100, 128000), context(5100, 1_000_000), context(7, 0)], ["4.1k/128k(3.2%)", "5.1k/1M(0.5%)", "7"]);
     }
 }

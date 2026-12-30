@@ -32,7 +32,7 @@ pub enum Put {
     /// The end of one that's longer than its place, which fades out at its beginning.
     Tail { at: [f32; 4], line: Rc<Line>, style: Style, color: Color },
     Fill { at: [f32; 4], round: f32, color: Color },
-    Sign { at: [f32; 4], sign: Sign, color: Color, soft: bool },
+    Sign { at: [f32; 4], sign: Sign, color: Color },
     /// One that comes and goes.
     Breath { at: [f32; 2], line: Rc<Line>, style: Style, color: Color },
     /// One that turns.
@@ -142,8 +142,8 @@ impl Pen<'_, '_> {
         wide
     }
     /// What was just put there is brighter under the pointer.
-    fn soft(&mut self) { if let Some(Put::Label { soft, .. } | Put::Sign { soft, .. }) = self.c.puts.last_mut() { *soft = true; } }
-    fn sign(&mut self, sign: Sign, size: f32, x: f32, y: f32, high: f32, color: Color) { let s = self.px(size); self.c.puts.push(Put::Sign { at: [x, y + (high - s) / 2.0, s, s], sign, color, soft: false }); }
+    fn soft(&mut self) { if let Some(Put::Label { soft, .. }) = self.c.puts.last_mut() { *soft = true; } }
+    fn sign(&mut self, sign: Sign, size: f32, x: f32, y: f32, high: f32, color: Color) { let s = self.px(size); self.c.puts.push(Put::Sign { at: [x, y + (high - s) / 2.0, s, s], sign, color }); }
     /// A sign that's a letter, in the middle of its column. Returns what it's drawn with.
     /// The second one is for when no font has the first.
     fn glyph(&mut self, c: [char; 2], y: f32, high: f32) -> ([f32; 2], Rc<Line>, Style) {
@@ -216,7 +216,7 @@ impl Pen<'_, '_> {
         let line = r.line();
         match how {
             Tell::Busy => self.c.puts.push(Put::Spin { at: [self.px(1.0), top + (line - i) / 2.0, i, i], color: t.link }),
-            _ => { let (s, c) = match how { Tell::Warn => (say::sign(Kind::Other, true), t.warn), Tell::Woke if s.contains("失败") || s.contains("出错") => (say::sign(Kind::Other, true), t.bad), Tell::Woke if s.contains("完成") => (say::DONE, t.ok), _ => (say::DONE, t.dim) }; let (at, line, style) = self.glyph(s, top, line); self.c.puts.push(Put::Label { at, line, style, color: c, soft: false }); }
+            _ => { let (s, c) = match (how, say::ended(s)) { (Tell::Warn, _) => (say::sign(Kind::Other, true), t.warn), (Tell::Woke, Some(false)) => (say::sign(Kind::Other, true), t.bad), (Tell::Woke, Some(true)) => (say::DONE, t.ok), _ => (say::DONE, t.dim) }; let (at, line, style) = self.glyph(s, top, line); self.c.puts.push(Put::Label { at, line, style, color: c, soft: false }); }
         }
         self.text([x, top], r, String::new(), "\n");
         self.c.h = high + self.px(8.0);

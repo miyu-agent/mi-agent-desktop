@@ -82,6 +82,9 @@ fn follow_theme(tell: impl Fn() + Send + Clone + 'static) {
     std::mem::forget(on);
 }
 
+/// What says what a button does is written like all that's small.
+fn explain(l: &look::Look) { let d = qingqi::design::Design::AGREED; qingqi::design::set(qingqi::design::Design { hint: qingqi::design::Hint { text: l.t4, line: (l.t4 * 1.4).round(), ..d.hint }, ..d }); }
+
 impl App {
     pub fn new(theme: Theme, waker: Waker, start: bool, left: Left) -> Self {
         let (to, from) = mpsc::channel();
@@ -94,7 +97,7 @@ impl App {
             first: None, preset: String::new(), since: Instant::now(), begun: Instant::now(), escape: None, base: qingqi::el::el(), over: qingqi::el::el(), shown: None, popped: None, repop: false, hint: Hint::default(), mouse: None, held: None, queue: vec![], drawn: Instant::now(), size: (0.0, 0.0), focused: true, reads: HashMap::new(), adds: vec![], sends: false, listed: Instant::now(),
             turns: Cell::new(false), saved: keep.clone(), cost: Duration::ZERO, waker, to, from, saves: start, left,
         };
-        s.motion_set();
+        s.motion_set(); s.measured(1.0);
         if start {
             if let Some(w) = wrong.first() { s.tell(format!("设置文件{w}")); }
             let (t, w) = (s.to.clone(), s.waker.clone());
@@ -102,6 +105,12 @@ impl App {
             s.launch();
         }
         s
+    }
+    /// What everything is measured by, at `k` pixels to the point.
+    fn measured(&mut self, k: f32) {
+        (self.k, self.look) = (k, look::look(self.set.nums, k));
+        explain(&self.look);
+        if let Some(m) = &mut self.menu { m.forget(); }
     }
     fn motion_set(&mut self) { qingqi::design::set_motion(qingqi::theme::motion() && self.set.nums.motion > 0.0); self.slide = Way::new(self.slide.end(), SLIDE * self.set.nums.motion); }
     /// Starts LiteMiyu.
@@ -624,7 +633,7 @@ impl Program for App {
                 if !on { return; }
                 let (mut s, wrong) = settings();
                 s.chinese = self.desk.chinese;
-                if s != self.set && self.saves { self.set = s; self.look = look::look(self.set.nums, self.k); self.tone = look::tone(&self.theme, self.keep.shade.unwrap_or(self.set.shade)); self.motion_set(); if let Some(x) = wrong.first() { self.tell(format!("设置文件{x}")); } }
+                if s != self.set && self.saves { self.set = s; self.measured(self.k); self.tone = look::tone(&self.theme, self.keep.shade.unwrap_or(self.set.shade)); self.motion_set(); if let Some(x) = wrong.first() { self.tell(format!("设置文件{x}")); } }
                 // Sessions may have come and gone in a terminal.
                 if self.listed.elapsed() > Duration::from_secs(2) { self.listed = Instant::now(); self.desk.list(); }
             }
@@ -685,7 +694,7 @@ impl Program for App {
 
     fn draw(&mut self, p: &mut Painter, w: &mut Window, size: (f32, f32), k: f32) {
         let from = Instant::now();
-        if self.k != k { self.k = k; self.look = look::look(self.set.nums, k); }
+        if self.k != k { self.menu = None; self.measured(k); }
         self.size = (size.0 / k, size.1 / k);
         self.catch_up(p, w);
         if !self.is_slim() { self.over_side = false; }
