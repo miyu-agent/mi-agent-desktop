@@ -8,11 +8,13 @@ use std::time::{Duration, Instant};
 
 use qingqi::area::{Area, Ink};
 use qingqi::edit::{Did, TextEdit};
+use qingqi::font::Style;
 use qingqi::hint::{About, Hint};
 use qingqi::keys::{Key, Mods};
 use qingqi::paint::Painter;
 use qingqi::scroll::Scroll;
 use qingqi::theme::Theme;
+use qingqi::way::Way;
 use qingqi::window::{AROUND, Button, Cursor, Event, Popup, Program, Side, Waker, Window};
 
 use crate::desk::{Desk, News, Note, Stage};
@@ -23,8 +25,9 @@ use crate::look::{self, Look, Set, Shade, Tone};
 use crate::menu::{self, Cmd, Menu, Row};
 use crate::page::Act;
 use crate::portal::{self, Pick};
+use crate::say;
 use crate::signs::Signs;
-use crate::talk::{From, Part};
+use crate::talk::{From, Part, Tell};
 use crate::view::{El, FIELD, Shows};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -49,11 +52,11 @@ pub struct Shape { pub w: f32, pub h: f32, /** It's too narrow for the sidebar t
 
 pub struct App {
     pub desk: Desk, pub keep: Keep, set: Set, theme: Theme, pub look: Look, pub tone: Tone, pub signs: Signs, pub k: f32, pub born: Instant,
-    pub page: Page, pub focus: Focus, pub over_side: bool, pub area: Area, pub files: Vec<Added>, /** What was written for a new session. */ home: Note, pub find: TextEdit, pub name: TextEdit, pub filter: u8,
+    pub page: Page, pub focus: Focus, pub over_side: bool, /** How far the sidebar is out. */ slide: Way, pub area: Area, pub files: Vec<Added>, /** What was written for a new session. */ home: Note, pub find: TextEdit, pub name: TextEdit, pub filter: u8,
     pub flow: Flow, pub list: Scroll, pub pages: Scroll, pub hot: String, pub menu: Option<Menu>, menus: u64, pub dialog: Option<Dialog>, pub toast: Option<(String, Instant)>, pub dropping: bool,
     /** The first message, which has no session yet. */ first: Option<Note>, preset: String, since: Instant, /** When LiteMiyu was started. */ begun: Instant, escape: Option<Instant>,
     base: El, over: El, shown: Option<(u64, [f32; 4], El)>, /** Which menu the window knows of. */ popped: Option<u64>, hint: Hint, mouse: Option<(f32, f32)>, held: Option<Held>, queue: Vec<In>, drawn: Instant, size: (f32, f32), focused: bool, reads: HashMap<u64, Kind>, /** Files that are still being read, by whose they are. */ adds: Vec<Option<String>>, /** It's to be sent once they have been. */ sends: bool, listed: Instant,
-    /** Something in the frame turns, or counts seconds. */ pub turns: Cell<bool>, pub ticks: Cell<bool>,
+    /** Something in the frame turns. */ pub turns: Cell<bool>,
     /** What was last saved. */ saved: Keep, /** How long drawing it took. */ cost: Duration, waker: Waker, to: mpsc::Sender<Msg>, from: mpsc::Receiver<Msg>, saves: bool, /** Where LiteMiyu goes when the window does. */ left: Left,
 }
 type Left = std::rc::Rc<std::cell::RefCell<Option<Desk>>>;
@@ -65,6 +68,8 @@ enum Kind { Text, Uris, Picture }
 const LATE: Duration = Duration::from_millis(300);
 /// How long LiteMiyu has to have worked to be started again by itself.
 const STEADY: Duration = Duration::from_secs(10);
+/// How long the sidebar takes, in seconds.
+const SLIDE: f32 = 0.24;
 const TOAST: Duration = Duration::from_millis(2600);
 
 /// Asks what the desktop looks like by now, and tells whenever that changes.
@@ -84,10 +89,10 @@ impl App {
         let (set, wrong) = if start { settings() } else { (Set::default(), vec![]) };
         let mut s = App {
             desk: Desk::default(), look: look::look(set.nums), tone: look::tone(&theme, keep.shade.unwrap_or(set.shade)), keep: keep.clone(), set, theme, signs: Signs::default(), k: 1.0, born: Instant::now(),
-            page: Page::Talk, focus: Focus::Say, over_side: false, area: Area::default(), files: vec![], home: Note::default(), find: TextEdit::default(), name: TextEdit::default(), filter: 0,
+            page: Page::Talk, focus: Focus::Say, over_side: false, slide: Way::new(keep.side as u8 as f32, SLIDE), area: Area::default(), files: vec![], home: Note::default(), find: TextEdit::default(), name: TextEdit::default(), filter: 0,
             flow: Flow::default(), list: Scroll::default(), pages: Scroll::default(), hot: String::new(), menu: None, menus: 0, dialog: None, toast: None, dropping: false,
             first: None, preset: String::new(), since: Instant::now(), begun: Instant::now(), escape: None, base: qingqi::el::el(), over: qingqi::el::el(), shown: None, popped: None, hint: Hint::default(), mouse: None, held: None, queue: vec![], drawn: Instant::now(), size: (0.0, 0.0), focused: true, reads: HashMap::new(), adds: vec![], sends: false, listed: Instant::now(),
-            turns: Cell::new(false), ticks: Cell::new(false), saved: keep.clone(), cost: Duration::ZERO, waker, to, from, saves: start, left,
+            turns: Cell::new(false), saved: keep.clone(), cost: Duration::ZERO, waker, to, from, saves: start, left,
         };
         s.motion_set();
         if start {
@@ -219,16 +224,17 @@ impl App {
         // The button it came from closes it.
         if self.menu.as_ref().is_some_and(|m| m.from == from && from != menu::From::Place && from != menu::From::Words) { self.menu = None; return; }
         self.menus += 1;
-        self.menu = (!rows.is_empty()).then(|| Menu { id: self.menus, from, at, side, rows, at_row: None, find: None, least: 0.0, size: None, scroll: Scroll::default(), wanted: false });
+        self.menu = (!rows.is_empty()).then(|| Menu::new(self.menus, from, at, side, rows));
         self.hint.enough();
     }
     /// A menu above or below the button with this key.
     fn drop(&mut self, key: &str, side: Side, rows: Vec<Row>) { if let Some(r) = self.rect(key) { self.pop(menu::From::Button(key.into()), [r[0], r[1] - 6.0, r[2], r[3] + 12.0], side, rows); } }
     fn models(&mut self) {
         let Some(s) = self.desk.current().or(self.desk.fresh.as_deref().and_then(|f| self.desk.get(f))) else { return };
-        let (rows, long) = (menu::models(&s.model, &s.effort, ""), menu::is_long(&s.model));
+        let (rows, foot, long) = (menu::models(&s.model, ""), menu::efforts(&s.effort), menu::is_long(&s.model));
         self.drop("model", Side::Above, rows);
-        if let Some(m) = self.menu.as_mut().filter(|_| long) { m.find = Some(String::new()); m.least = 320.0; }
+        // Half of a row at the end shows that there are more.
+        if let Some(m) = &mut self.menu { (m.foot, m.most) = (foot, self.look.h32 * 9.5); if long { m.find = Some(String::new()); m.least = 220.0; } }
     }
     /// The session that's written to, also when it hasn't begun.
     fn written(&self) -> Option<String> { self.desk.now.clone().or(self.desk.fresh.clone()) }
@@ -268,7 +274,7 @@ impl App {
             Do::Name => {}
             Do::No => self.dialog = None,
             Do::Yes => self.yes(w),
-            Do::Entry(i, j) => if let Some(c) = self.menu.as_ref().and_then(|m| m.cmd(i, j)) { let keep = matches!(c, Cmd::Effort(_)); if !keep { self.menu = None; } self.cmd(c, w); if keep { self.filter_menu(); } },
+            Do::Entry(i, j) => if let Some(c) = self.menu.as_ref().and_then(|m| m.cmd(i, j)) { let keep = matches!(c, Cmd::Effort(_) | Cmd::Model(_)); if !keep { self.menu = None; } self.cmd(c, w); if keep { self.renew_menu(); w.redraw_popups(); } },
             Do::Restart => { self.launch(); }
             Do::Again => if let Some(id) = self.desk.now.clone() { self.since = Instant::now(); if let Some(s) = self.desk.get_mut(&id) { s.stage = Stage::Shut; } self.desk.open(&id); },
         }
@@ -361,14 +367,17 @@ impl App {
         }
     }
     fn filter_menu(&mut self) {
-        let Some(s) = self.written().and_then(|id| self.desk.get(&id)) else { return };
+        self.renew_menu();
         let Some(m) = &mut self.menu else { return };
-        let old = m.size;
-        m.rows = menu::models(&s.model, &s.effort, m.find.as_deref().unwrap_or_default());
-        // It stays where it is while something is looked for.
-        (m.at_row, m.size) = (None, old);
-        if m.find.as_ref().is_some_and(|f| !f.is_empty()) { m.step(1); }
+        m.at_row = None;
+        if m.find.as_ref().is_some_and(|f| !f.is_empty()) { m.step(1); } else { m.wanted = true; }
         m.scroll.to(0.0);
+    }
+    /// The models, when that's what the menu holds, as they are by now. It stays where and as large as it is.
+    fn renew_menu(&mut self) {
+        let Some(s) = self.written().and_then(|id| self.desk.get(&id)) else { return };
+        let Some(m) = self.menu.as_mut().filter(|m| m.from == menu::From::Button("model".into())) else { return };
+        m.renew(menu::models(&s.model, m.find.as_deref().unwrap_or_default()), menu::efforts(&s.effort));
     }
 
     // ---------- Keys ----------
@@ -379,9 +388,10 @@ impl App {
             match (&k, m.ctrl) {
                 (Key::Escape, _) => { self.menu = None; return; }
                 (Key::Up | Key::Down, _) => { n.step(if k == Key::Down { 1 } else { -1 }); w.redraw_popups(); return; }
-                (Key::Enter | Key::Tab, false) if n.at_row.is_some() && !m.shift => { let i = n.at_row.unwrap(); return self.act(Do::Entry(i, 0), w); }
-                (Key::Text(t), _) if n.find.is_some() => { n.find.as_mut().unwrap().push_str(t); return self.filter_menu(); }
-                (Key::Backspace, _) if n.find.is_some() => { n.find.as_mut().unwrap().pop(); return self.filter_menu(); }
+                (Key::Enter | Key::Tab, false) if n.at_row.is_some() && !m.shift => { let i = n.at_row.unwrap(); self.act(Do::Entry(i, 0), w); self.menu = None; return; }
+                (Key::Left | Key::Right, _) if n.has_models() || n.foot.is_some() => { if let Some(c) = n.turn(if k == Key::Right { 1 } else { -1 }) { self.cmd(c, w); self.renew_menu(); w.redraw_popups(); } return; }
+                (Key::Text(t), _) if n.find.is_some() => { n.find.as_mut().unwrap().push_str(t); self.filter_menu(); return w.redraw_popups(); }
+                (Key::Backspace, _) if n.find.is_some() => { n.find.as_mut().unwrap().pop(); self.filter_menu(); return w.redraw_popups(); }
                 _ => if n.from != menu::From::Words { self.menu = None; if !matches!(k, Key::Command(_)) { return; } }
             }
         }
@@ -417,7 +427,7 @@ impl App {
         if self.page != Page::Talk { self.page = Page::Talk; self.focus = Focus::Say; return; }
         if self.flow.clear() { return; }
         let Some(id) = self.desk.current().filter(|s| s.busy.is_some()).map(|s| s.id.clone()) else { return };
-        if self.escape.is_some_and(|e| e.elapsed().as_secs_f32() * 1000.0 < self.set.nums.escape) { self.escape = None; self.toast = None; self.desk.stop(&id); } else { self.escape = Some(Instant::now()); self.tell("再按一次 Esc 停止"); }
+        if self.escape.is_some_and(|e| e.elapsed().as_secs_f32() * 1000.0 < self.set.nums.escape) { self.escape = None; self.toast = None; self.desk.stop(&id); } else { self.escape = Some(Instant::now()); self.tell("再按一次 Esc 中断"); }
     }
     fn close(&mut self, w: &mut Window) { let n = self.desk.busy(); if n > 0 && self.desk.down.is_none() { self.menu = None; self.dialog = Some(Dialog::Quit(n)); } else { w.close(); } }
     fn copy(&mut self, p: &mut Painter, w: &mut Window) {
@@ -443,7 +453,7 @@ impl App {
             Act::Copy(s) => Some(s.to_string()),
             Act::CopyAsk => if let From::User { text, .. } = &t.from { Some(text.clone()) } else { None },
             Act::CopyTurn => Some(t.said()),
-            Act::Undo => { let turn = t.id; if busy { self.tell("AI 正在回答，请先停止"); } else if let Some(turn) = turn { self.dialog = Some(Dialog::Undo { id, turn, turns: n - i }); } None }
+            Act::Undo => { let turn = t.id; if busy { self.tell("AI 正在回答，请先中断"); } else if let Some(turn) = turn { self.dialog = Some(Dialog::Undo { id, turn, turns: n - i }); } None }
             Act::Again if self.desk.down.is_some() => { self.revive(); None }
             Act::Again => { self.desk.again(&id, turn); self.flow.follow(false); None }
             Act::Model => { self.models(); None }
@@ -453,17 +463,24 @@ impl App {
                 None
             }
         };
-        if let Some(t) = copied { w.copy_text(&t); self.tell("已复制"); }
+        if let Some(t) = copied { w.copy_text(&t); self.tell(format!("已复制 {} 个字符", t.chars().count())); }
     }
 
     // ---------- The pointer ----------
 
     fn is_slim(&self) -> bool { self.size.0 < self.look.n.narrow }
+    /// How wide the sidebar is when it's out.
+    pub fn wide(&self) -> f32 { self.look.n.side.min(self.size.0 * 0.5) }
+    /// Has the sidebar go where it belongs. Where what's beside it would have to be laid out anew all the time, it's there at once.
+    fn slides(&mut self) {
+        let to = (!self.is_slim() && self.keep.side) as u8 as f32;
+        if self.size.0 - self.wide() >= self.look.n.column && !self.is_slim() { self.slide.go(to); } else { self.slide.put(to); }
+    }
     fn shape(&self, high: f32) -> Shape {
         let (w, h) = self.size;
         let slim = self.is_slim();
         let docked = !slim && self.keep.side;
-        let side = if docked { self.look.n.side.min(w * 0.5) } else { 0.0 };
+        let side = if slim { 0.0 } else { (self.wide() * self.slide.now()).round() };
         let stage = w - side;
         Shape { w, h, slim, docked, side, stage, dock: (self.look.n.column - 60.0).min(stage - if slim { 16.0 } else { 36.0 }).max(80.0), field: high }
     }
@@ -560,7 +577,7 @@ impl App {
         let mut any = false;
         while let Ok(m) = self.from.try_recv() {
             match m {
-                Msg::Agent => { if self.desk.hear() { any = true; self.news(); }
+                Msg::Agent => { if self.desk.hear() { any = true; self.news(); self.set.chinese = self.desk.chinese; self.renew_menu(); }
                     // Once is an accident. If it goes on like that, someone has to look at it.
                     if self.desk.died && self.begun.elapsed() > STEADY { self.launch(); self.tell("LiteMiyu 意外退出，已经重新启动"); }
                     continue; }
@@ -582,8 +599,8 @@ impl App {
     }
     /// Draws again, though not more often than that's any use while an answer is written.
     fn soon(&mut self, w: &mut Window) {
-        // What takes long to draw is drawn less often, so that it never takes more than a fifth of the time.
-        let one = Duration::from_secs_f32(1.0 / self.set.nums.frames).max(self.cost * 4);
+        // What takes long to draw is drawn less often, so that it never takes more than half of the time.
+        let one = Duration::from_secs_f32(1.0 / self.set.nums.frames).max(self.cost * 2);
         match one.checked_sub(self.drawn.elapsed()).filter(|_| self.desk.current().is_some_and(|s| s.busy.is_some())) { Some(d) => w.redraw_briefly_in(d), None => w.redraw_briefly() }
     }
 }
@@ -604,7 +621,8 @@ impl Program for App {
             Event::Focus(on) => {
                 self.focused = on;
                 if !on { return; }
-                let (s, wrong) = settings();
+                let (mut s, wrong) = settings();
+                s.chinese = self.desk.chinese;
                 if s != self.set && self.saves { self.set = s; self.look = look::look(self.set.nums); self.tone = look::tone(&self.theme, self.keep.shade.unwrap_or(self.set.shade)); self.motion_set(); if let Some(x) = wrong.first() { self.tell(format!("设置文件{x}")); } }
                 // Sessions may have come and gone in a terminal.
                 if self.listed.elapsed() > Duration::from_secs(2) { self.listed = Instant::now(); self.desk.list(); }
@@ -670,7 +688,8 @@ impl Program for App {
         self.size = (size.0 / k, size.1 / k);
         self.catch_up(p, w);
         if !self.is_slim() { self.over_side = false; }
-        (self.turns.take(), self.ticks.take());
+        self.slides();
+        self.turns.take();
         self.toast = self.toast.take().filter(|t| t.1 > Instant::now());
 
         // The field is as high as what's written in it.
@@ -678,7 +697,7 @@ impl Program for App {
         let letters = self.letters();
         let inner = self.shape(0.0).dock - FIELD[0] - FIELD[2];
         let all = self.area.fit(p, k, inner, letters);
-        let field = all.max(letters.line * if home { 2.0 } else { 1.0 }).min((self.look.n.composer - FIELD[1] - FIELD[3]).min(self.size.1 * 0.4)).max(letters.line);
+        let field = all.max(letters.line).min((self.look.n.composer - FIELD[1] - FIELD[3]).min(self.size.1 * 0.4)).max(letters.line);
         let shape = self.shape(field);
         self.area.edit.focused = self.has_field() && self.focus == Focus::Say && self.focused;
         self.name.focused = self.focused;
@@ -710,6 +729,8 @@ impl Program for App {
         }
         if self.desk.current().is_some_and(|s| s.more) && self.flow.is_near_top() && let Some(id) = self.desk.now.clone() { self.desk.earlier(&id); }
 
+        if let Some(r) = self.rect("pulse") && let Some(d) = self.pulse(p, r) { sooner(d); }
+
         // The text that's being written.
         let mut caret = None;
         if let Some(r) = self.rect("text") {
@@ -732,21 +753,20 @@ impl Program for App {
         if self.hint.moving() { sooner(Duration::ZERO); }
         if let Some(t) = self.hint.next() { sooner(t.saturating_duration_since(Instant::now())); }
 
-        if let Some(m) = &mut self.menu && m.size.is_none() { m.measure(p, k, &self.look, self.size.1); w.redraw_popups(); }
+        if let Some(m) = &mut self.menu && !m.is_measured() { m.measure(p, k, &self.look, self.size.1); w.redraw_popups(); }
         // It may have come or gone just now.
         if self.menu.as_ref().map(|m| m.id) != self.popped { w.redraw_popups(); }
         if let Some(m) = &mut self.menu && m.scroll.glide() { w.redraw_popups(); sooner(Duration::ZERO); }
 
         if self.turns.get() && qingqi::design::motion() { sooner(turning(self.born).1); }
-        if self.ticks.get() && let Some(b) = self.desk.current().and_then(|s| s.busy) { sooner(Duration::from_millis(1000 - b.elapsed().as_millis() as u64 % 1000)); }
         if let Some((_, end)) = &self.toast { sooner(end.saturating_duration_since(Instant::now())); }
         if matches!(self.shows(), Shows::Waits) && !self.late() { sooner(LATE.saturating_sub(self.since.elapsed())); }
         if self.flow.is_pulling() && let Some((x, y)) = self.mouse { self.queue.push(In::Drag(x, y)); sooner(Duration::from_millis(16)); }
-        if !self.queue.is_empty() { sooner(Duration::ZERO); }
+        if !self.queue.is_empty() || self.slide.moving() { sooner(Duration::ZERO); }
         self.drawn = Instant::now();
         self.cost = self.drawn - from;
         w.set_title(&match self.desk.current().filter(|s| !s.title.is_empty() && self.page == Page::Talk) { Some(s) => format!("{} · LiteMiyu", s.title), None => "LiteMiyu".into() });
-        if glides { w.redraw(); } else { match next { Some(Duration::ZERO) => if self.flow.moves() { w.redraw() } else { w.redraw_briefly() }, Some(d) => w.redraw_briefly_in(d), None => {} } }
+        if glides { w.redraw(); } else { match next { Some(Duration::ZERO) => if self.flow.moves() || self.slide.moving() { w.redraw() } else { w.redraw_briefly() }, Some(d) => w.redraw_briefly_in(d), None => {} } }
     }
 
     fn popups(&mut self) -> Vec<Popup> {
@@ -765,6 +785,26 @@ impl Program for App {
     fn idle(&mut self) { if let Some(s) = self.desk.current() { self.flow.forget(&s.turns); } self.flow.rest(); self.signs.forget(); qingqi::memory::release(); }
 }
 impl App {
+    /// What stands above the field while it works, as LiteMiyu has it: a light runs along the words. After that comes what keeps it.
+    fn pulse(&self, p: &mut Painter, r: [f32; 4]) -> Option<Duration> {
+        let s = self.desk.current()?;
+        let (since, k, t) = (s.busy?, self.k, &self.tone);
+        let st = |bold| Style { size: (self.look.t3 * k * 64.0) as i32, bold, mono: false };
+        let line = p.line(&say::pulse(since.elapsed(), s.live().map_or(0, |t| t.key)), st(true));
+        let (x, y, (up, tall)) = ((r[0] + 14.0) * k, r[1] * k, p.fonts.line(st(true)));
+        let y = (y + ((r[3] - 8.0) * k - tall) / 2.0 + up).round();
+        let from = p.quads.len();
+        p.text(&line, st(true), x.round(), y, t.link);
+        let moves = qingqi::design::motion();
+        if moves { crate::flow::glow(&mut p.quads[from..], x, line.width, since, say::SWEEP.as_millis() as f32, t.link, look::mix(t.link, t.ink, 0.85), line.width * 0.3); }
+        let more = if let Some(r) = &s.retry { Some((r.clone(), t.warn)) } else { matches!(s.live().and_then(|t| t.parts.last()), Some(Part::Note { how: Tell::Busy, .. })).then(|| ("正在压缩上下文".into(), t.dim)) };
+        if let Some((m, c)) = more {
+            // The words before it change, and this doesn't jump about with them.
+            let at = x + line.width.max(self.look.t3 * k * 7.0) + 12.0 * k;
+            if let Some(m) = qingqi::el::fit(p, &m, st(false), (r[0] + r[2] - 8.0) * k - at, qingqi::el::Cut::End).pop() { let l = p.line(&m, st(false)); p.text(&l, st(false), at.round(), y, c); }
+        }
+        Some(if moves { crate::flow::FRAME } else { Duration::from_millis(1000 - since.elapsed().as_millis() as u64 % 1000) })
+    }
     /// The bar of something that scrolls. Says when it looks different by itself.
     fn bar(&mut self, p: &mut Painter, r: [f32; 4], page: bool, held: bool) -> Option<Duration> {
         let (k, t) = (self.k, self.tone);

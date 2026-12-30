@@ -18,6 +18,7 @@ signs! {
     Plus = "M12 5v14M5 12h14", Close = "M6 6l12 12M18 6L6 18", Tick = "M5 12.5l5 5L20 7", Down = "M6 9l6 6 6-6", Right = "M9 6l6 6-6 6", Below = "M6 9l6 6 6-6",
     Send = "M12 19V5M6 11l6-6 6 6", End = "M12 5v14M6 13l6 6 6-6",
     Copy = "M10 8h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2zM4 16a2 2 0 0 1-1-1.7V5a2 2 0 0 1 2-2h9.3A2 2 0 0 1 16 4",
+    Find = "M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14zM16 16l4.500 4.500",
     Undo = "M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3",
     Dir = "M4 5h5l2 3h9a1 1 0 0 1 1 1v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a1 1 0 0 1 1-1z", Dirs = "M4 5h5l2 3h9v3M3 19l3-8h16l-3 8z",
     Cmd = "M5 7l5 5-5 5M13 17h6", Bad = "M12 4l9 16H3zM12 10v4M12 17h.01", Set = "M4 7h9M18 7h2M4 17h2M11 17h9M15.500 5a2 2 0 1 0 0 4a2 2 0 0 0 0-4zM8.500 15a2 2 0 1 0 0 4a2 2 0 0 0 0-4z",
@@ -30,7 +31,7 @@ signs! {
 }
 
 /// How often a sign that turns is another one, and how long all the way round takes.
-pub const TURNS: u32 = 8;
+pub const TURNS: u32 = 24;
 pub const TURN: u32 = 800;
 
 /// The signs that have been drawn, by size. Their numbers begin where the pictures' own ones can't be.

@@ -6,12 +6,11 @@ use qingqi::paint::Painter;
 
 use crate::app::{App, Dialog, Do, Focus, Page, Shape};
 use crate::desk::{Session, Stage, unix};
-use crate::flow::{clock, turning};
+use crate::flow::turning;
 use crate::keep::{name, short};
 use crate::look::a;
-use crate::menu::{letter, logo};
+use crate::say::{SEP, count};
 use crate::signs::Sign;
-use crate::talk::{Kind, Part, State, Tell, count};
 
 pub type El = el::El<Do>;
 
@@ -128,14 +127,15 @@ impl App {
             let of = self.at_home();
             let name = self.desk.presets.iter().find(|p| p.id == of.1 || of.1.is_empty() && p.id == self.desk.usual).map_or("预设", |p| &p.name);
             let b = |s: Sign, label: String, key: &str, hint: &str, act: Do| row().key(key).label(hint).hint(hint).h(l.h36).px(12.0).gap(7.0).radius(l.r10).center_y().fill(t.soft).hover(t.over).on_press(act).child(self.sign(s, 14.0, t.dim)).child(text(label, l.t3, t.ink).cut(Cut::Path));
-            e = e.child(row().w_full().px(2.0).pb(9.0).gap(7.0).child(b(Sign::Dir, short(&of.0), "where", "AI 工作的目录", Do::Where)).children((self.desk.presets.len() > 1).then(|| b(Sign::Set, name.into(), "preset", "AI 能使用的功能", Do::Preset))));
+            e = e.child(row().w_full().px(2.0).pb(9.0).gap(7.0).children((self.desk.presets.len() > 1).then(|| b(Sign::Set, name.into(), "preset", "预设", Do::Preset))).child(b(Sign::Dir, short(&of.0), "where", "工作目录", Do::Where)));
         }
         if let Some(s) = s.filter(|_| !home) {
-            if let Some(p) = self.pulse(s) { e = e.child(p); }
+            // What it says is written by hand, as light runs along it.
+            if s.busy.is_some() { e = e.child(row().key("pulse").w_full().h(self.look.t3 * 1.5 + 12.0)); }
             for (i, n) in s.queue.iter().enumerate() {
                 let key = format!("q-{i}");
                 let label = if n.text.trim().is_empty() { n.files.first().map_or("", |f| &f.file.name) } else { n.text.trim() };
-                e = e.child(row().w_full().px(12.0).pb(6.0).child(row().key(&*key).label("撤回这条，放回输入框").hint("撤回这条，放回输入框").w_full().h(32.0).px(10.0).gap(8.0).radius(l.r10).center_y().hover(t.over).on_press(Do::Unsay(i)).child(self.sign(Sign::Right, 14.0, t.faint)).child(self.t(label.replace('\n', " "), t.dim).grow(1.0)).children((self.hot == key).then(|| self.small("撤回", t.dim)))));
+                e = e.child(row().w_full().px(12.0).pb(6.0).child(row().key(&*key).label("点击撤回").hint("点击撤回").w_full().h(32.0).px(10.0).gap(8.0).radius(l.r10).center_y().hover(t.over).on_press(Do::Unsay(i)).child(self.sign(Sign::Right, 14.0, t.faint)).child(self.t(label.replace('\n', " "), t.dim).grow(1.0)).children((self.hot == key).then(|| self.small("点击撤回", t.dim)))));
             }
         }
         let used = self.focus == Focus::Say && self.dialog.is_none();
@@ -152,59 +152,40 @@ impl App {
             let name = m.all.iter().find(|o| o.0 == m.now).map_or(m.now.as_str(), |o| &o.1);
             let on = self.hot == "model" || self.menu.as_ref().is_some_and(|m| m.from == crate::menu::From::Button("model".into()));
             let c = if on { t.ink } else { t.dim };
-            tools = tools.child(row().key("model").label("模型和思考强度").hint("模型和思考强度").h(l.h36).px(10.0).gap(7.0).radius(l.r6).center_y().fill(if on && self.hot != "model" { t.over } else { [0; 4] }).hover(t.over).on_press(Do::Model).child(logo(letter(name), l, t)).child(text(name, l.t3, c).cut(Cut::Middle)).children(e.all.iter().find(|o| o.0 == e.now).filter(|_| w > 420.0).map(|o| self.t(o.1.as_str(), t.faint))).child(self.sign(Sign::Down, 13.0, t.faint)));
+            tools = tools.child(row().key("model").label("模型和思考强度").hint("模型和思考强度").h(l.h36).px(10.0).gap(7.0).radius(l.r6).center_y().fill(if on && self.hot != "model" { t.over } else { [0; 4] }).hover(t.over).on_press(Do::Model).child(text(name, l.t3, c).cut(Cut::Middle)).children(e.all.iter().find(|o| o.0 == e.now && o.0 != "default").filter(|_| w > 420.0).map(|o| self.t(o.1.as_str(), t.faint))).child(self.sign(Sign::Down, 13.0, t.faint)));
         }
         tools = tools.child(el::el().grow(1.0));
-        if busy { tools = tools.child(row().size(l.h36, l.h36).radius(l.r6).center().key("stop").label("停止").hint("停止（按两次 Esc）").fill(t.soft).hover(t.over).press(t.press).on_press(Do::Stop).child(el::el().size(11.0, 11.0).radius(3.0).fill(t.ink))); }
+        if busy { tools = tools.child(row().size(l.h36, l.h36).radius(l.r6).center().key("stop").label("中断").hint("中断（按两次 Esc）").fill(t.soft).hover(t.over).press(t.press).on_press(Do::Stop).child(el::el().size(11.0, 11.0).radius(3.0).fill(t.ink))); }
         if !busy || !empty {
             let send = row().size(l.h36, l.h36).radius(l.r6).center().label("发送").child(self.sign(Sign::Send, 17.0, if empty { t.faint } else { t.on }));
             tools = tools.child(row().pl(4.0).child(if empty { send.fill(t.soft) } else { send.key("send").hint(if busy { "排队发送" } else { "发送（Enter）" }).fill(t.accent).hover(a(t.on, 0.1)).press(a(t.on, 0.18)).on_press(Do::Send) }));
         }
         b = b.child(col().w_full().h(high + FIELD[1] + FIELD[3]).pl(FIELD[0]).pt(FIELD[1]).pr(FIELD[2]).pb(FIELD[3]).key("say").on_press(Do::Say).child(el::el().key("text").w_full().h(high))).child(tools);
         e = e.child(b);
-        e.child(self.under(s.filter(|_| !home)))
+        e.child(self.under(s.filter(|_| !home), w))
     }
-    fn under(&self, s: Option<&Session>) -> El {
+    fn under(&self, s: Option<&Session>, w: f32) -> El {
         let (l, t) = (&self.look, &self.tone);
         let e = row().w_full().h(36.0).px(4.0).pt(4.0).gap(2.0).center_y();
         let Some(s) = s else { return e };
         let b = |key: &str, hint: &str, act: Do| { let on = self.menu.as_ref().is_some_and(|m| m.from == crate::menu::From::Button(key.into())); row().key(key).label(hint).hint(hint).h(28.0).px(10.0).gap(6.0).radius(l.r10).center_y().fill(if on { t.over } else { [0; 4] }).hover(t.over).on_press(act) };
-        let mut e = e.child(b("where", "目录", Do::Where).child(self.sign(Sign::Dir, 14.0, t.dim)).child(text(short(&s.dir), l.t4, t.dim).cut(Cut::Path)));
-        if self.desk.presets.len() > 1 && !s.preset.1.is_empty() { e = e.child(b("preset", "预设", Do::Preset).child(self.small(s.preset.1.as_str(), t.dim))); }
-        if s.jobs > 0 { e = e.child(row().h(28.0).px(10.0).gap(6.0).center_y().child(self.spin(14.0)).child(self.small(format!("{} 个在后台", s.jobs), t.dim))); }
+        let mut e = e;
+        if self.desk.presets.len() > 1 && !s.preset.1.is_empty() { e = e.child(b("preset", "预设", Do::Preset).child(self.sign(Sign::Set, 13.0, t.dim)).child(self.small(s.preset.1.as_str(), t.dim))); }
+        e = e.child(b("where", "工作目录", Do::Where).child(self.sign(Sign::Dir, 14.0, t.dim)).child(text(short(&s.dir), l.t4, t.dim).cut(Cut::Path)));
+        if s.jobs > 0 { e = e.child(row().h(28.0).px(10.0).gap(6.0).center_y().child(self.spin(14.0)).child(self.small(format!("{} 个后台命令", s.jobs), t.dim))); }
         e = e.child(el::el().grow(1.0));
         let u = &s.usage;
         if u.used > 0 {
             let part = if u.size > 0 { (u.used * 100 / u.size).min(100) as u8 } else { 0 };
-            let c = if part >= 70 || u.bad { t.warn } else { t.dim };
+            let c = if u.line.is_some_and(|l| part as u64 * 8 >= l * 7) || u.bad { t.warn } else { t.dim };
             let mut o = b("usage", "上下文和用量", Do::Usage);
             if u.size > 0 { let [all, full] = self.signs.ring(part, (14.0 * self.k).round() as u32); o = o.child(picture(Some(all), 14.0, a(c, 0.3)).child(picture(Some(full), 14.0, c).pin(Some(0.0), Some(0.0), None, None))); }
-            o = o.child(self.small(count(u.used), c));
-            if !u.cost.is_empty() { o = o.child(self.small(format!("· {}", u.cost), t.dim)); }
+            let more = if u.parts.is_empty() || w < 560.0 { String::new() } else { format!("{SEP}{}", u.parts.join(SEP)) };
+            o = o.child(row().child(self.small(count(u.used), c)).child(self.small(more, t.dim)));
             e = e.child(o);
         }
         e
     }
-    /// What it's doing, while it does something.
-    fn pulse(&self, s: &Session) -> Option<El> {
-        let (since, t) = (s.busy?, &self.tone);
-        self.ticks.set(true);
-        let last = s.live().and_then(|t| t.parts.last());
-        let what = match last {
-            Some(Part::Note { how: Tell::Busy, .. }) => "正在压缩上下文",
-            _ if s.retry.is_some() => "等待重试",
-            Some(Part::Say(_)) => "正在回答",
-            Some(Part::Steps { v, .. }) => match v.iter().find(|s| s.is_on()).or(v.last()) { Some(s) if s.kind == Kind::Think => "正在思考", Some(s) if s.state == State::Prepares => crate::page::prepares(s.kind), Some(s) if s.state == State::Runs => match s.kind { Kind::Command => "正在运行命令", Kind::Agent => "子代理正在工作", Kind::View => "正在查看文件", Kind::Wait => "正在等待", _ => "正在使用工具" }, _ => "等待模型" },
-            _ => "正在思考",
-        };
-        let mut e = row().w_full().h(30.0).px(18.0).pb(10.0).gap(8.0).center_y().child(text(what, self.look.t3, t.link)).child(text(clock(since.elapsed().as_secs()), self.look.t3, t.dim));
-        if let Some(r) = &s.retry {
-            let left = r.at.saturating_duration_since(std::time::Instant::now()).as_secs_f32().ceil() as u32;
-            e = e.child(self.t(format!("{} {}/{}：{}", if left > 0 { format!("{left} 秒后重试") } else { "正在重试".into() }, r.n, r.of, r.line), t.warn));
-        }
-        Some(e)
-    }
-
     // ---------- Pages ----------
 
     /// Something short in the middle.
@@ -259,7 +240,11 @@ impl App {
         let _ = p;
         let t = &self.tone;
         let mut e = row().size(s.w, s.h).fill(t.view);
-        if s.docked { e = e.child(self.side(s.side, s.h).fill(t.chrome)); }
+        if s.side > 0.0 {
+            // On its way it's as wide as ever, and part of it is outside.
+            let all = self.wide();
+            e = e.child(if s.side < all { row().size(s.side, s.h).child(self.side(all, s.h).fill(t.chrome).pin(Some(s.side - all), Some(0.0), None, None)) } else { self.side(all, s.h).fill(t.chrome) });
+        }
         let w = s.stage;
         let mut o = col().w(w).h(s.h).child(self.head(s));
         o = match self.page {
@@ -277,7 +262,7 @@ impl App {
         };
         e = e.child(o);
         // The line beside the sidebar lies on its edge.
-        if s.docked { e = e.child(el::el().pin(Some(s.side - 1.0), Some(0.0), None, Some(0.0)).w(1.0).fill(t.line)); }
+        if s.side > 0.0 { e = e.child(el::el().pin(Some(s.side - 1.0), Some(0.0), None, Some(0.0)).w(1.0).fill(t.line)); }
         e
     }
     /// What lies over it.
@@ -286,7 +271,7 @@ impl App {
         let mut e: El = el::el().size(s.w, s.h);
         if let Some(r) = talk {
             if self.flow.away() > 80.0 && self.menu.is_none() || self.hot == "bottom" && self.flow.away() > 40.0 {
-                e = e.child(row().key("bottom").label("回到底部").hint("回到底部（Ctrl+End）").pin(Some(r[0] + r[2] / 2.0 - 19.0), Some(r[1] + r[3] - 48.0), None, None).size(38.0, 38.0).radius(19.0).center().fill(t.menu).border(t.edge).shadow(14.0).hover(t.over).on_press(Do::Bottom).child(self.sign(Sign::End, 16.0, if self.flow.fresh || self.hot == "bottom" { t.link } else { t.dim })));
+                e = e.child(row().key("bottom").label("跳转到底部").hint("跳转到底部（Ctrl+End）").pin(Some(r[0] + r[2] / 2.0 - 19.0), Some(r[1] + r[3] - 48.0), None, None).size(38.0, 38.0).radius(19.0).center().fill(t.menu).border(t.edge).shadow(14.0).hover(t.over).on_press(Do::Bottom).child(self.sign(Sign::End, 16.0, if self.flow.fresh || self.hot == "bottom" { t.link } else { t.dim })));
             }
             if let Some(o) = self.rail(r) { e = e.child(o); }
         }

@@ -4,6 +4,8 @@ use std::time::Instant;
 
 use serde_json::Value;
 
+use crate::say::{SEP, count};
+
 /// Where one of our own things is in the messages.
 pub fn own(v: &Value) -> &Value { &v["_meta"]["litemiyu"] }
 fn str(v: &Value) -> &str { v.as_str().unwrap_or_default() }
@@ -17,11 +19,11 @@ pub enum Kind { Think, Command, View, Agent, Wait, Other }
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum State { /** What it's to do is still being written. */ Prepares, Runs, Done, Failed, /** It was stopped. */ Cut }
 #[derive(Clone, Debug)]
-pub struct Step { pub id: String, pub kind: Kind, pub title: String, /** What it's about, such as a file. */ pub about: String, pub command: String, /** What was thought, or what came out. */ pub text: String, pub state: State, pub since: Option<Instant>, /** In seconds. */ pub took: Option<f32>, /** The user wants to see all of it. */ pub open: bool }
+pub struct Step { pub id: String, pub kind: Kind, pub title: String, /** That's what the model wrote about it, and not only what kind of thing it does. */ pub told: bool, /** What it's about, such as a file. */ pub about: String, pub command: String, /** What was thought, or what came out. */ pub text: String, pub state: State, pub since: Option<Instant>, /** In seconds. */ pub took: Option<f32>, /** The user wants to see all of it. */ pub open: bool }
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Tell { /** Something goes on. */ Busy, Packed, Info, Warn, Woke }
 #[derive(Clone, Debug)]
-pub enum Part { Steps { v: Vec<Step>, /** What the user wants, if they've said. */ open: Option<bool> }, Say(String), /** The user again, in the middle of a turn. */ User(String), Note { how: Tell, text: String, /** Which packing it's about. */ id: String } }
+pub enum Part { Steps { v: Vec<Step>, /** What the user wants, if they've said. */ open: Option<bool>, /** When it began and when the last of it was over, in milliseconds. */ span: (f64, f64) }, Say(String), /** The user again, in the middle of a turn. */ User(String), Note { how: Tell, text: String, /** Which packing it's about. */ id: String } }
 #[derive(Clone, PartialEq, Debug)]
 pub struct Fail { pub class: String, pub title: String, pub about: String }
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -40,11 +42,13 @@ impl Turn {
     /// What was said in answer, as it was written.
     pub fn said(&self) -> String { self.parts.iter().filter_map(|p| if let Part::Say(s) = p { Some(s.trim()) } else { None }).collect::<Vec<_>>().join("\n\n") }
     fn steps(&mut self) -> &mut Vec<Step> {
-        if !matches!(self.parts.last(), Some(Part::Steps { .. })) { self.parts.push(Part::Steps { v: vec![], open: None }); }
+        if !matches!(self.parts.last(), Some(Part::Steps { .. })) { self.parts.push(Part::Steps { v: vec![], open: None, span: (0.0, 0.0) }); }
         let Some(Part::Steps { v, .. }) = self.parts.last_mut() else { unreachable!() };
         v
     }
     fn step(&mut self, id: &str) -> Option<&mut Step> { self.parts.iter_mut().rev().filter_map(|p| if let Part::Steps { v, .. } = p { Some(v) } else { None }).flat_map(|v| v.iter_mut().rev()).find(|s| s.id == id) }
+    /// Something went on in the last steps at this time. What was thought before the first of them is known only by how long it took, less than nothing here.
+    fn spans(&mut self, at: f64) { if let Some(Part::Steps { span, .. }) = self.parts.last_mut() { if span.0 <= 0.0 { span.0 += at; } span.1 = span.1.max(at); } }
     /// What was being thought is over once something else comes.
     fn thought(&mut self) { if let Some(Part::Steps { v, .. }) = self.parts.last_mut() && let Some(s) = v.last_mut().filter(|s| s.kind == Kind::Think && s.state == State::Runs) { s.end(State::Done); } }
     /// Nothing in it goes on any more.
@@ -62,15 +66,18 @@ impl Step {
     fn end(&mut self, to: State) { if let Some(t) = self.since.take() && self.took.is_none() { self.took = Some(t.elapsed().as_secs_f32()); } self.state = to; }
     pub fn is_on(&self) -> bool { matches!(self.state, State::Prepares | State::Runs) }
 }
+/// How long steps took from the first to the last, in seconds: with what went on between them, if that's known.
+pub fn span(v: &[Step], (from, to): (f64, f64)) -> f32 { if from > 0.0 && to > from { ((to - from) / 1e3) as f32 } else { v.iter().filter_map(|s| s.took).sum() } }
 
 /// What a command is called. The part in front of an action says what's done, and the rest is what to.
 fn named(s: &mut Step, u: &Value) {
     let (title, raw) = (str(&u["title"]), &u["rawInput"]);
     s.command = str(&raw["command"]).trim_end().to_owned();
     let about = str(&raw["description"]);
+    s.told = !about.is_empty();
     (s.title, s.about) = if !about.is_empty() { (about.into(), String::new()) } else if !s.command.is_empty() { ("执行命令".into(), String::new()) }
         else if s.kind == Kind::View { let (a, b) = title.split_once(' ').unwrap_or((title, "")); (a.into(), b.into()) } else { (title.into(), String::new()) };
-    if s.title.is_empty() { s.title = "使用工具".into(); }
+    if s.title.is_empty() { s.title = str(&u["name"]).into(); }
 }
 fn kind(u: &Value) -> Kind {
     match str(&u["name"]) { "schedule_wakeup" => Kind::Wait, "agent" => Kind::Agent, "view" => Kind::View, _ => match str(&u["kind"]) { "execute" => Kind::Command, "read" => Kind::View, "think" => Kind::Think, _ => Kind::Other } }
@@ -79,22 +86,10 @@ fn kind(u: &Value) -> Kind {
 fn clean(s: &str) -> String { s.chars().filter(|c| matches!(c, '\n' | '\t') || !c.is_control() && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')).collect() }
 /// The words in a list of contents.
 fn words(v: &Value) -> String { v.as_array().into_iter().flatten().filter_map(|c| c["content"]["text"].as_str()).collect::<Vec<_>>().join("\n") }
-pub fn count(n: u64) -> String { if n < 1000 { n.to_string() } else if n < 100_000 { format!("{:.1}k", n as f32 / 1e3) } else if n < 1_000_000 { format!("{}k", n / 1000) } else { format!("{:.1}M", n as f32 / 1e6) } }
-pub fn long(s: f32) -> String {
-    if s < 0.05 { "0.0s".into() } else if s < 9.95 { format!("{s:.1}s") } else if s < 59.5 { format!("{}s", s.round()) } else { let s = s.round() as u32; if s < 3600 { format!("{}m {}s", s / 60, s % 60) } else { format!("{}h {}m", s / 3600, s / 60 % 60) } }
-}
-/// The line below a turn: when, with which model, for how long and what it took.
-fn end(t: &Value) -> End {
-    let at = str(&t["startedAt"]).split_once('T').and_then(|t| t.1.get(..5)).unwrap_or_default();
-    let model = str(&t["model"]).rsplit('/').next().unwrap_or_default();
-    let n = |k: &str| t[k].as_u64().unwrap_or(0);
-    let mut v: Vec<String> = [at, model].iter().filter(|s| !s.is_empty()).map(|s| s.to_string()).collect();
-    if let Some(s) = t["seconds"].as_f64() { v.push(long(s as f32)); }
-    let (input, all) = (n("input"), n("input") + n("output"));
-    if all > 0 { v.push(if input > 0 && n("cacheRead") > 0 { format!("{}（缓存 {}%）", count(all), n("cacheRead") * 100 / input) } else { count(all) }); }
-    if let Some(s) = t["tokensPerSecond"].as_f64() { v.push(format!("{} tok/s", s.round())); }
-    End { cut: false, line: v.join(" · ") }
-}
+/// The line below a turn, just as LiteMiyu says it: when, with which model, for how long, what it took and how fast it was.
+fn end(t: &Value) -> End { End { cut: false, line: t["parts"].as_array().into_iter().flatten().map(str).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(SEP) } }
+/// Milliseconds since 1970.
+fn now() -> f64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64() * 1e3) }
 /// The lines about what started a turn.
 pub fn causes(v: &Value) -> Vec<String> { v.as_array().into_iter().flatten().map(|c| { let l = str(&c["line"]); if l.is_empty() { str(&c["title"]) } else { l }.to_owned() }).filter(|s| !s.is_empty()).collect() }
 pub fn fail(text: &str, class: &str) -> Fail { let (a, b) = text.split_once('：').unwrap_or((text, "")); Fail { class: class.into(), title: a.trim().into(), about: b.trim().into() } }
@@ -111,7 +106,7 @@ pub fn take(turns: &mut Vec<Turn>, u: &Value, live: bool) -> bool {
         let mut e = end(t);
         // One that was stopped says so itself, and one that failed as well.
         if t["error"].is_object() && l.fail.is_none() { l.fail = Some(fail(str(&t["error"]["message"]), str(&t["error"]["data"]["class"]))); }
-        e.cut = cut || !live && t["parts"].as_array().is_some_and(|p| p.iter().any(|p| str(p).contains("中断") || str(p).contains("nterrupt")));
+        e.cut = cut;
         l.end = Some(e);
         if !live { l.settle(); }
         l.touch();
@@ -128,6 +123,7 @@ pub fn take(turns: &mut Vec<Turn>, u: &Value, live: bool) -> bool {
     let t = turns.last_mut().unwrap();
     if t.id.is_none() { t.id = number; }
     t.touch();
+    if live { t.spans(now()); }
     if what != "agent_thought_chunk" { t.thought(); }
     match what {
         "user_message_chunk" => {
@@ -151,8 +147,8 @@ pub fn take(turns: &mut Vec<Turn>, u: &Value, live: bool) -> bool {
             let s = text();
             let v = t.steps();
             if let Some(l) = v.last_mut().filter(|l| l.kind == Kind::Think && l.state == State::Runs) { l.text += &s; }
-            else if !s.trim().is_empty() { v.push(Step { id: String::new(), kind: Kind::Think, title: String::new(), about: String::new(), command: String::new(), text: s.trim_start().into(), state: State::Runs, since: live.then(Instant::now), took: None, open: false }); }
-            if !live && let Some(l) = v.last_mut() { l.took = ours["tookMs"].as_f64().map(|m| m as f32 / 1e3); }
+            else if !s.trim().is_empty() { v.push(Step { id: String::new(), kind: Kind::Think, title: String::new(), told: false, about: String::new(), command: String::new(), text: s.trim_start().into(), state: State::Runs, since: live.then(Instant::now), took: None, open: false }); }
+            if !live && let Some(m) = ours["tookMs"].as_f64() && let Some(l) = v.last_mut() { l.took = Some(m as f32 / 1e3); if v.len() == 1 && let Some(Part::Steps { span, .. }) = t.parts.last_mut() { span.0 = -m; } }
         }
         "agent_message_chunk" => {
             let s = text();
@@ -178,10 +174,11 @@ pub fn take(turns: &mut Vec<Turn>, u: &Value, live: bool) -> bool {
                 // One that's over without ever having been there is nothing to show.
                 if what == "tool_call_update" && u["title"].is_null() { return false; }
                 let k = kind(u);
-                t.steps().push(Step { id: id.into(), kind: k, title: String::new(), about: String::new(), command: String::new(), text: String::new(), state: State::Runs, since: None, took: None, open: false });
+                t.steps().push(Step { id: id.into(), kind: k, title: String::new(), told: false, about: String::new(), command: String::new(), text: String::new(), state: State::Runs, since: None, took: None, open: false });
             }
             let s = t.step(id).unwrap();
             if u["title"].is_string() { named(s, u); }
+            let s = t.step(id).unwrap();
             let ran = ours["ranMs"].as_f64().or(ours["tookMs"].as_f64()).map(|m| m as f32 / 1e3);
             let out = words(&u["content"]);
             if !out.is_empty() { s.text = out; }
@@ -192,20 +189,22 @@ pub fn take(turns: &mut Vec<Turn>, u: &Value, live: bool) -> bool {
                 "failed" => { s.took = ran.or(s.took); s.end(State::Failed); }
                 _ => {}
             }
+            if !live { if let Some(at) = ours["startedAt"].as_f64() { t.spans(at); } if let Some(m) = ours["tookMs"].as_f64() && let Some(Part::Steps { span, .. }) = t.parts.last_mut() { span.1 += m; } }
         }
         "compaction_update" => {
             let (id, n) = (str(&u["compactionId"]), |k: &str| ours[k].as_u64().unwrap_or(0));
             let (how, text) = match str(&u["status"]) {
                 "in_progress" => (Tell::Busy, "正在压缩上下文".into()),
                 "completed" => (Tell::Packed, format!("上下文已压缩：{} → {} token", count(n("before")), count(n("after")))),
-                "cancelled" => (Tell::Info, "已停止压缩上下文".into()),
-                _ => (Tell::Warn, "压缩上下文没有成功".into()),
+                "cancelled" => (Tell::Info, "已中断".into()),
+                _ => (Tell::Warn, "上下文压缩失败".into()),
             };
             if let Some(Part::Note { how: h, text: o, .. }) = t.parts.iter_mut().find(|p| matches!(p, Part::Note { id: i, .. } if i == id)) { (*h, *o) = (how, text); }
             else { t.parts.push(Part::Note { how, text, id: id.into() }); }
         }
         _ => t.parts.push(Part::Note { how: if str(&u["severity"]) == "info" { Tell::Info } else { Tell::Warn }, text: str(&u["title"]).into(), id: String::new() }),
     }
+    if live { t.spans(now()); }
     true
 }
 
@@ -225,12 +224,12 @@ mod tests {
             {"sessionUpdate":"tool_call_update","toolCallId":"1/call_1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"README.md\n"}}],"_meta":{"litemiyu":{"ranAt":1798526142924,"ranMs":41}}}
             {"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\n\n目录里"}}
             {"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"只有一个 README.md。"}}
-            {"sessionUpdate":"usage_update","used":1230,"size":128000,"_meta":{"litemiyu":{"session":{},"turn":{"parts":["14:35"],"startedAt":"2026-12-29T14:35:42+08:00","model":"relay/model-a","seconds":0.458,"input":2400,"output":60,"cacheRead":2000,"cacheWrite":0,"tokensPerSecond":252}}}}"#, true);
+            {"sessionUpdate":"usage_update","used":1230,"size":128000,"_meta":{"litemiyu":{"session":{},"turn":{"parts":["14:35","relay/model-a","0.5s","2.5k(C83%)","252 tok/s"],"startedAt":"2026-12-29T14:35:42+08:00","model":"relay/model-a","seconds":0.458,"input":2400,"output":60,"cacheRead":2000,"cacheWrite":0,"tokensPerSecond":252}}}}"#, true);
         assert_eq!(v.len(), 1);
         let s = steps(&v[0], 0);
         assert_eq!((s.len(), s[0].kind, s[0].state, s[0].text.as_str()), (2, Kind::Think, State::Done, "先看看。"));
         assert_eq!((s[1].title.as_str(), s[1].command.as_str(), s[1].text.as_str(), s[1].state, s[1].took), ("列出文件", "ls", "README.md\n", State::Done, Some(0.041)));
-        assert_eq!((v[0].said().as_str(), v[0].end.as_ref().unwrap().line.as_str()), ("目录里只有一个 README.md。", "14:35 · model-a · 0.5s · 2.5k（缓存 83%） · 252 tok/s"));
+        assert_eq!((v[0].said().as_str(), v[0].end.as_ref().unwrap().line.as_str()), ("目录里只有一个 README.md。", "14:35 · relay/model-a · 0.5s · 2.5k(C83%) · 252 tok/s"));
     }
     #[test]
     fn what_never_ran_goes_and_what_was_stopped_stays() {
@@ -273,7 +272,6 @@ mod tests {
     }
     #[test]
     fn numbers_as_people_write_them() {
-        assert_eq!([0.041, 3.21, 12.4, 74.0, 3700.0].map(long), ["0.0s", "3.2s", "12s", "1m 14s", "1h 1m"]);
         assert_eq!([12, 1230, 148_000, 2_100_000].map(count), ["12", "1.2k", "148k", "2.1M"]);
         assert_eq!(fail("密钥无效：HTTP 401: x", "auth"), Fail { class: "auth".into(), title: "密钥无效".into(), about: "HTTP 401: x".into() });
     }

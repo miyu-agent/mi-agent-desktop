@@ -27,8 +27,8 @@ keys! {
     output = "output-height", 80.0, 4000.0, 280.0, "点开一步以后，输出最高多少，更长的可以在里面滚动";
     composer = "composer-height", 60.0, 1000.0, 220.0, "输入框最高多少";
     fold = "fold-ms", 0.0, 2000.0, 360.0, "步骤收起和展开的时间，毫秒";
-    frames = "answer-frames", 5.0, 240.0, 30.0, "回答逐步显示时每秒最多画几次";
-    escape = "stop-ms", 200.0, 5000.0, 1500.0, "两次 Esc 相隔不超过多少毫秒时停止回答";
+    frames = "answer-frames", 5.0, 240.0, 60.0, "回答逐步显示时每秒最多画几次";
+    escape = "stop-ms", 200.0, 5000.0, 1500.0, "两次 Esc 相隔不超过多少毫秒时中断回答";
 }
 
 /// Which colours: those of the desktop's theme, or one of the two made here.
@@ -41,8 +41,8 @@ impl Shade {
 
 /// What the user's file says.
 #[derive(Clone, PartialEq, Debug)]
-pub struct Set { pub nums: Nums, pub shade: Shade, /** An answer that's higher than the window stops at its beginning. */ pub stop: bool, /** Steps are folded up once the answer begins. */ pub tuck: bool, /** The program behind all this. */ pub agent: String }
-impl Default for Set { fn default() -> Self { Set { nums: Nums::default(), shade: Shade::System, stop: true, tuck: true, agent: "litemiyu".into() } } }
+pub struct Set { pub nums: Nums, pub shade: Shade, /** An answer that's higher than the window stops at its beginning. */ pub stop: bool, /** Steps are folded up once the answer begins. */ pub tuck: bool, /** The program behind all this. */ pub agent: String, /** LiteMiyu's settings say so, and not this file. */ pub chinese: bool }
+impl Default for Set { fn default() -> Self { Set { nums: Nums::default(), shade: Shade::System, stop: true, tuck: true, agent: "litemiyu".into(), chinese: false } } }
 
 /// The settings that aren't numbers: the name, what can be written, and what it's for.
 const WORDS: [(&str, &str, &str); 4] = [

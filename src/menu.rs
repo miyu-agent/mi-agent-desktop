@@ -11,24 +11,24 @@ use crate::desk::{Choice, Preset, Session};
 use crate::keep::{Keep, short};
 use crate::look::{Look, Tone};
 use crate::signs::{Sign, Signs};
-use crate::talk::count;
+use crate::say::{SEP, count, part};
 
 type El = el::El<Do>;
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Cmd { Pin(String), Rename(String), CopyId(String), Delete(String), Model(String), Effort(String), Dir(String), OtherDir, Preset(String), /** It's written into the field. */ Slash(String), /** It's sent at once. */ Say(&'static str), Files, Pictures, Copy, All(/** Of the field, not of the conversation. */ bool), Paste, Show(String), CopyDir(String), NewIn(String), Project(String) }
 #[derive(Clone, PartialEq, Debug)]
-pub struct Entry { pub label: String, pub sign: Option<Sign>, /** A letter instead of that. */ pub logo: Option<char>, /** At the right: a key, or what there is to say about it. */ pub key: String, /** It's one of several, and whether it's the one. */ pub tick: Option<bool>, pub bad: bool, pub off: bool, pub cmd: Cmd }
+pub struct Entry { pub label: String, pub sign: Option<Sign>, /** At the right: a key, or what there is to say about it. */ pub key: String, /** It's one of several, and whether it's the one. */ pub tick: Option<bool>, pub bad: bool, pub off: bool, pub cmd: Cmd }
 #[derive(Clone, PartialEq, Debug)]
-pub enum Row { Do(Entry), Head(String), Line, Pair(String, String), Meter(f32, bool), Some(Vec<(String, bool, Cmd)>) }
+pub enum Row { Do(Entry), Head(String), Line, Pair(String, String), Meter(f32, bool) }
 /// What a menu was opened by.
 #[derive(Clone, PartialEq, Debug)]
 pub enum From { /** The button with this key. */ Button(String), Place, /** What's being written. */ Words }
 
-pub struct Menu { /** Tells one from the next. */ pub id: u64, pub from: From, pub at: [f32; 4], pub side: Side, pub rows: Vec<Row>, /** What's chosen with the keys. */ pub at_row: Option<usize>, /** What's looked for, if that can be done in it. */ pub find: Option<String>, pub least: f32, pub size: Option<(f32, f32)>, pub scroll: Scroll, pub wanted: bool }
+pub struct Menu { /** Tells one from the next. */ pub id: u64, pub from: From, pub at: [f32; 4], pub side: Side, pub rows: Vec<Row>, /** What's chosen with the keys. */ pub at_row: Option<usize>, /** What's looked for, if that can be done in it. */ pub find: Option<String>, /** What's always in sight below the rest: what it is, and the choices. */ pub foot: Option<(&'static str, Vec<(String, bool, Cmd)>)>, /** No more of the rows than this are in sight at once, in points. */ pub most: f32, /** So many of those choices are beside each other, or 0 if that isn't known yet. */ cols: usize, pub least: f32, pub size: Option<(f32, f32)>, pub scroll: Scroll, pub wanted: bool }
 
-fn entry(label: impl Into<String>, sign: Sign, cmd: Cmd) -> Row { Row::Do(Entry { label: label.into(), sign: Some(sign), logo: None, key: String::new(), tick: None, bad: false, off: false, cmd }) }
-fn tick(label: impl Into<String>, on: bool, cmd: Cmd) -> Row { Row::Do(Entry { label: label.into(), sign: None, logo: None, key: String::new(), tick: Some(on), bad: false, off: false, cmd }) }
+fn entry(label: impl Into<String>, sign: Sign, cmd: Cmd) -> Row { Row::Do(Entry { label: label.into(), sign: Some(sign), key: String::new(), tick: None, bad: false, off: false, cmd }) }
+fn tick(label: impl Into<String>, on: bool, cmd: Cmd) -> Row { Row::Do(Entry { label: label.into(), sign: None, key: String::new(), tick: Some(on), bad: false, off: false, cmd }) }
 fn with(r: Row, f: impl FnOnce(&mut Entry)) -> Row { let Row::Do(mut e) = r else { return r }; f(&mut e); Row::Do(e) }
 
 pub fn session(s: &Session, k: &Keep) -> Vec<Row> {
@@ -36,27 +36,27 @@ pub fn session(s: &Session, k: &Keep) -> Vec<Row> {
     let busy = s.busy.is_some();
     vec![entry(if k.pins.contains(&id) { "取消置顶" } else { "置顶" }, Sign::Pin, Cmd::Pin(id.clone())), with(entry("重命名…", Sign::Pen, Cmd::Rename(id.clone())), |e| e.off = busy), entry("复制会话编号", Sign::Copy, Cmd::CopyId(id.clone())), Row::Line, with(entry("删除…", Sign::Bin, Cmd::Delete(id)), |e| e.bad = true)]
 }
-/// The letter a model goes by.
-pub fn letter(model: &str) -> char { model.rsplit('/').next().unwrap_or(model).chars().find(|c| c.is_alphanumeric()).map_or('?', |c| c.to_uppercase().next().unwrap_or(c)) }
 /// So many models can be looked through at once.
 const MANY: usize = 12;
-pub fn models(m: &Choice, e: &Choice, find: &str) -> Vec<Row> {
+/// What's compared when something is looked for: `opus 5.5` is `claude-opus-5-5` too.
+fn bare(s: &str) -> String { s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect() }
+/// Those that stand for whichever model was chosen for them. LiteMiyu lists them first.
+fn is_tier(value: &str) -> bool { value.starts_with('@') }
+pub fn models(m: &Choice, find: &str) -> Vec<Row> {
     let mut v = vec![];
     let mut of: Option<&str> = None;
-    let f = find.trim().to_lowercase();
-    for (value, name, about) in m.all.iter().filter(|m| f.is_empty() || m.0.to_lowercase().contains(&f) || m.1.to_lowercase().contains(&f)) {
-        if of != Some(about) && !about.is_empty() { v.push(Row::Head(about.clone())); }
-        of = Some(about);
-        v.push(with(tick(name, *value == m.now, Cmd::Model(value.clone())), |e| e.logo = Some(letter(name))));
+    let f = bare(find);
+    for (value, name, about) in m.all.iter().filter(|m| f.is_empty() || bare(&m.0).contains(&f) || bare(&m.1).contains(&f) || is_tier(&m.0) && bare(&m.2).contains(&f)) {
+        let tier = is_tier(value);
+        let head = if tier { "" } else { about.as_str() };
+        if of != Some(head) { if !head.is_empty() { v.push(Row::Head(head.into())); } else if !v.is_empty() { v.push(Row::Line); } }
+        of = Some(head);
+        v.push(with(tick(name, *value == m.now, Cmd::Model(value.clone())), |e| if tier { e.key = about.rsplit('/').next().unwrap_or_default().into(); }));
     }
     if v.is_empty() { v.push(Row::Head(if m.all.is_empty() { "没有可以选择的模型".into() } else { "没有找到".into() })); }
-    if !e.all.is_empty() && f.is_empty() {
-        v.extend([Row::Line, Row::Head("思考强度".into())]);
-        // A few fit side by side.
-        if e.all.len() <= 5 { v.push(Row::Some(e.all.iter().map(|(v, n, _)| (n.clone(), *v == e.now, Cmd::Effort(v.clone()))).collect())); } else { v.extend(e.all.iter().map(|(v, n, _)| tick(n, *v == e.now, Cmd::Effort(v.clone())))); }
-    }
     v
 }
+pub fn efforts(e: &Choice) -> Option<(&'static str, Vec<(String, bool, Cmd)>)> { (!e.all.is_empty()).then(|| ("思考强度", e.all.iter().map(|(v, n, _)| (n.clone(), *v == e.now, Cmd::Effort(v.clone()))).collect())) }
 pub fn is_long(m: &Choice) -> bool { m.all.len() > MANY }
 pub fn dirs(now: &str, k: &Keep) -> Vec<Row> {
     let mut all: Vec<&String> = k.dirs.iter().collect();
@@ -72,80 +72,130 @@ pub fn presets(v: &[Preset], now: &str) -> Vec<Row> { v.iter().map(|p| tick(&p.n
 pub fn attach() -> Vec<Row> { vec![entry("添加文件…", Sign::File, Cmd::Files), entry("添加图片…", Sign::Pic, Cmd::Pictures)] }
 pub fn usage(s: &Session) -> Vec<Row> {
     let u = &s.usage;
-    let mut v = vec![Row::Pair("上下文".into(), if u.size > 0 { format!("{} / {}", count(u.used), count(u.size)) } else { count(u.used) })];
-    if u.size > 0 { let p = u.used as f32 / u.size as f32; v.push(Row::Meter(p, p >= 0.7)); }
-    v.push(Row::Pair("自动压缩".into(), u.line.map_or("已关闭".into(), |l| format!("用到 {l}% 时"))));
-    v.push(Row::Pair("用量".into(), format!("{} token", count(u.total))));
-    if !u.cost.is_empty() { v.push(Row::Pair("费用".into(), u.cost.clone())); }
+    let pair = |a: &str, b: String| Row::Pair(a.into(), b);
+    let mut v = vec![pair("上下文", if u.size > 0 { format!("{} / {}（{}）", count(u.used), count(u.size), part(u.used, u.size)) } else { count(u.used) })];
+    if u.size > 0 { let p = u.used as f32 / u.size as f32; v.push(Row::Meter(p, p * 100.0 >= u.line.unwrap_or(80) as f32 * 0.875)); }
+    let folds = if u.folds > 0 { format!("{} 次", u.folds) } else { String::new() };
+    let line = u.line.map(|l| format!("到 {l}% 自动压缩")).unwrap_or_default();
+    let both = [folds, line].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(SEP);
+    if !both.is_empty() { v.push(pair("压缩", both)); }
+    if u.total > 0 {
+        v.push(pair("用量", format!("共 {} token", count(u.total))));
+        v.push(pair("", format!("输入 {}{SEP}输出 {}", count(u.input), count(u.output))));
+        if u.input > 0 { v.push(pair("缓存命中", part(u.cached, u.input))); }
+    }
+    if !u.cost.is_empty() { v.push(pair("花费", u.cost.clone())); }
     let off = s.busy.is_some();
     v.extend([Row::Line, with(entry("压缩上下文", Sign::Zip, Cmd::Say("/compact")), |e| e.off = off), with(entry("清空上下文", Sign::Bin, Cmd::Say("/clear")), |e| e.off = off)]);
     v
 }
-pub fn slash(commands: &[(String, String)], begun: &str) -> Vec<Row> { commands.iter().filter(|c| format!("/{}", c.0).starts_with(begun)).map(|(c, about)| Row::Do(Entry { label: format!("/{c}"), sign: None, logo: None, key: about.clone(), tick: None, bad: false, off: false, cmd: Cmd::Slash(format!("/{c} ")) })).collect() }
+pub fn slash(commands: &[(String, String)], begun: &str) -> Vec<Row> { commands.iter().filter(|c| format!("/{}", c.0).starts_with(begun)).map(|(c, about)| Row::Do(Entry { label: format!("/{c}"), sign: None, key: about.clone(), tick: None, bad: false, off: false, cmd: Cmd::Slash(format!("/{c} ")) })).collect() }
 pub fn words(sel: bool, field: bool) -> Vec<Row> { let mut v = vec![with(entry("复制", Sign::Copy, Cmd::Copy), |e| { e.off = !sel; e.key = "Ctrl+C".into(); })]; if field { v.push(with(entry("粘贴", Sign::File, Cmd::Paste), |e| e.key = "Ctrl+V".into())); } v.push(with(entry("全选", Sign::Chats, Cmd::All(field)), |e| e.key = "Ctrl+A".into())); v }
 
 const EDGE: f32 = 6.0;
 impl Menu {
+    pub fn new(id: u64, from: From, at: [f32; 4], side: Side, rows: Vec<Row>) -> Menu { Menu { id, from, at, side, rows, at_row: None, find: None, foot: None, most: 508.0, cols: 0, least: 0.0, size: None, scroll: Scroll::default(), wanted: false } }
     /// The next one in this direction that can be chosen, around the ends.
     pub fn step(&mut self, by: isize) {
         let n = self.rows.len() as isize;
-        let from = self.at_row.map_or(if by > 0 { -1 } else { n }, |i| i as isize);
+        // From the one that's chosen already, if there is one.
+        let now = || self.rows.iter().position(|r| matches!(r, Row::Do(e) if e.tick == Some(true))).filter(|_| self.find.as_ref().is_none_or(String::is_empty));
+        let from = self.at_row.or_else(now).map_or(if by > 0 { -1 } else { n }, |i| i as isize);
         if let Some(i) = (1..=n).map(|k| (from + by * k).rem_euclid(n) as usize).find(|i| matches!(&self.rows[*i], Row::Do(e) if !e.off)) { self.at_row = Some(i); self.wanted = true; }
     }
-    pub fn cmd(&self, i: usize, j: usize) -> Option<Cmd> { match self.rows.get(i)? { Row::Do(e) if !e.off => Some(e.cmd.clone()), Row::Some(v) => v.get(j).map(|v| v.2.clone()), _ => None } }
-    fn high(&self, l: &Look) -> f32 { self.rows.iter().map(|r| row_high(r, l)).sum::<f32>() + if self.find.is_some() { l.h38 + 4.0 } else { 0.0 } + EDGE * 2.0 }
+    pub fn cmd(&self, i: usize, j: usize) -> Option<Cmd> { if i == self.rows.len() { return Some(self.foot.as_ref()?.1.get(j)?.2.clone()); } match self.rows.get(i)? { Row::Do(e) if !e.off => Some(e.cmd.clone()), _ => None } }
+    /// The next of what's below the rest.
+    pub fn turn(&self, by: isize) -> Option<Cmd> {
+        let v = &self.foot.as_ref()?.1;
+        let i = v.iter().position(|v| v.1).map_or(0, |i| i as isize + by);
+        v.get(usize::try_from(i).ok()?).map(|v| v.2.clone())
+    }
+    fn high(&self, l: &Look) -> f32 { self.rows.iter().map(|r| row_high(r, l)).sum::<f32>() + EDGE * 2.0 }
+    fn head(&self, l: &Look) -> f32 { if self.find.is_some() { l.h36 + EDGE } else { 0.0 } }
+    fn tail(&self) -> f32 { self.foot.as_ref().map_or(0.0, |f| FOOT + f.1.len().div_ceil(self.cols.max(1)) as f32 * SEG) }
+    pub fn has_models(&self) -> bool { self.rows.iter().any(|r| matches!(r, Row::Do(Entry { cmd: Cmd::Model(_), .. }))) }
+    /// What's in it may be something else from now on. It stays as large as it is.
+    pub fn renew(&mut self, rows: Vec<Row>, foot: Option<(&'static str, Vec<(String, bool, Cmd)>)>) {
+        if self.foot.as_ref().map(|f| f.1.len()) != foot.as_ref().map(|f| f.1.len()) { self.cols = 0; }
+        (self.rows, self.foot) = (rows, foot);
+    }
+    pub fn is_measured(&self) -> bool { self.size.is_some() && self.cols > 0 }
     /// How large it is, in a window this high.
     pub fn measure(&mut self, p: &mut Painter, k: f32, l: &Look, window: f32) {
-        if self.size.is_some() { return; }
         let mut wide = |s: &str, size: f32| p.line(s, Style { size: (size * k * 64.0) as i32, bold: false, mono: false }).width / k;
         let w = self.rows.iter().map(|r| match r {
-            Row::Do(e) => wide(&e.label, l.t3) + if e.key.is_empty() { 0.0 } else { 24.0 + wide(&e.key, l.t4) } + if e.sign.is_some() || e.tick.is_some() { 26.0 } else { 0.0 } + if e.logo.is_some() { 28.0 } else { 0.0 } + 20.0,
+            Row::Do(e) => wide(&e.label, l.t3) + if e.key.is_empty() { 0.0 } else { 24.0 + wide(&e.key, l.t4) } + if e.sign.is_some() { 26.0 } else { 0.0 } + if e.tick.is_some() { 26.0 } else { 0.0 } + 20.0,
             Row::Head(s) => wide(s, l.t4) + 20.0,
-            Row::Pair(a, b) => (wide(a, l.t3) + wide(b, l.t3) + 40.0).max(270.0),
-            Row::Some(v) => v.iter().map(|v| wide(&v.0, l.t3) + 24.0).sum::<f32>() + 16.0,
+            Row::Pair(a, b) => wide(a, l.t3) + wide(b, l.t3) + 22.0 + 32.0,
             _ => 0.0,
         }).fold(self.least, f32::max).ceil() + EDGE * 2.0;
-        let all = self.high(l);
-        let h = all.min((window - 40.0).clamp(160.0, 520.0));
-        self.size = Some((w.clamp(190.0, 520.0), h));
+        let w = self.size.map_or(w.clamp(180.0, 420.0), |s| s.0);
+        self.cols = 1;
+        if let Some((_, v)) = &self.foot {
+            let one = v.iter().map(|v| wide(&v.0, l.t4) + 12.0).fold(1.0, f32::max);
+            let fit = (((w - EDGE * 2.0 - 8.0) / one) as usize).clamp(1, v.len().max(1));
+            // The rows are as full as each other.
+            self.cols = v.len().max(1).div_ceil(v.len().max(1).div_ceil(fit));
+        }
+        if self.size.is_some() { return; }
+        // Another model may have something below, and there's to be room for it.
+        let foot = if self.has_models() { self.tail().max(FOOT + SEG) } else { self.tail() };
+        let (all, more) = (self.high(l), self.head(l) + foot);
+        // It doesn't cover what it came from, if there's room for that at all.
+        let room = if matches!(self.from, From::Button(_)) { (self.at[1]).max(window - self.at[1] - self.at[3]) - 8.0 } else { window - 40.0 };
+        let h = all.min(self.most).min((room.min(window - 40.0) - more).max(120.0));
+        self.size = Some((w, h + more));
         self.scroll.fit(h, all);
         self.wanted = true;
     }
     pub fn view(&mut self, k: f32, l: &Look, t: &Tone, signs: &Signs, h: f32) -> El {
         let all = self.high(l);
-        let head = if self.find.is_some() { l.h38 + 4.0 } else { 0.0 };
-        self.scroll.fit(h - head, all - head);
+        let (head, tail) = (self.head(l), self.tail());
+        let h = h - tail;
+        self.scroll.fit(h - head, all);
         if std::mem::take(&mut self.wanted) && let Some(i) = self.at_row.or(self.rows.iter().position(|r| matches!(r, Row::Do(e) if e.tick == Some(true)))) { let y: f32 = self.rows[..i].iter().map(|r| row_high(r, l)).sum::<f32>() + EDGE; self.scroll.show(y, l.h32, 30.0); }
         let pic = |s: Sign, size: f32, c: Color| qingqi::el::picture(Some(signs.get(s, (size * k).round() as u32)), size, c);
         let say = |s: &str, size: f32, c: Color| text(s, size, c).cut(Cut::End);
         let mut e = col().key("menu").radius(l.r16).fill(t.menu).border(t.edge).shadow(28.0).on_press(Do::Nothing);
         if let Some(f) = &self.find {
-            e = e.child(row().h(head).w_full().px(EDGE).pt(EDGE).child(row().w_full().h(l.h38 - 4.0).radius(l.r10).fill(t.soft).px(10.0).center_y().child(if f.is_empty() { say("输入名称查找", l.t3, t.faint) } else { say(f, l.t3, t.ink) })));
+            e = e.child(row().h(head).w_full().px(EDGE).pt(EDGE).child(row().w_full().h(l.h36).radius(l.r10).fill(t.soft).px(10.0).gap(8.0).center_y().child(pic(Sign::Find, 14.0, t.faint)).child(if f.is_empty() { say("查找模型", l.t3, t.faint) } else { say(f, l.t3, t.ink) })));
         }
         let over = self.scroll.most() > 0.5;
-        e.child(col().key("menu-rows").w_full().h(h - head).px(EDGE).py(EDGE).scroll(if over { self.scroll.at } else { 0.0 }).children(self.rows.iter().enumerate().map(|(i, r)| match r {
+        let mut e = e.child(col().key("menu-rows").w_full().h(h - head).px(EDGE).py(EDGE).scroll(if over { self.scroll.at } else { 0.0 }).children(self.rows.iter().enumerate().map(|(i, r)| match r {
             Row::Line => col().h(9.0).w_full().px(10.0).pt(4.0).child(el::el().h(1.0).w_full().fill(t.line)),
             Row::Head(s) => row().h(28.0).w_full().px(10.0).pt(4.0).center_y().child(say(s, l.t4, t.dim)),
             Row::Pair(a, b) => row().h(28.0).w_full().px(11.0).gap(12.0).center_y().child(say(a, l.t3, t.dim).grow(1.0)).child(text(b.as_str(), l.t3, t.ink)),
             Row::Meter(v, high) => col().h(18.0).w_full().px(11.0).pt(5.0).child(row().h(5.0).w_full().radius(2.5).fill(t.soft).child(el::el().h(5.0).w_full().grow(v.clamp(0.0, 1.0)).radius(2.5).fill(if *high { t.warn } else { t.accent })).child(el::el().h(5.0).grow(1.0 - v.clamp(0.0, 1.0)))),
-            Row::Some(v) => row().h(l.h32 + 10.0).w_full().px(6.0).py(3.0).center_y().child(row().w_full().h(l.h32 + 4.0).radius(l.r10).fill(t.soft).padding(2.0).children(v.iter().enumerate().map(|(j, (s, on, _))| row().key(format!("entry-{i}-{j}")).grow(1.0).h_full().center().radius((l.r10 - 2.0).max(0.0)).fill(if *on { t.pick } else { [0; 4] }).hover(t.over).on_press(Do::Entry(i, j)).child(text(s.as_str(), l.t3, if *on { t.ink } else { t.dim }))))),
             Row::Do(e) => {
                 let c = if e.off { [t.faint[0], t.faint[1], t.faint[2], t.faint[3] / 2] } else if e.bad { t.bad } else { t.ink };
                 let mut o = row().h(l.h32).w_full().px(10.0).gap(10.0).center_y().radius(l.r10).fill(if self.at_row == Some(i) { t.over } else { [0; 4] });
                 if !e.off { o = o.key(format!("entry-{i}-0")).label(e.label.as_str()).hover(t.over).on_press(Do::Entry(i, 0)); }
                 if let Some(s) = e.sign { o = o.child(pic(s, 16.0, c)); }
-                if let Some(g) = e.logo { o = o.child(logo(g, l, t)); }
-                if e.tick.is_some() && e.logo.is_none() { o = o.child(if e.tick == Some(true) { pic(Sign::Tick, 16.0, c) } else { el::el().size(16.0, 16.0) }); }
                 o = o.child(say(&e.label, l.t3, c).grow(1.0));
                 if !e.key.is_empty() { o = o.child(text(e.key.as_str(), l.t4, t.dim)); }
-                if e.logo.is_some() && e.tick == Some(true) { o = o.child(pic(Sign::Tick, 16.0, c)); }
+                if let Some(on) = e.tick { o = o.child(if on { pic(Sign::Tick, 16.0, t.accent) } else { el::el().size(16.0, 16.0) }); }
                 o
             }
-        })))
+        })));
+        if let Some((name, v)) = &self.foot {
+            let mut o = col().w_full().h(tail).child(el::el().h(1.0).w_full().fill(t.line)).child(row().h(26.0).w_full().px(EDGE + 10.0).pt(2.0).center_y().child(say(name, l.t4, t.dim)));
+            let mut b = col().w_full().radius(l.r10).fill(t.soft).padding(2.0);
+            for (n, c) in v.chunks(self.cols.max(1)).enumerate() {
+                b = b.child(row().w_full().h(SEG).children((0..self.cols).map(|j| match c.get(j) {
+                    Some((s, on, _)) => { let i = n * self.cols + j; row().key(format!("entry-{}-{i}", self.rows.len())).label(s.as_str()).grow(1.0).h_full().center().radius((l.r10 - 2.0).max(0.0)).fill(if *on { t.pick } else { [0; 4] }).hover(t.over).on_press(Do::Entry(self.rows.len(), i)).child(text(s.as_str(), l.t4, if *on { t.ink } else { t.dim })) }
+                    None => row().grow(1.0).h_full(),
+                })));
+            }
+            o = o.child(row().w_full().px(EDGE).child(b));
+            e = e.child(o);
+        }
+        e
     }
 }
-fn row_high(r: &Row, l: &Look) -> f32 { match r { Row::Do(_) => l.h32, Row::Head(_) | Row::Pair(..) => 28.0, Row::Line => 9.0, Row::Meter(..) => 18.0, Row::Some(_) => l.h32 + 10.0 } }
-pub fn logo(c: char, l: &Look, t: &Tone) -> El { row().size(18.0, 18.0).radius(l.r6).fill(t.soft).center().child(text(c.to_string(), l.t4, t.ink).bold()) }
+/// How high a row of the choices at the bottom is, and what's around them.
+const SEG: f32 = 26.0;
+const FOOT: f32 = 1.0 + 26.0 + 4.0 + EDGE + 2.0;
+fn row_high(r: &Row, l: &Look) -> f32 { match r { Row::Do(_) => l.h32, Row::Head(_) | Row::Pair(..) => 28.0, Row::Line => 9.0, Row::Meter(..) => 18.0 } }
 
 #[cfg(test)]
 mod tests {
@@ -153,7 +203,7 @@ mod tests {
     #[test]
     fn what_cannot_be_chosen_is_passed_over() {
         let mut s = Session::default(); (s.id, s.busy) = ("a".into(), Some(std::time::Instant::now()));
-        let mut m = Menu { id: 1, from: From::Place, at: [0.0; 4], side: Side::Below, rows: session(&s, &Keep::default()), at_row: None, find: None, least: 0.0, size: None, scroll: Scroll::default(), wanted: false };
+        let mut m = Menu::new(1, From::Place, [0.0; 4], Side::Below, session(&s, &Keep::default()));
         let mut v = vec![];
         for _ in 0..4 { m.step(1); v.push(m.at_row.unwrap()); }
         m.step(-1);
@@ -161,9 +211,18 @@ mod tests {
     }
     #[test]
     fn models_are_grouped_and_found() {
-        let m = Choice { now: "b/y".into(), all: [("a/x", "x", "甲"), ("b/y", "y", "乙"), ("b/zed", "Zed", "乙")].map(|(a, b, c)| (a.into(), b.into(), c.into())).into() };
-        let e = Choice { now: "high".into(), all: vec![("high".into(), "高".into(), String::new())] };
-        assert_eq!((models(&m, &e, "").len(), models(&m, &e, "ZE").len(), models(&m, &e, "q").len(), models(&Choice::default(), &Choice::default(), "").len()), (8, 2, 1, 1));
-        assert_eq!([letter("a/glm-4"), letter("b/Kimi"), letter("")], ['G', 'K', '?']);
+        let m = Choice { now: "@lite".into(), all: [("@flagship", "@旗舰", "乙/claude-opus-5-5"), ("@lite", "@轻量", "甲/x"), ("a/x", "x", "甲"), ("b/y", "y", "乙"), ("b/claude-opus-5-5", "claude-opus-5-5", "乙")].map(|(a, b, c)| (a.into(), b.into(), c.into())).into() };
+        let kind = |v: Vec<Row>| v.iter().map(|r| match r { Row::Do(e) => if e.key.is_empty() { e.label.clone() } else { format!("{}={}", e.label, e.key) }, Row::Head(s) => format!("[{s}]"), _ => "-".into() }).collect::<Vec<_>>().join(" ");
+        assert_eq!(kind(models(&m, "")), "@旗舰=claude-opus-5-5 @轻量=x [甲] x [乙] y claude-opus-5-5");
+        assert_eq!((kind(models(&m, "Opus 5.5")), kind(models(&m, "旗舰")), kind(models(&m, "q"))), ("@旗舰=claude-opus-5-5 [乙] claude-opus-5-5".into(), "@旗舰=claude-opus-5-5".into(), "[没有找到]".into()));
+    }
+    #[test]
+    fn what_is_below_is_turned_through() {
+        let e = Choice { now: "low".into(), all: ["default", "low", "high"].map(|v| (v.into(), v.into(), String::new())).into() };
+        let mut m = Menu::new(1, From::Place, [0.0; 4], Side::Below, models(&Choice::default(), ""));
+        m.foot = efforts(&e);
+        assert_eq!((m.turn(1), m.turn(-1), m.cmd(1, 2), m.cmd(1, 3)), (Some(Cmd::Effort("high".into())), Some(Cmd::Effort("default".into())), Some(Cmd::Effort("high".into())), None));
+        m.foot = efforts(&Choice { now: "high".into(), ..e });
+        assert_eq!((m.turn(1), efforts(&Choice::default())), (None, None));
     }
 }

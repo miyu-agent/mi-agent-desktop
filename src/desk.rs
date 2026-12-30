@@ -20,14 +20,12 @@ pub enum Stage { /** Only its name is known. */ #[default] Shut, Opens, Open, /*
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Choice { pub now: String, /** Value, name, and what there is to say about it. */ pub all: Vec<(String, String, String)> }
 #[derive(Clone, PartialEq, Debug, Default)]
-pub struct Use { pub used: u64, pub size: u64, /** At how many percent it's packed. */ pub line: Option<u64>, pub cost: String, pub total: u64, pub bad: bool }
-#[derive(Clone, Debug)]
-pub struct Retry { pub n: u64, pub of: u64, pub at: Instant, pub line: String }
+pub struct Use { pub used: u64, pub size: u64, /** At how many percent it's packed. */ pub line: Option<u64>, /** What LiteMiyu itself shows of it. */ pub parts: Vec<String>, pub cost: String, pub total: u64, pub input: u64, pub output: u64, pub cached: u64, /** How often it was packed or cleared. */ pub folds: u64, pub bad: bool }
 
 #[derive(Default)]
 pub struct Session {
     pub id: String, pub title: String, pub dir: String, /** When it was last used, in seconds since 1970. */ pub at: i64, pub stage: Stage, pub turns: Vec<Turn>,
-    /** Since when it's been answering. */ pub busy: Option<Instant>, /** The message that's answered, or waits for that, and its turn. */ asked: Option<(u32, Note)>, /** The turn that was begun without one. */ woke: Option<u32>, /** The turn that ended last. */ ended: Option<u32>, /** A message that LiteMiyu didn't take, and its turn. */ lost: Option<(u32, Note)>, pub retry: Option<Retry>, /** What it's asked to take back is to be sent again. */ again: bool,
+    /** Since when it's been answering. */ pub busy: Option<Instant>, /** The message that's answered, or waits for that, and its turn. */ asked: Option<(u32, Note)>, /** The turn that was begun without one. */ woke: Option<u32>, /** The turn that ended last. */ ended: Option<u32>, /** A message that LiteMiyu didn't take, and its turn. */ lost: Option<(u32, Note)>, /** What LiteMiyu says while it waits to ask once more. */ pub retry: Option<String>, /** What it's asked to take back is to be sent again. */ again: bool,
     before: Option<String>, /** There's more before what's loaded, and whether it's on its way. */ pub more: bool, pub loads: bool,
     pub model: Choice, pub effort: Choice, pub preset: (String, String), pub usage: Use, /** Name and what it does. */ pub commands: Vec<(String, String)>,
     pub jobs: u64, loops: bool, pub queue: Vec<Note>, pub draft: Note, /** Its last turn failed, and nobody has looked at it. */ pub mark: bool,
@@ -42,18 +40,18 @@ impl Session {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Preset { pub id: String, pub name: String }
 
-enum About { Hello, List, /** Where, and with which preset. */ New(String, String), Load(String), More(String), Say(String, u32), /** Which session, what of it, and what that was before. */ Set(String, String, String), Undo(String), Rename(String), Delete(String), Presets, Preset(String, String), /** Only what went wrong matters. */ Aid, Nothing }
+enum About { Hello, List, /** Where, and with which preset. */ New(String, String), Load(String), More(String), Say(String, u32), /** Which session, what of it, and what that was before. */ Set(String, String, String), Undo(String), Rename(String), Delete(String), Presets, Preset(String, String), /** Which language was chosen for LiteMiyu. */ Speaks, /** Only what went wrong matters. */ Aid, Nothing }
 /// What whoever shows it should know.
 #[derive(Clone, PartialEq, Debug)]
 pub enum News { /** Say this for a moment. */ Tell(String), /** This session has ended a turn. */ Ended(String), /** It has been opened, begun or loaded again: what was known of its turns means nothing now. */ Opened(String), /** This one is gone, and whether it was looked at. */ Gone(String, bool), /** There's no new session, though one was wanted. */ Unbegun, /** Its message is to be written again. */ Draft(String), /** Changing to this preset has a price, as is said here, with what can be done. */ Costs { session: String, preset: String, text: String }, /** All sessions are known. */ Listed }
 
 pub struct Desk {
     link: Option<Link<About>>, pub sessions: Vec<Session>, pub presets: Vec<Preset>, pub usual: String, pub limit: Limit,
-    /** Why nothing works, if that's so. */ pub down: Option<String>, /** It worked, and then ended by itself. */ pub died: bool, pub ready: bool, pub listed: bool, /** There's no model yet. */ pub bare: bool,
+    /** Why nothing works, if that's so. */ pub down: Option<String>, /** It worked, and then ended by itself. */ pub died: bool, pub ready: bool, pub listed: bool, /** That's what was chosen in LiteMiyu, rather than what the system speaks. */ pub chinese: bool, /** There's no model yet. */ pub bare: bool,
     /** A new session that nothing has been said in, and one that's on its way with the directory and preset it's for. */ pub fresh: Option<String>, coming: Option<(String, String)>, /** The one that's looked at. */ pub now: Option<String>,
     pub news: Vec<News>, turns: u32, told: Vec<String>,
 }
-impl Default for Desk { fn default() -> Self { Desk { link: None, sessions: vec![], presets: vec![], usual: String::new(), limit: Limit::default(), down: None, died: false, ready: false, listed: false, bare: false, fresh: None, coming: None, now: None, news: vec![], turns: 12, told: vec![] } } }
+impl Default for Desk { fn default() -> Self { Desk { link: None, sessions: vec![], presets: vec![], usual: String::new(), chinese: false, limit: Limit::default(), down: None, died: false, ready: false, listed: false, bare: false, fresh: None, coming: None, now: None, news: vec![], turns: 12, told: vec![] } } }
 
 /// Seconds since 1970 of a time written like `2026-12-29T06:36:14.889Z`.
 pub fn time(s: &str) -> i64 {
@@ -204,7 +202,7 @@ impl Desk {
                 Heard::Gone => {
                     let left = self.link.take().map(|mut l| l.left()).unwrap_or_default();
                     for a in left { if !matches!(a, About::Hello) { self.answer(a, Err(Fault::gone())); } }
-                    self.down = Some("LiteMiyu 已经退出，没有回答完的内容已经停止。".into());
+                    self.down = Some("LiteMiyu 已经退出，没有回答完的内容已中断。".into());
                     self.died = self.ready;
                     self.ready = false;
                     (self.fresh, self.coming) = (None, None);
@@ -240,7 +238,7 @@ impl Desk {
                     }
                 }
             }
-            "_litemiyu/session/retry" => s.retry = if v["state"] == "waiting" { Some(Retry { n: v["attempt"].as_u64().unwrap_or(1), of: v["limit"].as_u64().unwrap_or(1), at: Instant::now() + Duration::from_millis(v["waitMs"].as_u64().unwrap_or(0)), line: str(&v["line"]).split_once('：').map_or(str(&v["line"]), |l| l.1).into() }) } else { None },
+            "_litemiyu/session/retry" => s.retry = (v["state"] == "waiting").then(|| str(&v["line"]).into()),
             "_litemiyu/session/woke" => if v["state"] == "started" {
                 let mut t = Turn::new(From::Woke(causes(&v["causes"])));
                 t.id = v["turn"].as_i64();
@@ -283,6 +281,7 @@ impl Desk {
                 if !can.is_object() { self.down = Some("这个 LiteMiyu 太旧，桌面版不能使用，请先更新。".into()); self.ready = false; return; }
                 self.list();
                 self.ask("_litemiyu/presets/list", json!({}), About::Presets);
+                self.ask("_litemiyu/settings/list", json!({}), About::Speaks);
                 // What was looked at when the one before ended.
                 if let Some(n) = self.now.clone() { self.open(&n); }
             }
@@ -400,7 +399,8 @@ impl Desk {
             (About::Rename(_), Err(e)) if e.code == -32002 => {}
             (About::Set(id, what, was), Err(e)) => { if let Some(s) = self.get_mut(&id) { (if what == "model" { &mut s.model } else { &mut s.effort }).now = was; } self.news.push(News::Tell(e.text)); }
             (About::Rename(_) | About::Preset(..) | About::Aid, Err(e)) => self.news.push(News::Tell(e.text)),
-            (About::Presets | About::Nothing | About::Aid, _) => {}
+            (About::Speaks, Ok(v)) => self.chinese = v["items"].as_array().into_iter().flatten().any(|i| i["key"] == "ui.language" && i["value"] == "zh"),
+            (About::Presets | About::Nothing | About::Aid | About::Speaks, _) => {}
         }
     }
     /// Has what's there sent again. It isn't closed for that, as that would end what goes on in the background.
@@ -429,8 +429,8 @@ fn preset(s: &mut Session, v: &Value) { if v.is_object() { s.preset = (str(&v["i
 fn usage(s: &mut Session, u: &Value) {
     let v = &own(u)["session"];
     if !v.is_object() { if let Some(n) = u["used"].as_u64() { (s.usage.used, s.usage.size) = (n, u["size"].as_u64().unwrap_or(0)); } return; }
-    let c = &v["context"];
-    s.usage = Use { used: c["used"].as_u64().or(u["used"].as_u64()).unwrap_or(0), size: c["window"].as_u64().unwrap_or(0), line: c["compactionLine"].as_u64(), cost: str(&v["cost"]).into(), total: v["total"].as_u64().unwrap_or(0), bad: matches!(str(&c["state"]), "failed" | "over") };
+    let (c, n) = (&v["context"], |k: &str| v[k].as_u64().unwrap_or(0));
+    s.usage = Use { used: c["used"].as_u64().or(u["used"].as_u64()).unwrap_or(0), size: c["window"].as_u64().unwrap_or(0), line: c["compactionLine"].as_u64(), parts: v["parts"].as_array().into_iter().flatten().filter_map(Value::as_str).map(Into::into).collect(), cost: str(&v["cost"]).into(), total: n("total"), input: n("input"), output: n("output"), cached: n("cacheRead"), folds: n("compactions"), bad: matches!(str(&c["state"]), "failed" | "over") };
 }
 
 #[cfg(test)]
@@ -493,7 +493,7 @@ mod tests {
         d.say("n", note("一"));
         let key = d.get("n").unwrap().turns[0].key;
         d.told("_litemiyu/session/retry", json!({"sessionId": "n", "state": "waiting", "attempt": 2, "limit": 16, "waitMs": 5000, "line": "重试 2/16：HTTP 503"}));
-        assert_eq!(d.get("n").unwrap().retry.as_ref().map(|r| (r.n, r.line.as_str())), Some((2, "HTTP 503")));
+        assert_eq!(d.get("n").unwrap().retry.as_deref(), Some("重试 2/16：HTTP 503"));
         d.answer(About::Say("n".into(), key), Err(Fault { code: -32603, text: "密钥无效：HTTP 401".into(), data: json!({"class": "auth", "_meta": {"litemiyu": {"turn": 1}}}) }));
         let s = d.get("n").unwrap();
         assert!(s.mark && s.retry.is_none() && s.turns[0].fail.as_ref().unwrap().title == "密钥无效");
@@ -532,7 +532,7 @@ mod tests {
     fn a_message_waits_for_what_began_by_itself() {
         let mut d = begun();
         let answer = |t: i64| Ok(json!({"stopReason": "end_turn", "_meta": {"litemiyu": {"turn": t}}}));
-        let took = |t: &str| json!({"sessionUpdate": "usage_update", "used": 1, "size": 2, "_meta": {"litemiyu": {"session": {"total": 1}, "turn": {"model": t, "seconds": 1.0}}}});
+        let took = |t: &str| json!({"sessionUpdate": "usage_update", "used": 1, "size": 2, "_meta": {"litemiyu": {"session": {"total": 1}, "turn": {"parts": [t, "1.0s"]}}}});
         d.say("n", note("一"));
         d.say("n", note("二"));
         let one = d.get("n").unwrap().turns[0].key;
@@ -592,7 +592,7 @@ mod tests {
         // For sessions nobody knows, and things nobody has heard of.
         d.told("session/update", json!({"sessionId": "zz", "update": {"sessionUpdate": "x"}}));
         d.told("foo", json!(null));
-        update(&mut d, "n", json!({"sessionUpdate": "usage_update", "used": 5, "size": 10, "_meta": {"litemiyu": {"session": {"context": {"used": 5, "window": 10, "compactionLine": 80, "state": null}, "total": 9, "cost": "¥0.1"}}}}));
-        assert_eq!(d.get("n").unwrap().usage, Use { used: 5, size: 10, line: Some(80), cost: "¥0.1".into(), total: 9, bad: false });
+        update(&mut d, "n", json!({"sessionUpdate": "usage_update", "used": 5, "size": 10, "_meta": {"litemiyu": {"session": {"context": {"used": 5, "window": 10, "compactionLine": 80, "state": null}, "parts": ["Σ9(C50%)", "¥0.1"], "total": 9, "input": 8, "output": 1, "cacheRead": 4, "compactions": 2, "cost": "¥0.1"}}}}));
+        assert_eq!(d.get("n").unwrap().usage, Use { used: 5, size: 10, line: Some(80), parts: vec!["Σ9(C50%)".into(), "¥0.1".into()], cost: "¥0.1".into(), total: 9, input: 8, output: 1, cached: 4, folds: 2, bad: false });
     }
 }

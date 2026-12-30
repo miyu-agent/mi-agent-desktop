@@ -1,0 +1,105 @@
+//! How LiteMiyu itself writes things: numbers, how long something took, the steps in one line, and what stands above the field while
+//! it works. The same words in the same form as in the terminal, from its `meter.rs`, `status.rs`, `timeline.rs` and `tx`.
+
+use std::time::Duration;
+
+use crate::talk::{Kind, State, Step};
+
+/// To the nearest, and to the even one in the middle.
+fn even(n: u64, by: u64) -> u64 { let (q, r) = (n / by, n % by); q + (r * 2 > by || r * 2 == by && q % 2 == 1) as u64 }
+fn tenths(t: u64) -> String { if t.is_multiple_of(10) { (t / 10).to_string() } else { format!("{}.{}", t / 10, t % 10) } }
+/// `950`, `12.3k`, `1.4M`, `1B`.
+pub fn count(n: u64) -> String {
+    if n < 1000 { return n.to_string(); }
+    let mut unit = 1000;
+    for mark in ["k", "M", "B"] { let t = even(n * 10, unit); if t < 10_000 || mark == "B" { return tenths(t) + mark; } unit *= 1000; }
+    unreachable!()
+}
+/// `12s`, `1m 05s`, `1h 02m 05s`.
+pub fn clock(s: u64) -> String { if s >= 3600 { format!("{}h {:02}m {:02}s", s / 3600, s / 60 % 60, s % 60) } else if s >= 60 { format!("{}m {:02}s", s / 60, s % 60) } else { format!("{s}s") } }
+/// `16.9s`, and from a minute on `1m 05s`.
+pub fn took(s: f32) -> String { let t = even((s.max(0.0) as f64 * 1000.0).round() as u64, 100); if t >= 600 { clock(t / 10) } else { format!("{}.{}s", t / 10, t % 10) } }
+/// About how many tokens a thought was.
+pub fn tokens(text: &str) -> String { if text.is_empty() { String::new() } else { count((text.len() as u64 / 3).max(1)) } }
+/// `68%` of what was sent had been there before. Close to all of it there's one more digit.
+pub fn part(n: u64, of: u64) -> String { tenths(even(n * 1000, of.max(1))) + "%" }
+
+/// Between the parts of a line.
+pub const SEP: &str = " · ";
+
+/// The steps in one line, `Ran 2 commands · 1 thought · 3s`, and which parts of it tell of errors. `span` is how long all of it took.
+/// LiteMiyu writes it in English unless Chinese was chosen in its settings.
+pub fn steps(v: &[Step], span: f32, zh: bool) -> Vec<(String, bool)> {
+    let n = |f: &dyn Fn(&Step) -> bool| v.iter().filter(|s| f(s)).count();
+    let (cmds, thoughts, bad) = (n(&|s| s.kind == Kind::Command), n(&|s| s.kind == Kind::Think), n(&|s| s.state == State::Failed));
+    let tools = v.len() - cmds - thoughts;
+    let many = |n: usize, one: &str, more: &str, z: &str| if zh { z.replace('%', &n.to_string()) } else { format!("{n} {}", if n == 1 { one } else { more }) };
+    let long = clock((span.round() as u64).max(1));
+    if cmds + tools == 0 { return vec![(format!("{}{long}", if zh { "思考了 " } else { "Thought for " }), false)]; }
+    let mut out = vec![];
+    // A single command goes by what it was for.
+    let all = cmds == 1 && tools == 0 && bad > 0;
+    if let Some(s) = v.iter().find(|s| s.kind == Kind::Command && s.told).filter(|_| cmds == 1) { out.push((s.title.clone(), all)); }
+    else if cmds > 0 { out.push((if zh { format!("执行了 {cmds} 条命令") } else { format!("Ran {}", many(cmds, "command", "commands", "")) }, all)); }
+    else { out.push((if zh { format!("使用了 {tools} 个工具") } else { format!("Used {}", many(tools, "tool", "tools", "")) }, false)); }
+    if cmds > 0 && tools > 0 { out.push((many(tools, "tool", "tools", "% 个工具"), false)); }
+    if thoughts > 0 { out.push((many(thoughts, "thought", "thoughts", "% 次思考"), all)); }
+    if bad > 0 { out.push((many(bad, "err", "err", "% 个错误"), true)); }
+    out.push((long, all));
+    out
+}
+
+const FIRST: [&str; 7] = ["深度求索", "思考中", "斟酌中", "琢磨中", "推敲中", "容我想想", "稍等片刻"];
+const LATER: [&str; 4] = ["抽丝剥茧", "穿针引线", "仔细推敲", "细细琢磨"];
+const LAST: [&str; 3] = ["深思熟虑", "反复推敲", "还在琢磨"];
+/// A word stays for this long.
+const DWELL: u64 = 16;
+/// How long the light takes from one side to the other.
+pub const SWEEP: Duration = Duration::from_millis(3000);
+/// What stands above the field: a word that has nothing to do with what's going on, up to three dots, and for how long already.
+/// `seed` makes it another one in another turn.
+pub fn pulse(d: Duration, seed: u32) -> String {
+    let s = d.as_secs();
+    let pick = |s: u64| -> &'static str {
+        let v: &[&str] = if s >= 90 { &LAST } else if s >= 30 { &LATER } else { &FIRST };
+        // Never the same one twice in a row.
+        v[(s / DWELL * (1 + seed as u64 % (v.len() as u64 - 1)) + seed as u64 / 7) as usize % v.len()]
+    };
+    let shown = 1 + (d.as_millis() % SWEEP.as_millis() * 3 / SWEEP.as_millis()) as usize;
+    format!("{}{:<3} {}", pick(s), &"..."[..shown], clock(s))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn step(kind: Kind, state: State) -> Step { Step { id: String::new(), kind, title: "看看".into(), told: false, about: String::new(), command: String::new(), text: String::new(), state, since: None, took: Some(1.0), open: false } }
+    fn line(v: &[Step], s: f32, zh: bool) -> String { steps(v, s, zh).into_iter().map(|p| p.0).collect::<Vec<_>>().join(SEP) }
+
+    #[test]
+    fn numbers_are_as_in_the_terminal() {
+        assert_eq!([0, 950, 1000, 1230, 12_345, 99_949, 128_000, 999_950, 1_400_000].map(count), ["0", "950", "1k", "1.2k", "12.3k", "99.9k", "128k", "1M", "1.4M"]);
+        assert_eq!([5, 65, 3725].map(clock), ["5s", "1m 05s", "1h 02m 05s"]);
+        assert_eq!([0.04, 0.458, 16.94, 59.96, 65.2].map(took), ["0.0s", "0.5s", "16.9s", "1m 00s", "1m 05s"]);
+        assert_eq!((part(770, 1000), part(997, 1000), tokens(""), tokens("想"), tokens(&"a".repeat(3690))), ("77%".into(), "99.7%".into(), String::new(), "1".into(), "1.2k".into()));
+    }
+    #[test]
+    fn steps_in_one_line() {
+        use Kind::*;
+        let of = |v: &[Kind]| v.iter().map(|k| step(*k, State::Done)).collect::<Vec<_>>();
+        assert_eq!(line(&of(&[Command, Think, Command]), 65.0, false), "Ran 2 commands · 1 thought · 1m 05s");
+        assert_eq!(line(&of(&[Command, Think, Command]), 65.0, true), "执行了 2 条命令 · 1 次思考 · 1m 05s");
+        assert_eq!((line(&of(&[Think]), 0.2, false), line(&of(&[Think]), 3.4, true)), ("Thought for 1s".into(), "思考了 3s".into()));
+        assert_eq!(line(&of(&[View]), 2.0, false), "Used 1 tool · 2s");
+        let mut v = of(&[Command, View, Think, Think]);
+        v[1].state = State::Failed;
+        assert_eq!(line(&v, 9.0, false), "Ran 1 command · 1 tool · 2 thoughts · 1 err · 9s");
+        v[0].told = true;
+        assert_eq!(line(&v, 9.0, false), "看看 · 1 tool · 2 thoughts · 1 err · 9s");
+        assert_eq!(steps(&v, 9.0, false).iter().filter(|p| p.1).count(), 1);
+    }
+    #[test]
+    fn a_word_gives_way_to_another() {
+        for seed in 0..40 { let w = |s: u64| pulse(Duration::from_secs(s), seed).split('.').next().unwrap().to_owned(); assert_ne!(w(0), w(16)); assert_ne!(w(33), w(49)); assert_ne!(w(97), w(113)); }
+        assert!(pulse(Duration::from_millis(1100), 1).ends_with("..  1s") && pulse(Duration::from_secs(65), 1).ends_with("1m 05s"));
+    }
+}

@@ -14,7 +14,8 @@ use crate::look::{Look, Set, Tone, a, mix};
 use crate::md::{self, Block, Tint};
 use crate::rich::{self, Rich, Span, plain};
 use crate::signs::Sign;
-use crate::talk::{File, From, Kind, Part, State, Step, Tell, Turn, long};
+use crate::say::{self, SEP};
+use crate::talk::{File, From, Kind, Part, State, Step, Tell, Turn, span};
 
 /// What a press on something in the conversation does.
 #[derive(Clone, PartialEq, Debug)]
@@ -24,18 +25,29 @@ pub struct Hit { pub at: [f32; 4], pub act: Act, pub hint: &'static str, /** Whi
 pub enum Put {
     /// Text that can be selected. `lead` is what's before it when it's copied from its start, and `next` what's between it and what follows.
     Text { at: [f32; 2], ord: u64, rich: Rich, lead: String, next: &'static str },
-    /// A line that can't.
-    Label { at: [f32; 2], line: Rc<Line>, style: Style, color: Color },
+    /// A line that can't. `soft` is brighter while the pointer is on its step.
+    Label { at: [f32; 2], line: Rc<Line>, style: Style, color: Color, soft: bool },
+    /// One that a light runs along.
+    Glow { at: [f32; 2], line: Rc<Line>, style: Style },
+    /// The end of one that's longer than its place, which fades out at its beginning.
+    Tail { at: [f32; 4], line: Rc<Line>, style: Style, color: Color },
     Fill { at: [f32; 4], round: f32, color: Color },
-    Sign { at: [f32; 4], sign: Sign, color: Color },
+    Sign { at: [f32; 4], sign: Sign, color: Color, soft: bool },
+    /// One that comes and goes.
+    Breath { at: [f32; 4], sign: Sign, color: Color },
     /// One that turns.
     Spin { at: [f32; 4], color: Color },
-    /// How long something has been going on.
-    Clock { at: [f32; 2], since: Instant, style: Style, color: Color },
+    /// How long something has been going on, and what follows.
+    Clock { at: [f32; 2], since: Instant, tail: String, style: Style, color: Color },
+    /// The newest lines of something that's still being written. They move up as others come.
+    Roll { at: [f32; 4], id: u64, rich: Rich },
     /// Text in a place that scrolls. Which one it is outlasts what's laid out.
     Pane { at: [f32; 4], id: u64, ord: u64, rich: Rich },
 }
-pub struct Chunk { of: u64, /** Which part of the turn it's of. */ pub part: u32, pub h: f32, pub puts: Vec<Put>, pub hits: Vec<Hit>, /** It's shown as far as that part's steps are. */ pub folds: bool, /** Where the links of its texts lead to, with the text's number. */ links: Vec<(u64, Box<str>)>, /** An answer begins with it. */ pub answer: bool }
+/// What a chunk is only shown as far as. All steps of a part open together, and what there is to one of them opens within that.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Fold { No, /** It takes its place slowly when it's new. */ Grows, Steps, Body(u32) }
+pub struct Chunk { of: u64, /** Which part of the turn it's of. */ pub part: u32, /** Which of that part's. */ pub sub: u32, pub h: f32, pub puts: Vec<Put>, pub hits: Vec<Hit>, pub fold: Fold, /** Where the links of its texts lead to, with the text's number. */ links: Vec<(u64, Box<str>)>, /** An answer begins with it. */ pub answer: bool }
 
 /// Everything that how things are laid out depends on.
 pub struct Way<'a> { pub p: &'a mut Painter, /** Pixels per point. */ pub k: f32, /** In pixels. */ pub w: f32, pub look: &'a Look, pub tone: &'a Tone, pub set: &'a Set }
@@ -50,49 +62,57 @@ fn hash(v: &impl Hash) -> u64 { let mut h = DefaultHasher::new(); v.hash(&mut h)
 /// Whether the steps of a part are shown: as the user wants, or until the answer begins.
 pub fn is_open(t: &Turn, part: usize, live: bool, set: &Set) -> bool { let Part::Steps { open, .. } = &t.parts[part] else { return true }; open.unwrap_or(!set.tuck || live && part + 1 == t.parts.len()) }
 
-/// Lays out a turn. What hasn't changed is taken from `old`. `shown` says whether anything is to be seen of a part's steps, and `on` whether the turn is still going on.
-pub fn turn(w: &mut Way, t: &Turn, last: bool, live: bool, waits: bool, shown: impl Fn(usize) -> bool, old: &[Rc<Chunk>]) -> Vec<Rc<Chunk>> {
+/// Lays out a turn. What hasn't changed is taken from `old`. `shown` says whether anything is to be seen of a part's steps, or of what there is to one of them, and `live` whether the turn is still going on.
+pub fn turn(w: &mut Way, t: &Turn, last: bool, live: bool, waits: bool, shown: impl Fn(usize, Option<usize>) -> bool, old: &[Rc<Chunk>]) -> Vec<Rc<Chunk>> {
     let mut out: Vec<Rc<Chunk>> = vec![];
     let mut next = 0;
-    let mut put = |w: &mut Way, part: u32, sub: u32, of: u64, folds: bool, f: &mut dyn FnMut(&mut Pen)| {
+    let mut put = |w: &mut Way, part: u32, sub: u32, of: u64, fold: Fold, f: &mut dyn FnMut(&mut Pen)| {
         // They mostly come in the order they had.
         let same = |c: &Rc<Chunk>| c.of == of && c.part == part;
         let i = if old.get(next).is_some_and(same) { Some(next) } else { old.iter().position(same) };
-        if let Some(i) = i { next = i + 1; out.push(old[i].clone()); return; }
-        let mut pen = Pen { w, c: Chunk { of, part, h: 0.0, puts: vec![], hits: vec![], folds, links: vec![], answer: false }, ord: (part as u64) << 40 | (sub as u64) << 20 };
+        if let Some(i) = i && old[i].sub == sub { next = i + 1; out.push(old[i].clone()); return; }
+        let mut pen = Pen { w, c: Chunk { of, part, sub, h: 0.0, puts: vec![], hits: vec![], fold, links: vec![], answer: false }, ord: (part as u64) << 40 | (sub as u64) << 20 };
         f(&mut pen);
         out.push(Rc::new(pen.c));
     };
     match &t.from {
-        From::User { text, files } => put(w, 0, 0, hash(&(text, files.iter().map(|f| (&f.name, f.picture)).collect::<Vec<_>>(), t.id.is_some())), false, &mut |p| p.asked(text, files, t.id.is_some())),
-        From::Woke(v) => for (i, s) in v.iter().enumerate() { put(w, 0, i as u32, hash(&(1, s)), false, &mut |p| p.note(Tell::Woke, s)); },
+        From::User { text, files } => put(w, 0, 0, hash(&(text, files.iter().map(|f| (&f.name, f.picture)).collect::<Vec<_>>(), t.id.is_some())), Fold::No, &mut |p| p.asked(text, files, t.id.is_some())),
+        From::Woke(v) => for (i, s) in v.iter().enumerate() { put(w, 0, i as u32, hash(&(1, s)), Fold::No, &mut |p| p.note(Tell::Woke, s)); },
         From::Nobody => {}
     }
     for (i, part) in t.parts.iter().enumerate() {
         let n = i as u32 + 1;
         match part {
-            Part::Say(s) => { let v = md::read(s); let last = v.len(); for (j, b) in v.iter().enumerate() { put(w, n, j as u32, hash(&(b, j == 0, j + 1 == last)), false, &mut |p| p.answer(b, j == 0, j + 1 == last)); } }
-            Part::User(s) => put(w, n, 0, hash(&(2, s)), false, &mut |p| p.asked(s, &[], false)),
-            Part::Note { how, text, .. } => put(w, n, 0, hash(&(how, text)), false, &mut |p| p.note(*how, text)),
-            Part::Steps { v, .. } => {
+            Part::Say(s) => { let v = md::read(s); let last = v.len(); for (j, b) in v.iter().enumerate() { put(w, n, j as u32, hash(&(b, j == 0, j + 1 == last)), Fold::No, &mut |p| p.answer(b, j == 0, j + 1 == last)); } }
+            Part::User(s) => put(w, n, 0, hash(&(2, s)), Fold::No, &mut |p| p.asked(s, &[], false)),
+            Part::Note { how, text, .. } => put(w, n, 0, hash(&(how, text)), Fold::No, &mut |p| p.note(*how, text)),
+            Part::Steps { v, span: s, .. } => {
                 let (now, open) = (live && i + 1 == t.parts.len() || v.iter().any(Step::is_on), is_open(t, i, live, w.set));
-                if !now { put(w, n, 0, hash(&(3, open, v.iter().map(|s| (s.kind, s.state, s.took.map(f32::to_bits))).collect::<Vec<_>>())), false, &mut |p| p.sum(i as u32, v, open)); }
-                if shown(i) { for (j, s) in v.iter().enumerate() {
-                    let of = hash(&(4, s.kind, &s.title, &s.about, &s.command, &s.text, s.state, s.took.map(f32::to_bits), s.open, j == 0, j + 1 == v.len()));
-                    put(w, n, j as u32 + 1, of ^ hash(&s.since.map(|t| format!("{t:?}"))), true, &mut |p| p.step(t.key, i as u32, j as u32, s, j == 0, j + 1 == v.len()));
+                if !now {
+                    let line = say::steps(v, span(v, *s), w.set.chinese);
+                    put(w, n, 0, hash(&(3, open, &line)), Fold::Grows, &mut |p| p.sum(i as u32, &line, open));
+                }
+                if shown(i, None) { for (j, s) in v.iter().enumerate() {
+                    let (j, first, end) = (j as u32, j == 0, j + 1 == v.len());
+                    let of = hash(&(4, s.kind, &s.title, &s.about, &s.command, s.state, s.took.map(f32::to_bits), s.open, first, end, now));
+                    // Only a thought says something about itself before it's opened.
+                    let of = if s.kind == Kind::Think { hash(&(of, &s.text)) } else { of } ^ hash(&s.since.map(|t| format!("{t:?}")));
+                    put(w, n, j * 2 + 1, of, Fold::Steps, &mut |p| p.step(t.key, i as u32, j, s, first, end, now));
+                    if shown(i, Some(j as usize)) { put(w, n, j * 2 + 2, hash(&(5, s.kind, &s.command, &s.text, s.state)), Fold::Body(j), &mut |p| p.body(t.key, i as u32, j, s)); }
                 } }
-                put(w, n, 900, 5, false, &mut |p| p.c.h = p.px(10.0));
+                put(w, n, 1 << 19, 5, Fold::No, &mut |p| p.c.h = p.px(10.0));
             }
         }
     }
     let n = t.parts.len() as u32 + 1;
-    if live && t.parts.is_empty() && !waits { put(w, n, 0, 6, false, &mut |p| p.first()); }
+    // The first step takes its place.
+    if live && t.parts.is_empty() && !waits { put(w, n, 1, 6, Fold::No, &mut |p| p.first()); }
     if let Some(f) = &t.fail { 
         // Only the last one: sending an earlier one again would take what came after it away.
         let again = last && matches!(t.from, From::User { .. });
-        put(w, n, 1, hash(&(&f.class, &f.title, &f.about, again)), false, &mut |p| p.fail(&f.title, &f.about, again));
+        put(w, n, 1, hash(&(&f.class, &f.title, &f.about, again)), Fold::No, &mut |p| p.fail(&f.title, &f.about, again));
     }
-    if let Some(e) = &t.end { let said = t.parts.iter().any(|p| matches!(p, Part::Say(_))); put(w, n, 2, hash(&(e.cut, &e.line, said)), false, &mut |p| p.end(e.cut, &e.line, said)); }
+    if let Some(e) = t.end.as_ref().filter(|e| e.cut || !e.line.is_empty()) { let said = t.parts.iter().any(|p| matches!(p, Part::Say(_))); put(w, n, 2, hash(&(e.cut, &e.line, said)), Fold::No, &mut |p| p.end(&e.line, said)); }
     out
 }
 
@@ -107,10 +127,12 @@ impl Pen<'_, '_> {
         let line = self.w.p.line(&s, st);
         let wide = line.width;
         let (up, tall) = self.w.p.fonts.line(st);
-        self.c.puts.push(Put::Label { at: [x, y + (high - tall) / 2.0 + up], line, style: st, color });
+        self.c.puts.push(Put::Label { at: [x, y + (high - tall) / 2.0 + up], line, style: st, color, soft: false });
         wide
     }
-    fn sign(&mut self, sign: Sign, size: f32, x: f32, y: f32, high: f32, color: Color) { let s = self.px(size); self.c.puts.push(Put::Sign { at: [x, y + (high - s) / 2.0, s, s], sign, color }); }
+    /// What was just put there is brighter under the pointer.
+    fn soft(&mut self) { if let Some(Put::Label { soft, .. } | Put::Sign { soft, .. }) = self.c.puts.last_mut() { *soft = true; } }
+    fn sign(&mut self, sign: Sign, size: f32, x: f32, y: f32, high: f32, color: Color) { let s = self.px(size); self.c.puts.push(Put::Sign { at: [x, y + (high - s) / 2.0, s, s], sign, color, soft: false }); }
     /// A small button that's only a sign.
     fn button(&mut self, sign: Sign, x: f32, y: f32, act: Act, hint: &'static str, shy: bool) {
         let (s, t, i) = (self.px(28.0), self.w.tone, self.px(14.0));
@@ -161,135 +183,165 @@ impl Pen<'_, '_> {
         self.c.h = y + self.px(28.0);
     }
 
+    /// Something that isn't a step, in the same form.
     fn note(&mut self, how: Tell, s: &str) {
-        let t = self.w.tone;
-        let (i, x) = (self.px(15.0), self.px(25.0));
-        let st = self.base();
-        let r = Rich::one(self.w.p, plain(s), st, t.dim, self.w.w - x, self.px(self.w.look.t3 * 1.5));
-        let high = (r.high() + self.px(10.0)).max(self.px(32.0));
+        let (t, l) = (self.w.tone, *self.w.look);
+        let (i, x) = (self.px(14.0), self.px(LEFT));
+        let st = self.style(l.t4, false, false);
+        let r = Rich::one(self.w.p, plain(s), st, t.dim, self.w.w - x, self.px(l.t4 * 1.5));
+        let high = (r.high() + self.px(8.0)).max(self.px(row(&l)));
         let top = (high - r.high()) / 2.0;
         let line = r.line();
         match how {
-            Tell::Busy => self.c.puts.push(Put::Spin { at: [0.0, top + (line - i) / 2.0, i, i], color: t.link }),
-            _ => { let (s, c) = match how { Tell::Packed => (Sign::Zip, t.dim), Tell::Warn => (Sign::Bad, t.warn), Tell::Woke if s.contains("完成") => (Sign::Tick, t.ok), _ => (Sign::Spark, t.dim) }; self.sign(s, 15.0, 0.0, top, line, c); }
+            Tell::Busy => self.c.puts.push(Put::Spin { at: [self.px(1.0), top + (line - i) / 2.0, i, i], color: t.link }),
+            _ => { let (s, c) = match how { Tell::Packed => (Sign::Zip, t.dim), Tell::Warn => (Sign::Bad, t.warn), Tell::Woke if s.contains("完成") => (Sign::Tick, t.ok), _ => (Sign::Spark, t.dim) }; self.sign(s, 14.0, self.px(1.0), top, line, c); }
         }
         self.text([x, top], r, String::new(), "\n");
-        self.c.h = high + self.px(10.0);
+        self.c.h = high + self.px(8.0);
     }
 
-    /// The steps in one line.
-    fn sum(&mut self, part: u32, v: &[Step], open: bool) {
-        let (t, st, high) = (self.w.tone, self.base(), self.px(28.0));
-        let n = |k: Kind| v.iter().filter(|s| s.kind == k).count();
-        let (c, b, f, h, o) = (n(Kind::Command), n(Kind::Agent), n(Kind::View), n(Kind::Think), n(Kind::Other) + n(Kind::Wait));
-        let mut s: Vec<(String, Color)> = vec![];
-        if c > 0 { s.push((format!("执行了 {c} 条命令"), t.dim)); }
-        if b > 0 { s.push((format!("派出 {b} 个子代理"), t.dim)); }
-        if f > 0 { s.push((format!("查看了 {f} 个文件"), t.dim)); }
-        if o > 0 { s.push((format!("使用了 {o} 次工具"), t.dim)); }
-        if h > 0 { s.push((if s.is_empty() { "思考了一会儿".into() } else { format!("{h} 次思考") }, t.dim)); }
-        let took: f32 = v.iter().filter_map(|s| s.took).sum();
-        if took >= 0.05 { s.push((long(took), t.dim)); }
-        let bad = v.iter().filter(|s| s.state == State::Failed).count();
-        if bad > 0 { s.push((format!("{bad} 个出错"), t.bad)); }
-        let (mut x, mut y, room) = (0.0, 0.0, self.w.w - self.px(20.0));
-        for (i, (s, c)) in s.iter().enumerate() {
-            let wide = self.w.p.line(s, st).width;
-            if i > 0 && x + wide + self.px(16.0) > room { x = 0.0; y += high * 0.8; }
-            if x > 0.0 { x += self.px(7.0); x += self.label("·", st, t.faint, x, y, high, f32::MAX) + self.px(7.0); }
-            x += self.label(s, st, *c, x, y, high, room - x);
+    /// The steps in one line. It has no sign of its own, and an arrow only under the pointer.
+    fn sum(&mut self, part: u32, line: &[(String, bool)], open: bool) {
+        let (t, l) = (self.w.tone, *self.w.look);
+        let (st, high) = (self.style(l.t4, true, false), self.px(row(&l)));
+        let (mut x, i) = (0.0, self.px(12.0));
+        let room = self.w.w - i - self.px(8.0);
+        for (n, (s, bad)) in line.iter().enumerate() {
+            let s = if n > 0 { format!("{SEP}{s}") } else { s.clone() };
+            if room - x < self.px(20.0) { break; }
+            // What it was for may be long, and the numbers after it are wanted.
+            let rest: f32 = if n == 0 { line[1..].iter().map(|s| self.w.p.line(&format!("{SEP}{}", s.0), st).width).sum() } else { 0.0 };
+            x += self.label(&s, st, if *bad { t.bad } else { t.dim }, x, 0.0, high, (room - x - rest).max(self.px(60.0)));
+            if !bad { self.soft(); }
         }
-        let i = self.px(13.0);
-        self.c.hits.push(Hit { at: [0.0, 0.0, if y > 0.0 { self.w.w } else { x + self.px(20.0) }, y + high], act: Act::Group(part), hint: "", sign: Some((if open { Sign::Below } else { Sign::Right }, [x + self.px(6.0), y + (high - i) / 2.0, i, i], Some(t.faint), t.ink)), over: [0; 4], round: 0.0, shy: false });
-        self.c.h = y + high;
+        self.c.hits.push(Hit { at: [0.0, 0.0, x + i + self.px(8.0), high], act: Act::Group(part), hint: "", sign: Some((if open { Sign::Below } else { Sign::Right }, [x + self.px(6.0), (high - i) / 2.0, i, i], None, t.ink)), over: [0; 4], round: 0.0, shy: false });
+        self.c.h = high;
     }
 
-    fn step(&mut self, turn: u32, part: u32, n: u32, s: &Step, first: bool, last: bool) {
+    /// The line that leads from one sign to the next: down to the sign, unless it's the first one, and from there to the end of this.
+    fn rail(&mut self, from: f32, to: f32) { let (at, thin) = (self.px(7.5).floor(), self.w.k.round().max(1.0)); if to > from { self.c.puts.push(Put::Fill { at: [at, from, thin, to - from], round: 0.0, color: self.w.tone.rail }); } }
+
+    /// A step: its sign, what it is, and what can be seen of it without opening it. `now` when others may still follow.
+    #[allow(clippy::too_many_arguments)]
+    fn step(&mut self, turn: u32, part: u32, n: u32, s: &Step, first: bool, last: bool, now: bool) {
         let (t, l, w) = (self.w.tone, *self.w.look, self.w.w);
-        let (left, row, st, small, mono) = (self.px(26.0), self.px((l.t3 * 1.5 + 8.0).max(32.0)), self.base(), self.style(l.t4, false, false), self.style(l.t4, false, true));
+        let (left, row, st, name, mono) = (self.px(LEFT), self.px(row(&l)), self.style(l.t4, false, false), self.style(l.t4, true, false), self.style(l.t4 * 0.96, false, true));
         let (think, on, bad) = (s.kind == Kind::Think, s.is_on(), s.state == State::Failed);
-        let can = s.state != State::Prepares && !(think && on);
-        // The node. A thin line leads there and on.
-        let i = self.px(15.0);
-        if on { self.c.puts.push(Put::Spin { at: [self.px(0.5), (row - i) / 2.0, i, i], color: t.link }); }
-        else { self.sign(if bad { Sign::Bad } else { match s.kind { Kind::Think => Sign::Spark, Kind::Command => Sign::Cmd, Kind::View => Sign::File, Kind::Agent => Sign::Bot, Kind::Wait => Sign::Clock, Kind::Other => Sign::Set } }, 14.5, self.px(0.75), 0.0, row, if bad { t.bad } else { t.dim }); }
-        // What it's called, how long it took, and whether there's more.
-        let title = if think { if on { "正在思考" } else { "已思考" } } else if s.state == State::Prepares { prepares(s.kind) } else { &s.title };
-        let gap = self.px(7.0);
-        let took = if s.state == State::Cut { "已中断".into() } else { s.took.filter(|t| !on && *t >= 0.05).map(long).unwrap_or_default() };
-        let after = if took.is_empty() { self.px(if on { 60.0 } else { 0.0 }) } else { self.w.p.line(&took, small).width + gap } + self.px(20.0);
+        let can = s.state != State::Prepares && !(think && s.text.trim().is_empty());
+        let i = self.px(14.0);
+        let at = [self.px(1.0), (row - i) / 2.0, i, i];
+        if on && think { self.c.puts.push(Put::Breath { at, sign: Sign::Spark, color: t.link }); }
+        else if on { self.c.puts.push(Put::Spin { at, color: t.link }); }
+        else {
+            self.sign(if bad { Sign::Bad } else { match s.kind { Kind::Think => Sign::Spark, Kind::Command => Sign::Cmd, Kind::View => Sign::File, Kind::Agent => Sign::Bot, Kind::Wait => Sign::Clock, Kind::Other => Sign::Set } }, 14.0, at[0], 0.0, row, if bad { t.bad } else { t.dim });
+            if !bad { self.soft(); }
+        }
+        // What it's called, what it's about, how long it took and how much it was, with a point between them.
+        let title = if think { if on { "思考中" } else { "已思考" } } else { &s.title };
+        let long = if s.state == State::Cut { "已中断".into() } else { s.took.filter(|t| !on && (think || *t >= 0.05)).map(say::took).unwrap_or_default() };
+        let many = if think { say::tokens(&s.text) } else { String::new() };
+        let after = [&long, &many].iter().filter(|s| !s.is_empty()).map(|s| format!("{SEP}{s}")).collect::<String>();
+        let arrow = self.px(20.0);
+        let rest = self.w.p.line(&after, st).width + if on { self.px(60.0) } else { 0.0 } + arrow;
         let mut x = left;
-        x += self.label(title, st, if bad { t.bad } else { t.ink }, x, 0.0, row, w - x - after) + gap;
-        if !s.about.is_empty() && w - x - after > self.px(30.0) { x += self.label(&s.about, st, t.dim, x, 0.0, row, w - x - after) + gap; }
-        if !took.is_empty() { x += self.label(&took, small, t.faint, x, 0.0, row, f32::MAX) + gap; }
-        else if let Some(since) = s.since.filter(|_| on) { let (up, tall) = self.w.p.fonts.line(small); self.c.puts.push(Put::Clock { at: [x, (row - tall) / 2.0 + up], since, style: small, color: t.faint }); }
+        if on { let g = self.c.puts.len(); x += self.label(title, name, t.ink, x, 0.0, row, w - x - rest); if let Some(Put::Label { at, line, style, .. }) = self.c.puts.pop() { self.c.puts.insert(g, Put::Glow { at, line, style }); } }
+        else { x += self.label(title, name, if bad { t.bad } else { t.ink }, x, 0.0, row, w - x - rest); }
+        if !s.about.is_empty() && w - x - rest > self.px(40.0) {
+            x += self.label(SEP, st, t.faint, x, 0.0, row, f32::MAX);
+            let about = fit(self.w.p, &s.about, mono, w - x - rest, Cut::Path).pop().unwrap_or_default();
+            x += self.label(&about, mono, if bad { t.bad } else { t.dim }, x, 0.0, row, f32::MAX);
+            if !bad { self.soft(); }
+        }
+        if on {
+            let tail = if many.is_empty() { many } else { format!("{SEP}{many}") };
+            if let Some(since) = s.since {
+                x += self.label(SEP, st, t.faint, x, 0.0, row, f32::MAX);
+                let (up, tall) = self.w.p.fonts.line(st);
+                // It's laid out again whenever something is added to a thought, but not while a command runs.
+                let wide = self.w.p.line(&(say::clock(since.elapsed().as_secs()) + &tail), st).width;
+                self.c.puts.push(Put::Clock { at: [x, (row - tall) / 2.0 + up], since, tail, style: st, color: t.faint });
+                x += wide;
+            }
+        } else if !after.is_empty() { x += self.label(&after, st, t.faint, x, 0.0, row, f32::MAX); self.soft(); }
+        // The end of what was thought, as far as there's room.
+        if think && !on && !now && !s.open && w - x - arrow > self.px(80.0) && let Some(end) = tail(&s.text) {
+            x += self.label(SEP, st, t.faint, x, 0.0, row, f32::MAX);
+            let line = self.w.p.line(&end, st);
+            let (room, (up, tall)) = (w - x - arrow, self.w.p.fonts.line(st));
+            let wide = line.width.min(room);
+            self.c.puts.push(Put::Tail { at: [x, (row - tall) / 2.0 + up, wide, tall], line, style: st, color: t.dim });
+            x += wide;
+        }
         let mut y = row;
-        let mut more = false;
-        let pad = |p: &Self| p.px(7.0);
         if !s.command.is_empty() && s.state != State::Prepares && s.kind != Kind::Agent {
-            let mut r = Rich::one(self.w.p, plain(clip(&s.command).0), mono, t.dim, w - left, self.px(l.t4 * 1.65));
+            let high = self.px(l.t4 * 1.6);
+            let mut r = Rich::one(self.w.p, plain(clip(&s.command).0), mono, t.dim, w - left, high);
             let (all, most) = (r.rows(), if s.open { usize::MAX } else { l.n.lines as usize });
             r.keep(0..most);
-            y += r.high();
-            self.text([left, y - r.high()], r, String::new(), "\n");
-            if all > most { let high = self.px(l.t4 * 1.65); self.label(&format!("⋮ 还有 {} 行", all - most), small, t.faint, left, y, high, w - left); y += high; }
-            y += pad(self);
-            more = true;
+            self.text([left, y - self.px(3.0)], r, String::new(), "\n");
+            y += high * all.min(most) as f32 - self.px(3.0);
+            if all > most { self.label(&format!("⋮ 已省略 {} 行", all - most), st, t.faint, left, y, high, w - left); y += high; }
+            y += self.px(5.0);
         }
-        if think && on && !s.text.is_empty() {
-            // The newest of it. No more than could be seen of it is laid out.
-            let from = s.text.char_indices().rev().nth(4000).map_or(0, |c| c.0);
-            let mut r = Rich::one(self.w.p, plain(s.text[from..].trim_end()), st, t.dim, w - left - self.px(10.0), self.px(l.t3 * 1.65));
-            r.keep(r.rows().saturating_sub(l.n.think as usize)..usize::MAX);
-            let high = r.high();
-            self.text([left, y], r, String::new(), "\n");
-            y += high + self.px(6.0);
-            more = true;
+        // The newest of a thought. It stays until the steps are folded up, as everything below would jump otherwise.
+        if think && now && !s.open && !s.text.trim().is_empty() {
+            // No more than could be seen of it is laid out. Where that begins changes seldom.
+            let from = (s.text.len() / 3000).saturating_sub(1) * 3000;
+            let from = (from..s.text.len()).find(|i| s.text.is_char_boundary(*i)).unwrap_or(0);
+            let r = Rich::one(self.w.p, plain(s.text[from..].trim_end()), st, t.dim, w - left - self.px(10.0), self.px(l.t4 * 1.7));
+            let high = r.high().min(r.line() * l.n.think.floor());
+            self.c.puts.push(Put::Roll { at: [left, y - self.px(3.0), w - left, high], id: hash(&(turn, part, n)), rich: r });
+            y += high + self.px(3.0);
         }
-        if s.open && can {
-            let high = |p: &Self| p.px(l.t4 * 1.6);
-            if think {
-                let r = Rich::one(self.w.p, plain(clip(s.text.trim_end()).0), st, t.dim, w - left - self.px(10.0), self.px(l.t3 * 1.65));
-                let h = r.high();
-                self.text([left, y + self.px(1.0)], r, String::new(), "\n");
-                y += h + self.px(13.0);
-            } else {
-                let (px, py) = (self.px(13.0), self.px(10.0));
-                let body = if s.kind == Kind::Agent && !s.command.is_empty() { format!("{}\n\n{}", s.command, s.text) } else { s.text.clone() };
-                let (body, rest) = clip(body.trim_end());
-                y += self.px(1.0);
-                let back = self.c.puts.len();
-                let h = if body.is_empty() {
-                    let line = self.px(l.t3 * 1.5);
-                    self.label(if on { "结束以后才有输出" } else { "没有输出" }, st, t.dim, left + px, y + py, line, f32::MAX);
-                    line
-                } else {
-                    let r = Rich::one(self.w.p, plain(body), mono, if bad { t.bad } else { t.ink }, w - left - px * 2.0, high(self));
-                    let (h, most) = (r.high(), self.px(l.n.output));
-                    let ord = self.ord;
-                    self.ord += 1;
-                    if h <= most { self.c.puts.push(Put::Text { at: [left + px, y + py], ord, rich: r, lead: String::new(), next: "\n" }); h }
-                    else { self.c.puts.push(Put::Pane { at: [left + px, y + py, w - left - px * 2.0, most], id: hash(&(turn, part, n)), ord, rich: r }); most }
-                };
-                let mut h = h + py * 2.0;
-                if rest > 0 { let line = self.px(l.t4 * 1.6); self.label(&format!("后面还有 {} KB 没有显示", rest.div_ceil(1000)), small, t.faint, left + px, y + h - py + self.px(4.0), line, f32::MAX); h += line + self.px(4.0); }
-                self.c.puts.insert(back, Put::Fill { at: [left, y, w - left, h], round: self.px(l.r12), color: t.code });
-                y += h + self.px(10.0);
-            }
-            more = true;
-        }
-        let (at, thin, node) = (self.px(8.0).floor(), self.w.k.round().max(1.0), (row - self.px(20.0)) / 2.0);
-        if !first { self.c.puts.push(Put::Fill { at: [at, 0.0, thin, node], round: 0.0, color: t.rail }); }
-        if !last || more { self.c.puts.push(Put::Fill { at: [at, row - node, thin, y - row + node + thin], round: 0.0, color: t.rail }); }
+        // The sign stands in a gap of that line.
+        let gap = self.px(4.0);
+        if !first { self.rail(0.0, at[1] - gap); }
+        if !last || y > row || s.open { self.rail(at[1] + i + gap, y); }
         if can {
             let i = self.px(12.0);
-            // The command belongs to it as well.
-            let h = if s.command.is_empty() || s.open { row } else { y };
-            self.c.hits.push(Hit { at: [0.0, 0.0, w, h], act: Act::Step(part, n), hint: "", sign: Some((if s.open { Sign::Below } else { Sign::Right }, [x, (row - i) / 2.0, i, i], s.open.then_some(t.dim), t.dim)), over: [0; 4], round: 0.0, shy: false });
+            self.c.hits.push(Hit { at: [0.0, 0.0, w, y], act: Act::Step(part, n), hint: "", sign: (!on || think).then_some((if s.open { Sign::Below } else { Sign::Right }, [x + self.px(6.0), (row - i) / 2.0, i, i], s.open.then_some(t.faint), t.ink)), over: [0; 4], round: 0.0, shy: false });
         }
         self.c.h = y;
     }
-    fn first(&mut self) { let (i, h) = (self.px(15.0), self.px(32.0)); self.c.puts.push(Put::Spin { at: [0.0, (h - i) / 2.0, i, i], color: self.w.tone.link }); self.c.h = h; }
+
+    /// All there is to a step: the whole thought, or what came out.
+    fn body(&mut self, turn: u32, part: u32, n: u32, s: &Step) {
+        let (t, l, w) = (self.w.tone, *self.w.look, self.w.w);
+        let (left, st, mono) = (self.px(LEFT), self.style(l.t4, false, false), self.style(l.t4, false, true));
+        let bad = s.state == State::Failed;
+        let mut y = 0.0;
+        if s.kind == Kind::Think {
+            let r = Rich::one(self.w.p, plain(clip(s.text.trim_end()).0), st, t.dim, w - left - self.px(10.0), self.px(l.t4 * 1.7));
+            let h = r.high();
+            self.text([left, y], r, String::new(), "\n");
+            y += h + self.px(8.0);
+        } else {
+            let (px, py) = (self.px(12.0), self.px(9.0));
+            let body = if s.kind == Kind::Agent && !s.command.is_empty() { format!("{}\n\n{}", s.command, s.text) } else { s.text.clone() };
+            let (body, rest) = clip(body.trim_end());
+            y += self.px(2.0);
+            let back = self.c.puts.len();
+            let h = if body.is_empty() {
+                let line = self.px(l.t4 * 1.6);
+                self.label(if s.is_on() { "运行中" } else { "没有输出" }, st, t.dim, left + px, y + py, line, f32::MAX);
+                line
+            } else {
+                let r = Rich::one(self.w.p, plain(body), mono, if bad { t.bad } else { t.ink }, w - left - px * 2.0, self.px(l.t4 * 1.6));
+                let (h, most) = (r.high(), self.px(l.n.output));
+                let ord = self.ord;
+                self.ord += 1;
+                if h <= most { self.c.puts.push(Put::Text { at: [left + px, y + py], ord, rich: r, lead: String::new(), next: "\n" }); h }
+                else { self.c.puts.push(Put::Pane { at: [left + px, y + py, w - left - px * 2.0, most], id: hash(&(turn, part, n)), ord, rich: r }); most }
+            };
+            let mut h = h + py * 2.0;
+            if rest > 0 { let line = self.px(l.t4 * 1.6); self.label(&format!("后面还有 {} KB 没有显示", rest.div_ceil(1000)), st, t.faint, left + px, y + h - py + self.px(4.0), line, f32::MAX); h += line + self.px(4.0); }
+            self.c.puts.insert(back, Put::Fill { at: [left, y, w - left, h], round: self.px(l.r10), color: t.code });
+            y += h + self.px(8.0);
+        }
+        self.rail(0.0, y);
+        self.c.h = y;
+    }
+    fn first(&mut self) { let (i, h) = (self.px(14.0), self.px(row(self.w.look))); self.c.puts.push(Put::Spin { at: [self.px(1.0), (h - i) / 2.0, i, i], color: self.w.tone.link }); self.c.h = h; }
 
     fn fail(&mut self, title: &str, about: &str, again: bool) {
         let (t, l, x) = (self.w.tone, *self.w.look, self.px(26.0));
@@ -319,11 +371,10 @@ impl Pen<'_, '_> {
         }
         self.c.h = y + high + self.px(6.0);
     }
-    fn end(&mut self, cut: bool, line: &str, said: bool) {
+    fn end(&mut self, line: &str, said: bool) {
         let (t, st, high) = (self.w.tone, self.style(self.w.look.t4, false, false), self.px(28.0));
-        let s = match (cut, line.is_empty()) { (true, true) => "已中断".into(), (true, false) => format!("已中断 · {line}"), _ => line.to_owned() };
         let room = self.w.w - self.px(36.0);
-        let x = self.label(&s, st, t.faint, 0.0, 0.0, high, room);
+        let x = self.label(if line.is_empty() { "已中断" } else { line }, st, t.faint, 0.0, 0.0, high, room);
         if said { self.button(Sign::Copy, x + self.px(4.0), 0.0, Act::CopyTurn, "复制回答", false); }
         self.c.h = high;
     }
@@ -476,16 +527,25 @@ impl Pen<'_, '_> {
         at
     }
 }
-/// What it's about to do.
-pub fn prepares(k: Kind) -> &'static str { match k { Kind::Command => "准备执行命令", Kind::View => "准备查看文件", Kind::Agent => "准备派出子代理", Kind::Think => "正在思考", Kind::Wait | Kind::Other => "准备使用工具" } }
+/// Where what's said of a step begins, beside the signs.
+const LEFT: f32 = 24.0;
+fn row(l: &Look) -> f32 { (l.t4 * 1.5 + 12.0).max(28.0) }
+/// The last of what was thought, in one line and without the marks of Markdown.
+fn tail(s: &str) -> Option<String> {
+    let s = s.trim_end();
+    let from = s.char_indices().rev().nth(159).map_or(0, |c| c.0);
+    // Half a word at the beginning is none.
+    let cut = &s[from..];
+    let cut = if from > 0 && cut.starts_with(|c: char| c.is_ascii_alphanumeric()) { cut.trim_start_matches(|c: char| c.is_ascii_alphanumeric()) } else { cut };
+    let v: Vec<String> = cut.lines().map(|l| l.trim().trim_start_matches(['#', '>', '-', '*']).replace(['*', '`'], "")).collect();
+    let one = v.iter().flat_map(|l| l.split_whitespace()).collect::<Vec<_>>().join(" ");
+    (!one.is_empty()).then(|| if from > 0 { format!("…{one}") } else { one })
+}
 fn snap(s: &str, mut n: usize) -> usize { n = n.min(s.len()); while !s.is_char_boundary(n) { n -= 1; } n }
 /// As much of a text as is laid out, and how much is left.
 fn clip(s: &str) -> (&str, usize) { if s.len() <= MOST { return (s, 0); } let mut n = MOST; while !s.is_char_boundary(n) { n -= 1; } (&s[..n], s.len() - n) }
 
 impl Chunk {
-    /// The text with this number.
-    #[cfg(test)]
-    pub fn text(&self, ord: u64) -> Option<&Put> { self.puts.iter().find(|p| matches!(p, Put::Text { ord: o, .. } | Put::Pane { ord: o, .. } if *o == ord)) }
     /// Where one of a text's links leads to.
     pub fn link(&self, ord: u64, n: u16) -> Option<&str> { self.links.iter().filter(|l| l.0 == ord).nth((n as usize).checked_sub(1)?).map(|l| &*l.1) }
     /// The parts of what's selected that are in here, as they're copied.

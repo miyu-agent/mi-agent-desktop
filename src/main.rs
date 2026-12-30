@@ -10,6 +10,7 @@ mod menu;
 mod page;
 mod portal;
 mod rich;
+mod say;
 mod signs;
 mod talk;
 mod view;
