@@ -1,6 +1,6 @@
 # Maintainer: shorin
 pkgname=litemiyu-desktop
-pkgver=0.4.0.r22.g0387ccb
+pkgver=0.4.0.r23.g861c62c
 pkgrel=1
 pkgdesc='A window for LiteMiyu: conversations, steps and models'
 arch=('x86_64')
@@ -61,6 +61,7 @@ check() {
   cd "$pkgname"
   export CARGO_TARGET_DIR=target
   # Built without what only makes the program small, which takes half the time.
+  unset RUSTFLAGS CARGO_PROFILE_RELEASE_PANIC
   CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 cargo test --frozen --release
 }
 
