@@ -37,9 +37,9 @@ pub struct Flow {
     /** It stays with the newest. */ stick: bool, /** But not past the beginning of the answer. */ hold: bool, /** There's something new below. */ pub fresh: bool,
     /** The turn at the top, how far it's scrolled out, in pixels, and where everything was then, in points. */ anchor: Option<(u32, f32, f32)>, /** Where to go next. */ goal: Option<u32>, up: bool, last: Option<Instant>,
     folds: HashMap<(u32, u32), qingqi::way::Way>, panes: HashMap<u64, Scroll>, seen: Vec<Seen>, rect: [f32; 4], k: f32,
-    sel: Option<(Spot, Spot)>, held: Option<Held>, at: (f32, f32), born: Instant,
+    sel: Option<(Spot, Spot)>, held: Option<Held>, at: (f32, f32), born: Instant, moving: bool, /** What's lit: which part, and which of what can be pressed in it. */ lit: Option<(usize, Option<usize>)>,
 }
-impl Default for Flow { fn default() -> Self { Flow { sheets: HashMap::new(), of: None, epoch: 0, scroll: Scroll::default(), stick: true, hold: false, fresh: false, anchor: None, goal: None, up: false, last: None, folds: HashMap::new(), panes: HashMap::new(), seen: vec![], rect: [0.0; 4], k: 1.0, sel: None, held: None, at: (0.0, 0.0), born: Instant::now() } } }
+impl Default for Flow { fn default() -> Self { Flow { sheets: HashMap::new(), of: None, epoch: 0, scroll: Scroll::default(), stick: true, hold: false, fresh: false, anchor: None, goal: None, up: false, last: None, folds: HashMap::new(), panes: HashMap::new(), seen: vec![], rect: [0.0; 4], k: 1.0, sel: None, held: None, at: (0.0, 0.0), born: Instant::now(), moving: false, lit: None } } }
 
 /// How long something has been going on, in whole seconds.
 pub fn clock(s: u64) -> String { if s < 60 { format!("{s}s") } else if s < 3600 { format!("{}m {}s", s / 60, s % 60) } else { format!("{}h {}m", s / 3600, s / 60 % 60) } }
@@ -63,6 +63,10 @@ impl Flow {
     pub fn follows(&self) -> bool { self.stick }
     /// Goes to a turn.
     pub fn go(&mut self, key: u32) { (self.goal, self.stick, self.hold) = (Some(key), false, false); }
+    /// What was pressed stays where it is.
+    pub fn stay(&mut self) { (self.stick, self.hold) = (false, false); }
+    /// It's on its way somewhere, and not only a part of it looks different.
+    pub fn moves(&self) -> bool { self.moving }
     /// How far it is to the end, in points.
     pub fn away(&self) -> f32 { self.scroll.most() - self.scroll.at }
     /// What's before it may be wanted soon.
@@ -127,7 +131,8 @@ impl Flow {
         let n = turns.len();
 
         // What was at the top stays there, whatever happens above it. Then it goes where it's told to.
-        if self.scroll.glide() { sooner(&mut next, Duration::ZERO); }
+        self.moving = self.scroll.glide();
+        if self.moving { sooner(&mut next, Duration::ZERO); }
         let by = self.anchor.map_or(0.0, |a| self.scroll.at - a.2);
         let mut hs: Vec<f32> = turns.iter().map(|t| self.sheets.get(&t.key).filter(|s| s.h > 0.0).map_or_else(|| Flow::guess(t, w, k), |s| s.h)).collect();
         let (top, end, view) = (TOP * k, END * k, r[3] * k);
@@ -309,10 +314,34 @@ impl Flow {
     fn hit(&self, x: f32, y: f32) -> Option<(&Seen, &page::Hit)> { self.seen.iter().find_map(|s| s.chunk.hits.iter().rev().find(|h| inside(s.on(h.at), s.clip, x, y)).map(|h| (s, h))) }
     /// What there is to say about what's there: a name for it, the words, and where it is in points.
     pub fn hint(&self, x: f32, y: f32) -> Option<(String, &'static str, [f32; 4])> { let (s, h) = self.hit(x * self.k, y * self.k).filter(|h| !h.1.hint.is_empty())?; let r = s.on(h.at); Some((format!("flow-{}-{}-{:?}", s.turn, s.chunk.part, h.act), h.hint, r.map(|v| v / self.k))) }
-    pub fn cursor(&self, p: &mut Painter, x: f32, y: f32) -> Cursor {
+    /// Which part a point in points is on, and what of it can be pressed there.
+    fn over(&self, x: f32, y: f32) -> Option<(usize, Option<usize>)> {
+        let (x, y) = (x * self.k, y * self.k);
+        let w = self.of.as_ref()?.w;
+        let i = self.seen.iter().position(|s| x >= s.x - 4.0 * self.k && x < s.x + w + 4.0 * self.k && y >= s.y.max(s.clip[1]) && y < (s.y + s.chunk.h).min(s.clip[3]))?;
+        let s = &self.seen[i];
+        Some((i, s.chunk.hits.iter().rposition(|h| inside(s.on(h.at), s.clip, x, y))))
+    }
+    /// Whether something else is lit when the pointer is there.
+    pub fn lights(&mut self, x: f32, y: f32) -> bool {
+        let new = self.over(x, y);
+        let any = |s: &Flow, l: Option<(usize, Option<usize>)>| l.is_some_and(|(i, _)| s.seen.get(i).is_some_and(|s| !s.chunk.hits.is_empty() || s.chunk.puts.iter().any(|p| matches!(p, Put::Pane { .. }))));
+        let changed = new != self.lit && (any(self, new) || any(self, self.lit)) || self.on_bar(x, y) != self.scroll.bar.held();
+        self.at = (x, y);
+        self.lit = new;
+        changed
+    }
+    pub fn cursor(&self, x: f32, y: f32) -> Cursor {
         if self.on_bar(x, y) || matches!(self.held, Some(Held::Bar(_) | Held::Pane(..))) { return Cursor::Default; }
         let (px, py) = (x * self.k, y * self.k);
-        match self.text_at(p, px, py) { Some((_, true, Some(_))) => Cursor::Pointer, Some((_, true, None)) => Cursor::Text, _ => Cursor::Default }
+        // Right on what can be pressed, and not only on a step or its text.
+        let Some((s, h)) = self.over(x, y).map(|(i, h)| (&self.seen[i], h)) else { return Cursor::Default };
+        if h.is_some_and(|h| !matches!(s.chunk.hits[h].act, Act::Step(..))) { return Cursor::Pointer; }
+        for q in &s.chunk.puts {
+            let (rich, at) = match q { Put::Text { rich, at, .. } => (rich, [s.x + at[0], s.y + at[1]]), Put::Pane { rich, at, id, .. } if inside(s.on(*at), s.clip, px, py) => (rich, [s.x + at[0], s.y + at[1] - self.panes.get(id).map_or(0.0, |o| o.at * self.k)]), _ => continue };
+            if let Some(l) = rich.on(px - at[0], py - at[1]) { return if l > 0 { Cursor::Pointer } else { Cursor::Text }; }
+        }
+        if h.is_some() { Cursor::Pointer } else { Cursor::Default }
     }
     pub fn down(&mut self, p: &mut Painter, (x, y): (f32, f32), clicks: u32, extend: bool) {
         self.at = (x, y);

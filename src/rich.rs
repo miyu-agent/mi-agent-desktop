@@ -15,7 +15,7 @@ impl Span { pub fn new(to: usize, style: Style, color: Color) -> Self { Span { t
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Set { pub high: f32, pub pad: f32, pub round: f32 }
 
-pub struct Rich { pub text: Box<str>, spans: Vec<Span>, /** The first byte of each line, and the one after its last. */ rows: Vec<(u32, u32)>, set: Set, /** Of the widest line. */ pub wide: f32 }
+pub struct Rich { pub text: Box<str>, spans: Vec<Span>, /** The first byte of each line, and the one after its last. */ rows: Vec<(u32, u32)>, set: Set, /** Of the widest line. */ pub wide: f32, /** Where links were painted, from its corner: a line, from where to where, and which. */ links: std::cell::RefCell<Vec<(usize, f32, f32, u16)>> }
 
 /// Text without what can't be seen: colours of a terminal, and other such signs. What a carriage return wrote over isn't there any more. Tabs are spaces.
 pub fn plain(s: &str) -> String {
@@ -43,7 +43,7 @@ pub fn plain(s: &str) -> String {
 impl Rich {
     /// Sets it into lines that are at most this wide.
     pub fn new(p: &mut Painter, text: String, spans: Vec<Span>, room: f32, set: Set) -> Self {
-        let mut r = Rich { text: text.into(), spans, rows: vec![], set, wide: 0.0 };
+        let mut r = Rich { text: text.into(), spans, rows: vec![], set, wide: 0.0, links: Default::default() };
         let (mut at, mut stops, mut g) = (0, vec![], vec![]);
         for line in r.text.split('\n') {
             stops.clear();
@@ -82,6 +82,7 @@ impl Rich {
         let (up, tall) = p.fonts.line(first.style);
         let high = self.set.high;
         let (a, z) = (((p.clip[1] - y) / high).floor().max(0.0) as usize, ((p.clip[3] - y) / high).ceil().max(0.0) as usize);
+        self.links.borrow_mut().clear();
         for n in a..z.min(self.rows.len()) {
             let (from, to) = (self.rows[n].0 as usize, self.rows[n].1 as usize);
             let (top, end) = ((y + n as f32 * high).round(), (y + (n + 1) as f32 * high).round());
@@ -99,6 +100,7 @@ impl Rich {
                     lit = Some((lit.map_or(f(b), |l| l.0), f(e)));
                 }
                 let w = l.width;
+                if s.link > 0 { self.links.borrow_mut().push((n, at - x, at - x + w + pad * 2.0, s.link)); }
                 later.push((l, s, at + pad));
                 at += w + pad * 2.0;
             }
@@ -114,6 +116,12 @@ impl Rich {
         }
     }
 
+    /// Whether a point from its corner is on it, and on which link of those that were painted, or 0.
+    pub fn on(&self, x: f32, y: f32) -> Option<u16> {
+        if x < -2.0 || x > self.wide + 2.0 || y < 0.0 || y >= self.high() { return None; }
+        let n = (y / self.set.high) as usize;
+        Some(self.links.borrow().iter().find(|l| l.0 == n && x >= l.1 && x < l.2).map_or(0, |l| l.3))
+    }
     /// The byte nearest to a point from its corner, and the link that's right there.
     pub fn at(&self, p: &mut Painter, x: f32, y: f32) -> (usize, u16) {
         if self.rows.is_empty() { return (0, 0); }

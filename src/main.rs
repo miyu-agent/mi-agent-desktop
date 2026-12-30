@@ -1,9 +1,36 @@
 mod acp;
+mod app;
+mod desk;
+mod files;
 mod flow;
+mod keep;
 mod look;
 mod md;
+mod menu;
 mod page;
+mod portal;
 mod rich;
 mod signs;
 mod talk;
-fn main() { if std::env::args().nth(1).as_deref() == Some("--settings") { print!("{}", look::reference()); } }
+mod view;
+
+fn main() {
+    qingqi::set_name("litemiyu-desktop");
+    let arg = |i: usize| std::env::args().nth(i).unwrap_or_default();
+    match arg(1).as_str() {
+        "" => {}
+        "--choose" => return portal::serve(&arg(2), &arg(3)),
+        "--settings" => return print!("{}", look::reference()),
+        "--version" => return println!("litemiyu-desktop {}", env!("CARGO_PKG_VERSION")),
+        _ => { println!("litemiyu-desktop              打开窗口\nlitemiyu-desktop --settings   输出全部设置和默认值\nlitemiyu-desktop --version    输出版本"); std::process::exit(if arg(1) == "--help" { 0 } else { 2 }) }
+    }
+    if !qingqi::theme::is_known() { qingqi::theme::refresh_interface(); }
+    let theme = qingqi::theme::load();
+    let family = theme.font.clone();
+    let desk = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let kept = desk.clone();
+    let r = qingqi::window::run("litemiyu-desktop", "LiteMiyu", None, (1180, 760), (420, 360), &family, move |w| app::App::new(theme, w.waker(), true, kept));
+    // The window is gone by now. What's still at work ends by itself, and is kept.
+    if let Some(d) = desk.borrow_mut().take() { app::finish(d); }
+    if let Err(e) = r { eprintln!("litemiyu-desktop: {e}"); std::process::exit(1); }
+}
