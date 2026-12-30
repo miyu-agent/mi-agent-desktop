@@ -224,8 +224,7 @@ impl App {
                 let Some(all) = &set.providers else { return vec![] };
                 let mut v: Vec<Line> = [(At::Chat, "默认对话模型", "新会话使用的模型。"), (At::Sight, "默认多模态模型", "对话模型不支持多模态时，由它提供多模态能力。")].into_iter().map(|(at, label, help)| {
                     let now = set.now(&at);
-                    let tier = TIERS.iter().any(|t| t.0 == now);
-                    let help = if tier { format!("{help}现在使用模型分级里的“{}”。在这里换成别的模型以后，要运行 litemiyu config 才能换回分级。", set.called(&now)) } else { help.into() };
+                    let help = if TIERS.iter().any(|t| t.0 == now) { format!("{help}{}", self.set_tier(set)) } else { help.into() };
                     let usual = (at == At::Sight && !now.is_empty()).then(|| "未设置".to_owned());
                     Line { group: String::new(), words: format!("{label}\n{help}\n{now}"), el: self.set_row(set, label, &help, Some(&at), usual, row().w(Self::field_wide(w)).child(self.set_list(&at, &set.called(&now)).grow(1.0)), w) }
                 }).collect();
@@ -250,6 +249,8 @@ impl App {
             }
         }
     }
+    /// What goes with choosing a model where one of the tiers was chosen, as that can't be taken back here.
+    fn set_tier(&self, set: &Settings) -> String { format!("现在使用模型分级里的“{}”。在这里换成别的模型以后，要运行 litemiyu config 才能换回分级。", set.called(&set.chat)) }
     fn set_provider(&self, p: &Provider) -> El {
         let n = p.models.len();
         let mut about = vec![if n > 0 { format!("{n} 个模型") } else { "还没有模型".into() }];
@@ -369,7 +370,7 @@ impl App {
                 let mut b = vec![];
                 if m.usable && set.chat != full { b.push(self.plain("设为默认对话模型", None, "set-chat", Do::Set(Press::Put(At::Chat, json!(full))))); }
                 if m.usable && m.images && set.sight != full { b.push(self.plain("设为默认多模态模型", None, "set-sight", Do::Set(Press::Put(At::Sight, json!(full))))); }
-                if !b.is_empty() { out.push(self.set_buttons(b)); }
+                if !b.is_empty() { out.push(self.set_buttons(b)); if set.chat.starts_with('@') { out.push(row().w_full().px(IN).child(text(self.set_tier(set), l.t4, t.faint).cut(Cut::Wrap(3)).line(l.t4 * 1.45).w_full())); } }
                 for at in [At::Chat, At::Sight] { if let Some((_, e)) = set.came(&Ask::Put(at)) { out.push(self.set_bad(e, false)); } }
                 let a = Ask::Test(id.clone(), Some(m.id.to_string()));
                 let mut b = vec![self.plain("测试，产生很少的费用", None, "set-test", Do::Set(Press::Test(id.clone(), Some(m.id.to_string())))).hint("用这个模型发送一句话")];

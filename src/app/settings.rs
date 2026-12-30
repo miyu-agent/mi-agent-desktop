@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 
 use super::*;
-use crate::settings::{APIS, Ask, At, GIT, GROUND, List, OWN, Of, Press, Settings, Sub, TOPICS, Then, said};
+use crate::settings::{APIS, Ask, At, GIT, GROUND, List, OWN, Of, Press, Settings, Sub, TOPICS, Then, Topic, said};
 
 /// One of several: what's set by it, and what it's called.
 pub type Choice = (Value, String);
@@ -289,6 +289,8 @@ impl App {
             (Key::Command(','), _) => return self.sets_close(),
             (Key::Command('f'), _) => return self.sets_act(Press::Field(At::All), w),
             (Key::Tab, _) => return self.sets_step(if m.shift { -1 } else { 1 }),
+            // The page's text is saved from anywhere on its page.
+            (Key::Command('s'), _) if s.page == Some(Topic::Prompt) && s.sought().is_empty() && s.differs(&At::Prompt) => return self.sets_act(Press::Save(At::Prompt), w),
             (Key::PageUp | Key::PageDown, _) if s.typed.as_ref().is_none_or(|t| !s.areas.contains_key(t)) => { let by = s.scroll.view * if k == Key::PageUp { -0.85 } else { 0.85 }; let at = s.scroll.at + by; return s.scroll.to(at); }
             _ => {}
         }
