@@ -47,14 +47,16 @@ impl Turn {
         v
     }
     fn step(&mut self, id: &str) -> Option<&mut Step> { self.parts.iter_mut().rev().filter_map(|p| if let Part::Steps { v, .. } = p { Some(v) } else { None }).flat_map(|v| v.iter_mut().rev()).find(|s| s.id == id) }
-    /// Something went on in the last steps at this time. What was thought before the first of them is known only by how long it took, less than nothing here.
-    fn spans(&mut self, at: f64) { if let Some(Part::Steps { span, .. }) = self.parts.last_mut() { if span.0 <= 0.0 { span.0 += at; } span.1 = span.1.max(at); } }
+    /// Something went on in the last steps at this time.
+    fn spans(&mut self, at: f64) { if let Some(Part::Steps { span, .. }) = self.parts.last_mut() { if span.0 <= 0.0 || at < span.0 { span.0 = at; } span.1 = span.1.max(at); } }
+    /// Something is still being thought.
+    fn thinks(&self) -> bool { matches!(self.parts.last(), Some(Part::Steps { v, .. }) if v.last().is_some_and(|s| s.kind == Kind::Think && s.state == State::Runs)) }
     /// What was being thought is over once something else comes.
     fn thought(&mut self) { if let Some(Part::Steps { v, .. }) = self.parts.last_mut() && let Some(s) = v.last_mut().filter(|s| s.kind == Kind::Think && s.state == State::Runs) { s.end(State::Done); } }
     /// Nothing in it goes on any more.
     pub fn settle(&mut self) {
         for p in &mut self.parts { match p {
-            Part::Steps { v, .. } => { v.retain(|s| s.state != State::Prepares); for s in v.iter_mut().filter(|s| s.state == State::Runs) { s.end(if s.kind == Kind::Think { State::Done } else { State::Cut }); } }
+            Part::Steps { v, span, .. } => { v.retain(|s| s.state != State::Prepares); if v.iter().any(|s| s.since.is_some()) { span.1 = now(); } for s in v.iter_mut().filter(|s| s.state == State::Runs) { s.end(if s.kind == Kind::Think { State::Done } else { State::Cut }); } }
             Part::Note { how, .. } if *how == Tell::Busy => *how = Tell::Info,
             _ => {}
         } }
@@ -76,7 +78,7 @@ fn named(s: &mut Step, u: &Value) {
     let about = str(&raw["description"]);
     s.told = !about.is_empty();
     (s.title, s.about) = if !about.is_empty() { (about.into(), String::new()) } else if !s.command.is_empty() { ("执行命令".into(), String::new()) }
-        else if s.kind == Kind::View { let (a, b) = title.split_once(' ').unwrap_or((title, "")); (a.into(), b.into()) } else { (title.into(), String::new()) };
+        else if s.kind == Kind::View && u["status"] != "pending" { let (a, b) = title.split_once(' ').unwrap_or((title, "")); (a.into(), b.into()) } else { (title.into(), String::new()) };
     if s.title.is_empty() { s.title = str(&u["name"]).into(); }
 }
 fn kind(u: &Value) -> Kind {
@@ -123,7 +125,8 @@ pub fn take(turns: &mut Vec<Turn>, u: &Value, live: bool) -> bool {
     let t = turns.last_mut().unwrap();
     if t.id.is_none() { t.id = number; }
     t.touch();
-    if live { t.spans(now()); }
+    // A thought lasts until something else comes. After a command there's only the wait for the model, which is no part of the steps.
+    if live && t.thinks() { t.spans(now()); }
     if what != "agent_thought_chunk" { t.thought(); }
     match what {
         "user_message_chunk" => {
@@ -148,7 +151,7 @@ pub fn take(turns: &mut Vec<Turn>, u: &Value, live: bool) -> bool {
             let v = t.steps();
             if let Some(l) = v.last_mut().filter(|l| l.kind == Kind::Think && l.state == State::Runs) { l.text += &s; }
             else if !s.trim().is_empty() { v.push(Step { id: String::new(), kind: Kind::Think, title: String::new(), told: false, about: String::new(), command: String::new(), text: s.trim_start().into(), state: State::Runs, since: live.then(Instant::now), took: None, open: false }); }
-            if !live && let Some(m) = ours["tookMs"].as_f64() && let Some(l) = v.last_mut() { l.took = Some(m as f32 / 1e3); if v.len() == 1 && let Some(Part::Steps { span, .. }) = t.parts.last_mut() { span.0 = -m; } }
+            if !live && let Some(m) = ours["tookMs"].as_f64() && let Some(l) = v.last_mut() { l.took = Some(m as f32 / 1e3); }
         }
         "agent_message_chunk" => {
             let s = text();
@@ -178,7 +181,6 @@ pub fn take(turns: &mut Vec<Turn>, u: &Value, live: bool) -> bool {
             }
             let s = t.step(id).unwrap();
             if u["title"].is_string() { named(s, u); }
-            let s = t.step(id).unwrap();
             let ran = ours["ranMs"].as_f64().or(ours["tookMs"].as_f64()).map(|m| m as f32 / 1e3);
             let out = words(&u["content"]);
             if !out.is_empty() { s.text = out; }
@@ -186,10 +188,10 @@ pub fn take(turns: &mut Vec<Turn>, u: &Value, live: bool) -> bool {
                 "pending" => s.state = State::Prepares,
                 "in_progress" => { s.state = State::Runs; if live && s.since.is_none() { s.since = Some(Instant::now()); } }
                 "completed" => { s.took = ran.or(s.took); s.end(State::Done); }
-                "failed" => { s.took = ran.or(s.took); s.end(State::Failed); }
+                // It says no more about one that was stopped than what the model is told. That's no error.
+                "failed" => { let cut = u["stopped"] == true || !live && s.text.starts_with("The user interrupted the turn "); if cut { s.text.clear(); } s.took = ran.or(s.took); s.end(if cut { State::Cut } else { State::Failed }); }
                 _ => {}
             }
-            if !live { if let Some(at) = ours["startedAt"].as_f64() { t.spans(at); } if let Some(m) = ours["tookMs"].as_f64() && let Some(Part::Steps { span, .. }) = t.parts.last_mut() { span.1 += m; } }
         }
         "compaction_update" => {
             let (id, n) = (str(&u["compactionId"]), |k: &str| ours[k].as_u64().unwrap_or(0));
@@ -205,6 +207,11 @@ pub fn take(turns: &mut Vec<Turn>, u: &Value, live: bool) -> bool {
         _ => t.parts.push(Part::Note { how: if str(&u["severity"]) == "info" { Tell::Info } else { Tell::Warn }, text: str(&u["title"]).into(), id: String::new() }),
     }
     if live { t.spans(now()); }
+    else {
+        // Calls that go on side by side have the same beginning.
+        let (from, took) = (ours["startedAt"].as_f64(), ours["tookMs"].as_f64());
+        for at in [from, ours["endedAt"].as_f64().or(from.zip(took).map(|(f, t)| f + t))].into_iter().flatten() { t.spans(at); }
+    }
     true
 }
 
@@ -274,5 +281,24 @@ mod tests {
     fn numbers_as_people_write_them() {
         assert_eq!([12, 1230, 148_000, 2_100_000].map(count), ["12", "1.2k", "148k", "2.1M"]);
         assert_eq!(fail("密钥无效：HTTP 401: x", "auth"), Fail { class: "auth".into(), title: "密钥无效".into(), about: "HTTP 401: x".into() });
+    }
+    #[test]
+    fn steps_take_as_long_as_they_did() {
+        let took = |t: &Turn| if let Part::Steps { v, span: s, .. } = &t.parts[0] { span(v, *s) } else { panic!() };
+        // Two calls of one request, and what was thought after them.
+        let v = all(r#"
+            {"sessionUpdate":"tool_call","toolCallId":"a","title":"x","kind":"execute","status":"in_progress","_meta":{"litemiyu":{"startedAt":1000,"turn":1}}}
+            {"sessionUpdate":"tool_call_update","toolCallId":"a","status":"completed","_meta":{"litemiyu":{"startedAt":1000,"endedAt":3000,"tookMs":2000,"turn":1}}}
+            {"sessionUpdate":"tool_call","toolCallId":"b","title":"x","kind":"execute","status":"in_progress","_meta":{"litemiyu":{"startedAt":1000,"turn":1}}}
+            {"sessionUpdate":"tool_call_update","toolCallId":"b","status":"failed","content":[{"type":"content","content":{"type":"text","text":"The user interrupted the turn while the call was running. It may have been partly done.\n"}}],"_meta":{"litemiyu":{"startedAt":1000,"endedAt":5000,"tookMs":4000,"turn":1}}}
+            {"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"想"},"_meta":{"litemiyu":{"startedAt":5000,"endedAt":25000,"tookMs":20000,"turn":1}}}"#, false);
+        assert_eq!((took(&v[0]), steps(&v[0], 0)[1].state), (24.0, State::Cut));
+        // The wait for the first word after a command isn't one of them.
+        let mut v = all(r#"
+            {"sessionUpdate":"tool_call","toolCallId":"a","title":"x","kind":"execute","status":"in_progress"}
+            {"sessionUpdate":"tool_call_update","toolCallId":"a","status":"completed"}"#, true);
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        take(&mut v, &serde_json::json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "好"}}), true);
+        assert!(took(&v[0]) < 0.05, "{}", took(&v[0]));
     }
 }

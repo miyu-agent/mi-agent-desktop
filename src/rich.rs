@@ -73,8 +73,8 @@ impl Rich {
     pub fn rows(&self) -> usize { self.rows.len() }
     pub fn high(&self) -> f32 { self.rows.len() as f32 * self.set.high }
     pub fn line(&self) -> f32 { self.set.high }
-    /// Leaves only some of the lines.
-    pub fn keep(&mut self, r: Range<usize>) { self.rows.truncate(r.end); self.rows.drain(..r.start.min(self.rows.len())); }
+    /// Where a line begins in the text.
+    pub fn begins(&self, n: usize) -> usize { self.rows[n].0 as usize }
 
     /// Paints it with its corner there, and what's selected of it. Only lines within the clip.
     pub fn paint(&self, p: &mut Painter, x: f32, y: f32, sel: Range<usize>, select: Color) {

@@ -177,7 +177,7 @@ impl App {
         let u = &s.usage;
         if u.used > 0 {
             let part = if u.size > 0 { (u.used * 100 / u.size).min(100) as u8 } else { 0 };
-            let c = if u.line.is_some_and(|l| part as u64 * 8 >= l * 7) || u.bad { t.warn } else { t.dim };
+            let c = if part as u64 * 8 >= u.line.unwrap_or(80) * 7 || u.bad { t.warn } else { t.dim };
             let mut o = b("usage", "上下文和用量", Do::Usage);
             if u.size > 0 { let [all, full] = self.signs.ring(part, (14.0 * self.k).round() as u32); o = o.child(picture(Some(all), 14.0, a(c, 0.3)).child(picture(Some(full), 14.0, c).pin(Some(0.0), Some(0.0), None, None))); }
             let more = if u.parts.is_empty() || w < 560.0 { String::new() } else { format!("{SEP}{}", u.parts.join(SEP)) };
@@ -270,7 +270,7 @@ impl App {
         let (l, t) = (&self.look, &self.tone);
         let mut e: El = el::el().size(s.w, s.h);
         if let Some(r) = talk {
-            if self.flow.away() > 80.0 && self.menu.is_none() || self.hot == "bottom" && self.flow.away() > 40.0 {
+            if self.flow.away() > 80.0 && !self.flow.follows() && self.menu.is_none() || self.hot == "bottom" && self.flow.away() > 40.0 {
                 e = e.child(row().key("bottom").label("跳转到底部").hint("跳转到底部（Ctrl+End）").pin(Some(r[0] + r[2] / 2.0 - 19.0), Some(r[1] + r[3] - 48.0), None, None).size(38.0, 38.0).radius(19.0).center().fill(t.menu).border(t.edge).shadow(14.0).hover(t.over).on_press(Do::Bottom).child(self.sign(Sign::End, 16.0, if self.flow.fresh || self.hot == "bottom" { t.link } else { t.dim })));
             }
             if let Some(o) = self.rail(r) { e = e.child(o); }

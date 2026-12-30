@@ -19,9 +19,9 @@ pub fn count(n: u64) -> String {
 pub fn clock(s: u64) -> String { if s >= 3600 { format!("{}h {:02}m {:02}s", s / 3600, s / 60 % 60, s % 60) } else if s >= 60 { format!("{}m {:02}s", s / 60, s % 60) } else { format!("{s}s") } }
 /// `16.9s`, and from a minute on `1m 05s`.
 pub fn took(s: f32) -> String { let t = even((s.max(0.0) as f64 * 1000.0).round() as u64, 100); if t >= 600 { clock(t / 10) } else { format!("{}.{}s", t / 10, t % 10) } }
-/// About how many tokens a thought was.
-pub fn tokens(text: &str) -> String { if text.is_empty() { String::new() } else { count((text.len() as u64 / 3).max(1)) } }
-/// `68%` of what was sent had been there before. Close to all of it there's one more digit.
+/// About how many tokens a thought was. LiteMiyu goes by how long it is in the way it's sent, where some letters are two.
+pub fn tokens(text: &str) -> String { if text.is_empty() { String::new() } else { count(((text.len() + text.bytes().filter(|b| matches!(b, b'\n' | b'\t' | b'"' | b'\\')).count()) as u64 / 3).max(1)) } }
+/// So much of it, with one more digit where that isn't a whole one: `54.7%`.
 pub fn part(n: u64, of: u64) -> String { tenths(even(n * 1000, of.max(1))) + "%" }
 
 /// Between the parts of a line.

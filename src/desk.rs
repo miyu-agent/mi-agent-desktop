@@ -25,7 +25,7 @@ pub struct Use { pub used: u64, pub size: u64, /** At how many percent it's pack
 #[derive(Default)]
 pub struct Session {
     pub id: String, pub title: String, pub dir: String, /** When it was last used, in seconds since 1970. */ pub at: i64, pub stage: Stage, pub turns: Vec<Turn>,
-    /** Since when it's been answering. */ pub busy: Option<Instant>, /** The message that's answered, or waits for that, and its turn. */ asked: Option<(u32, Note)>, /** The turn that was begun without one. */ woke: Option<u32>, /** The turn that ended last. */ ended: Option<u32>, /** A message that LiteMiyu didn't take, and its turn. */ lost: Option<(u32, Note)>, /** What LiteMiyu says while it waits to ask once more. */ pub retry: Option<String>, /** What it's asked to take back is to be sent again. */ again: bool,
+    /** Since when it's been answering. */ pub busy: Option<Instant>, /** The message that's answered, or waits for that, and its turn. */ asked: Option<(u32, Note)>, /** The turn that was begun without one. */ woke: Option<u32>, /** The turn that ended last. */ ended: Option<u32>, /** It was told to stop, and hasn't yet. */ stops: bool, /** A message that LiteMiyu didn't take, and its turn. */ lost: Option<(u32, Note)>, /** What LiteMiyu says while it waits to ask once more. */ pub retry: Option<String>, /** What it's asked to take back is to be sent again. */ again: bool,
     before: Option<String>, /** There's more before what's loaded, and whether it's on its way. */ pub more: bool, pub loads: bool,
     pub model: Choice, pub effort: Choice, pub preset: (String, String), pub usage: Use, /** Name and what it does. */ pub commands: Vec<(String, String)>,
     pub jobs: u64, loops: bool, pub queue: Vec<Note>, pub draft: Note, /** Its last turn failed, and nobody has looked at it. */ pub mark: bool,
@@ -152,7 +152,8 @@ impl Desk {
     /// Takes one back that's waiting.
     pub fn unsay(&mut self, id: &str, i: usize) -> Option<Note> { let q = &mut self.get_mut(id)?.queue; (i < q.len()).then(|| q.remove(i)) }
     pub fn stop(&mut self, id: &str) {
-        if self.get(id).is_none_or(|s| s.busy.is_none()) { return; }
+        let Some(s) = self.get_mut(id).filter(|s| s.busy.is_some()) else { return };
+        s.stops = true;
         if let Some(l) = &self.link { l.tell("session/cancel", json!({"sessionId": id})); }
     }
     /// The model or how hard it thinks.
@@ -232,7 +233,9 @@ impl Desk {
                         let key = if what == "usage_update" && n.is_none() { s.ended } else { s.woke.or(s.asked.as_ref().map(|a| a.0)) };
                         let i = if live { s.turns.iter().rposition(|t| n.is_some() && t.id == n).or_else(|| s.turns.iter().rposition(|t| Some(t.key) == key)) } else { None };
                         let rest = i.map(|i| s.turns.split_off(i + 1)).unwrap_or_default();
-                        let any = talk::take(&mut s.turns, u, live);
+                        // What was stopped is told of as failed.
+                        let own = (live && s.stops && u["status"] == "failed").then(|| { let mut u = u.clone(); u["stopped"] = true.into(); u });
+                        let any = talk::take(&mut s.turns, own.as_ref().unwrap_or(u), live);
                         s.turns.extend(rest);
                         if any && live && s.retry.is_some() && what != "usage_update" { s.retry = None; }
                     }
@@ -411,6 +414,7 @@ impl Desk {
 }
 /// This turn is over, and something else may go on.
 fn over(s: &mut Session, key: u32, cut: bool) {
+    s.stops = false;
     (s.busy, s.retry, s.ended) = ((s.woke.is_some() || s.asked.is_some()).then(Instant::now), None, Some(key));
     if let Some(t) = s.turns.iter_mut().find(|t| t.key == key) { t.settle(); if cut && t.end.is_none() && t.fail.is_none() { t.end = Some(End { cut: true, line: String::new() }); } }
 }

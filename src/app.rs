@@ -55,7 +55,7 @@ pub struct App {
     pub page: Page, pub focus: Focus, pub over_side: bool, /** How far the sidebar is out. */ slide: Way, pub area: Area, pub files: Vec<Added>, /** What was written for a new session. */ home: Note, pub find: TextEdit, pub name: TextEdit, pub filter: u8,
     pub flow: Flow, pub list: Scroll, pub pages: Scroll, pub hot: String, pub menu: Option<Menu>, menus: u64, pub dialog: Option<Dialog>, pub toast: Option<(String, Instant)>, pub dropping: bool,
     /** The first message, which has no session yet. */ first: Option<Note>, preset: String, since: Instant, /** When LiteMiyu was started. */ begun: Instant, escape: Option<Instant>,
-    base: El, over: El, shown: Option<(u64, [f32; 4], El)>, /** Which menu the window knows of. */ popped: Option<u64>, hint: Hint, mouse: Option<(f32, f32)>, held: Option<Held>, queue: Vec<In>, drawn: Instant, size: (f32, f32), focused: bool, reads: HashMap<u64, Kind>, /** Files that are still being read, by whose they are. */ adds: Vec<Option<String>>, /** It's to be sent once they have been. */ sends: bool, listed: Instant,
+    base: El, over: El, shown: Option<(u64, [f32; 4], El)>, /** Which menu the window knows of. */ popped: Option<u64>, /** What's in it has changed since. */ repop: bool, hint: Hint, mouse: Option<(f32, f32)>, held: Option<Held>, queue: Vec<In>, drawn: Instant, size: (f32, f32), focused: bool, reads: HashMap<u64, Kind>, /** Files that are still being read, by whose they are. */ adds: Vec<Option<String>>, /** It's to be sent once they have been. */ sends: bool, listed: Instant,
     /** Something in the frame turns. */ pub turns: Cell<bool>,
     /** What was last saved. */ saved: Keep, /** How long drawing it took. */ cost: Duration, waker: Waker, to: mpsc::Sender<Msg>, from: mpsc::Receiver<Msg>, saves: bool, /** Where LiteMiyu goes when the window does. */ left: Left,
 }
@@ -91,7 +91,7 @@ impl App {
             desk: Desk::default(), look: look::look(set.nums), tone: look::tone(&theme, keep.shade.unwrap_or(set.shade)), keep: keep.clone(), set, theme, signs: Signs::default(), k: 1.0, born: Instant::now(),
             page: Page::Talk, focus: Focus::Say, over_side: false, slide: Way::new(keep.side as u8 as f32, SLIDE), area: Area::default(), files: vec![], home: Note::default(), find: TextEdit::default(), name: TextEdit::default(), filter: 0,
             flow: Flow::default(), list: Scroll::default(), pages: Scroll::default(), hot: String::new(), menu: None, menus: 0, dialog: None, toast: None, dropping: false,
-            first: None, preset: String::new(), since: Instant::now(), begun: Instant::now(), escape: None, base: qingqi::el::el(), over: qingqi::el::el(), shown: None, popped: None, hint: Hint::default(), mouse: None, held: None, queue: vec![], drawn: Instant::now(), size: (0.0, 0.0), focused: true, reads: HashMap::new(), adds: vec![], sends: false, listed: Instant::now(),
+            first: None, preset: String::new(), since: Instant::now(), begun: Instant::now(), escape: None, base: qingqi::el::el(), over: qingqi::el::el(), shown: None, popped: None, repop: false, hint: Hint::default(), mouse: None, held: None, queue: vec![], drawn: Instant::now(), size: (0.0, 0.0), focused: true, reads: HashMap::new(), adds: vec![], sends: false, listed: Instant::now(),
             turns: Cell::new(false), saved: keep.clone(), cost: Duration::ZERO, waker, to, from, saves: start, left,
         };
         s.motion_set();
@@ -103,7 +103,7 @@ impl App {
         }
         s
     }
-    fn motion_set(&self) { qingqi::design::set_motion(qingqi::theme::motion() && self.set.nums.motion > 0.0); }
+    fn motion_set(&mut self) { qingqi::design::set_motion(qingqi::theme::motion() && self.set.nums.motion > 0.0); self.slide = Way::new(self.slide.end(), SLIDE * self.set.nums.motion); }
     /// Starts LiteMiyu.
     fn launch(&mut self) {
         let (t, w) = (self.to.clone(), self.waker.clone());
@@ -377,7 +377,7 @@ impl App {
     fn renew_menu(&mut self) {
         let Some(s) = self.written().and_then(|id| self.desk.get(&id)) else { return };
         let Some(m) = self.menu.as_mut().filter(|m| m.from == menu::From::Button("model".into())) else { return };
-        m.renew(menu::models(&s.model, m.find.as_deref().unwrap_or_default()), menu::efforts(&s.effort));
+        self.repop |= m.renew(menu::models(&s.model, m.find.as_deref().unwrap_or_default()), menu::efforts(&s.effort));
     }
 
     // ---------- Keys ----------
@@ -600,6 +600,7 @@ impl App {
     /// Draws again, though not more often than that's any use while an answer is written.
     fn soon(&mut self, w: &mut Window) {
         // What takes long to draw is drawn less often, so that it never takes more than half of the time.
+        if std::mem::take(&mut self.repop) { w.redraw_popups(); }
         let one = Duration::from_secs_f32(1.0 / self.set.nums.frames).max(self.cost * 2);
         match one.checked_sub(self.drawn.elapsed()).filter(|_| self.desk.current().is_some_and(|s| s.busy.is_some())) { Some(d) => w.redraw_briefly_in(d), None => w.redraw_briefly() }
     }
@@ -727,6 +728,8 @@ impl Program for App {
             let mut v = View { p, k, rect: r, look: &self.look, tone: &self.tone, set: &self.set, signs: &self.signs, busy: s.busy.is_some(), waits: s.retry.is_some(), pointer: self.mouse.filter(|_| clear) };
             if let Some(d) = self.flow.draw(&mut v, &s.turns) { sooner(d); }
         }
+        // From now on they're open because that's wanted.
+        for (key, part) in std::mem::take(&mut self.flow.kept) { if let Some(t) = self.desk.current_mut().and_then(|s| s.turns.iter_mut().find(|t| t.key == key)) { if let Some(Part::Steps { open, .. }) = t.parts.get_mut(part) { *open = Some(true); } t.touch(); sooner(Duration::ZERO); } }
         if self.desk.current().is_some_and(|s| s.more) && self.flow.is_near_top() && let Some(id) = self.desk.now.clone() { self.desk.earlier(&id); }
 
         if let Some(r) = self.rect("pulse") && let Some(d) = self.pulse(p, r) { sooner(d); }

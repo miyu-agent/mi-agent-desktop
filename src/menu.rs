@@ -114,10 +114,12 @@ impl Menu {
     fn head(&self, l: &Look) -> f32 { if self.find.is_some() { l.h36 + EDGE } else { 0.0 } }
     fn tail(&self) -> f32 { self.foot.as_ref().map_or(0.0, |f| FOOT + f.1.len().div_ceil(self.cols.max(1)) as f32 * SEG) }
     pub fn has_models(&self) -> bool { self.rows.iter().any(|r| matches!(r, Row::Do(Entry { cmd: Cmd::Model(_), .. }))) }
-    /// What's in it may be something else from now on. It stays as large as it is.
-    pub fn renew(&mut self, rows: Vec<Row>, foot: Option<(&'static str, Vec<(String, bool, Cmd)>)>) {
+    /// What's in it from now on. True if that's something else. It stays as large as it is.
+    pub fn renew(&mut self, rows: Vec<Row>, foot: Option<(&'static str, Vec<(String, bool, Cmd)>)>) -> bool {
+        if self.rows == rows && self.foot == foot { return false; }
         if self.foot.as_ref().map(|f| f.1.len()) != foot.as_ref().map(|f| f.1.len()) { self.cols = 0; }
         (self.rows, self.foot) = (rows, foot);
+        true
     }
     pub fn is_measured(&self) -> bool { self.size.is_some() && self.cols > 0 }
     /// How large it is, in a window this high.

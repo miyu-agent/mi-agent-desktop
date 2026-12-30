@@ -46,7 +46,16 @@ pub enum Put {
 }
 /// What a chunk is only shown as far as. All steps of a part open together, and what there is to one of them opens within that.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Fold { No, /** It takes its place slowly when it's new. */ Grows, Steps, Body(u32) }
+pub enum Fold { No, /** It takes its place slowly when it's new. */ Grows, Steps, Body(u32), /** What's there while that isn't: the newest of a thought, or that a command goes on. */ Shut(u32) }
+impl Fold {
+    /// Which of a part's folds it is.
+    pub fn key(self) -> u32 { match self { Fold::Body(j) => j * 2 + 1, Fold::Shut(j) => j * 2 + 2, _ => 0 } }
+    pub fn is_steps(self) -> bool { matches!(self, Fold::Steps | Fold::Body(_) | Fold::Shut(_)) }
+}
+/// Whether something is there while a step isn't open. `now` when others may still follow it.
+pub fn has_shut(s: &Step, now: bool) -> bool { !s.open && if s.kind == Kind::Think { now && !s.text.trim().is_empty() } else { !s.command.is_empty() && s.state != State::Prepares && s.kind != Kind::Agent } }
+/// Others may still follow these steps.
+pub fn goes_on(t: &Turn, part: usize, live: bool) -> bool { live && part + 1 == t.parts.len() || matches!(&t.parts[part], Part::Steps { v, .. } if v.iter().any(Step::is_on)) }
 pub struct Chunk { of: u64, /** Which part of the turn it's of. */ pub part: u32, /** Which of that part's. */ pub sub: u32, pub h: f32, pub puts: Vec<Put>, pub hits: Vec<Hit>, pub fold: Fold, /** Where the links of its texts lead to, with the text's number. */ links: Vec<(u64, Box<str>)>, /** An answer begins with it. */ pub answer: bool }
 
 /// Everything that how things are laid out depends on.
@@ -63,7 +72,7 @@ fn hash(v: &impl Hash) -> u64 { let mut h = DefaultHasher::new(); v.hash(&mut h)
 pub fn is_open(t: &Turn, part: usize, live: bool, set: &Set) -> bool { let Part::Steps { open, .. } = &t.parts[part] else { return true }; open.unwrap_or(!set.tuck || live && part + 1 == t.parts.len()) }
 
 /// Lays out a turn. What hasn't changed is taken from `old`. `shown` says whether anything is to be seen of a part's steps, or of what there is to one of them, and `live` whether the turn is still going on.
-pub fn turn(w: &mut Way, t: &Turn, last: bool, live: bool, waits: bool, shown: impl Fn(usize, Option<usize>) -> bool, old: &[Rc<Chunk>]) -> Vec<Rc<Chunk>> {
+pub fn turn(w: &mut Way, t: &Turn, last: bool, live: bool, waits: bool, shown: impl Fn(usize, Fold) -> bool, old: &[Rc<Chunk>]) -> Vec<Rc<Chunk>> {
     let mut out: Vec<Rc<Chunk>> = vec![];
     let mut next = 0;
     let mut put = |w: &mut Way, part: u32, sub: u32, of: u64, fold: Fold, f: &mut dyn FnMut(&mut Pen)| {
@@ -87,18 +96,20 @@ pub fn turn(w: &mut Way, t: &Turn, last: bool, live: bool, waits: bool, shown: i
             Part::User(s) => put(w, n, 0, hash(&(2, s)), Fold::No, &mut |p| p.asked(s, &[], false)),
             Part::Note { how, text, .. } => put(w, n, 0, hash(&(how, text)), Fold::No, &mut |p| p.note(*how, text)),
             Part::Steps { v, span: s, .. } => {
-                let (now, open) = (live && i + 1 == t.parts.len() || v.iter().any(Step::is_on), is_open(t, i, live, w.set));
+                let (now, open) = (goes_on(t, i, live), is_open(t, i, live, w.set));
                 if !now {
                     let line = say::steps(v, span(v, *s), w.set.chinese);
                     put(w, n, 0, hash(&(3, open, &line)), Fold::Grows, &mut |p| p.sum(i as u32, &line, open));
                 }
-                if shown(i, None) { for (j, s) in v.iter().enumerate() {
+                if shown(i, Fold::Steps) { for (j, s) in v.iter().enumerate() {
                     let (j, first, end) = (j as u32, j == 0, j + 1 == v.len());
                     let of = hash(&(4, s.kind, &s.title, &s.about, &s.command, s.state, s.took.map(f32::to_bits), s.open, first, end, now));
                     // Only a thought says something about itself before it's opened.
                     let of = if s.kind == Kind::Think { hash(&(of, &s.text)) } else { of } ^ hash(&s.since.map(|t| format!("{t:?}")));
-                    put(w, n, j * 2 + 1, of, Fold::Steps, &mut |p| p.step(t.key, i as u32, j, s, first, end, now));
-                    if shown(i, Some(j as usize)) { put(w, n, j * 2 + 2, hash(&(5, s.kind, &s.command, &s.text, s.state)), Fold::Body(j), &mut |p| p.body(t.key, i as u32, j, s)); }
+                    put(w, n, j * 3 + 1, of, Fold::Steps, &mut |p| p.step(i as u32, j, s, first, end, now));
+                    // What isn't to be there any more stays as it was until it's folded up.
+                    if shown(i, Fold::Shut(j)) { put(w, n, j * 3 + 2, hash(&(7, &s.command, if s.kind == Kind::Think { &s.text } else { "" })), Fold::Shut(j), &mut |p| p.shut(t.key, i as u32, j, s)); }
+                    if shown(i, Fold::Body(j)) { put(w, n, j * 3 + 3, hash(&(5, s.kind, &s.command, &s.text, s.state)), Fold::Body(j), &mut |p| p.body(t.key, i as u32, j, s)); }
                 } }
                 put(w, n, 1 << 19, 5, Fold::No, &mut |p| p.c.h = p.px(10.0));
             }
@@ -223,7 +234,7 @@ impl Pen<'_, '_> {
 
     /// A step: its sign, what it is, and what can be seen of it without opening it. `now` when others may still follow.
     #[allow(clippy::too_many_arguments)]
-    fn step(&mut self, turn: u32, part: u32, n: u32, s: &Step, first: bool, last: bool, now: bool) {
+    fn step(&mut self, part: u32, n: u32, s: &Step, first: bool, last: bool, now: bool) {
         let (t, l, w) = (self.w.tone, *self.w.look, self.w.w);
         let (left, row, st, name, mono) = (self.px(LEFT), self.px(row(&l)), self.style(l.t4, false, false), self.style(l.t4, true, false), self.style(l.t4 * 0.96, false, true));
         let (think, on, bad) = (s.kind == Kind::Think, s.is_on(), s.state == State::Failed);
@@ -274,29 +285,15 @@ impl Pen<'_, '_> {
         }
         let mut y = row;
         if !s.command.is_empty() && s.state != State::Prepares && s.kind != Kind::Agent {
-            let high = self.px(l.t4 * 1.6);
-            let mut r = Rich::one(self.w.p, plain(clip(&s.command).0), mono, t.dim, w - left, high);
-            let (all, most) = (r.rows(), if s.open { usize::MAX } else { l.n.lines as usize });
-            r.keep(0..most);
+            let (r, _) = self.command(s);
+            let h = r.high();
             self.text([left, y - self.px(3.0)], r, String::new(), "\n");
-            y += high * all.min(most) as f32 - self.px(3.0);
-            if all > most { self.label(&format!("⋮ 已省略 {} 行", all - most), st, t.faint, left, y, high, w - left); y += high; }
-            y += self.px(5.0);
-        }
-        // The newest of a thought. It stays until the steps are folded up, as everything below would jump otherwise.
-        if think && now && !s.open && !s.text.trim().is_empty() {
-            // No more than could be seen of it is laid out. Where that begins changes seldom.
-            let from = (s.text.len() / 3000).saturating_sub(1) * 3000;
-            let from = (from..s.text.len()).find(|i| s.text.is_char_boundary(*i)).unwrap_or(0);
-            let r = Rich::one(self.w.p, plain(s.text[from..].trim_end()), st, t.dim, w - left - self.px(10.0), self.px(l.t4 * 1.7));
-            let high = r.high().min(r.line() * l.n.think.floor());
-            self.c.puts.push(Put::Roll { at: [left, y - self.px(3.0), w - left, high], id: hash(&(turn, part, n)), rich: r });
-            y += high + self.px(3.0);
+            y += h - self.px(3.0);
         }
         // The sign stands in a gap of that line.
         let gap = self.px(4.0);
         if !first { self.rail(0.0, at[1] - gap); }
-        if !last || y > row || s.open { self.rail(at[1] + i + gap, y); }
+        if !last || y > row || s.open || has_shut(s, now) { self.rail(at[1] + i + gap, y); }
         if can {
             let i = self.px(12.0);
             self.c.hits.push(Hit { at: [0.0, 0.0, w, y], act: Act::Step(part, n), hint: "", sign: (!on || think).then_some((if s.open { Sign::Below } else { Sign::Right }, [x + self.px(6.0), (row - i) / 2.0, i, i], s.open.then_some(t.faint), t.ink)), over: [0; 4], round: 0.0, shy: false });
@@ -304,7 +301,44 @@ impl Pen<'_, '_> {
         self.c.h = y;
     }
 
-    /// All there is to a step: the whole thought, or what came out.
+    /// The lines of a command that are always there, and what comes after them.
+    fn command<'s>(&mut self, s: &'s Step) -> (Rich, &'s str) {
+        let l = *self.w.look;
+        let (all, st, most) = (clip(&s.command).0, self.style(l.t4 * 0.96, false, true), l.n.lines as usize);
+        let (w, high, dim) = (self.w.w - self.px(LEFT), self.px(l.t4 * 1.6), self.w.tone.dim);
+        let r = Rich::one(self.w.p, plain(all), st, dim, w, high);
+        if r.rows() <= most { return (r, ""); }
+        let (a, b) = all.split_at(r.begins(most));
+        (Rich::one(self.w.p, plain(a.strip_suffix('\n').unwrap_or(a)), st, dim, w, high), b)
+    }
+    /// What's below a step while it isn't open: the newest of a thought, or how much of a command isn't there.
+    fn shut(&mut self, turn: u32, part: u32, n: u32, s: &Step) {
+        let (t, l, w) = (self.w.tone, *self.w.look, self.w.w);
+        let (left, st) = (self.px(LEFT), self.style(l.t4, false, false));
+        let mut y = 0.0;
+        if s.kind == Kind::Think {
+            // No more than could be seen of it is laid out. Where that begins changes seldom.
+            let from = (s.text.len() / 3000).saturating_sub(1) * 3000;
+            let from = (from..s.text.len()).find(|i| s.text.is_char_boundary(*i)).unwrap_or(0);
+            let r = Rich::one(self.w.p, plain(s.text[from..].trim_end()), st, t.dim, w - left - self.px(10.0), self.px(l.t4 * 1.7));
+            let high = r.high().min(r.line() * l.n.think.floor());
+            self.c.puts.push(Put::Roll { at: [left, -self.px(3.0), w - left, high], id: hash(&(turn, part, n)), rich: r });
+            y += high + self.px(5.0);
+        } else {
+            let rest = self.command(s).1;
+            if !rest.is_empty() {
+                let (high, mono) = (self.px(l.t4 * 1.6), self.style(l.t4 * 0.96, false, true));
+                let more = Rich::one(self.w.p, plain(rest), mono, t.dim, w - left, high).rows();
+                self.label(&format!("⋮ 已省略 {more} 行"), st, t.faint, left, y, high, w - left);
+                y += high;
+            }
+            y += self.px(5.0);
+        }
+        self.rail(0.0, y);
+        self.c.h = y;
+    }
+
+    /// All there is to a step: the whole thought, or what came out, after the rest of the command.
     fn body(&mut self, turn: u32, part: u32, n: u32, s: &Step) {
         let (t, l, w) = (self.w.tone, *self.w.look, self.w.w);
         let (left, st, mono) = (self.px(LEFT), self.style(l.t4, false, false), self.style(l.t4, false, true));
@@ -313,9 +347,19 @@ impl Pen<'_, '_> {
         if s.kind == Kind::Think {
             let r = Rich::one(self.w.p, plain(clip(s.text.trim_end()).0), st, t.dim, w - left - self.px(10.0), self.px(l.t4 * 1.7));
             let h = r.high();
-            self.text([left, y], r, String::new(), "\n");
-            y += h + self.px(8.0);
+            self.text([left, y - self.px(3.0)], r, String::new(), "\n");
+            y += h + self.px(5.0);
         } else {
+            if s.kind != Kind::Agent && !s.command.is_empty() {
+                let rest = self.command(s).1.to_owned();
+                if !rest.is_empty() {
+                    let r = Rich::one(self.w.p, plain(&rest), self.style(l.t4 * 0.96, false, true), t.dim, w - left, self.px(l.t4 * 1.6));
+                    let h = r.high();
+                    self.text([left, y], r, String::new(), "\n");
+                    y += h;
+                }
+                y += self.px(5.0);
+            }
             let (px, py) = (self.px(12.0), self.px(9.0));
             let body = if s.kind == Kind::Agent && !s.command.is_empty() { format!("{}\n\n{}", s.command, s.text) } else { s.text.clone() };
             let (body, rest) = clip(body.trim_end());
