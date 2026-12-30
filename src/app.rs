@@ -41,10 +41,10 @@ use crate::view::{BESIDE, El, FIELD, Shows, across};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page { Talk, All, Projects }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Focus { Say, Find, /** What a commit is to say. */ Words }
+pub enum Focus { Say, Find, /** What a commit is to say. */ Words, /** The browser page. */ Web }
 /// What a press does.
 #[derive(Clone, PartialEq, Debug)]
-pub enum Do { Nothing, Side, Veil, /** The edge of what's at the left, or at the right. */ Grip(bool), Look, New(Option<String>), Page(Page), Open(String), More(String), Project(String), AddProject, Say, Attach, Model, Send, Stop, Unsay(usize), Unfile(usize), Where, Preset, Usage, Bottom, Jump(u32), Filter(u8), Find, Name, No, Yes, Entry(usize, usize), Restart, Again, Timer, Unedit, Show(PathBuf), /** Opens it with the program that's for it. */ Outside(PathBuf), PinAll, DeleteAll, PickNone, /** What's looked for in a menu is written there. */ Seek, /** One of the list of what was typed. */ Said(usize), Unpick, /** What's at the right. */ Panel, Tab(Tab), /** What goes on in the background, wherever that's shown. */ Tasks, /** The output of a command. */ Peek(String), /** The conversation of a subagent, or the one it's from. */ Into(String), Halt(String), Ended, Whole(String), Take(String), Shut, /** The branches there are. */ Branch, /** One file is to be committed, or not, and all of them. */ Check(Of), CheckAll, /** How one has changed. */ See(Of), /** What's in a commit. */ Unfold(String), Drop(String), AllChanges, Words, WriteWords, Commit, Push, Init, /** Shows how a file has changed, or what's in it. */ Flip, /** Shows what there is of one sort in the context, and all of that. */ Sort(Sort), SortAll, /** Every part of it as it's sent, from this one on. */ Raw(usize), RawAt(usize), RawOnly(u8), RawCopy, /** A command, as if it had been typed. */ Order(&'static str) }
+pub enum Do { Nothing, Side, Veil, /** The edge of what's at the left, or at the right. */ Grip(bool), Look, New(Option<String>), Page(Page), Open(String), More(String), Project(String), AddProject, Say, Attach, Model, Send, Stop, Unsay(usize), Unfile(usize), Where, Preset, Usage, Bottom, Jump(u32), Filter(u8), Find, Name, No, Yes, Entry(usize, usize), Restart, Again, Timer, Unedit, Show(PathBuf), /** Opens it with the program that's for it. */ Outside(PathBuf), PinAll, DeleteAll, PickNone, /** What's looked for in a menu is written there. */ Seek, /** One of the list of what was typed. */ Said(usize), Unpick, /** What's at the right. */ Panel, Tab(Tab), /** What goes on in the background, wherever that's shown. */ Tasks, /** The output of a command. */ Peek(String), /** The conversation of a subagent, or the one it's from. */ Into(String), Halt(String), Ended, Whole(String), Take(String), Shut, /** The branches there are. */ Branch, /** One file is to be committed, or not, and all of them. */ Check(Of), CheckAll, /** How one has changed. */ See(Of), /** What's in a commit. */ Unfold(String), Drop(String), AllChanges, Words, WriteWords, Commit, Push, Init, /** Shows how a file has changed, or what's in it. */ Flip, /** Shows what there is of one sort in the context, and all of that. */ Sort(Sort), SortAll, /** Every part of it as it's sent, from this one on. */ Raw(usize), RawAt(usize), RawOnly(u8), RawCopy, /** A command, as if it had been typed. */ Order(&'static str), /** Something on the browser page. */ Web(crate::webview::Act) }
 #[derive(Clone, PartialEq, Debug)]
 pub enum Dialog { Undo { id: String, turn: i64, turns: usize }, Redo { id: String, key: u32, turns: usize }, Delete(String), DeleteAll(Vec<String>), Rename(String), Costs { id: String, preset: String, text: String }, /** So many sessions are at work where the files will be others. */ Switch(Op, usize), /** Where to, how many, and whether the branch is new there. */ Push { to: String, n: u32, new: bool }, DropFile(git::File), /** What git had to say. */ Said(String), /** So many sessions are at work. */ Quit(usize), Picture(PathBuf), /** Commands and keys. */ Help, /** Every part of the context. */ Raw }
 /// A message that's written anew: whose it is, and what was in the field before.
@@ -62,19 +62,20 @@ enum Ran { Yes, Theirs, No }
 enum In { Down { x: f32, y: f32, clicks: u32, extend: bool }, Drag(f32, f32), Up(f32, f32), Key(Key, Mods), /** From an input method. */ Write(String) }
 /// What the pointer has hold of, outside of the conversation.
 #[derive(Clone, PartialEq, Debug)]
-enum Held { Press(String), Field, Words, Flow, /** The conversation's text at the right. */ Leaf, List(f32), Pages(f32), Find, Name, Seek, /** The edge of what's at the left or at the right, and how far from it that was taken. */ Grip(bool, f32) }
+pub enum Held { Press(String), Field, Words, Flow, /** The conversation's text at the right. */ Leaf, List(f32), Pages(f32), Find, Name, Seek, /** The edge of what's at the left or at the right, and how far from it that was taken. */ Grip(bool, f32), /** The browser page. */ Web }
 
 /// How the window is divided, in points.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Shape { pub w: f32, pub h: f32, /** It's too narrow for the sidebar to be beside the rest. */ pub slim: bool, pub docked: bool, pub side: f32, pub stage: f32, /** How much of it is taken at the right. */ pub panel: f32, pub dock: f32, /** How high the text in the field is. */ pub field: f32 }
 
 pub struct App {
-    pub desk: Desk, pub keep: Keep, set: Set, theme: Theme, pub look: Look, pub tone: Tone, pub signs: Signs, pub pics: Pics, pub figs: Figs, pub k: f32, pub born: Instant,
+    pub web: crate::web::Web, pub hands: crate::webview::Hands,
+    pub desk: Desk, pub keep: Keep, pub set: Set, theme: Theme, pub look: Look, pub tone: Tone, pub signs: Signs, pub pics: Pics, pub figs: Figs, pub k: f32, pub born: Instant,
     pub page: Page, pub focus: Focus, pub over_side: bool, /** How far the sidebar is out. */ slide: Way, /** It lies over the rest as long as the pointer is there. When that changes, and that it doesn't come out until the pointer was elsewhere. */ pub peek: bool, peek_at: Option<Instant>, peek_off: bool, /** How far it has gone from there to its own place. */ pub pins: Bend, pub area: Area, pub files: Vec<Added>, /** What was written for a new session. */ home: Note, pub find: TextEdit, pub name: TextEdit, pub filter: u8,
     pub flow: Flow, pub list: Scroll, pub pages: Scroll, pub hot: String, /** Sessions that something is to be done with together, and the one that a range begins at. */ pub picked: Vec<String>, anchor: Option<String>, pub menu: Option<Menu>, menus: u64, pub dialog: Option<Dialog>, pub toast: Option<(String, Instant)>, pub dropping: bool,
     /** The first message, which has no session yet. */ first: Option<Note>, preset: String, since: Instant, /** When LiteMiyu was started. */ begun: Instant, escape: Option<Instant>,
     pub panel: Panel, /** The menu is about what's at the right. */ in_leaf: bool, mid: El, mid_marks: Marks,
-    base: El, over: El, shown: Option<(u64, [f32; 4], El)>, /** Which menu the window knows of. */ popped: Option<u64>, /** What's in it has changed since. */ repop: bool, hint: Hint, mouse: Option<(f32, f32)>, held: Option<Held>, queue: Vec<In>, drawn: Instant, size: (f32, f32), focused: bool, reads: HashMap<u64, Kind>, /** Files that are still being read, by whose they are. */ adds: Vec<Option<String>>, /** It's to be sent once they have been. */ sends: bool, listed: Instant,
+    base: El, over: El, shown: Option<(u64, [f32; 4], El)>, /** Which menu the window knows of. */ popped: Option<u64>, /** What's in it has changed since. */ repop: bool, pub hint: Hint, pub mouse: Option<(f32, f32)>, pub held: Option<Held>, queue: Vec<In>, drawn: Instant, size: (f32, f32), pub focused: bool, reads: HashMap<u64, Kind>, /** Files that are still being read, by whose they are. */ adds: Vec<Option<String>>, /** It's to be sent once they have been. */ sends: bool, listed: Instant,
     /** Projects in the sidebar, and how far they're open. */ pub opens: HashMap<String, Bend>, /** The sidebar over the rest, a dialog, the user's messages at the right: how far they're there. */ pub drawer: Bend, pub dialog_in: Bend, pub rail_in: Bend, /** The button in the field stops something, and it sends something. */ pub stops: Bend, pub sends_now: Bend,
     marks: (Marks, Marks, Marks), /** The field's box comes down from there. */ lands: Option<(f32, Bend)>, leaves: Option<Leaves>, pub edit: Option<Edit>, /** When the menu was last drawn. */ menu_at: Instant,
     /** Something in the frame turns, and a picture comes. */ pub turns: Cell<bool>, pub comes: Cell<bool>,
@@ -126,6 +127,7 @@ impl App {
         let keep = if start { Keep::load(&keep::file()) } else { Keep::default() };
         let (set, wrong) = if start { settings() } else { (Set::default(), vec![]) };
         let mut s = App {
+            web: crate::web::Web::new(start.then(|| waker.clone()), set.web.clone()), hands: Default::default(),
             desk: Desk::default(), look: look::look(set.all(), 1.0), tone: look::tone(&theme, keep.shade.unwrap_or(set.shade)), keep: keep.clone(), set, theme, signs: Signs::default(), pics: Pics::new(start.then(|| waker.clone())), figs: Figs::new(start.then(|| waker.clone())), k: 1.0, born: Instant::now(),
             page: Page::Talk, focus: Focus::Say, over_side: false, slide: Way::new(keep.side as u8 as f32, SLIDE), peek: false, peek_at: None, peek_off: false, pins: Bend::new(1.0, SLIDE), area: Area::default(), files: vec![], home: Note::default(), find: TextEdit::default(), name: TextEdit::default(), filter: 0,
             flow: Flow::default(), list: Scroll::default(), pages: Scroll::default(), hot: String::new(), picked: vec![], anchor: None, menu: None, menus: 0, dialog: None, toast: None, dropping: false,
@@ -139,6 +141,7 @@ impl App {
             let (t, w) = (s.to.clone(), s.waker.clone());
             std::thread::spawn(|| { pics::tidy(); turns::tidy(&turns::stores()); });
             follow_theme(move || if t.send(Msg::Interface).is_ok() { w.wake(); });
+            s.web.begin();
             s.launch();
         }
         s
@@ -155,6 +158,7 @@ impl App {
         let (t, w) = (self.to.clone(), self.waker.clone());
         let d = qingqi::cache_dir().join("litemiyu-desktop");
         std::fs::create_dir_all(&d).ok();
+        self.desk.servers = self.web.server().into_iter().collect();
         self.desk.start(&self.set.agent.clone(), log(&d.join("litemiyu.log")), self.set.nums.turns as u32, move || { t.send(Msg::Agent).ok(); w.wake(); });
         (self.since, self.begun) = (Instant::now(), Instant::now());
     }
@@ -457,8 +461,9 @@ impl App {
 
     // ---------- Doing things ----------
 
-    fn rect(&self, key: &str) -> Option<[f32; 4]> { self.over.find(&|e| e.key == key).or_else(|| self.mid.find(&|e| e.key == key)).or_else(|| self.base.find(&|e| e.key == key)).map(|e| e.rect) }
-    fn pop(&mut self, from: menu::From, at: [f32; 4], side: Side, rows: Vec<Row>) {
+    pub fn piece(&self, key: &str) -> Option<&El> { self.over.find(&|e| e.key == key).or_else(|| self.mid.find(&|e| e.key == key)).or_else(|| self.base.find(&|e| e.key == key)) }
+    pub fn rect(&self, key: &str) -> Option<[f32; 4]> { self.piece(key).map(|e| e.rect) }
+    pub fn pop(&mut self, from: menu::From, at: [f32; 4], side: Side, rows: Vec<Row>) {
         // The button it came from closes it.
         if self.menu.as_ref().is_some_and(|m| m.from == from && from != menu::From::Place && from != menu::From::Words) { self.menu = None; return; }
         self.menus += 1;
@@ -466,7 +471,7 @@ impl App {
         self.hint.enough();
     }
     /// A menu above or below the button with this key.
-    fn drop(&mut self, key: &str, side: Side, rows: Vec<Row>) { if let Some(r) = self.rect(key) { self.pop(menu::From::Button(key.into()), [r[0], r[1] - 6.0, r[2], r[3] + 12.0], side, rows); } }
+    pub fn drop(&mut self, key: &str, side: Side, rows: Vec<Row>) { if let Some(r) = self.rect(key) { self.pop(menu::From::Button(key.into()), [r[0], r[1] - 6.0, r[2], r[3] + 12.0], side, rows); } }
     fn models(&mut self) {
         let Some(s) = self.desk.current().or(self.desk.fresh.as_deref().and_then(|f| self.desk.get(f))) else { return };
         let (rows, foot, long) = (menu::models(&s.model, ""), menu::efforts(&s.effort), menu::is_long(&s.model));
@@ -517,7 +522,7 @@ impl App {
             Do::Veil => (self.over_side, self.panel.over) = (false, false),
             Do::Panel => if self.has_panel() {
                 // What runs is what one wants to see first, and what isn't committed otherwise.
-                if !self.has_out() && self.panel.leaf.is_none() { self.panel.tab = if self.desk.root().is_some_and(|s| s.jobs > 0) { Tab::Tasks } else { Tab::Git }; }
+                if !self.has_out() && self.panel.leaf.is_none() && !(self.panel.tab == Tab::Web && self.web.runs()) { self.panel.tab = if self.desk.root().is_some_and(|s| s.jobs > 0) { Tab::Tasks } else { Tab::Git }; }
                 if self.fits() { self.keep.panel ^= true; self.save(); } else { self.panel.over ^= true; } self.look_git(); } else { self.tell("开始对话以后才有右栏"); },
             Do::Tab(t) => { if t != self.panel.tab { self.panel.scroll.to(0.0); } self.panel.tab = t; self.look_git(); }
             Do::Tasks => { self.panel.tab = Tab::Tasks; self.bring_out(); }
@@ -539,6 +544,7 @@ impl App {
                 self.panel.look(l);
             }
             Do::Shut => self.panel.shut(),
+            Do::Web(a) => return self.web_act(a, w),
             Do::Flip => if let Some(l) = &self.panel.leaf && let Some((m, n)) = l.of.clone() {
                 if l.differs { if let Some(p) = l.file.clone() { self.wants = Some((m, n)); self.look_at(p); } } else { self.differ(m, n); }
             },
@@ -642,6 +648,7 @@ impl App {
     }
     fn cmd(&mut self, c: Cmd, w: &mut Window) {
         match c {
+            Cmd::Web(a) => self.web_act(a, w),
             Cmd::Pin(id) => { keep::toggle(&mut self.keep.pins, &id); self.save(); }
             Cmd::Rename(id) => self.rename(&id),
             Cmd::CopyId(t) | Cmd::CopyDir(t) => { w.copy_text(&t); self.tell("已复制"); }
@@ -719,7 +726,7 @@ impl App {
         }
     }
     /// Puts text wherever it's written now.
-    fn write(&mut self, s: &str, typed: bool) {
+    pub fn write(&mut self, s: &str, typed: bool) {
         self.recall = None;
         if let Some(e) = self.line() { let s: String = s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect(); e.insert(&s); self.wrote(); return; }
         if self.dialog.is_some() { return; }
@@ -729,7 +736,7 @@ impl App {
         self.wrote();
     }
     /// The single line that's written in, if it's one.
-    fn line(&mut self) -> Option<&mut TextEdit> { if self.menu.as_ref().is_some_and(|m| m.find.is_some()) { self.menu.as_mut().unwrap().find.as_mut() } else if self.picker.is_some() { self.picker.as_mut().map(|p| &mut p.find) } else if matches!(self.dialog, Some(Dialog::Rename(_))) { Some(&mut self.name) } else if self.dialog.is_none() && self.focus == Focus::Find && self.page == Page::All { Some(&mut self.find) } else { None } }
+    fn line(&mut self) -> Option<&mut TextEdit> { if self.menu.as_ref().is_some_and(|m| m.find.is_some()) { self.menu.as_mut().unwrap().find.as_mut() } else if self.picker.is_some() { self.picker.as_mut().map(|p| &mut p.find) } else if matches!(self.dialog, Some(Dialog::Rename(_))) { Some(&mut self.name) } else if self.dialog.is_none() && self.focus == Focus::Find && self.page == Page::All { Some(&mut self.find) } else if self.in_web() { self.web.line() } else { None } }
     fn has_field(&self) -> bool { self.page == Page::Talk && matches!(self.shows(), Shows::Home | Shows::Talk) && self.dialog.is_none() && self.picker.is_none() }
     /// Text has changed. A command that's begun is completed from a menu.
     fn wrote(&mut self) {
@@ -737,6 +744,7 @@ impl App {
         if self.menu.as_ref().is_some_and(|m| m.find.is_some()) { self.repop = true; return self.filter_menu(); }
         if let Some(p) = &mut self.picker { return p.filter(); }
         if self.focus == Focus::Find && self.page == Page::All { self.pages.to(0.0); self.at_row = None; }
+        if self.in_web() { return; }
         let t = &self.area.edit.text;
         let begun = t.starts_with('/') && !t[1..].contains(|c: char| !(c.is_alphanumeric() || matches!(c, '-' | '_'))) && self.has_field() && self.desk.current().is_none_or(|s| s.agent.is_none());
         let of = self.written();
@@ -970,7 +978,15 @@ impl App {
         }
     }
     /// Only what a browser or a mail program is for. Anything else could run something here.
-    fn follow_link(&mut self, u: &str, w: &mut Window) { if ["https://", "http://", "mailto:"].iter().any(|p| u.starts_with(p)) { if crate::paths::open(&self.set.own.opener, std::ffi::OsStr::new(u)).is_err() { self.tell("没有能打开链接的程序"); } } else { w.copy_text(u); self.tell("已复制链接的地址"); } }
+    fn follow_link(&mut self, u: &str, w: &mut Window) { if self.web.is_there() && self.has_panel() && ["https://", "http://"].iter().any(|p| u.starts_with(p)) { self.web_go(u, true); } else if ["https://", "http://", "mailto:"].iter().any(|p| u.starts_with(p)) { if crate::paths::open(&self.set.own.opener, std::ffi::OsStr::new(u)).is_err() { self.tell("没有能打开链接的程序"); } } else { w.copy_text(u); self.tell("已复制链接的地址"); } }
+    /// Nothing is selected any more but what's on the browser page.
+    pub fn web_leave(&mut self) { self.flow.clear(); self.panel.flow.clear(); }
+    /// Has the user choose files that the browser page wants.
+    pub fn web_files(&self, v: serde_json::Value) {
+        let Some(give) = self.web.files(v) else { return };
+        let (t, w, over) = (self.to.clone(), self.waker.clone(), self.handle.clone());
+        std::thread::spawn(move || match crate::portal::choose(Pick::Files, &over, "") { Ok(p) => give(p), Err(e) => if t.send(Msg::Chosen(Pick::Files, Err(e))).is_ok() { w.wake(); } });
+    }
     /// What was pressed in the conversation.
     fn pressed(&mut self, turn: u32, a: Act, w: &mut Window) {
         let Some(id) = self.desk.now.clone() else { return };
@@ -1010,7 +1026,7 @@ impl App {
     /// So much is left for it beside the conversation.
     pub fn spare(&self) -> f32 { self.size.0 - if !self.is_slim() && self.keep.side { self.wide() } else { 0.0 } - BESIDE }
     pub fn has_out(&self) -> bool { self.has_panel() && if self.fits() { self.keep.panel } else { self.panel.over } }
-    fn bring_out(&mut self) { if !self.has_out() { if self.fits() { self.keep.panel = true; self.save(); } else { self.panel.over = true; } self.look_git(); } }
+    pub fn bring_out(&mut self) { if !self.has_out() { if self.fits() { self.keep.panel = true; self.save(); } else { self.panel.over = true; } self.look_git(); } }
     /// Shows what a subagent does, or with no name what it was sent by.
     fn look_into(&mut self, job: &str) {
         let Some(root) = self.desk.root().map(|s| s.id.clone()) else { return };
@@ -1024,6 +1040,7 @@ impl App {
     }
     /// Shows a file at the right if there's something of it to be seen there, and has another program open it otherwise.
     fn look_at(&mut self, p: PathBuf) {
+        if self.web.is_there() && self.has_panel() && crate::webview::is_page(&p) && p.is_file() { return self.web_file(&p); }
         let (with, t, w) = (self.set.own.opener.clone(), self.to.clone(), self.waker.clone());
         std::thread::spawn(move || {
             let m = if !p.exists() { Msg::Opened(Err("这个文件已经不在了".into())) } else { match panel::read(&p) { Read::Outside => Msg::Opened(crate::paths::show(&with, &p)), r => Msg::Read(p, r) } };
@@ -1216,10 +1233,10 @@ impl App {
         Shape { w, h, slim, docked, side, stage, panel, dock: (self.look.n.column - 60.0).min(stage - if slim { 16.0 } else { 36.0 }).max(80.0), field: high }
     }
     /// What's under a point that can be pressed. A dialog and a menu let nothing below them be.
-    fn hit(&self, x: f32, y: f32) -> Option<&El> { let want = |e: &El| e.action.is_some(); self.over.hit(x, y, &want).or_else(|| self.mid.hit(x, y, &want)).or_else(|| self.base.hit(x, y, &want)) }
+    pub fn hit(&self, x: f32, y: f32) -> Option<&El> { let want = |e: &El| e.action.is_some(); self.over.hit(x, y, &want).or_else(|| self.mid.hit(x, y, &want)).or_else(|| self.base.hit(x, y, &want)) }
     fn in_menu(&self, x: f32, y: f32) -> Option<Option<&El>> { let (_, r, e) = self.shown.as_ref().filter(|s| self.menu.as_ref().is_some_and(|m| m.id == s.0))?; (x >= r[0] && y >= r[1] && x < r[0] + r[2] && y < r[1] + r[3]).then(|| e.hit(x - r[0] + AROUND, y - r[1] + AROUND, &|e| e.action.is_some())) }
     fn on_flow(&self, x: f32, y: f32) -> bool { self.page == Page::Talk && matches!(self.shows(), Shows::Talk) && self.flow.has(x, y) && !self.covered(x, y) && self.mid.hit(x, y, &|e| e.action.is_some()).is_none() }
-    fn covered(&self, x: f32, y: f32) -> bool { self.over.hit(x, y, &|e| e.action.is_some()).is_some() }
+    pub fn covered(&self, x: f32, y: f32) -> bool { self.over.hit(x, y, &|e| e.action.is_some()).is_some() }
     /// It's in the text at the right.
     fn on_leaf(&self, x: f32, y: f32) -> bool { reads(&self.dialog, &self.raw, &self.panel.leaf, self.panel.tab).is_some() && self.rect("leaf").is_some() && self.panel.flow.has(x, y) && if matches!(self.dialog, Some(Dialog::Raw)) { self.over.hit(x, y, &|e| e.action.is_some()).is_some_and(|e| e.key == "dialog") } else { !self.covered(x, y) } }
     /// The text that's under a point: the conversation, or what's at the right.
@@ -1233,8 +1250,9 @@ impl App {
         } else if let Some(f) = self.text_at(x, y) {
             (String::new(), f.cursor(x, y), f.hint(x, y).map(|(key, text, at)| About { key, text: text.into(), at, within: None }))
         } else {
+            let on = self.on_web(x, y);
             let e = self.hit(x, y);
-            let c = match e.map(|e| (e.key.as_str(), e.action.as_ref())) { Some((_, Some(Do::Grip(_)))) => Cursor::ColResize, Some((k, Some(Do::Say))) => if k == "say" { Cursor::Text } else { Cursor::Default }, Some((_, Some(Do::Find | Do::Name))) => Cursor::Text, None | Some((_, None | Some(Do::Nothing | Do::Veil | Do::No | Do::Unpick))) if e.is_none_or(|e| e.key != "no") => Cursor::Default, _ => Cursor::Pointer };
+            let c = if on { self.web_cursor() } else { match e.map(|e| (e.key.as_str(), e.action.as_ref())) { Some((_, Some(Do::Grip(_)))) => Cursor::ColResize, Some((k, Some(Do::Say))) => if k == "say" { Cursor::Text } else { Cursor::Default }, Some((_, Some(Do::Find | Do::Name | Do::Web(crate::webview::Act::Address | crate::webview::Act::Reply)))) => Cursor::Text, None | Some((_, None | Some(Do::Nothing | Do::Veil | Do::No | Do::Unpick))) if e.is_none_or(|e| e.key != "no") => Cursor::Default, _ => Cursor::Pointer } };
             (e.map(|e| e.key.clone()).unwrap_or_default(), c, e.and_then(About::of))
         };
         w.set_cursor(cursor);
@@ -1438,6 +1456,7 @@ fn settings() -> (Set, Vec<String>) {
 
 impl Program for App {
     fn event(&mut self, e: Event, w: &mut Window) {
+        if self.web_event(&e, w) { return; }
         match e {
             Event::Wake => { if self.take() { self.soon(w); } return; }
             Event::Timer => { self.hint.due(Instant::now()); return w.redraw_briefly(); }
@@ -1447,7 +1466,7 @@ impl Program for App {
                 if !on { return; }
                 let (mut s, wrong) = settings();
                 s.chinese = self.desk.chinese;
-                if s != self.set && self.saves { self.set = s; self.measured(self.k); self.tone = look::tone(&self.theme, self.keep.shade.unwrap_or(self.set.shade)); self.motion_set(); if let Some(x) = wrong.first() { self.tell(format!("设置文件{x}")); } }
+                if s != self.set && self.saves { self.web.set(s.web.clone()); self.desk.servers = self.web.server().into_iter().collect(); self.set = s; self.measured(self.k); self.tone = look::tone(&self.theme, self.keep.shade.unwrap_or(self.set.shade)); self.motion_set(); if let Some(x) = wrong.first() { self.tell(format!("设置文件{x}")); } }
                 // Sessions may have come and gone in a terminal.
                 self.heads(true);
                 if self.listed.elapsed() > Duration::from_secs(2) { self.listed = Instant::now(); self.desk.list(); }
@@ -1620,6 +1639,7 @@ impl Program for App {
             if self.words.edit.focused { caret = Some(c); }
         }
         if !matches!(self.dialog, Some(Dialog::Raw)) && let Some(d) = self.draw_leaf(p) { sooner(d); }
+        let of_web = self.web_draw(p);
         // What runs says for how long, and what's shown of it may have become more.
         if (self.rect("tasks").is_some()) && let Some(root) = self.desk.root().map(|s| s.id.clone()) {
             if self.desk.root().is_some_and(|s| s.jobs > 0) { sooner(Duration::from_millis(1000 - (talk::now() as u64) % 1000)); }
@@ -1641,6 +1661,7 @@ impl Program for App {
         self.pics.drawn();
         if self.comes.get() { sooner(Duration::ZERO); }
         if caret.is_none() { for of in ["said-find", "name-text", "find-text"] { if let Some(f) = self.over.find(&|e| e.key == of).or_else(|| self.base.find(&|e| e.key == of)).and_then(|e| e.field.as_ref()).filter(|f| f.focused) { caret = Some(f.caret); break; } } }
+        if self.in_web() { caret = of_web; if self.web.at == crate::web::At::Reply { caret = self.web_caret(); } }
         if self.menu.as_ref().is_none_or(|m| m.find.is_none()) { w.set_ime(caret); }
 
         if let Some((x, y)) = self.mouse { let about = if self.menu.is_some() { None } else if self.on_flow(x, y) { self.flow.hint(x, y).map(|(key, text, at)| About { key, text: text.into(), at, within: None }) } else { self.hit(x, y).and_then(About::of) }; self.hint.still(|| about); }

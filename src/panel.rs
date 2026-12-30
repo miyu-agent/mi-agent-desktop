@@ -18,7 +18,7 @@ use crate::turns::Made;
 use crate::view::{El, HEAD};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Tab { /** What isn't committed. */ Git, /** What was. */ Log, Tasks, /** What's in the context. */ Context, File }
+pub enum Tab { /** What isn't committed. */ Git, /** What was. */ Log, Tasks, /** What's in the context. */ Context, File, /** The browser. */ Web }
 
 /// A file that's looked at, or something else that's read like one.
 pub struct Leaf { pub name: String, /** Where it is, if it's a file. */ pub file: Option<PathBuf>, pub holds: Holds, /** The turn that has changed it, and which of its files it is, or all of them. */ pub of: Option<(Arc<Made>, Option<usize>)>, /** That's how it has changed. */ pub differs: bool, /** Where it was opened from. */ pub back: Option<Tab> }
@@ -96,13 +96,14 @@ impl App {
         let (l, t, n) = (&self.look, &self.tone, &self.panel);
         let runs = self.desk.root().map_or(0, |s| s.jobs);
         let tab = |of: Tab, key: &str, s: String, act: Do| row().key(key).label(&*s).h(l.h32).px(9.0).center_y().radius((l.r10 - 2.0).max(0.0)).hover(t.over).on_press(act).child(self.t(s.as_str(), if n.tab == of { t.ink } else { t.dim }));
-        let on = match n.tab { Tab::Git => "tab-git", Tab::Log => "tab-log", Tab::Tasks => "tab-tasks", Tab::Context => "tab-ctx", Tab::File => "tab-file" };
+        let on = match n.tab { Tab::Git => "tab-git", Tab::Log => "tab-log", Tab::Tasks => "tab-tasks", Tab::Context => "tab-ctx", Tab::File => "tab-file", Tab::Web => "tab-web" };
         let tabs = row().child(mark("tabs", Some(on), (l.r10 - 2.0).max(0.0), t.pick)).child(tab(Tab::Git, "tab-git", match self.git.repo().map_or(0, |r| r.staged.len() + r.torn.len() + r.files.len()) { 0 => "改动".into(), n => format!("改动 {n}") }, Do::Tab(Tab::Git))).child(tab(Tab::Log, "tab-log", "提交".into(), Do::Tab(Tab::Log)).hint("提交记录"))
             .child(tab(Tab::Tasks, "tab-tasks", if runs > 0 { format!("后台 {runs}") } else { "后台".into() }, Do::Tab(Tab::Tasks))).child(tab(Tab::Context, "tab-ctx", "上下文".into(), Do::Tab(Tab::Context)))
-            .children(n.leaf.as_ref().map(|_| tab(Tab::File, "tab-file", "文件".into(), Do::Tab(Tab::File))));
+            .children(n.leaf.as_ref().map(|_| tab(Tab::File, "tab-file", "文件".into(), Do::Tab(Tab::File))))
+            .children(self.web.is_there().then(|| row().key("tab-web").label("浏览器").hint("浏览器").h(l.h32).px(9.0).center_y().radius((l.r10 - 2.0).max(0.0)).hover(t.over).on_press(Do::Tab(Tab::Web)).child(self.sign(Sign::Web, 16.0, if n.tab == Tab::Web { t.ink } else { t.dim }))));
         let head = row().w_full().h(HEAD).pl(12.0).pr(8.0).center_y().child(tabs).child(el::el().grow(1.0)).child(self.button(Sign::Aside, l.h38, l.r12, 17.0, "panel-shut", "收起右栏（Ctrl+Shift+B）", Do::Panel));
         let e = col().w(w).h(h).key("panel").on_press(Do::Nothing).child(head);
-        match n.tab { Tab::Git => e.children(self.changes(h - HEAD)), Tab::Log => e.child(self.commits()), Tab::Tasks => e.child(self.tasks(w)), Tab::Context => e.child(self.context(w)), Tab::File => self.leaf(e, w, h) }
+        match n.tab { Tab::Git => e.children(self.changes(h - HEAD)), Tab::Log => e.child(self.commits()), Tab::Tasks => e.child(self.tasks(w)), Tab::Context => e.child(self.context(w)), Tab::File => self.leaf(e, w, h), Tab::Web => e.child(self.web_page(w)) }
     }
     fn tasks(&self, w: f32) -> El {
         let (l, t) = (&self.look, &self.tone);

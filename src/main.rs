@@ -28,6 +28,8 @@ mod signs;
 mod talk;
 mod turns;
 mod view;
+mod web;
+mod webview;
 
 fn main() {
     qingqi::set_name("litemiyu-desktop");

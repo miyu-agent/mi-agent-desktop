@@ -48,8 +48,8 @@ impl Shade {
 
 /// What the user's file says.
 #[derive(Clone, PartialEq, Debug)]
-pub struct Set { pub nums: Nums, pub shade: Shade, /** An answer that's higher than the window stops at its beginning, unless LiteMiyu's own settings are to say. */ pub stop: Option<bool>, /** Steps are folded up once the answer begins, just as that. */ pub tuck: Option<bool>, /** What LiteMiyu's terminal does. */ pub own: Own, /** The program behind all this. */ pub agent: String, /** LiteMiyu's settings say so, and not this file. */ pub chinese: bool }
-impl Default for Set { fn default() -> Self { Set { nums: Nums::default(), shade: Shade::System, stop: None, tuck: None, own: Own::default(), agent: "litemiyu".into(), chinese: false } } }
+pub struct Set { pub nums: Nums, pub shade: Shade, /** An answer that's higher than the window stops at its beginning, unless LiteMiyu's own settings are to say. */ pub stop: Option<bool>, /** Steps are folded up once the answer begins, just as that. */ pub tuck: Option<bool>, /** What LiteMiyu's terminal does. */ pub own: Own, /** The program behind all this. */ pub agent: String, /** The browser page's. */ pub web: crate::web::How, /** LiteMiyu's settings say so, and not this file. */ pub chinese: bool }
+impl Default for Set { fn default() -> Self { Set { nums: Nums::default(), shade: Shade::System, stop: None, tuck: None, own: Own::default(), agent: "litemiyu".into(), web: crate::web::How { program: "auto".into(), search: "https://www.google.com/search?q=%s".into(), args: String::new() }, chinese: false } } }
 
 impl Set {
     pub fn stops(&self) -> bool { self.stop.unwrap_or(self.own.stop) }
@@ -84,11 +84,14 @@ impl Own {
 }
 
 /// The settings that aren't numbers: the name, what can be written, and what it's for.
-const WORDS: [(&str, &str, &str); 4] = [
+const WORDS: [(&str, &str, &str); 7] = [
     ("colors", "system", "配色：system 使用桌面主题的颜色，dark 深色，light 浅色"),
     ("stop-at-start", "litemiyu", "回答超过一屏时停在它的开头：yes 停下，no 一直跟到最后一行，litemiyu 照 LiteMiyu 的 tui.stop_at_answer_top"),
     ("fold-steps", "litemiyu", "回答开始以后把步骤收成一行：yes 收起，no 一直展开，litemiyu 照 LiteMiyu 的 tui.timeline_fold"),
     ("agent", "litemiyu", "LiteMiyu 的程序，可以写完整的路径"),
+    ("browser", "auto", "浏览器页用的 Chrome 或 Chromium：auto 自动寻找，off 不要这一页，也可以写程序的名称或者完整的路径"),
+    ("search", "https://www.google.com/search?q=%s", "在浏览器页的地址栏里写的不是网址时，用什么搜索，%s 是写的内容"),
+    ("browser-args", "", "启动浏览器页的 Chrome 时另外加上的参数，用空格隔开"),
 ];
 
 /// Reads such a file. What's wrong in it is said, and what's right counts all the same.
@@ -101,6 +104,9 @@ pub fn read(s: &str) -> (Set, Vec<String>) {
             "colors" => if let Some(s) = Shade::ALL.iter().find(|s| s.1 == v) { set.shade = s.0; } else { wrong.push(format!("第 {n} 行：{k} 可以写 system、dark 或 light")); },
             "stop-at-start" => if let Some(b) = on { set.stop = b; } else { wrong.push(format!("第 {n} 行：{k} 可以写 yes、no 或 litemiyu")); },
             "fold-steps" => if let Some(b) = on { set.tuck = b; } else { wrong.push(format!("第 {n} 行：{k} 可以写 yes、no 或 litemiyu")); },
+            "browser" => set.web.program = v.into(),
+            "browser-args" => set.web.args = v.into(),
+            "search" => if v.contains("%s") && (v.starts_with("https://") || v.starts_with("http://")) { set.web.search = v.into(); } else { wrong.push(format!("第 {n} 行：{k} 是一个网址，里面有 %s")); },
             "agent" => if v.is_empty() { wrong.push(format!("第 {n} 行：{k} 不能为空")); } else { set.agent = v.into(); },
             _ => match (KEYS.iter().find(|x| x.name == k), v.parse::<f32>()) {
                 (None, _) => wrong.push(format!("第 {n} 行：没有 {k} 这一项")),
