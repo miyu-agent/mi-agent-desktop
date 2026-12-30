@@ -1726,9 +1726,9 @@ impl App {
         let (x, y, (up, tall)) = ((r[0] + 14.0) * k, r[1] * k, p.fonts.line(st(true)));
         let y = (y + ((r[3] - 8.0) * k - tall) / 2.0 + up).round();
         let from = p.quads.len();
-        p.text(&line, st(true), x.round(), y, t.link);
+        p.text(&line, st(true), x.round(), y, t.dim);
         let moves = qingqi::design::motion();
-        if moves { crate::flow::glow(&mut p.quads[from..], x, line.width, since, say::SWEEP.as_millis() as f32, t.link, look::mix(t.link, t.ink, 0.85), line.width * 0.3); }
+        if moves { crate::flow::glow(&mut p.quads[from..], x, line.width, since, say::SWEEP.as_millis() as f32, t.dim, t.ink, line.width * 0.3); }
         let more = if let Some(r) = &s.retry { Some((r.clone(), t.warn)) } else { matches!(s.live().and_then(|t| t.parts.last()), Some(Part::Note { how: Tell::Busy, .. })).then(|| ("正在压缩上下文".into(), t.dim)) };
         if let Some((m, c)) = more {
             // The words before it change, and this doesn't jump about with them.

@@ -129,7 +129,7 @@ impl App {
         let runs = j.goes == Goes::Runs;
         let hot = self.hot == key || self.hot == stop;
         let on = j.agent && self.desk.current().and_then(|c| c.agent.as_ref()).is_some_and(|a| a.1 == j.id);
-        let sign = match j.goes { Goes::Runs if !j.agent || j.works => self.spin(15.0), Goes::Runs => self.sign(Sign::Clock, 15.0, t.dim), Goes::Done => self.sign(Sign::Tick, 15.0, t.ok), Goes::Failed => self.sign(Sign::Close, 14.0, t.bad), Goes::Stopped => self.sign(Sign::No, 14.0, t.dim) };
+        let sign = match j.goes { Goes::Runs if !j.agent || j.works => self.spin(15.0), Goes::Runs => self.sign(Sign::Clock, 15.0, t.dim), Goes::Done => self.sign(Sign::Tick, 15.0, t.dim), Goes::Failed => self.sign(Sign::Close, 14.0, t.bad), Goes::Stopped => self.sign(Sign::No, 14.0, t.dim) };
         let time = if runs { crate::say::clock(((crate::talk::now() as i64 - j.since).max(0) / 1000) as u64) } else { String::new() };
         let end = if hot && runs { self.button(Sign::Close, 26.0, l.r6, 13.0, &stop, "停止", Do::Halt(j.id.clone())) } else { row().h(26.0).center_y().child(self.small(time, t.dim)) };
         // What it does, or how it ended, and what that was.

@@ -409,8 +409,8 @@ impl Flow {
                 Put::Label { at, line, style, color, soft } => v.p.text(line, *style, s.x + at[0], s.y + at[1], bright(*v.tone, *soft, *color)),
                 Put::Glow { at, line, style } => {
                     let from = v.p.quads.len();
-                    v.p.text(line, *style, s.x + at[0], s.y + at[1], v.tone.ink);
-                    if qingqi::design::motion() { glow(&mut v.p.quads[from..], s.x + at[0], line.width, self.since, 1600.0, v.tone.ink, v.tone.link, 0.0); sooner(next, FRAME); }
+                    v.p.text(line, *style, s.x + at[0], s.y + at[1], if qingqi::design::motion() { v.tone.faint } else { v.tone.ink });
+                    if qingqi::design::motion() { glow(&mut v.p.quads[from..], s.x + at[0], line.width, self.since, 1600.0, v.tone.faint, v.tone.ink, 0.0); sooner(next, FRAME); }
                 }
                 Put::Breath { at, line, style, color } => {
                     let t = if qingqi::design::motion() { sooner(next, FRAME); (self.since.elapsed().as_secs_f32() / 1.6 * std::f32::consts::TAU).cos() * 0.5 + 0.5 } else { 1.0 };

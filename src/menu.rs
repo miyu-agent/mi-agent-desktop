@@ -272,7 +272,7 @@ impl Menu {
             Row::Head(s) => row().h(28.0).w_full().px(10.0).pt(4.0).center_y().child(say(s, l.t4, t.dim)),
             Row::Pair(a, b) => row().h(28.0).w_full().px(10.0).gap(12.0).center_y().child(say(a, l.t3, t.dim).grow(1.0)).child(text(b.as_str(), l.t3, t.ink)),
             Row::Words(s, _) => col().h(row_high(r, l)).w_full().px(10.0).py(2.0).child(text(s.as_str(), l.t3, t.ink).cut(Cut::Wrap(LINES)).line(l.t3 * 1.5).w_full()),
-            Row::Meter(v, high) => col().h(18.0).w_full().px(10.0).pt(5.0).child(row().h(5.0).w_full().radius(2.5).fill(t.soft).child(el::el().h(5.0).w_full().grow(v.clamp(0.0, 1.0)).radius(2.5).fill(if *high { t.warn } else { t.accent })).child(el::el().h(5.0).grow(1.0 - v.clamp(0.0, 1.0)))),
+            Row::Meter(v, high) => col().h(18.0).w_full().px(10.0).pt(5.0).child(row().h(5.0).w_full().radius(2.5).fill(t.soft).child(el::el().h(5.0).w_full().grow(v.clamp(0.0, 1.0)).radius(2.5).fill(if *high { t.warn } else { t.dim })).child(el::el().h(5.0).grow(1.0 - v.clamp(0.0, 1.0)))),
             Row::Do(e) => {
                 let c = if e.off { [t.faint[0], t.faint[1], t.faint[2], t.faint[3] / 2] } else if e.bad { t.bad } else { t.ink };
                 let mut o = row().h(l.h32).w_full().px(10.0).gap(10.0).center_y().radius(l.r10);

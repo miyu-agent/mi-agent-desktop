@@ -46,7 +46,7 @@ impl App {
     pub fn t(&self, s: impl Into<String>, c: Color) -> El { text(s, self.look.t3, c).cut(Cut::End) }
     pub fn small(&self, s: impl Into<String>, c: Color) -> El { text(s, self.look.t4, c).cut(Cut::End) }
     pub fn sign(&self, s: Sign, size: f32, c: Color) -> El { picture(Some(self.signs.get(s, (size * self.k).round() as u32)), size, c) }
-    pub fn spin(&self, size: f32) -> El { self.turns.set(true); picture(Some(self.signs.spin(turning(self.born).0, (size * self.k).round() as u32)), size, self.tone.link) }
+    pub fn spin(&self, size: f32) -> El { self.turns.set(true); picture(Some(self.signs.spin(turning(self.born).0, (size * self.k).round() as u32)), size, self.tone.dim) }
     /// A button that's only a sign.
     pub fn button(&self, s: Sign, size: f32, round: f32, sign: f32, key: &str, hint: &str, act: Do) -> El {
         let on = self.hot == key || self.menu.as_ref().is_some_and(|m| m.from == crate::menu::From::Button(key.into()));
@@ -63,10 +63,10 @@ impl App {
     /// What goes on in a session, or waits to be looked at: its sign, and how that's said.
     fn mark(&self, s: &Session) -> Option<(El, String, Color)> {
         let t = &self.tone;
-        Some(if s.busy.is_some() { (self.spin(15.0), "运行中".into(), t.link) }
-        else if s.jobs > 0 { (self.spin(15.0), format!("{} 个后台任务", s.jobs), t.link) }
+        Some(if s.busy.is_some() { (self.spin(15.0), "运行中".into(), t.dim) }
+        else if s.jobs > 0 { (self.spin(15.0), format!("{} 个后台任务", s.jobs), t.dim) }
         else if s.mark { (self.sign(Sign::Bad, 15.0, t.bad), "出错".into(), t.bad) }
-        else if self.keep.unread.contains(&s.id) { (el::el().size(7.0, 7.0).radius(3.5).fill(t.accent), "未读".into(), t.link) }
+        else if self.keep.unread.contains(&s.id) { (el::el().size(7.0, 7.0).radius(3.5).fill(t.ink), "未读".into(), t.dim) }
         else if let Some(n) = &s.timer { (self.sign(Sign::Clock, 14.0, t.dim), format!("{}{}", if n.once { "定时触发" } else { "循环" }, n.next.map_or(String::new(), |n| format!(" {}", moment(n, false)))), t.dim) }
         else { return None })
     }
@@ -124,7 +124,7 @@ impl App {
         for (d, all) in projects {
             let (key, new, open) = (format!("p-{d}"), format!("pn-{d}"), k.open.contains(d));
             let hot = self.hot == key || self.hot == new;
-            v.push(col().w_full().pb(1.0).child(row().key(&*key).label(name(d)).w_full().h(l.h34).pl(10.0).pr(4.0).gap(10.0).radius(l.r10).center_y().fill(if hot && self.hot != key { t.over } else { [0; 4] }).hover(t.over).on_press(Do::Project(d.clone())).child(self.sign(if open { Sign::Dirs } else { Sign::Dir }, 16.0, t.link)).child(self.t(name(d), t.ink).grow(1.0)).children(hot.then(|| self.button(Sign::Plus, 26.0, l.r6, 14.0, &new, "在这个项目里新建会话", Do::New(Some(d.clone())))))));
+            v.push(col().w_full().pb(1.0).child(row().key(&*key).label(name(d)).w_full().h(l.h34).pl(10.0).pr(4.0).gap(10.0).radius(l.r10).center_y().fill(if hot && self.hot != key { t.over } else { [0; 4] }).hover(t.over).on_press(Do::Project(d.clone())).child(self.sign(if open { Sign::Dirs } else { Sign::Dir }, 16.0, t.dim)).child(self.t(name(d), t.ink).grow(1.0)).children(hot.then(|| self.button(Sign::Plus, 26.0, l.r6, 14.0, &new, "在这个项目里新建会话", Do::New(Some(d.clone())))))));
             // They come out from below it.
             let f = self.opens.get(d).map_or(open as u8 as f32, |b| b.now());
             if f <= 0.0 { continue; }
@@ -167,7 +167,7 @@ impl App {
             }
             let project = self.keep.projects.contains(&n.dir) && !s.slim;
             let mut b = row().key("title").label("会话").h(l.h38).px(10.0).gap(7.0).radius(l.r12).center_y().hover(t.over).on_press(Do::More(n.id.clone()));
-            if project { b = b.child(self.sign(Sign::Dir, 15.0, t.link)).child(self.t(format!("{} /", name(&n.dir)), t.dim)); }
+            if project { b = b.child(self.sign(Sign::Dir, 15.0, t.dim)).child(self.t(format!("{} /", name(&n.dir)), t.dim)); }
             e = e.child(b.child(self.t(named(&n.title), t.ink)));
         }
         self.aside(e)
@@ -265,7 +265,7 @@ impl App {
         if let Some(d) = self.edit.as_ref().filter(|_| !home) {
             let later = s.map_or(0, |s| s.turns.iter().rev().take_while(|t| t.key != d.key).count());
             let more = if later > 0 { format!("后面的 {later} 轮会移除") } else { String::new() };
-            e = e.child(row().w_full().h(34.0).pl(12.0).pr(4.0).pb(4.0).gap(8.0).center_y().child(self.sign(Sign::Pen, 14.0, t.link)).child(self.small("正在编辑", t.ink)).child(self.small(if later > 0 { format!("发送后重新回答，{more}") } else { "发送后重新回答".into() }, t.dim).grow(1.0)).child(self.button(Sign::Close, 26.0, l.r6, 13.0, "unedit", "取消编辑（Esc）", Do::Unedit)));
+            e = e.child(row().w_full().h(34.0).pl(12.0).pr(4.0).pb(4.0).gap(8.0).center_y().child(self.sign(Sign::Pen, 14.0, t.dim)).child(self.small("正在编辑", t.ink)).child(self.small(if later > 0 { format!("发送后重新回答，{more}") } else { "发送后重新回答".into() }, t.dim).grow(1.0)).child(self.button(Sign::Close, 26.0, l.r6, 13.0, "unedit", "取消编辑（Esc）", Do::Unedit)));
         }
         let used = self.focus == Focus::Say && self.dialog.is_none();
         let mut b = col().w_full().key("box").radius(l.r12).fill(if self.dropping { t.pick } else if used { t.used } else { t.soft }).on_press(Do::Say);
@@ -382,7 +382,7 @@ impl App {
         for c in self.keep.projects.chunks(n) {
             e = e.child(row().w_full().gap(12.0).children(c.iter().map(|d| {
                 let v = self.desk.listed().filter(|s| s.dir == *d).count();
-                col().key(format!("p-{d}")).label(name(d)).w(one).h(l.t3 * 1.5 + l.t4 * 3.0 + 66.0).px(16.0).py(14.0).gap(4.0).radius(l.r14).fill(if self.at_row.as_ref() == Some(d) { t.pick } else { t.code }).hover(t.over).on_press(Do::Project(d.clone())).child(col().pb(4.0).child(self.sign(Sign::Dir, 19.0, t.link))).child(self.t(name(d), t.ink).bold()).child(text(short(d), l.t4, t.dim).cut(Cut::Path)).child(self.small(format!("{v} 个会话"), t.dim))
+                col().key(format!("p-{d}")).label(name(d)).w(one).h(l.t3 * 1.5 + l.t4 * 3.0 + 66.0).px(16.0).py(14.0).gap(4.0).radius(l.r14).fill(if self.at_row.as_ref() == Some(d) { t.pick } else { t.code }).hover(t.over).on_press(Do::Project(d.clone())).child(col().pb(4.0).child(self.sign(Sign::Dir, 19.0, t.dim))).child(self.t(name(d), t.ink).bold()).child(text(short(d), l.t4, t.dim).cut(Cut::Path)).child(self.small(format!("{v} 个会话"), t.dim))
             })));
         }
         col().w_full().grow(1.0).key("page").center_x().scroll(self.pages.at).child(e)

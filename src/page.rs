@@ -324,7 +324,7 @@ impl Pen<'_, '_> {
         let top = (high - r.high()) / 2.0;
         let line = r.line();
         match how {
-            Tell::Busy => self.c.puts.push(Put::Spin { at: [self.px(1.0), top + (line - i) / 2.0, i, i], color: t.link }),
+            Tell::Busy => self.c.puts.push(Put::Spin { at: [self.px(1.0), top + (line - i) / 2.0, i, i], color: t.dim }),
             _ => { let (s, c) = if how == Tell::Warn { (say::sign(Kind::Other, true), t.warn) } else { (say::DONE, t.dim) }; let (at, line, style) = self.glyph(s, top, line); self.c.puts.push(Put::Label { at, line, style, color: c, soft: false }); }
         }
         self.text([x, top], r, String::new(), "\n");
@@ -335,7 +335,7 @@ impl Pen<'_, '_> {
     fn line(&mut self, part: u32, sub: u32, s: &str, open: bool) {
         let (t, l, w) = (self.w.tone, *self.w.look, self.w.w);
         let (x, high, st) = (self.px(LEFT), self.px(row(&l)), self.style(l.t4, false, false));
-        let (sign, color) = match say::ended(s) { Some(false) => (say::sign(Kind::Other, true), t.bad), Some(true) => (say::DONE, t.ok), None => (say::DONE, t.dim) };
+        let (sign, color) = match say::ended(s) { Some(false) => (say::sign(Kind::Other, true), t.bad), Some(true) => (say::DONE, t.dim), None => (say::DONE, t.dim) };
         let (at, line, style) = self.glyph(sign, 0.0, high);
         self.c.puts.push(Put::Label { at, line, style, color, soft: false });
         let one = plain(s.trim()).split_whitespace().collect::<Vec<_>>().join(" ");
@@ -389,10 +389,10 @@ impl Pen<'_, '_> {
         let can = s.state != State::Prepares && !(think && s.text.trim().is_empty());
         let i = self.px(14.0);
         let at = [self.px(1.0), (row - i) / 2.0, i, i];
-        if on && !think { self.c.puts.push(Put::Spin { at, color: t.link }); }
+        if on && !think { self.c.puts.push(Put::Spin { at, color: t.dim }); }
         else {
             let (at, line, style) = self.glyph(say::sign(s.kind, bad), 0.0, row);
-            self.c.puts.push(if on { Put::Breath { at, line, style, color: t.link } } else { Put::Label { at, line, style, color: if bad { t.bad } else { t.dim }, soft: !bad } });
+            self.c.puts.push(if on { Put::Breath { at, line, style, color: t.ink } } else { Put::Label { at, line, style, color: if bad { t.bad } else { t.dim }, soft: !bad } });
         }
         // What it's called, what it's about, how long it took and how much it was, with a point between them.
         let title = if think { if on { "思考中" } else { "已思考" } } else { &s.title };
@@ -558,7 +558,7 @@ impl Pen<'_, '_> {
         self.rail(0.0, y);
         self.c.h = y;
     }
-    fn first(&mut self) { let (i, h) = (self.px(14.0), self.px(row(self.w.look))); self.c.puts.push(Put::Spin { at: [self.px(1.0), (h - i) / 2.0, i, i], color: self.w.tone.link }); self.c.h = h; }
+    fn first(&mut self) { let (i, h) = (self.px(14.0), self.px(row(self.w.look))); self.c.puts.push(Put::Spin { at: [self.px(1.0), (h - i) / 2.0, i, i], color: self.w.tone.dim }); self.c.h = h; }
 
     fn fail(&mut self, title: &str, about: &str, again: bool) {
         let (t, l, x) = (self.w.tone, *self.w.look, self.px(26.0));
@@ -609,8 +609,8 @@ impl Pen<'_, '_> {
                 let (b, i) = (self.px(28.0), self.px(13.0));
                 let bw = self.wide(said, small) + i + self.px(24.0);
                 let at = [w - pad + self.px(6.0) - bw, y + (high - b) / 2.0, bw, b];
-                if at[0] > x { self.label(said, small, t.link, at[0] + i + self.px(15.0), at[1], b, f32::MAX);
-                self.c.hits.push(Hit { at, act: Act::Diff(None), hint: "在右栏看全部差异", sign: Some((Sign::Diff, [at[0] + self.px(9.0), at[1] + (b - i) / 2.0, i, i], Some(t.link), t.link)), over: t.over, round: self.px(l.r6), shy: false }); }
+                if at[0] > x { self.label(said, small, t.dim, at[0] + i + self.px(15.0), at[1], b, f32::MAX);
+                self.c.hits.push(Hit { at, act: Act::Diff(None), hint: "在右栏看全部差异", sign: Some((Sign::Diff, [at[0] + self.px(9.0), at[1] + (b - i) / 2.0, i, i], Some(t.dim), t.ink)), over: t.over, round: self.px(l.r6), shy: false }); }
             }
             y += high;
         }
@@ -764,8 +764,8 @@ impl Pen<'_, '_> {
                         md::Sign::Box(on) => {
                             let s = self.px(14.0);
                             let r = [x + most - self.px(20.0), y + at + (line - s) / 2.0, s, s];
-                            self.c.puts.push(Put::Fill { at: r, round: self.px(4.0), color: if *on { t.accent } else { a(t.ink, 0.2) } });
-                            if *on { self.sign(Sign::Tick, 11.0, r[0] + self.px(1.5), y + at, line, t.on); }
+                            self.c.puts.push(Put::Fill { at: r, round: self.px(4.0), color: if *on { t.faint } else { a(t.ink, 0.2) } });
+                            if *on { self.sign(Sign::Tick, 11.0, r[0] + self.px(1.5), y + at, line, t.view); }
                             format!("- [{}] ", if *on { "x" } else { " " })
                         }
                     };
@@ -803,11 +803,11 @@ impl Pen<'_, '_> {
             }
             Block::Call(k, title, v) => {
                 use md::Call::*;
-                let (sign, name, c) = match k { Note => (Sign::Info, "注意", t.link), Tip => (Sign::Bulb, "提示", t.ok), Important => (Sign::Star, "重要", t.accent), Warning => (Sign::Bad, "警告", t.warn), Caution => (Sign::No, "小心", t.bad) };
+                let (sign, name, c) = match k { Note => (Sign::Info, "注意", t.dim), Tip => (Sign::Bulb, "提示", t.dim), Important => (Sign::Star, "重要", t.ink), Warning => (Sign::Bad, "警告", t.warn), Caution => (Sign::No, "小心", t.bad) };
                 let (px, py, i) = (self.px(14.0), self.px(11.0), self.px(23.0));
                 let n = self.c.puts.len();
                 let own = md::words(name);
-                let r = self.words(if title.text.is_empty() { &own } else { title }, l.t3, true, c, l.t3 * 1.6, w - px * 2.0 - i);
+                let r = self.words(if title.text.is_empty() { &own } else { title }, l.t3, true, t.ink, l.t3 * 1.6, w - px * 2.0 - i);
                 let mut h = py + r.high();
                 self.sign(sign, 15.0, x + px, y + py, self.px(l.t3 * 1.6), c);
                 self.say(x + px + i, y + py, r, &title.links, "> ".into(), "\n");
@@ -923,7 +923,7 @@ impl Pen<'_, '_> {
             if lines[k].0 == b && let Some(v) = lines[k].2 {
                 let v = v.to_string();
                 let q = self.wide(&v, st);
-                self.label(&v, st, match lines[k].1 { '+' => t.ok, '-' => t.bad, _ => t.faint }, x + px + gutter - self.px(12.0) - q, top + n as f32 * high, high, f32::MAX);
+                self.label(&v, st, t.faint, x + px + gutter - self.px(12.0) - q, top + n as f32 * high, high, f32::MAX);
             }
             let c = lines[k].1;
             match &mut run { Some(u) if u.0 == c => u.2 = n + 1, _ => { grounds.extend(run.take()); run = Some((c, n, n + 1)); } }
