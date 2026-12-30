@@ -73,20 +73,22 @@ impl App {
         let most = self.look.n.tail as usize;
         let line = |s: &str, c| text(if s.is_empty() { " " } else { s }, l.t4, c).mono().cut(Cut::End).line(l.t4 * 1.5);
         let command: Vec<&str> = j.command.trim().lines().collect();
-        let mut e = col().w((w - 4.0).max(60.0)).px(10.0).py(8.0).radius(l.r10).fill(t.code);
-        for c in command.iter().take(6) { e = e.child(line(c, t.ink)); }
-        if command.len() > 6 { e = e.child(self.small(tr!("省略 {} 行", command.len() - 6), t.faint)); }
-        e = e.child(el::el().h(6.0));
+        // The buttons stand in line with what's written, and their ground reaches out to the left.
+        let mut top = col().w_full().px(6.0);
+        for c in command.iter().take(6) { top = top.child(line(c, t.ink)); }
+        if command.len() > 6 { top = top.child(self.small(tr!("省略 {} 行", command.len() - 6), t.faint)); }
+        top = top.child(el::el().h(6.0));
         let more = lines.len() > most || out.is_some_and(|o| o.cut);
         match out {
-            Some(o) if lines.is_empty() && !o.note.is_empty() => e = e.child(self.small(o.note.as_str(), t.dim)),
-            _ => for s in &lines[lines.len().saturating_sub(most)..] { e = e.child(line(s, t.dim)); }
+            Some(o) if lines.is_empty() && !o.note.is_empty() => top = top.child(self.small(o.note.as_str(), t.dim)),
+            _ => for s in &lines[lines.len().saturating_sub(most)..] { top = top.child(line(s, t.dim)); }
         }
+        let mut e = col().w(w.max(60.0)).px(4.0).py(8.0).radius(l.r10).fill(t.code).child(top);
         if !lines.is_empty() {
             let b = |s: &str, sign: Sign, key: &str, act: Do| row().key(format!("{key}-{}", j.id)).label(s).h(24.0).px(6.0).gap(5.0).radius(l.r6).center_y().hover(t.over).on_press(act).child(self.sign(sign, 13.0, t.dim)).child(self.small(s, t.dim));
             e = e.child(row().w_full().pt(4.0).gap(2.0).children(more.then(|| b(tr("看全部输出"), Sign::File, "whole", Do::Whole(j.id.clone())))).child(b(tr("复制输出"), Sign::Copy, "take", Do::Take(j.id.clone()))));
         }
-        row().w_full().pl(10.0).pb(6.0).child(e)
+        e
     }
 }
 /// What a terminal would show of it: without colours, and only what a line that was written over held at last.
