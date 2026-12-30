@@ -53,8 +53,8 @@ impl Shade {
 
 /// What the user's file says.
 #[derive(Clone, PartialEq, Debug)]
-pub struct Set { pub nums: Nums, pub shade: Shade, /** An answer that's higher than the window stops at its beginning, unless LiteMiyu's own settings are to say. */ pub stop: Option<bool>, /** Steps are folded up once the answer begins, just as that. */ pub tuck: Option<bool>, /** The desktop is told once an answer is there. */ pub notify: bool, /** What LiteMiyu's terminal does. */ pub own: Own, /** The program behind all this. */ pub agent: String, /** Which language is spoken, if it isn't the desktop's. */ pub tongue: Option<Tongue> }
-impl Default for Set { fn default() -> Self { Set { nums: Nums::default(), shade: Shade::System, stop: None, tuck: None, notify: false, own: Own::default(), agent: "litemiyu".into(), tongue: None } } }
+pub struct Set { pub nums: Nums, pub shade: Shade, /** An answer that's higher than the window stops at its beginning, unless LiteMiyu's own settings are to say. */ pub stop: Option<bool>, /** Steps are folded up once the answer begins, just as that. */ pub tuck: Option<bool>, /** The desktop is told once an answer is there. */ pub notify: bool, /** What LiteMiyu's terminal does. */ pub own: Own, /** The program behind all this. */ pub agent: String, /** The browser page's. */ pub web: crate::web::How, /** Which language is spoken, if it isn't the desktop's. */ pub tongue: Option<Tongue> }
+impl Default for Set { fn default() -> Self { Set { nums: Nums::default(), shade: Shade::System, stop: None, tuck: None, notify: false, own: Own::default(), agent: "litemiyu".into(), web: crate::web::How { program: "auto".into(), search: "https://www.google.com/search?q=%s".into(), args: String::new() }, tongue: None } } }
 
 impl Set {
     /// The language of the window by now, and its name in the file.
@@ -92,13 +92,16 @@ impl Own {
 }
 
 /// The settings that aren't numbers: the name, what can be written, and what it's for.
-const WORDS: [(&str, &str, &str); 6] = [
+const WORDS: [(&str, &str, &str); 9] = [
     ("language", "system", zh!("界面的语言：system 跟随系统，zh 中文，en English")),
     ("colors", "system", zh!("配色：system 使用桌面主题的颜色，dark 深色，light 浅色")),
     ("stop-at-start", "litemiyu", zh!("回答超过一屏时停在它的开头：yes 停下，no 一直跟到最后一行，litemiyu 照 LiteMiyu 的 tui.stop_at_answer_top")),
     ("fold-steps", "litemiyu", zh!("回答开始以后把步骤收成一行：yes 收起，no 一直展开，litemiyu 照 LiteMiyu 的 tui.timeline_fold")),
     ("notify", "no", zh!("回答完成时发桌面通知，只在窗口没有焦点时发：yes 发送，no 不发")),
     ("agent", "litemiyu", zh!("LiteMiyu 的程序，可以写完整的路径")),
+    ("browser", "auto", zh!("浏览器页用的 Chrome 或 Chromium：auto 自动寻找，off 不要这一页，也可以写程序的名称或者完整的路径")),
+    ("search", "https://www.google.com/search?q=%s", zh!("在浏览器页的地址栏里写的不是网址时，用什么搜索，%s 是写的内容")),
+    ("browser-args", "", zh!("启动浏览器页的 Chrome 时另外加上的参数，用空格隔开")),
 ];
 
 /// Reads such a file. What's wrong in it is said, and what's right counts all the same.
@@ -113,6 +116,9 @@ pub fn read(s: &str) -> (Set, Vec<String>) {
             "stop-at-start" => if let Some(b) = on { set.stop = b; } else { wrong.push(tr!("第 {} 行：{} 可以写 yes、no 或 litemiyu", n, k)); },
             "fold-steps" => if let Some(b) = on { set.tuck = b; } else { wrong.push(tr!("第 {} 行：{} 可以写 yes、no 或 litemiyu", n, k)); },
             "notify" => if let Some(Some(b)) = on { set.notify = b; } else { wrong.push(tr!("第 {} 行：{} 可以写 yes 或 no", n, k)); },
+            "browser" => set.web.program = v.into(),
+            "browser-args" => set.web.args = v.into(),
+            "search" => if v.contains("%s") && (v.starts_with("https://") || v.starts_with("http://")) { set.web.search = v.into(); } else { wrong.push(tr!("第 {} 行：{} 是一个网址，里面有 %s", n, k)); },
             "agent" => if v.is_empty() { wrong.push(tr!("第 {} 行：{} 不能为空", n, k)); } else { set.agent = v.into(); },
             _ => match (KEYS.iter().find(|x| x.name == k), v.parse::<f32>()) {
                 (None, _) => wrong.push(tr!("第 {} 行：没有 {} 这一项", n, k)),

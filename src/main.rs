@@ -36,6 +36,8 @@ mod signs;
 mod talk;
 mod turns;
 mod view;
+mod web;
+mod webview;
 mod words;
 
 use words::tr;

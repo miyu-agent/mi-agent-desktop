@@ -92,9 +92,9 @@ pub struct Desk {
     link: Option<Link<About>>, pub sessions: Vec<Session>, pub presets: Vec<Preset>, pub usual: String, pub limit: Limit, /** It can tell what's in a context. */ tells: bool, /** It can take in what's said in the middle of a turn. */ pub says: bool, /** All that it can do, as it says itself. */ pub can: Value,
     /** Why nothing works, if that's so. */ pub down: Option<String>, /** It worked, and then ended by itself. */ pub died: bool, pub ready: bool, pub listed: bool, /** There's no model yet. */ pub bare: bool,
     /** A new session that nothing has been said in, and one that's on its way with the directory and preset it's for. */ pub fresh: Option<String>, coming: Option<(String, String)>, /** The one that's looked at. */ pub now: Option<String>,
-    pub news: Vec<News>, turns: u32, told: Vec<String>, /** One that's to be looked at as soon as it has been loaded. */ pub next: Option<String>,
+    pub news: Vec<News>, /** What the AI can use besides LiteMiyu's own tools, for every session that's opened. */ pub servers: Vec<Value>, turns: u32, told: Vec<String>, /** One that's to be looked at as soon as it has been loaded. */ pub next: Option<String>,
 }
-impl Default for Desk { fn default() -> Self { Desk { link: None, sessions: vec![], presets: vec![], usual: String::new(), limit: Limit::default(), tells: false, says: false, can: Value::Null, down: None, died: false, ready: false, listed: false, bare: false, fresh: None, coming: None, now: None, news: vec![], turns: 12, told: vec![], next: None } } }
+impl Default for Desk { fn default() -> Self { Desk { servers: vec![], link: None, sessions: vec![], presets: vec![], usual: String::new(), limit: Limit::default(), tells: false, says: false, can: Value::Null, down: None, died: false, ready: false, listed: false, bare: false, fresh: None, coming: None, now: None, news: vec![], turns: 12, told: vec![], next: None } } }
 
 /// Seconds since 1970 of a time written like `2026-12-29T06:36:14.889Z`.
 pub fn time(s: &str) -> i64 {
@@ -150,7 +150,7 @@ impl Desk {
         let about = About::New(of.0.clone(), of.1.clone());
         self.coming = Some(of);
         let own = if preset.is_empty() { json!({}) } else { json!({"preset": preset}) };
-        self.ask("session/new", json!({"cwd": dir, "mcpServers": [], "_meta": {"litemiyu": own}}), about);
+        self.ask("session/new", json!({"cwd": dir, "mcpServers": self.servers, "_meta": {"litemiyu": own}}), about);
     }
     fn drop(&mut self, id: &str) { self.ask("session/close", json!({"sessionId": id}), About::Nothing); self.sessions.retain(|s| s.id != id); }
     /// Opens it. The one that was looked at is closed if nothing goes on in it, so that it can be opened elsewhere, and costs nothing here.
@@ -172,13 +172,13 @@ impl Desk {
         self.get(id).is_none_or(|s| s.stage != Stage::Opens)
     }
     fn load(&mut self, id: &str) {
-        let (turns, ready) = (self.turns, self.ready);
+        let (turns, ready, servers) = (self.turns, self.ready, self.servers.clone());
         let Some(s) = self.get_mut(id) else { return };
         s.mark = false;
         if !ready || matches!(s.stage, Stage::Open | Stage::Opens) { return; }
         s.stage = Stage::Opens;
         (s.turns, s.before, s.more, s.loads) = (vec![], None, false, false);
-        let p = json!({"sessionId": id, "cwd": s.dir, "mcpServers": [], "_meta": {"litemiyu": {"replay": {"turns": turns}}}});
+        let p = json!({"sessionId": id, "cwd": s.dir, "mcpServers": servers, "_meta": {"litemiyu": {"replay": {"turns": turns}}}});
         self.ask("session/load", p, About::Load(id.into()));
     }
     /// The session that's looked at, or whose subagent is.
@@ -482,6 +482,8 @@ impl Desk {
                 self.ready = true;
                 let can = &v["agentCapabilities"]["_meta"]["litemiyu"];
                 self.tells = can["context"].is_u64();
+                // That it can use any at all is what it says there, not only those with an address.
+                if v["agentCapabilities"]["mcpCapabilities"]["http"] != true { self.servers.clear(); }
                 self.says = can["say"].is_u64();
                 self.can = can.clone();
                 if let (Some(b), Some(s)) = (can["picture"]["maxBytes"].as_u64(), can["picture"]["maxSide"].as_u64()) { self.limit = Limit { bytes: b as usize, side: s as u32 }; }

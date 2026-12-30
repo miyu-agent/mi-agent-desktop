@@ -8,6 +8,9 @@ license=('custom')
 depends=('glibc' 'libgcc' 'wayland' 'fontconfig' 'freetype2' 'harfbuzz' 'libxkbcommon' 'hicolor-icon-theme')
 optdepends=('litemiyu: what does the work; one that is in ~/.local/bin will do as well'
             'vulkan-driver: draw with the GPU'
+            'google-chrome: pages beside the conversation, and for the AI'
+            'chromium: the same'
+            'libjpeg-turbo: show those pages'
             'xdg-desktop-portal: choose files and folders'
             'xdg-utils: open links and folders'
             'librsvg: show pictures that are drawn, such as SVG'
@@ -40,6 +43,8 @@ END
   cargo fetch --locked --target "$CARCH-unknown-linux-gnu"
   # What draws formulas and diagrams is built by itself, without the toolkit.
   cd figures && cargo fetch --locked --target "$CARCH-unknown-linux-gnu"
+  # So is what runs the browser.
+  cd ../web && cargo fetch --locked --target "$CARCH-unknown-linux-gnu"
 }
 
 build() {
@@ -55,6 +60,7 @@ build() {
   fi
   cargo build --release --target "$target" "${how[@]}"
   cd figures && cargo build --release --target "$target" "${how[@]}"
+  cd ../web && cargo build --release --target "$target" "${how[@]}"
 }
 
 check() {
@@ -69,6 +75,7 @@ package() {
   cd "$pkgname"
   install -Dm755 "target/$CARCH-unknown-linux-gnu/release/litemiyu-desktop" -t "$pkgdir/usr/bin"
   install -Dm755 "figures/target/$CARCH-unknown-linux-gnu/release/litemiyu-desktop-figures" "$pkgdir/usr/lib/$pkgname/figures"
+  install -Dm755 "web/target/$CARCH-unknown-linux-gnu/release/litemiyu-desktop-web" "$pkgdir/usr/lib/$pkgname/web"
   install -Dm644 data/litemiyu-desktop.desktop -t "$pkgdir/usr/share/applications"
   install -Dm644 data/settings.conf -t "$pkgdir/usr/share/doc/$pkgname"
   install -Dm644 data/litemiyu-desktop.svg -t "$pkgdir/usr/share/icons/hicolor/scalable/apps"
