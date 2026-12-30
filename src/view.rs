@@ -50,7 +50,7 @@ impl App {
         let open = self.menu.as_ref().is_some_and(|m| m.from == crate::menu::From::Button(more.clone()));
         let hot = self.hot == key || self.hot == more || open;
         let title = if s.title.is_empty() { "新会话" } else { &s.title };
-        let mut e = row().key(&*key).label(title).w_full().h(l.h34).pl(10.0).pr(4.0).gap(10.0).radius(l.r10).center_y().fill(if on { t.pick } else if hot && self.hot != key { t.over } else { [0; 4] }).hover(if on { [0; 4] } else { t.over }).on_press(Do::Open(s.id.clone())).child(self.mark(s)).child(self.t(title, t.ink).grow(1.0));
+        let mut e = row().key(&*key).label(title).w_full().h(l.h34).pl(10.0).pr(if hot { 4.0 } else { 10.0 }).gap(10.0).radius(l.r10).center_y().fill(if on { t.pick } else if hot && self.hot != key { t.over } else { [0; 4] }).hover(if on { [0; 4] } else { t.over }).on_press(Do::Open(s.id.clone())).child(self.mark(s)).child(self.t(title, t.ink).grow(1.0));
         if hot { e = e.child(self.button(Sign::More, 26.0, l.r6, 15.0, &more, "更多", Do::More(s.id.clone()))); }
         col().w_full().pb(1.0).child(e)
     }
@@ -308,9 +308,12 @@ impl App {
         let wide = self.hot.starts_with("rail");
         let high = if wide { l.h32 } else { 11.0 };
         let most = (((r[3] * 0.7 - 16.0) / l.h32) as usize).clamp(3, 24);
-        let v = &all[all.len().saturating_sub(most)..];
-        let h = v.len() as f32 * high + if wide { 12.0 } else { 16.0 };
         let now = self.flow.now(&s.turns);
+        // The newest, or those around the one that's read.
+        let last = all.len().saturating_sub(most);
+        let from = all.iter().position(|v| now == Some(v.0)).map_or(last, |i| if i < last { i.saturating_sub(most / 2) } else { last });
+        let v = &all[from..(from + most).min(all.len())];
+        let h = v.len() as f32 * high + if wide { 12.0 } else { 16.0 };
         let mut e = col().key("rail").on_press(Do::Nothing).pin(None, Some(r[1] + ((r[3] - h) / 2.0).max(0.0)), Some(12.0), None);
         e = if wide { e.padding(6.0).radius(l.r16).fill(t.menu).border(t.edge).shadow(28.0) } else { e.px(4.0).py(8.0) };
         Some(e.children(v.iter().map(|(k, s)| {
