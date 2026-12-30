@@ -1,3 +1,4 @@
 target
 /packaging/*
 !/packaging/PKGBUILD
+__pycache__
