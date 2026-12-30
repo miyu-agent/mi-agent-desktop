@@ -7,9 +7,11 @@ use std::process::{Command, Stdio};
 
 use qingqi::bus::{Bus, Msg, Took};
 
+use crate::words::{tr, zh};
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pick { Dir, Files, /** Where something is to be saved. */ Save }
-impl Pick { const ALL: [(Pick, &'static str, &'static str); 3] = [(Pick::Dir, "dir", "选择目录"), (Pick::Files, "files", "添加附件"), (Pick::Save, "save", "另存为")]; }
+impl Pick { const ALL: [(Pick, &'static str, &'static str); 3] = [(Pick::Dir, "dir", zh!("选择目录")), (Pick::Files, "files", zh!("添加附件")), (Pick::Save, "save", zh!("另存为"))]; }
 
 const DESK: [&std::ffi::CStr; 3] = [c"org.freedesktop.portal.Desktop", c"/org/freedesktop/portal/desktop", c"org.freedesktop.portal.FileChooser"];
 
@@ -30,7 +32,7 @@ pub fn choose(what: Pick, parent: &str, name: &str) -> Result<Vec<PathBuf>, Stri
 /// That process: what was chosen is written to its output, each ended by a zero.
 pub fn serve(what: &str, parent: &str, name: &str) {
     let Some(p) = Pick::ALL.iter().find(|p| p.1 == what) else { std::process::exit(2) };
-    match asked(p.0, p.2, parent, name) {
+    match asked(p.0, tr(p.2), parent, name) {
         Ok(v) => { let mut o = std::io::stdout().lock(); for p in v { o.write_all(p.as_os_str().as_bytes()).ok(); o.write_all(&[0]).ok(); } }
         Err(e) => { eprintln!("{e}"); std::process::exit(1); }
     }

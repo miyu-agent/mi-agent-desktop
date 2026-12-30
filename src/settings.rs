@@ -10,10 +10,11 @@ use serde_json::{Value, json};
 
 use crate::acp::Fault;
 use crate::signs::Sign;
+use crate::words::{tr, zh};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Topic { Common, Look, Lite, Models, Presets, Prompt, Skills, Git }
-pub const TOPICS: [(Topic, Sign, &str); 8] = [(Topic::Common, Sign::Gear, "通用"), (Topic::Look, Sign::Sun, "外观"), (Topic::Lite, Sign::Term, "LiteMiyu"), (Topic::Models, Sign::Chip, "供应商和模型"), (Topic::Presets, Sign::Set, "预设"), (Topic::Prompt, Sign::Pen, "提示词"), (Topic::Skills, Sign::Bulb, "技能和工具"), (Topic::Git, Sign::Branch, "Git")];
+pub const TOPICS: [(Topic, Sign, &str); 8] = [(Topic::Common, Sign::Gear, zh!("通用")), (Topic::Look, Sign::Sun, zh!("外观")), (Topic::Lite, Sign::Term, "LiteMiyu"), (Topic::Models, Sign::Chip, zh!("供应商和模型")), (Topic::Presets, Sign::Set, zh!("预设")), (Topic::Prompt, Sign::Pen, zh!("提示词")), (Topic::Skills, Sign::Bulb, zh!("技能和工具")), (Topic::Git, Sign::Branch, "Git")];
 /// What's looked at on a page instead of the page itself.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Sub { Provider(String), /** Of this provider. */ Model(String, String), AddModel(String), /** Where to choose one that's to be added. */ Vendors, /** The one of the list that's to be added, by its number and name, or one that isn't in it. */ Vendor(Option<(String, String)>), Preset(String), AddPreset }
@@ -52,21 +53,23 @@ pub struct Own { pub page: Topic, pub name: &'static str, pub label: &'static st
 const fn own(page: Topic, name: &'static str, label: &'static str, help: &'static str, all: &'static [(&'static str, &'static str)]) -> Own { Own { page, name, label, help, all } }
 /// How much of the ground of menus there is, by its name in the file that's for how all of qingqi looks.
 pub const GROUND: &str = "menu-background-opacity";
-pub const OWN: [Own; 9] = [
-    own(Topic::Common, "stop-at-start", "停在开头", "回答超过一屏时停在它的开头。关闭时一直跟到最后一行", &[]),
-    own(Topic::Common, "fold-steps", "收起步骤", "回答开始以后把步骤收成一行", &[]),
-    own(Topic::Common, "notify", "完成时发通知", "只在窗口没有焦点时发送", &[]),
-    own(Topic::Look, "colors", "配色", "跟随系统时使用桌面主题的颜色", &[("system", "跟随系统"), ("dark", "深色"), ("light", "浅色")]),
-    own(Topic::Look, "radius", "圆角", "菜单和对话框的圆角，里面的按它计算", &[("10", "小"), ("16", "默认"), ("20", "大")]),
-    own(Topic::Look, "density", "疏密", "菜单、按钮和列表每一项的高度", &[("-4", "紧"), ("0", "默认"), ("4", "松")]),
-    own(Topic::Look, "text-size", "字的大小", "标题、正文和小字一起改变", &[("13", "小"), ("14", "默认"), ("15", "大")]),
-    own(Topic::Look, "motion", "动画", "", &[("0", "关"), ("0.6", "快"), ("1", "默认")]),
-    own(Topic::Look, GROUND, "面板的底", "菜单后面透出多少。合成器支持模糊时才能看到", &[("", "跟随系统"), ("0.6", "磨砂"), ("1", "实色")]),
+pub const OWN: [Own; 10] = [
+    // In both languages, for somebody who only reads the other one.
+    own(Topic::Common, "language", "语言 / Language", "", &[("system", zh!("跟随系统")), ("zh", "中文"), ("en", "English")]),
+    own(Topic::Common, "stop-at-start", zh!("停在开头"), zh!("回答超过一屏时停在它的开头。关闭时一直跟到最后一行"), &[]),
+    own(Topic::Common, "fold-steps", zh!("收起步骤"), zh!("回答开始以后把步骤收成一行"), &[]),
+    own(Topic::Common, "notify", zh!("完成时发通知"), zh!("只在窗口没有焦点时发送"), &[]),
+    own(Topic::Look, "colors", zh!("配色"), zh!("跟随系统时使用桌面主题的颜色"), &[("system", zh!("跟随系统")), ("dark", zh!("深色")), ("light", zh!("浅色"))]),
+    own(Topic::Look, "radius", zh!("圆角"), zh!("菜单和对话框的圆角，里面的按它计算"), &[("10", zh!("小")), ("16", zh!("默认")), ("20", zh!("大"))]),
+    own(Topic::Look, "density", zh!("疏密"), zh!("菜单、按钮和列表每一项的高度"), &[("-4", zh!("紧")), ("0", zh!("默认")), ("4", zh!("松"))]),
+    own(Topic::Look, "text-size", zh!("字的大小"), zh!("标题、正文和小字一起改变"), &[("13", zh!("小")), ("14", zh!("默认")), ("15", zh!("大"))]),
+    own(Topic::Look, "motion", zh!("动画"), "", &[("0", zh!("关")), ("0.6", zh!("快")), ("1", zh!("默认"))]),
+    own(Topic::Look, GROUND, zh!("面板的底"), zh!("菜单后面透出多少。合成器支持模糊时才能看到"), &[("", zh!("跟随系统")), ("0.6", zh!("磨砂")), ("1", zh!("实色"))]),
 ];
 /// Those about git, which the pages for it go by.
 pub const GIT: [Own; 2] = [
-    own(Topic::Git, "unstaged", "没有暂存时提交", "提交时一个文件都没有暂存", &[("ask", "先问"), ("all", "全部暂存")]),
-    own(Topic::Git, "log", "历史", "显示哪些分支的提交", &[("all", "全部分支"), ("branch", "当前分支")]),
+    own(Topic::Git, "unstaged", zh!("没有暂存时提交"), zh!("提交时一个文件都没有暂存"), &[("ask", zh!("先问")), ("all", zh!("全部暂存"))]),
+    own(Topic::Git, "log", zh!("历史"), zh!("显示哪些分支的提交"), &[("all", zh!("全部分支")), ("branch", zh!("当前分支"))]),
 ];
 
 fn str(v: &Value) -> &str { v.as_str().unwrap_or_default() }
@@ -93,9 +96,9 @@ impl Provider {
     pub fn model(&self, id: &str) -> Option<&Model> { self.models.iter().find(|m| &*m.id == id) }
 }
 /// The kinds of interface that LiteMiyu knows, as it calls them.
-pub const APIS: [(&str, &str); 3] = [("openai-chat", "OpenAI 兼容"), ("openai-responses", "OpenAI Responses"), ("anthropic", "Anthropic")];
+pub const APIS: [(&str, &str); 3] = [("openai-chat", zh!("OpenAI 兼容")), ("openai-responses", "OpenAI Responses"), ("anthropic", "Anthropic")];
 /// What stands for a model that's chosen elsewhere.
-pub const TIERS: [(&str, &str); 3] = [("@flagship", "旗舰"), ("@normal", "普通"), ("@lite", "轻量")];
+pub const TIERS: [(&str, &str); 3] = [("@flagship", zh!("旗舰")), ("@normal", zh!("普通")), ("@lite", zh!("轻量"))];
 
 #[derive(Default)]
 pub struct Settings {
@@ -167,14 +170,14 @@ impl Settings {
                 if auth != Of::Auth {
                     // It's taken as it is: what's wrong with it, if anything, is for LiteMiyu to say.
                     let t = self.new_one(auth);
-                    if t.is_empty() { return need(self, auth, if auth == Of::Key { "请填写密钥" } else { "请填写变量名" }); }
+                    if t.is_empty() { return need(self, auth, if auth == Of::Key { tr("请填写密钥") } else { tr("请填写变量名") }); }
                     o.insert(if auth == Of::Key { "key" } else { "keyEnv" }.into(), t.into());
                 }
                 let v = match of {
                     Some((id, _)) => { o.insert("catalog".into(), id.into()); Value::Object(o) }
                     None => {
                         let url = self.new_one(Of::Url);
-                        if url.is_empty() { return need(self, Of::Url, "请填写地址"); }
+                        if url.is_empty() { return need(self, Of::Url, tr("请填写地址")); }
                         o.insert("baseUrl".into(), url.into());
                         o.insert("driver".into(), APIS[self.api.min(2)].0.into());
                         for (k, of) in [("id", Of::Id), ("name", Of::Name)] { let t = self.new_one(of); if !t.is_empty() { o.insert(k.into(), t.into()); } }
@@ -185,7 +188,7 @@ impl Settings {
             }
             Some(Sub::AddModel(p)) => {
                 let id = self.new_one(Of::Id);
-                if id.is_empty() { return need(self, Of::Id, "请填写模型名称"); }
+                if id.is_empty() { return need(self, Of::Id, tr("请填写模型名称")); }
                 self.want(Ask::Add, "_litemiyu/models/add", json!({"provider": p, "model": id}));
             }
             Some(Sub::AddPreset) => { let n = self.new_one(Of::Name); self.want(Ask::Add, "_litemiyu/presets/create", json!({"name": n, "base": if self.bare { "bare" } else { "full" }})); }
@@ -203,11 +206,11 @@ impl Settings {
     /// Asks first. For a preset LiteMiyu itself has the words.
     pub fn may(&mut self, g: Gone) {
         let (title, about) = match &g {
-            Gone::Provider(id) => (format!("删除供应商 {}？", self.provider(id).map_or(id, |p| &p.name)), "密钥将保留在 secrets.toml 中。".into()),
-            Gone::Model(_, id) => (format!("删除模型 {id}？"), String::new()),
+            Gone::Provider(id) => (tr!("删除供应商 {}？", self.provider(id).map_or(id, |p| &p.name)), tr("密钥将保留在 secrets.toml 中。").into()),
+            Gone::Model(_, id) => (tr!("删除模型 {}？", id), String::new()),
             Gone::Preset(p) => { let v = json!({"preset": p}); return self.want(Ask::May(p.clone()), "_litemiyu/presets/delete", v); }
         };
-        self.sure = Some(Sure { title, about, yes: "删除".into(), bad: true, then: Then::Gone(g) });
+        self.sure = Some(Sure { title, about, yes: tr("删除").into(), bad: true, then: Then::Gone(g) });
     }
     pub fn remove(&mut self, g: Gone) {
         let (m, v) = match &g { Gone::Provider(id) => ("_litemiyu/providers/remove", json!({"id": id})), Gone::Model(p, id) => ("_litemiyu/models/remove", json!({"provider": p, "model": id})), Gone::Preset(p) => ("_litemiyu/presets/delete", json!({"preset": p, "how": "now"})) };
@@ -292,7 +295,7 @@ impl Settings {
                 self.set_provider(&v);
                 let n = self.provider(id).map_or(0, |p| p.models.len());
                 let error = v["modelsError"].as_str().map(str::to_owned);
-                if error.is_none() { self.came.push((a, true, format!("取回了 {n} 个模型"))); }
+                if error.is_none() { self.came.push((a, true, tr!("取回了 {} 个模型", n))); }
             }
             Ask::Test(..) => self.came.push((a, v["ok"] == true, str(&v["detail"]).into())),
             Ask::Remove(g) => {
@@ -316,7 +319,7 @@ impl Settings {
         self.came.push((a, false, e.text));
     }
     /// LiteMiyu isn't there to be asked.
-    pub fn unasked(&mut self, a: Ask) { self.failed(a, Fault { code: 0, text: "LiteMiyu 没有在运行".into(), data: Value::Null }); }
+    pub fn unasked(&mut self, a: Ask) { self.failed(a, Fault { code: 0, text: tr("LiteMiyu 没有在运行").into(), data: Value::Null }); }
 
     // ---------- Where one is, and what's written there ----------
 
@@ -394,8 +397,8 @@ impl Settings {
     }
     /// What a chosen model is called.
     pub fn called(&self, id: &str) -> String {
-        if id.is_empty() { return "未设置".into(); }
-        if let Some(t) = TIERS.iter().find(|t| t.0 == id) { return t.1.into(); }
+        if id.is_empty() { return tr("未设置").into(); }
+        if let Some(t) = TIERS.iter().find(|t| t.0 == id) { return tr(t.1).into(); }
         id.split_once('/').and_then(|(p, m)| self.provider(p)?.model(m)).map_or(id.into(), |m| m.name.to_string())
     }
 }

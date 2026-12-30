@@ -3,9 +3,11 @@
 use qingqi::el::Color;
 use qingqi::theme::{Rgba, Theme};
 
+use crate::words::{self, Tongue, tr, zh};
+
 /// One setting that's a number: its name in the file, from where to where it goes, what it is without one, and what it's for.
 pub struct Key { pub name: &'static str, pub least: f32, pub most: f32, pub usual: f32, pub about: &'static str }
-macro_rules! keys { ($($at:ident = $name:literal, $least:literal, $most:literal, $usual:literal, $about:literal;)*) => {
+macro_rules! keys { ($($at:ident = $name:literal, $least:literal, $most:literal, $usual:literal, $about:expr;)*) => {
     /// The settings that are numbers.
     #[derive(Clone, Copy, PartialEq, Debug)]
     pub struct Nums { $(pub $at: f32),* }
@@ -17,28 +19,28 @@ macro_rules! keys { ($($at:ident = $name:literal, $least:literal, $most:literal,
     }
 } }
 keys! {
-    radius = "radius", 0.0, 32.0, 16.0, "圆角。菜单和对话框用它，卡片、输入框、按钮从它算出来";
-    dense = "density", -8.0, 16.0, 0.0, "疏密，加到菜单、列表、按钮和输入框每一项的高度上";
-    text = "text-size", 10.0, 24.0, 14.0, "正文的大小。大标题、标题和小字从它算出来";
-    motion = "motion", 0.0, 4.0, 1.0, "动画的时间乘以它，0 为没有动画";
-    side = "sidebar-width", 180.0, 420.0, 252.0, "左栏的宽度";
-    panel = "panel-width", 240.0, 900.0, 360.0, "右栏的宽度";
-    column = "column-width", 480.0, 1600.0, 800.0, "对话最宽多少";
-    narrow = "narrow-below", 400.0, 1600.0, 800.0, "窗口比它窄时，左栏平时收起，打开时浮在对话上面";
-    turns = "turns-at-once", 1.0, 200.0, 12.0, "打开会话时载入最近几轮，往上翻时每次再载入几轮";
-    lines = "command-lines", -1.0, 60.0, -1.0, "时间线里每条命令显示前几行，点开可以看全部。-1 为照 LiteMiyu 的 tui.timeline_preview_rows，0 为不显示";
-    think = "thinking-lines", -1.0, 60.0, -1.0, "时间线里每段思考显示最后几行，点开可以看全部。-1 为照 LiteMiyu 的 tui.timeline_thought_rows，0 为不显示";
-    outs = "output-lines", -1.0, 60.0, -1.0, "时间线里每条命令的输出显示最后几行。-1 为照 LiteMiyu 的 tui.timeline_output_rows，0 为不显示";
-    output = "output-height", 80.0, 4000.0, 280.0, "点开一步以后，输出最高多少，更长的可以在里面滚动";
-    tail = "background-lines", 1.0, 60.0, 12.0, "右栏里点开一条后台命令，显示输出的最后几行";
-    thumb = "thumbnail-height", 0.0, 1000.0, 120.0, "时间线里的图片，没有点开时最高多少，0 为不显示";
-    sent = "sent-picture-height", 40.0, 2000.0, 200.0, "发送的图片最高多少";
-    picture = "picture-height", 40.0, 4000.0, 420.0, "回答里和点开以后的图片最高多少";
-    diagram = "diagram-height", 60.0, 4000.0, 600.0, "回答里的 mermaid 图最高多少，更高的缩小显示";
-    composer = "composer-height", 60.0, 1000.0, 220.0, "输入框最高多少";
-    fold = "fold-ms", 0.0, 2000.0, 360.0, "步骤收起和展开的时间，毫秒";
-    frames = "answer-frames", 5.0, 240.0, 60.0, "回答逐步显示时每秒最多画几次";
-    escape = "stop-ms", 200.0, 5000.0, 1500.0, "两次 Esc 相隔不超过多少毫秒时中断回答";
+    radius = "radius", 0.0, 32.0, 16.0, zh!("圆角。菜单和对话框用它，卡片、输入框、按钮从它算出来");
+    dense = "density", -8.0, 16.0, 0.0, zh!("疏密，加到菜单、列表、按钮和输入框每一项的高度上");
+    text = "text-size", 10.0, 24.0, 14.0, zh!("正文的大小。大标题、标题和小字从它算出来");
+    motion = "motion", 0.0, 4.0, 1.0, zh!("动画的时间乘以它，0 为没有动画");
+    side = "sidebar-width", 180.0, 420.0, 252.0, zh!("左栏的宽度");
+    panel = "panel-width", 240.0, 900.0, 360.0, zh!("右栏的宽度");
+    column = "column-width", 480.0, 1600.0, 800.0, zh!("对话最宽多少");
+    narrow = "narrow-below", 400.0, 1600.0, 800.0, zh!("窗口比它窄时，左栏平时收起，打开时浮在对话上面");
+    turns = "turns-at-once", 1.0, 200.0, 12.0, zh!("打开会话时载入最近几轮，往上翻时每次再载入几轮");
+    lines = "command-lines", -1.0, 60.0, -1.0, zh!("时间线里每条命令显示前几行，点开可以看全部。-1 为照 LiteMiyu 的 tui.timeline_preview_rows，0 为不显示");
+    think = "thinking-lines", -1.0, 60.0, -1.0, zh!("时间线里每段思考显示最后几行，点开可以看全部。-1 为照 LiteMiyu 的 tui.timeline_thought_rows，0 为不显示");
+    outs = "output-lines", -1.0, 60.0, -1.0, zh!("时间线里每条命令的输出显示最后几行。-1 为照 LiteMiyu 的 tui.timeline_output_rows，0 为不显示");
+    output = "output-height", 80.0, 4000.0, 280.0, zh!("点开一步以后，输出最高多少，更长的可以在里面滚动");
+    tail = "background-lines", 1.0, 60.0, 12.0, zh!("右栏里点开一条后台命令，显示输出的最后几行");
+    thumb = "thumbnail-height", 0.0, 1000.0, 120.0, zh!("时间线里的图片，没有点开时最高多少，0 为不显示");
+    sent = "sent-picture-height", 40.0, 2000.0, 200.0, zh!("发送的图片最高多少");
+    picture = "picture-height", 40.0, 4000.0, 420.0, zh!("回答里和点开以后的图片最高多少");
+    diagram = "diagram-height", 60.0, 4000.0, 600.0, zh!("回答里的 mermaid 图最高多少，更高的缩小显示");
+    composer = "composer-height", 60.0, 1000.0, 220.0, zh!("输入框最高多少");
+    fold = "fold-ms", 0.0, 2000.0, 360.0, zh!("步骤收起和展开的时间，毫秒");
+    frames = "answer-frames", 5.0, 240.0, 60.0, zh!("回答逐步显示时每秒最多画几次");
+    escape = "stop-ms", 200.0, 5000.0, 1500.0, zh!("两次 Esc 相隔不超过多少毫秒时中断回答");
 }
 
 /// Which colours: those of the desktop's theme, or one of the two made here.
@@ -51,10 +53,13 @@ impl Shade {
 
 /// What the user's file says.
 #[derive(Clone, PartialEq, Debug)]
-pub struct Set { pub nums: Nums, pub shade: Shade, /** An answer that's higher than the window stops at its beginning, unless LiteMiyu's own settings are to say. */ pub stop: Option<bool>, /** Steps are folded up once the answer begins, just as that. */ pub tuck: Option<bool>, /** The desktop is told once an answer is there. */ pub notify: bool, /** What LiteMiyu's terminal does. */ pub own: Own, /** The program behind all this. */ pub agent: String, /** LiteMiyu's settings say so, and not this file. */ pub chinese: bool }
-impl Default for Set { fn default() -> Self { Set { nums: Nums::default(), shade: Shade::System, stop: None, tuck: None, notify: false, own: Own::default(), agent: "litemiyu".into(), chinese: false } } }
+pub struct Set { pub nums: Nums, pub shade: Shade, /** An answer that's higher than the window stops at its beginning, unless LiteMiyu's own settings are to say. */ pub stop: Option<bool>, /** Steps are folded up once the answer begins, just as that. */ pub tuck: Option<bool>, /** The desktop is told once an answer is there. */ pub notify: bool, /** What LiteMiyu's terminal does. */ pub own: Own, /** The program behind all this. */ pub agent: String, /** Which language is spoken, if it isn't the desktop's. */ pub tongue: Option<Tongue> }
+impl Default for Set { fn default() -> Self { Set { nums: Nums::default(), shade: Shade::System, stop: None, tuck: None, notify: false, own: Own::default(), agent: "litemiyu".into(), tongue: None } } }
 
 impl Set {
+    /// The language of the window by now, and its name in the file.
+    pub fn speaks(&self) -> Tongue { self.tongue.unwrap_or_else(words::system) }
+    pub fn language(&self) -> &'static str { match self.tongue { None => "system", Some(Tongue::Zh) => "zh", Some(Tongue::En) => "en" } }
     pub fn stops(&self) -> bool { self.stop.unwrap_or(self.own.stop) }
     pub fn tucks(&self) -> bool { self.tuck.unwrap_or(self.own.fold) }
     /// The numbers, with those of LiteMiyu's terminal where the user has said nothing else.
@@ -87,30 +92,32 @@ impl Own {
 }
 
 /// The settings that aren't numbers: the name, what can be written, and what it's for.
-const WORDS: [(&str, &str, &str); 5] = [
-    ("colors", "system", "配色：system 使用桌面主题的颜色，dark 深色，light 浅色"),
-    ("stop-at-start", "litemiyu", "回答超过一屏时停在它的开头：yes 停下，no 一直跟到最后一行，litemiyu 照 LiteMiyu 的 tui.stop_at_answer_top"),
-    ("fold-steps", "litemiyu", "回答开始以后把步骤收成一行：yes 收起，no 一直展开，litemiyu 照 LiteMiyu 的 tui.timeline_fold"),
-    ("notify", "no", "回答完成时发桌面通知，只在窗口没有焦点时发：yes 发送，no 不发"),
-    ("agent", "litemiyu", "LiteMiyu 的程序，可以写完整的路径"),
+const WORDS: [(&str, &str, &str); 6] = [
+    ("language", "system", zh!("界面的语言：system 跟随系统，zh 中文，en English")),
+    ("colors", "system", zh!("配色：system 使用桌面主题的颜色，dark 深色，light 浅色")),
+    ("stop-at-start", "litemiyu", zh!("回答超过一屏时停在它的开头：yes 停下，no 一直跟到最后一行，litemiyu 照 LiteMiyu 的 tui.stop_at_answer_top")),
+    ("fold-steps", "litemiyu", zh!("回答开始以后把步骤收成一行：yes 收起，no 一直展开，litemiyu 照 LiteMiyu 的 tui.timeline_fold")),
+    ("notify", "no", zh!("回答完成时发桌面通知，只在窗口没有焦点时发：yes 发送，no 不发")),
+    ("agent", "litemiyu", zh!("LiteMiyu 的程序，可以写完整的路径")),
 ];
 
 /// Reads such a file. What's wrong in it is said, and what's right counts all the same.
 pub fn read(s: &str) -> (Set, Vec<String>) {
     let (mut set, mut wrong) = (Set::default(), vec![]);
     for (n, l) in s.lines().enumerate().map(|(n, l)| (n + 1, l.trim())).filter(|(_, l)| !l.is_empty() && !l.starts_with('#')) {
-        let Some((k, v)) = l.split_once('=').map(|(k, v)| (k.trim(), v.trim())) else { wrong.push(format!("第 {n} 行：应写成“名称 = 值”")); continue };
+        let Some((k, v)) = l.split_once('=').map(|(k, v)| (k.trim(), v.trim())) else { wrong.push(tr!("第 {} 行：应写成“名称 = 值”", n)); continue };
         let on = match v { "yes" => Some(Some(true)), "no" => Some(Some(false)), "litemiyu" => Some(None), _ => None };
         match k {
-            "colors" => if let Some(s) = Shade::ALL.iter().find(|s| s.1 == v) { set.shade = s.0; } else { wrong.push(format!("第 {n} 行：{k} 可以写 system、dark 或 light")); },
-            "stop-at-start" => if let Some(b) = on { set.stop = b; } else { wrong.push(format!("第 {n} 行：{k} 可以写 yes、no 或 litemiyu")); },
-            "fold-steps" => if let Some(b) = on { set.tuck = b; } else { wrong.push(format!("第 {n} 行：{k} 可以写 yes、no 或 litemiyu")); },
-            "notify" => if let Some(Some(b)) = on { set.notify = b; } else { wrong.push(format!("第 {n} 行：{k} 可以写 yes 或 no")); },
-            "agent" => if v.is_empty() { wrong.push(format!("第 {n} 行：{k} 不能为空")); } else { set.agent = v.into(); },
+            "language" => match v { "system" => set.tongue = None, "zh" => set.tongue = Some(Tongue::Zh), "en" => set.tongue = Some(Tongue::En), _ => wrong.push(tr!("第 {} 行：{} 可以写 system、zh 或 en", n, k)) },
+            "colors" => if let Some(s) = Shade::ALL.iter().find(|s| s.1 == v) { set.shade = s.0; } else { wrong.push(tr!("第 {} 行：{} 可以写 system、dark 或 light", n, k)); },
+            "stop-at-start" => if let Some(b) = on { set.stop = b; } else { wrong.push(tr!("第 {} 行：{} 可以写 yes、no 或 litemiyu", n, k)); },
+            "fold-steps" => if let Some(b) = on { set.tuck = b; } else { wrong.push(tr!("第 {} 行：{} 可以写 yes、no 或 litemiyu", n, k)); },
+            "notify" => if let Some(Some(b)) = on { set.notify = b; } else { wrong.push(tr!("第 {} 行：{} 可以写 yes 或 no", n, k)); },
+            "agent" => if v.is_empty() { wrong.push(tr!("第 {} 行：{} 不能为空", n, k)); } else { set.agent = v.into(); },
             _ => match (KEYS.iter().find(|x| x.name == k), v.parse::<f32>()) {
-                (None, _) => wrong.push(format!("第 {n} 行：没有 {k} 这一项")),
+                (None, _) => wrong.push(tr!("第 {} 行：没有 {} 这一项", n, k)),
                 (Some(x), Ok(f)) if (x.least..=x.most).contains(&f) => *set.nums.of(k).unwrap() = f,
-                (Some(x), _) => wrong.push(format!("第 {n} 行：{k} 可以写 {} 到 {}", x.least, x.most)),
+                (Some(x), _) => wrong.push(tr!("第 {} 行：{} 可以写 {} 到 {}", n, k, x.least, x.most)),
             },
         }
     }
@@ -148,9 +155,9 @@ pub fn write(p: &std::path::Path, name: &str, value: Option<&str>) -> std::io::R
 }
 /// The file with every setting in it, each as it is without one. `data/settings.conf` is this.
 pub fn reference() -> String {
-    let mut s = String::from("# LiteMiyu 桌面版的设置。复制到 ~/.config/litemiyu-desktop/settings.conf，去掉要改的那一行开头的 #。\n# 窗口再次得到焦点时生效。没写或写错的项使用下面的默认值。长度的单位是逻辑像素。\n");
-    for (k, v, about) in WORDS { s += &format!("\n# {about}\n#{k} = {v}\n"); }
-    for k in KEYS { s += &format!("\n# {}，{} 到 {}\n#{} = {}\n", k.about, k.least, k.most, k.name, k.usual); }
+    let mut s = String::from(tr("# LiteMiyu 桌面版的设置。复制到 ~/.config/litemiyu-desktop/settings.conf，去掉要改的那一行开头的 #。\n# 窗口再次得到焦点时生效。没写或写错的项使用下面的默认值。长度的单位是逻辑像素。\n"));
+    for (k, v, about) in WORDS { s += &format!("\n# {}\n#{k} = {v}\n", tr(about)); }
+    for k in KEYS { s += &tr!("\n# {}，{} 到 {}\n#{} = {}\n", tr(k.about), k.least, k.most, k.name, k.usual); }
     s
 }
 

@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::look::Shade;
+use crate::words::tr;
 
 /// How git is shown and used, as chosen among the settings.
 #[derive(Clone, PartialEq, Debug)]
@@ -80,7 +81,7 @@ pub fn litemiyu() -> PathBuf { std::env::var_os("LITEMIYU_HOME").map(PathBuf::fr
 /// The home folder is written as `~`.
 pub fn short(dir: &str) -> String { let h = qingqi::home(); let h = h.to_string_lossy(); match dir.strip_prefix(&*h) { Some("") => "~".into(), Some(r) if r.starts_with('/') && h.len() > 1 => format!("~{r}"), _ => dir.into() } }
 /// What a folder is called.
-pub fn name(dir: &str) -> String { if dir == qingqi::home().to_string_lossy() { return "主目录".into(); } dir.trim_end_matches('/').rsplit('/').next().filter(|s| !s.is_empty()).unwrap_or("/").into() }
+pub fn name(dir: &str) -> String { if dir == qingqi::home().to_string_lossy() { return tr("主目录").into(); } dir.trim_end_matches('/').rsplit('/').next().filter(|s| !s.is_empty()).unwrap_or("/").into() }
 
 #[cfg(test)]
 mod tests {

@@ -3,6 +3,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::words::tr;
+
 /// A branch, or the beginning of a commit's name if none is checked out. `doing` is what has been begun and isn't over.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Head { pub name: String, pub loose: bool, pub doing: Option<&'static str>, /** Something isn't committed. */ pub dirty: bool }
@@ -10,10 +12,10 @@ impl Head {
     pub fn text(&self) -> String { format!("{}{}{}", self.name, if self.dirty { "*" } else { "" }, self.doing.map_or(String::new(), |d| format!(" · {d}"))) }
     /// All there is to say about it.
     pub fn about(&self) -> String {
-        let mut v = vec![if self.loose { format!("HEAD 在提交 {}，不在分支上", self.name) } else { format!("分支 {}", self.name) }];
-        if let Some(d) = self.doing { v.push(format!("正在 {d}")); }
-        if self.dirty { v.push("有没提交的改动".into()); }
-        v.join("，")
+        let mut v = vec![if self.loose { tr!("HEAD 在提交 {}，不在分支上", self.name) } else { tr!("分支 {}", self.name) }];
+        if let Some(d) = self.doing { v.push(tr!("正在 {}", d)); }
+        if self.dirty { v.push(tr("有没提交的改动").into()); }
+        v.join(tr("，"))
     }
 }
 fn word(p: &Path) -> Option<String> { let s = std::fs::read_to_string(p).ok()?; Some(s.trim().to_owned()).filter(|s| !s.is_empty()) }

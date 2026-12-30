@@ -12,12 +12,13 @@ use crate::say::{SEP, context, count, part};
 use crate::signs::Sign;
 use crate::talk::{From, Kind, Part, Tell, Turn};
 use crate::view::El;
+use crate::words::{tr, tr_as, zh};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Sort { Prompt, Tools, Past, User, Say, Think, Run, View, Tool, Note, Picture, /** What nobody has told us. */ Rest }
 const SORTS: [Sort; 12] = [Sort::Prompt, Sort::Tools, Sort::Past, Sort::User, Sort::Say, Sort::Think, Sort::Run, Sort::View, Sort::Tool, Sort::Note, Sort::Picture, Sort::Rest];
 impl Sort {
-    pub fn name(self) -> &'static str { match self { Sort::Prompt => "提示词", Sort::Tools => "工具的说明", Sort::Past => "压缩以后的历史", Sort::User => "你的消息", Sort::Say => "回答", Sort::Think => "思考", Sort::Run => "执行命令", Sort::View => "查看", Sort::Tool => "其他工具", Sort::Note => "自动附带的信息", Sort::Picture => "图片", Sort::Rest => "提示词、工具的说明等" } }
+    pub fn name(self) -> &'static str { tr_as(match self { Sort::Prompt => zh!("提示词"), Sort::Tools => zh!("工具的说明"), Sort::Past => zh!("压缩以后的历史"), Sort::User => zh!("你的消息"), Sort::Say => zh!("回答"), Sort::Think => zh!("思考"), Sort::Run => zh!("执行命令"), Sort::View => zh!("查看"), Sort::Tool => zh!("其他工具"), Sort::Note => zh!("自动附带的信息"), Sort::Picture => zh!("图片"), Sort::Rest => zh!("提示词、工具的说明等") }, "kind") }
     /// Far enough from each other, on a dark ground and on a light one.
     fn colour(self, dark: bool) -> Color {
         let (d, l) = match self {
@@ -48,14 +49,14 @@ impl Bit {
     fn weight(&self) -> f64 { if self.sort == Sort::Picture { 1000.0 } else { weigh(&self.text) + self.out.as_ref().map_or(0.0, |o| weigh(o)) + 6.0 } }
     pub fn page(&self) -> String {
         let block = |t: &str| crate::leaf::fenced(t, "", false);
-        match &self.out { Some(o) => format!("**参数**\n\n{}\n**结果**\n\n{}", block(&self.text), block(o)), None => block(&self.text) }
+        match &self.out { Some(o) => tr!("**参数**\n\n{}\n**结果**\n\n{}", block(&self.text), block(o)), None => block(&self.text) }
     }
     fn part(&self) -> u8 { match self.sort { Sort::Prompt => 1, Sort::Tools => 2, _ => 3 } }
 }
 /// What LiteMiyu puts around things that it tells the model, and what each of them is.
-const TAGS: &[(&str, &str)] = &[("env", "环境"), ("user", "个人资料"), ("command-ended", "后台命令结束"), ("scheduled-task", "定时触发"), ("loop-wakeup", "定时触发"), ("turn-ended", "上一轮的结果"), ("session-message", "其他会话的消息"), ("user-shell", "你执行的命令"), ("subagent-report", "子代理的报告"), ("subagent-message", "子代理的消息"),
-    ("skills-changed", "技能的变化"), ("memory", "记忆"), ("tool-guide", "工具的用法"), ("image-description", "图片的描述"), ("reply-cut", "回答被中断"), ("reply-empty", "回答是空的"), ("output-limit", "达到输出上限"), ("log-damaged", "记录损坏"), ("fork", "分出来的对话"),
-    ("active-command", "正在运行的任务"), ("active-subagent", "正在运行的任务"), ("active-jobs", "正在运行的任务"), ("active-wakeup", "正在运行的任务"), ("active-loop", "正在运行的任务"), ("conversation-checkpoint", "压缩以后的历史")];
+const TAGS: &[(&str, &str)] = &[("env", zh!("环境")), ("user", zh!("个人资料")), ("command-ended", zh!("后台命令结束")), ("scheduled-task", zh!("定时触发")), ("loop-wakeup", zh!("定时触发")), ("turn-ended", zh!("上一轮的结果")), ("session-message", zh!("其他会话的消息")), ("user-shell", zh!("你执行的命令")), ("subagent-report", zh!("子代理的报告")), ("subagent-message", zh!("子代理的消息")),
+    ("skills-changed", zh!("技能的变化")), ("memory", zh!("记忆")), ("tool-guide", zh!("工具的用法")), ("image-description", zh!("图片的描述")), ("reply-cut", zh!("回答被中断")), ("reply-empty", zh!("回答是空的")), ("output-limit", zh!("达到输出上限")), ("log-damaged", zh!("记录损坏")), ("fork", zh!("分出来的对话")),
+    ("active-command", zh!("正在运行的任务")), ("active-subagent", zh!("正在运行的任务")), ("active-jobs", zh!("正在运行的任务")), ("active-wakeup", zh!("正在运行的任务")), ("active-loop", zh!("正在运行的任务")), ("conversation-checkpoint", zh!("压缩以后的历史"))];
 /// What the user has said, apart from what came along with it.
 fn said(t: &str, out: &mut Vec<Bit>) {
     let (mut rest, mut own) = (t, String::new());
@@ -68,7 +69,7 @@ fn said(t: &str, out: &mut Vec<Bit>) {
             rest.find(&close).map(|i| i + close.len())
         });
         if let (Some((n, name)), Some(end)) = (tag, end) {
-            out.push(Bit::new(if *n == "conversation-checkpoint" { Sort::Past } else { Sort::Note }, *name, &rest[..end]));
+            out.push(Bit::new(if *n == "conversation-checkpoint" { Sort::Past } else { Sort::Note }, tr(name), &rest[..end]));
             rest = rest[end..].trim_start_matches('\n');
         } else {
             let to = rest.find('\n').map_or(rest.len(), |i| i + 1);
@@ -83,7 +84,7 @@ fn said(t: &str, out: &mut Vec<Bit>) {
 fn call(name: &str, args: &Value) -> Bit {
     let v = match args { Value::String(t) => serde_json::from_str(t).unwrap_or_else(|_| args.clone()), v => v.clone() };
     let of = |k: &str| s(&v[k]).to_owned();
-    let (sort, title) = match name { "shell" => (Sort::Run, Some(of("description")).filter(|d| !d.is_empty()).unwrap_or_else(|| line(&of("command")))), "view" => (Sort::View, of("path")), "schedule_wakeup" => (Sort::Tool, "定时触发".into()), _ => (Sort::Tool, name.to_owned()) };
+    let (sort, title) = match name { "shell" => (Sort::Run, Some(of("description")).filter(|d| !d.is_empty()).unwrap_or_else(|| line(&of("command")))), "view" => (Sort::View, of("path")), "schedule_wakeup" => (Sort::Tool, tr("定时触发").into()), _ => (Sort::Tool, name.to_owned()) };
     Bit { out: Some(String::new()), ..Bit::new(sort, title, if name == "shell" && v["command"].is_string() { let mut o = v.clone(); let c = of("command"); if let Some(o) = o.as_object_mut() { o.remove("command"); } format!("{c}\n\n{}", pretty(&o)) } else { pretty(&v) }) }
 }
 /// What comes with a message: a text, or a list of texts and pictures.
@@ -104,14 +105,14 @@ fn from_user(v: &Value, out: &mut Vec<Bit>) {
     }
     let all = if names.is_empty() { all } else { all.replace("</image>", "") };
     said(&all, out);
-    for i in 0..n { out.push(Bit::new(Sort::Picture, names.get(i).cloned().unwrap_or_else(|| "图片".into()), "图片的内容没有列出。")); }
+    for i in 0..n { out.push(Bit::new(Sort::Picture, names.get(i).cloned().unwrap_or_else(|| tr("图片").into()), tr("图片的内容没有列出。"))); }
 }
 /// The result of a call goes to where it was called.
 fn result(id: &str, v: &Value, ids: &[(String, usize)], out: &mut Vec<Bit>) {
     let (mut all, mut n) = (String::new(), 0);
     pieces(v, |p| match p { Ok(t) => all += t, Err(()) => n += 1 });
-    match ids.iter().rev().find(|i| i.0 == id) { Some((_, i)) => { let o = out[*i].out.get_or_insert_default(); o.push_str(&all); } None => out.push(Bit::new(Sort::Tool, "结果", all)) }
-    for _ in 0..n { out.push(Bit::new(Sort::Picture, "图片", "图片的内容没有列出。")); }
+    match ids.iter().rev().find(|i| i.0 == id) { Some((_, i)) => { let o = out[*i].out.get_or_insert_default(); o.push_str(&all); } None => out.push(Bit::new(Sort::Tool, tr("结果"), all)) }
+    for _ in 0..n { out.push(Bit::new(Sort::Picture, tr("图片"), tr("图片的内容没有列出。"))); }
 }
 /// All of it, from what LiteMiyu would send.
 fn whole(v: &Value) -> Vec<Bit> {
@@ -161,7 +162,7 @@ fn apart(v: Vec<Bit>, turns: &[Turn]) -> Vec<Bit> {
         if b.sort != Sort::User || !std::mem::take(&mut first) { out.push(b); continue; }
         // The longest, as one may end like another.
         match own.iter().filter(|t| b.text.ends_with(**t)).max_by_key(|t| t.len()) {
-            Some(t) if t.len() < b.text.len() => { out.push(Bit::new(Sort::Note, "LiteMiyu 的说明", b.text[..b.text.len() - t.len()].trim())); out.push(Bit::new(Sort::User, line(t), *t)); }
+            Some(t) if t.len() < b.text.len() => { out.push(Bit::new(Sort::Note, tr("LiteMiyu 的说明"), b.text[..b.text.len() - t.len()].trim())); out.push(Bit::new(Sort::User, line(t), *t)); }
             _ => out.push(b),
         }
     }
@@ -174,7 +175,7 @@ fn guess(turns: &[Turn]) -> Vec<Bit> {
         match &t.from {
             From::User { text, files } => {
                 if !text.trim().is_empty() { out.push(Bit::new(Sort::User, line(text), text.as_str())); }
-                for f in files { out.push(Bit::new(if f.picture { Sort::Picture } else { Sort::User }, f.name.as_str(), if f.picture { "图片的内容没有列出。" } else { "" })); }
+                for f in files { out.push(Bit::new(if f.picture { Sort::Picture } else { Sort::User }, f.said(), if f.picture { tr("图片的内容没有列出。") } else { "" })); }
             }
             From::Woke(v) => out.push(Bit::new(Sort::Note, v.first().map_or("", |s| s), v.join("\n"))),
             From::Nobody => {}
@@ -186,8 +187,8 @@ fn guess(turns: &[Turn]) -> Vec<Bit> {
                 Part::Note { how: Tell::Packed, .. } => out.clear(),
                 Part::Note { .. } => {}
                 Part::Steps { v, .. } => for s in v {
-                    let name = if s.about.is_empty() { s.title.as_str() } else { s.about.as_str() };
-                    out.push(match s.kind { Kind::Think => Bit::new(Sort::Think, line(&s.text), s.text.as_str()), k => Bit { out: Some(s.text.clone()), ..Bit::new(match k { Kind::Command => Sort::Run, Kind::View => Sort::View, _ => Sort::Tool }, if k == Kind::Command { line(&s.title) } else { name.to_owned() }, s.command.as_str()) } });
+                    let name = if s.about.is_empty() { s.name() } else { s.about.as_str() };
+                    out.push(match s.kind { Kind::Think => Bit::new(Sort::Think, line(&s.text), s.text.as_str()), k => Bit { out: Some(s.text.clone()), ..Bit::new(match k { Kind::Command => Sort::Run, Kind::View => Sort::View, _ => Sort::Tool }, if k == Kind::Command { line(s.name()) } else { name.to_owned() }, s.command.as_str()) } });
                 },
             }
         }
@@ -210,7 +211,7 @@ impl Context {
         let by = if self.whole && !(0.25..4.0).contains(&by) { 1.0 } else { by };
         for b in &mut self.bits { b.tokens = (b.weight() * by).round() as u64; }
         let own: u64 = self.bits.iter().map(|b| b.tokens).sum();
-        if !self.whole && used > own { self.bits.insert(0, Bit { tokens: used - own, ..Bit::new(Sort::Rest, "", "现在的 LiteMiyu 还不能列出这一部分。它包括提示词、工具的说明，还有压缩以后的历史。\n\n这里的数字是总数减去其他部分得到的。") }); }
+        if !self.whole && used > own { self.bits.insert(0, Bit { tokens: used - own, ..Bit::new(Sort::Rest, "", tr("现在的 LiteMiyu 还不能列出这一部分。它包括提示词、工具的说明，还有压缩以后的历史。\n\n这里的数字是总数减去其他部分得到的。")) }); }
         self.all = self.bits.iter().map(|b| b.tokens).sum::<u64>().max(1);
     }
     /// How much there is of each sort, and how many.
@@ -231,20 +232,20 @@ impl App {
         let Some(s) = self.desk.current() else { return col() };
         let u = &s.usage;
         let mut e = col().w_full().grow(1.0).key("shelf").px(14.0).pb(18.0).scroll(self.panel.scroll.at);
-        let Some(c) = self.ctx.as_ref().filter(|c| c.of == s.id) else { return e.child(self.nothing(if u.used == 0 { "说过一句话以后，这里会列出上下文里有什么" } else { "正在读取" }, None)); };
+        let Some(c) = self.ctx.as_ref().filter(|c| c.of == s.id) else { return e.child(self.nothing(if u.used == 0 { tr("说过一句话以后，这里会列出上下文里有什么") } else { tr("正在读取") }, None)); };
         let near = u.size > 0 && u.used * 800 >= u.size * u.line.unwrap_or(80) * 7;
         let used = if u.used > 0 { u.used } else { c.all };
-        e = e.child(row().w_full().h(40.0).gap(8.0).center_y().child(text(context(used, u.size), l.t2, if near || u.bad { t.warn } else { t.ink }).bold().grow(1.0)).child(self.act_on(Some(Sign::Out), "原始内容", "raw", Do::Raw(0)).hint("按发送的顺序看每一部分的原文")));
+        e = e.child(row().w_full().h(40.0).gap(8.0).center_y().child(text(context(used, u.size), l.t2, if near || u.bad { t.warn } else { t.ink }).bold().grow(1.0)).child(self.act_on(Some(Sign::Out), tr("原始内容"), "raw", Do::Raw(0)).hint(tr("按发送的顺序看每一部分的原文"))));
         // How full it is, and of what.
         let sums = c.sums();
         let room = w - 28.0;
         let of = u.size.max(used).max(1) as f32;
         let full = (used as f32 / of * room).clamp(4.0, room);
         let mut bar = row().h(10.0).w(room).radius(5.0).fill(t.soft).key("ctx-bar");
-        for (s, n, _) in &sums { let wide = *n as f32 / c.all as f32 * full; if wide >= 0.5 { bar = bar.child(el::el().h(10.0).w(wide).fill(s.colour(self.is_dark())).key(format!("cb-{s:?}")).hint(format!("{} 约 {}", s.name(), count(*n)))); } }
+        for (s, n, _) in &sums { let wide = *n as f32 / c.all as f32 * full; if wide >= 0.5 { bar = bar.child(el::el().h(10.0).w(wide).fill(s.colour(self.is_dark())).key(format!("cb-{s:?}")).hint(tr!("{} 约 {}", s.name(), count(*n)))); } }
         if let Some(p) = u.line.filter(|_| u.size > 0) { bar = bar.child(el::el().size(2.0, 14.0).pin(Some(p as f32 / 100.0 * room - 1.0), Some(-2.0), None, None).fill(a(t.ink, 0.55))); }
         e = e.child(bar);
-        let about = [u.line.filter(|_| u.size > 0).map(|p| format!("到 {p}% 自动压缩")), (u.folds > 0).then(|| format!("已经压缩 {} 次", u.folds))].into_iter().flatten().collect::<Vec<_>>().join(SEP);
+        let about = [u.line.filter(|_| u.size > 0).map(|p| tr!("到 {}% 自动压缩", p)), (u.folds > 0).then(|| tr!("已经压缩 {} 次", u.folds))].into_iter().flatten().collect::<Vec<_>>().join(SEP);
         if !about.is_empty() { e = e.child(row().pt(6.0).child(self.small(about, t.faint))); }
         // Each sort, and what there is of it.
         let mut list = col().w_full().pt(10.0);
@@ -262,12 +263,12 @@ impl App {
                 let name = if b.name.is_empty() { s.name() } else { &b.name };
                 list = list.child(row().key(format!("ci-{i}")).label(name).w_full().h(28.0).pl(25.0).pr(29.0).gap(8.0).radius(l.r10).center_y().hover(t.over).on_press(Do::Raw(*i)).child(text(name, l.t4, t.dim).cut(Cut::End).grow(1.0)).child(self.small(count(b.tokens), t.faint)));
             }
-            if v.len() > most { list = list.child(row().h(28.0).pl(16.0).center_y().child(if self.ctx_all { self.small(format!("另外 {} 项在“原始内容”里", v.len() - most), t.faint) } else { self.act_on(None, format!("全部 {} 项", v.len()), "ctx-all", Do::SortAll) })); }
+            if v.len() > most { list = list.child(row().h(28.0).pl(16.0).center_y().child(if self.ctx_all { self.small(tr!("另外 {} 项在“原始内容”里", v.len() - most), t.faint) } else { self.act_on(None, tr!("全部 {} 项", v.len()), "ctx-all", Do::SortAll) })); }
         }
-        e = e.child(list).child(row().w_full().px(8.0).pt(6.0).child(text(if c.whole { "总数由模型报告，各部分是估算的。" } else { "总数由模型报告，各部分是按对话的内容估算的。" }, l.t4, t.faint).cut(Cut::Wrap(3)).line(l.t4 * 1.45)));
+        e = e.child(list).child(row().w_full().px(8.0).pt(6.0).child(text(if c.whole { tr("总数由模型报告，各部分是估算的。") } else { tr("总数由模型报告，各部分是按对话的内容估算的。") }, l.t4, t.faint).cut(Cut::Wrap(3)).line(l.t4 * 1.45)));
         // What each turn took.
         let turns: Vec<(u32, [u64; 3])> = s.turns.iter().filter_map(|t| Some((t.key, t.end.as_ref()?.took?))).filter(|t| t.1[0] + t.1[2] > 0).collect();
-        if !turns.is_empty() || u.total > 0 { e = e.child(row().w_full().pt(20.0).pb(6.0).child(self.small("用量", t.faint))); }
+        if !turns.is_empty() || u.total > 0 { e = e.child(row().w_full().pt(20.0).pb(6.0).child(self.small(tr("用量"), t.faint))); }
         if turns.len() > 1 {
             let v = &turns[turns.len().saturating_sub(BARS)..];
             let most = v.iter().map(|t| t.1[0] + t.1[2]).max().unwrap_or(1).max(1) as f32;
@@ -276,19 +277,19 @@ impl App {
             let dark = self.is_dark();
             e = e.child(row().w(room).h(high).gap(2.0).children(v.iter().map(|(k, [i, c, o])| {
                 let h = |n: u64| (n as f32 / most * high).max(if n > 0 { 1.0 } else { 0.0 });
-                col().key(format!("cu-{k}")).w(wide).h(high).on_press(Do::Jump(*k)).hint(format!("输入 {}，缓存命中 {}，输出 {}，点击跳到这一轮", count(*i), part(*c, (*i).max(1)), count(*o))).child(el::el().grow(1.0))
+                col().key(format!("cu-{k}")).w(wide).h(high).on_press(Do::Jump(*k)).hint(tr!("输入 {}，缓存命中 {}，输出 {}，点击跳到这一轮", count(*i), part(*c, (*i).max(1)), count(*o))).child(el::el().grow(1.0))
                     .child(col().w_full().radius(2.0).child(el::el().w_full().h(h(*o)).fill(Sort::Say.colour(dark))).child(el::el().w_full().h(h(i.saturating_sub(*c))).fill(Sort::User.colour(dark))).child(el::el().w_full().h(h(*c)).fill(a(Sort::User.colour(dark), 0.35))))
             })));
             let key = |c: Color, s: &str| row().gap(6.0).center_y().child(el::el().size(8.0, 8.0).radius(2.5).fill(c)).child(self.small(s, t.faint));
-            e = e.child(row().pt(8.0).pb(6.0).gap(14.0).child(key(Sort::Say.colour(dark), "输出")).child(key(Sort::User.colour(dark), "新的输入")).child(key(a(Sort::User.colour(dark), 0.35), "缓存命中")));
+            e = e.child(row().pt(8.0).pb(6.0).gap(14.0).child(key(Sort::Say.colour(dark), tr("输出"))).child(key(Sort::User.colour(dark), tr("新的输入"))).child(key(a(Sort::User.colour(dark), 0.35), tr("缓存命中"))));
         }
         let pair = |k: &str, v: String| row().w_full().h(26.0).center_y().child(self.small(k, t.dim).grow(1.0)).child(self.small(v, t.ink));
         if u.total > 0 {
-            e = e.child(pair("共", format!("{} token", count(u.total)))).child(pair("输入", count(u.input))).child(pair("输出", count(u.output)));
-            if u.input > 0 { e = e.child(pair("缓存命中", part(u.cached, u.input))); }
+            e = e.child(pair(tr("共"), format!("{} token", count(u.total)))).child(pair(tr("输入"), count(u.input))).child(pair(tr("输出"), count(u.output)));
+            if u.input > 0 { e = e.child(pair(tr("缓存命中"), part(u.cached, u.input))); }
         }
-        if !u.cost.is_empty() { e = e.child(pair("花费", u.cost.clone())); }
-        if s.agent.is_none() && s.busy.is_none() { e = e.child(row().pt(16.0).gap(8.0).child(self.plain("压缩上下文", Some(Sign::Zip), "ctx-zip", Do::Order("/compact"))).child(self.plain("清空上下文", Some(Sign::Bin), "ctx-clear", Do::Order("/clear")))); }
+        if !u.cost.is_empty() { e = e.child(pair(tr("花费"), u.cost.clone())); }
+        if s.agent.is_none() && s.busy.is_none() { e = e.child(row().pt(16.0).gap(8.0).child(self.plain(tr("压缩上下文"), Some(Sign::Zip), "ctx-zip", Do::Order("/compact"))).child(self.plain(tr("清空上下文"), Some(Sign::Bin), "ctx-clear", Do::Order("/clear")))); }
         e
     }
     /// Those that are listed in the window, by where they are.
@@ -301,13 +302,13 @@ impl App {
         let (w, h) = (1080f32.min(s.w - 40.0), 780f32.min(s.h - 40.0));
         let slim = w < 640.0;
         let side = if slim { 190.0 } else { 300.0 };
-        let shut = || self.button(Sign::Close, l.h32, l.r6, 14.0, "no", "关闭（Esc）", Do::No);
+        let shut = || self.button(Sign::Close, l.h32, l.r6, 14.0, "no", tr("关闭（Esc）"), Do::No);
         let mut e = col().key("dialog").w(w).h(h).radius(l.r16).fill(crate::look::over(t.menu, t.view)).border(t.edge).shadow(40.0).on_press(Do::Nothing);
         let Some(c) = &self.ctx else { return self.shaded(e.child(row().w_full().padding(12.0).child(el::el().grow(1.0)).child(shut()))); };
         let v = self.raw_list();
         let has = |n: u8| n == 0 || c.bits.iter().any(|b| b.part() == n);
         let way = |n: u8, s: &'static str| row().key(format!("rf-{n}")).label(s).h(l.h32 - 4.0).px(if slim { 7.0 } else { 10.0 }).center_y().radius((l.r10 - 2.0).max(0.0)).on_press(Do::RawOnly(n)).child(self.small(s, if self.raw.filter == n { t.ink } else { t.dim }));
-        let ways = row().padding(2.0).radius(l.r10).fill(t.soft).child(mark("raw-way", Some(&format!("rf-{}", self.raw.filter)), (l.r10 - 2.0).max(0.0), t.pick)).children([(0, "全部"), (1, "提示词"), (2, "工具"), (3, "对话")].into_iter().filter(|n| has(n.0)).map(|(n, s)| way(n, s)));
+        let ways = row().padding(2.0).radius(l.r10).fill(t.soft).child(mark("raw-way", Some(&format!("rf-{}", self.raw.filter)), (l.r10 - 2.0).max(0.0), t.pick)).children([(0, tr("全部")), (1, tr("提示词")), (2, tr("工具")), (3, tr("对话"))].into_iter().filter(|n| has(n.0)).map(|(n, s)| way(n, s)));
         // Only those in sight are there.
         let room = h - 56.0 - 46.0;
         let at = self.raw.list.at;
@@ -320,12 +321,12 @@ impl App {
             row().key(format!("ri-{i}")).label(name).w_full().h(ITEM).px(10.0).gap(10.0).radius(l.r10).center_y().fill(if on { t.pick } else { [0; 4] }).hover(t.over).on_press(Do::RawAt(*i)).child(self.dot(b.sort))
                 .child(col().grow(1.0).child(self.t(name, t.ink)).child(row().w_full().child(self.small(b.sort.name(), t.faint).grow(1.0)).child(self.small(count(b.tokens), t.faint))))
         })).child(el::el().w_full().h((v.len() - to) as f32 * ITEM + 8.0));
-        let left = col().w(side).h(h).child(row().w_full().h(56.0).pl(18.0).center_y().child(text("原始内容", l.t2, t.ink).bold())).child(row().w_full().h(46.0).pl(14.0).child(ways)).child(list);
+        let left = col().w(side).h(h).child(row().w_full().h(56.0).pl(18.0).center_y().child(text(tr("原始内容"), l.t2, t.ink).bold())).child(row().w_full().h(46.0).pl(14.0).child(ways)).child(list);
         let b = c.bits.get(self.raw.at);
         let head = row().w_full().h(56.0).pl(18.0).pr(12.0).gap(8.0).center_y().child(match b {
-            Some(b) => col().grow(1.0).child(text(if b.name.is_empty() { b.sort.name() } else { &b.name }, l.t3, t.ink).bold().cut(Cut::End)).child(self.small(format!("{}{SEP}约 {} token{SEP}{} 个字符", b.sort.name(), count(b.tokens), b.text.chars().count() + b.out.as_ref().map_or(0, |o| o.chars().count())), t.faint)),
+            Some(b) => col().grow(1.0).child(text(if b.name.is_empty() { b.sort.name() } else { &b.name }, l.t3, t.ink).bold().cut(Cut::End)).child(self.small(tr!("{}{}约 {} token{}{} 个字符", b.sort.name(), SEP, count(b.tokens), SEP, b.text.chars().count() + b.out.as_ref().map_or(0, |o| o.chars().count())), t.faint)),
             None => col().grow(1.0),
-        }).children(b.map(|_| self.button(Sign::Copy, l.h32, l.r6, 14.0, "raw-copy", "复制", Do::RawCopy))).child(shut());
+        }).children(b.map(|_| self.button(Sign::Copy, l.h32, l.r6, 14.0, "raw-copy", tr("复制"), Do::RawCopy))).child(shut());
         e = e.child(row().w_full().h(h).child(left).child(el::el().w(1.0).h(h).fill(t.line)).child(col().grow(1.0).h(h).child(head).child(el::el().key("leaf").w_full().grow(1.0))));
         self.shaded(e)
     }

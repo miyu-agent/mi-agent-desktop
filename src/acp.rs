@@ -8,13 +8,15 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::words::tr;
+
 /// What an answer says went wrong.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Fault { pub code: i64, pub text: String, pub data: Value }
 impl Fault {
-    fn of(e: &Value) -> Self { Fault { code: e["code"].as_i64().unwrap_or(0), text: e["message"].as_str().unwrap_or("出错了").into(), data: e["data"].clone() } }
+    fn of(e: &Value) -> Self { Fault { code: e["code"].as_i64().unwrap_or(0), text: e["message"].as_str().unwrap_or(tr("出错了")).into(), data: e["data"].clone() } }
     /// The program ended before it could answer.
-    pub fn gone() -> Self { Fault { code: 0, text: "LiteMiyu 已经退出".into(), data: Value::Null } }
+    pub fn gone() -> Self { Fault { code: 0, text: tr("LiteMiyu 已经退出").into(), data: Value::Null } }
 }
 #[derive(Debug)]
 pub enum Heard { Answer(u64, Result<Value, Fault>), Told(String, Value), /** It ended. */ Gone }
@@ -39,7 +41,7 @@ impl<T> Link<T> {
         let known = program.contains('/') || std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(program).is_file()));
         let mut c = if !known && own.is_file() { Command::new(own) } else { Command::new(program) };
         c.arg("acp").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(log.map_or_else(Stdio::null, Stdio::from));
-        let mut child = c.spawn().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { format!("找不到程序 {program}") } else { format!("{program} 无法启动：{e}") })?;
+        let mut child = c.spawn().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { tr!("找不到程序 {}", program) } else { tr!("{} 无法启动：{}", program, e) })?;
         let (mut stdin, stdout) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
         // It may be slow to read, and nobody here is to wait for that.
         let (to, lines) = mpsc::channel::<String>();

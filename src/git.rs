@@ -13,6 +13,7 @@ use qingqi::window::Waker;
 
 use crate::sides::One;
 use crate::talk::clean;
+use crate::words::{tr, tr_as, zh};
 
 /// More of a file than this isn't read, and more lines than this aren't shown.
 const MOST: usize = 2 << 20;
@@ -28,7 +29,7 @@ const SUMS: usize = 40;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum How { Changed, New, Gone, Moved, /** Both sides have changed it. */ Torn }
-impl How { /** In a word, on a mark beside the name. */ pub fn word(self) -> &'static str { match self { How::Changed => "修改", How::New => "新建", How::Gone => "删除", How::Moved => "改名", How::Torn => "冲突" } }
+impl How { /** In a word, on a mark beside the name. */ pub fn word(self) -> &'static str { tr_as(match self { How::Changed => zh!("修改"), How::New => zh!("新建"), How::Gone => zh!("删除"), How::Moved => zh!("改名"), How::Torn => zh!("冲突") }, "file") }
     pub fn letter(self) -> &'static str { match self { How::Changed => "M", How::New => "A", How::Gone => "D", How::Moved => "R", How::Torn => "U" } }
     pub fn of(l: &str) -> Option<How> { [How::Changed, How::New, How::Gone, How::Moved, How::Torn].into_iter().find(|h| h.letter() == l) } }
 #[derive(Clone, PartialEq, Debug, Hash)]
@@ -79,7 +80,7 @@ pub enum Op {
     Push, Pull, Fetch, /** Pulls, and pushes if that went well. */ Sync, /** Takes back the last commit. What was in it is prepared again. */ Undo,
     Switch(String), Branch(String), /** A new branch that begins at a commit. */ BranchAt(String, String), Init, /** Has a message written for what's prepared, or for everything if nothing is: the program that asks the AI, and which model. */ Words { agent: String, model: String },
 }
-impl Op { pub fn said(&self) -> &'static str { match self { Op::Stage(_) => "正在暂存", Op::Unstage(_) => "正在取消暂存", Op::Commit { .. } => "正在提交", Op::Push => "正在推送", Op::Pull => "正在拉取", Op::Fetch => "正在获取", Op::Sync => "正在同步", Op::Undo => "正在撤销提交", Op::Switch(_) | Op::Branch(_) | Op::BranchAt(..) => "正在切换分支", Op::Drop(_) => "正在放弃改动", Op::Init => "正在建立仓库", Op::Words { .. } => "正在写提交说明" } } }
+impl Op { pub fn said(&self) -> &'static str { match self { Op::Stage(_) => tr("正在暂存"), Op::Unstage(_) => tr("正在取消暂存"), Op::Commit { .. } => tr("正在提交"), Op::Push => tr("正在推送"), Op::Pull => tr("正在拉取"), Op::Fetch => tr("正在获取"), Op::Sync => tr("正在同步"), Op::Undo => tr("正在撤销提交"), Op::Switch(_) | Op::Branch(_) | Op::BranchAt(..) => tr("正在切换分支"), Op::Drop(_) => tr("正在放弃改动"), Op::Init => tr("正在建立仓库"), Op::Words { .. } => tr("正在写提交说明") } } }
 
 /// Files, and lines that are new and gone.
 type Sum = (u32, u32, u32);
@@ -104,7 +105,7 @@ impl Git {
         std::thread::spawn(move || { t.send(f()).ok(); w.wake(); });
     }
     /// Which commit something is from, for people.
-    pub fn told(r: &Repo, id: &str) -> String { let title = r.log.iter().find(|c| c.id == id).map_or("", |c| &c.title); format!("提交 {}{}{title}", &id[..id.len().min(7)], if title.is_empty() { "" } else { crate::say::SEP }) }
+    pub fn told(r: &Repo, id: &str) -> String { let title = r.log.iter().find(|c| c.id == id).map_or("", |c| &c.title); tr!("提交 {}{}{}", &id[..id.len().min(7)], if title.is_empty() { "" } else { crate::say::SEP }, title) }
     pub fn repo(&self) -> Option<&Repo> { match &self.found { Some(Found::Repo(r)) => Some(r), _ => None } }
     /// Looks at this folder, and once more if it's looked at already, as something may have changed since it began.
     pub fn look(&mut self, dir: &str) {
@@ -115,7 +116,8 @@ impl Git {
         let (wide, most) = (self.wide, self.most);
         self.aside(move || { let f = find(&dir, wide, most); Came::Found(dir, f) });
     }
-    fn anew(&mut self) { if let Some(d) = self.dir.clone() { self.look(&d.to_string_lossy()); } }
+    /// Looks at the same folder again.
+    pub fn anew(&mut self) { if let Some(d) = self.dir.clone() { self.look(&d.to_string_lossy()); } }
     /// The log is of everything from now on, or only of what's checked out.
     pub fn widen(&mut self, wide: bool) { if self.wide != wide { (self.wide, self.most) = (wide, COMMITS); self.anew(); } }
     /// Has more commits read, if there are more.
@@ -207,7 +209,7 @@ pub fn told(root: &Path, v: &[File], of: &Of, named: bool) -> String {
 }
 /// All that isn't committed.
 pub fn all(r: &Repo) -> String {
-    let parts = [("已暂存", true, &r.staged), ("冲突", false, &r.torn), ("没有暂存", false, &r.files)];
+    let parts = [(tr("已暂存"), true, &r.staged), (tr("冲突"), false, &r.torn), (tr("没有暂存"), false, &r.files)];
     let many = parts.iter().filter(|p| !p.2.is_empty()).count() > 1;
     parts.iter().filter(|p| !p.2.is_empty()).map(|(name, staged, v)| format!("{}{}", if many { format!("## {name}\n\n") } else { String::new() }, told(&r.root, v, &Of { staged: *staged, ..Of::default() }, true))).collect()
 }
@@ -237,15 +239,15 @@ fn held(e: &str) -> Option<String> {
     (!files.is_empty()).then(|| some(&files))
 }
 /// The first few names.
-fn some<S: AsRef<str>>(v: &[S]) -> String { v.iter().take(3).map(AsRef::as_ref).collect::<Vec<_>>().join("、") + &if v.len() > 3 { format!(" 等 {} 个文件", v.len()) } else { String::new() } }
+pub fn some<S: AsRef<str>>(v: &[S]) -> String { let s = v.iter().take(3).map(AsRef::as_ref).collect::<Vec<_>>().join(tr("、")); if v.len() > 3 { tr!("{} 等 {} 个文件", s, v.len()) } else { s } }
 /// Why git didn't, for people.
 fn refused(to: &str, e: &str) -> String {
-    if let Some(v) = held(e) { return format!("没有切换：{v} 的改动还没提交，和 {to} 里的有冲突"); }
-    if let Some((_, at)) = e.split_once("already used by worktree at ").or_else(|| e.split_once("already checked out at ")) { return format!("没有切换：{to} 已经在另一个目录里打开了，在 {}", crate::keep::short(at.trim().trim_matches('\''))); }
-    if e.contains("resolve your current index") { return "没有切换：先解决冲突".into(); }
-    if let Some((_, what)) = e.split_once("cannot switch branch ") { return format!("没有切换：正在 {}，先完成或者放弃它", what.lines().next().unwrap_or_default().trim_start_matches("while ").trim_start_matches("in the middle of ").trim_start_matches("a ").trim_start_matches("an ").trim_end_matches(" session")); }
-    if e.contains("already exists") { return format!("没有新建：已经有 {to} 这个分支了"); }
-    format!("没有切换：{}", brief(e))
+    if let Some(v) = held(e) { return tr!("没有切换：{} 的改动还没提交，和 {} 里的有冲突", v, to); }
+    if let Some((_, at)) = e.split_once("already used by worktree at ").or_else(|| e.split_once("already checked out at ")) { return tr!("没有切换：{} 已经在另一个目录里打开了，在 {}", to, crate::keep::short(at.trim().trim_matches('\''))); }
+    if e.contains("resolve your current index") { return tr("没有切换：先解决冲突").into(); }
+    if let Some((_, what)) = e.split_once("cannot switch branch ") { return tr!("没有切换：正在 {}，先完成或者放弃它", what.lines().next().unwrap_or_default().trim_start_matches("while ").trim_start_matches("in the middle of ").trim_start_matches("a ").trim_start_matches("an ").trim_end_matches(" session")); }
+    if e.contains("already exists") { return tr!("没有新建：已经有 {} 这个分支了", to); }
+    tr!("没有切换：{}", brief(e))
 }
 /// Why it didn't work out with a remote, for people.
 fn astray(e: &str) -> String {
@@ -253,14 +255,14 @@ fn astray(e: &str) -> String {
     if let Some(l) = e.lines().find(|l| l.contains("[remote rejected]")) {
         // It may have said more about that itself.
         let v: Vec<&str> = e.lines().filter_map(|l| l.strip_prefix("remote:")).map(str::trim).filter(|l| !l.is_empty()).take(4).collect();
-        return format!("远程仓库拒绝了：{}", if v.is_empty() { l.rsplit_once('(').map_or(l, |l| l.1.trim_end_matches(')')).to_owned() } else { v.join("\n") });
+        return tr!("远程仓库拒绝了：{}", if v.is_empty() { l.rsplit_once('(').map_or(l, |l| l.1.trim_end_matches(')')).to_owned() } else { v.join("\n") });
     }
-    if has(&["[rejected]"]) { return "远程仓库里有这里没有的提交，先拉取".into(); }
-    if has(&["Could not resolve host", "Connection refused", "Connection timed out", "Connection reset", "Network is unreachable", "No route to host", "Failed to connect", "Couldn't connect"]) { return "连不上远程仓库，检查网络".into(); }
-    if has(&["Host key verification failed"]) { return "还没有信任过这个服务器，先在终端里连接一次".into(); }
-    if has(&["Authentication failed", "could not read Username", "could not read Password", "terminal prompts disabled", "Permission denied (", "Invalid username or token"]) { return "远程仓库不接受登录，检查密钥或者登录信息".into(); }
-    if has(&["ouldn't find remote ref", "no such ref was fetched"]) { return "远程仓库里已经没有这个分支".into(); }
-    if has(&["does not appear to be a git repository", "Repository not found", "repository not found", "does not exist"]) { return "找不到远程仓库，检查地址".into(); }
+    if has(&["[rejected]"]) { return tr("远程仓库里有这里没有的提交，先拉取").into(); }
+    if has(&["Could not resolve host", "Connection refused", "Connection timed out", "Connection reset", "Network is unreachable", "No route to host", "Failed to connect", "Couldn't connect"]) { return tr("连不上远程仓库，检查网络").into(); }
+    if has(&["Host key verification failed"]) { return tr("还没有信任过这个服务器，先在终端里连接一次").into(); }
+    if has(&["Authentication failed", "could not read Username", "could not read Password", "terminal prompts disabled", "Permission denied (", "Invalid username or token"]) { return tr("远程仓库不接受登录，检查密钥或者登录信息").into(); }
+    if has(&["ouldn't find remote ref", "no such ref was fetched"]) { return tr("远程仓库里已经没有这个分支").into(); }
+    if has(&["does not appear to be a git repository", "Repository not found", "repository not found", "does not exist"]) { return tr("找不到远程仓库，检查地址").into(); }
     brief(e)
 }
 /// Runs it without a terminal, so that nothing it starts can wait for an answer there. What it wrote comes also if it failed with 1 and had nothing to say about that.
@@ -273,7 +275,7 @@ fn brief(e: &str) -> String {
 fn whole(mut c: Command, input: Option<&[u8]>) -> Result<(Vec<u8>, i32), String> {
     unsafe { c.pre_exec(|| { libc::setsid(); Ok(()) }); }
     let name = c.get_program().to_string_lossy().into_owned();
-    let mut p = c.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { format!("没有安装 {name}") } else { format!("{name}：{e}") })?;
+    let mut p = c.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { tr!("没有安装 {}", name) } else { tr!("{}：{}", name, e) })?;
     // Written from elsewhere, as it may write before it has read everything.
     let feed = input.map(|i| { let (mut to, i) = (p.stdin.take().unwrap(), i.to_vec()); std::thread::spawn(move || { to.write_all(&i).ok(); }) });
     let o = p.wait_with_output().map_err(|e| e.to_string())?;
@@ -284,7 +286,7 @@ fn whole(mut c: Command, input: Option<&[u8]>) -> Result<(Vec<u8>, i32), String>
     let said = said.lines().filter(|l| !l.starts_with("hint:") && !l.trim().is_empty()).collect::<Vec<_>>().join("\n");
     if !said.is_empty() { return Err(said); }
     let t = String::from_utf8_lossy(&o.stdout).trim().lines().last().unwrap_or_default().to_owned();
-    Err(if t.is_empty() { format!("{name} 没有完成") } else { t })
+    Err(if t.is_empty() { tr!("{} 没有完成", name) } else { t })
 }
 pub fn say(v: &[u8]) -> String { String::from_utf8_lossy(v).trim_end_matches('\n').to_owned() }
 fn words(v: &[u8]) -> Vec<String> { String::from_utf8_lossy(v).split('\0').map(str::to_owned).collect() }
@@ -306,7 +308,7 @@ fn basis(root: &Path) -> Result<Repo, String> {
     r.remotes = say(&look(&["remote"]).unwrap_or_default()).lines().map(Into::into).collect();
     // A branch that follows another one here has nobody to push to.
     if r.upstream.as_ref().is_some_and(|u| !r.remotes.iter().any(|m| u.starts_with(&format!("{m}/")))) { (r.upstream, r.ahead, r.behind) = (None, 0, 0); }
-    const MIDST: [(&str, &str); 5] = [("rebase-merge", "变基"), ("rebase-apply", "变基"), ("MERGE_HEAD", "合并"), ("CHERRY_PICK_HEAD", "拣选"), ("REVERT_HEAD", "还原")];
+    const MIDST: [(&str, &str); 5] = [("rebase-merge", zh!("变基")), ("rebase-apply", zh!("变基")), ("MERGE_HEAD", zh!("合并")), ("CHERRY_PICK_HEAD", zh!("拣选")), ("REVERT_HEAD", zh!("还原"))];
     let mut a = vec!["rev-parse"];
     for m in MIDST { a.extend(["--git-path", m.0]); }
     r.midst = say(&look(&a).unwrap_or_default()).lines().zip(MIDST).find(|(p, _)| root.join(p).exists()).map(|(_, m)| m.1);
@@ -471,8 +473,8 @@ pub fn listed(o: &[u8]) -> Vec<File> {
 pub fn diff(root: &Path, f: &File, of: &Of) -> Diff {
     const HOW: [&str; 4] = ["--no-ext-diff", "--no-textconv", "-M", "--no-color"];
     let fresh = f.fresh && of.commit.is_none() && !of.staged;
-    if fresh && std::fs::symlink_metadata(root.join(&f.path)).is_ok_and(|m| m.len() > MOST as u64) { return Diff { hunks: vec![], note: Some("文件太大，没有显示") }; }
-    if fresh && f.path.ends_with('/') { return Diff { hunks: vec![], note: Some("这是另一个 git 仓库") }; }
+    if fresh && std::fs::symlink_metadata(root.join(&f.path)).is_ok_and(|m| m.len() > MOST as u64) { return Diff { hunks: vec![], note: Some(zh!("文件太大，没有显示")) }; }
+    if fresh && f.path.ends_with('/') { return Diff { hunks: vec![], note: Some(zh!("这是另一个 git 仓库")) }; }
     // A path that begins with a line is no option there, but one of another kind.
     let own = format!("./{}", f.path);
     let mut a: Vec<&str> = vec![];
@@ -486,7 +488,7 @@ pub fn diff(root: &Path, f: &File, of: &Of) -> Diff {
         }
     }
     if !fresh { a.extend(f.was.as_deref()); a.push(&f.path); }
-    match git(root, true, &a, None) { Ok(o) => parse(&String::from_utf8_lossy(&o[..o.len().min(MOST)])), Err(_) => Diff { hunks: vec![], note: Some("读不出改动") } }
+    match git(root, true, &a, None) { Ok(o) => parse(&String::from_utf8_lossy(&o[..o.len().min(MOST)])), Err(_) => Diff { hunks: vec![], note: Some(zh!("读不出改动")) } }
 }
 pub fn parse(s: &str) -> Diff {
     let mut d = Diff::default();
@@ -502,13 +504,13 @@ pub fn parse(s: &str) -> Diff {
                 let Some((x, y)) = r.split_once(" +") else { continue };
                 ((a, left), (b, right)) = (one(x), one(y));
                 d.hunks.push(Hunk { at: b.max(1), old: a.max(1), about: about.trim().into(), lines: vec![] });
-            } else if l.starts_with("Binary files ") || l.starts_with("GIT binary patch") { d.note = Some("不是文本文件"); }
-            else if l.starts_with("@@@ ") { d.note = Some("两边都改过，先解决冲突"); return d; }
+            } else if l.starts_with("Binary files ") || l.starts_with("GIT binary patch") { d.note = Some(zh!("不是文本文件")); }
+            else if l.starts_with("@@@ ") { d.note = Some(zh!("两边都改过，先解决冲突")); return d; }
             continue;
         }
         let Some(h) = d.hunks.last_mut() else { continue };
         n += 1;
-        if n > LINES { d.note = Some("后面还有，没有全部显示"); break; }
+        if n > LINES { d.note = Some(zh!("后面还有，没有全部显示")); break; }
         let (sign, text) = match l.chars().next() { Some(c @ ('+' | '-' | ' ')) => (c, &l[1..]), Some('\\') => { n -= 1; continue } _ => (' ', l) };
         let at = if sign == '-' { a } else { b };
         if sign != '+' { a += 1; left = left.saturating_sub(1); }
@@ -544,23 +546,23 @@ fn unstage(root: &Path, v: &[File], was: &[u8]) -> Result<(), String> {
 /// The commit that's checked out, or empty.
 fn head(root: &Path) -> String { git(root, true, &["rev-parse", "--verify", "--quiet", "HEAD"], None).map(|o| say(&o)).unwrap_or_default() }
 /// The last commit may be changed: it's the one that the user sees, and nobody else has it.
-fn mine(root: &Path, r: &Repo, what: &str) -> Result<(), String> {
-    if r.unborn { return Err("还没有提交".into()); }
-    if let Some(m) = r.midst { return Err(format!("正在{m}，不能{what}上一个提交")); }
-    if head(root) != r.head { return Err("仓库刚刚有变化，请再试一次".into()); }
-    if many(root, &["HEAD", "--not", "--remotes"]) == 0 { return Err(format!("上一个提交已经推送，不能{what}")); }
+fn mine(root: &Path, r: &Repo, undo: bool) -> Result<(), String> {
+    if r.unborn { return Err(tr("还没有提交").into()); }
+    if let Some(m) = r.midst { return Err(if undo { tr!("正在{}，不能撤销上一个提交", tr_as(m, "git")) } else { tr!("正在{}，不能修改上一个提交", tr_as(m, "git")) }); }
+    if head(root) != r.head { return Err(tr("仓库刚刚有变化，请再试一次").into()); }
+    if many(root, &["HEAD", "--not", "--remotes"]) == 0 { return Err(if undo { tr("上一个提交已经推送，不能撤销") } else { tr("上一个提交已经推送，不能修改") }.into()); }
     Ok(())
 }
 /// Takes back what was changed in the files themselves. What git never had goes to the bin, and the others become what's prepared.
 fn toss(root: &Path, v: &[File]) -> Result<String, String> {
-    if v.iter().any(|f| f.how == How::Torn) { return Err("先解决冲突，再放弃改动".into()); }
-    if let Some(f) = v.iter().find(|f| f.path.ends_with('/')) { return Err(format!("没有放弃：{} 是另一个 git 仓库", f.path)); }
+    if v.iter().any(|f| f.how == How::Torn) { return Err(tr("先解决冲突，再放弃改动").into()); }
+    if let Some(f) = v.iter().find(|f| f.path.ends_with('/')) { return Err(tr!("没有放弃：{} 是另一个 git 仓库", f.path)); }
     let is_new = |f: &&File| matches!(f.how, How::New | How::Moved);
     let told: Vec<&str> = v.iter().filter(is_new).filter(|f| !f.fresh).map(|f| &*f.path).collect();
     if !told.is_empty() {
         // Something that's prepared isn't meant here.
         let new = words(&git(root, true, &["diff", "--name-only", "--no-renames", "--diff-filter=A", "-z"], None)?);
-        if told.iter().any(|t| !new.iter().any(|n| n == t)) { return Err("仓库刚刚有变化，请再试一次".into()); }
+        if told.iter().any(|t| !new.iter().any(|n| n == t)) { return Err(tr("仓库刚刚有变化，请再试一次").into()); }
     }
     let bins: Vec<PathBuf> = v.iter().filter(is_new).map(|f| root.join(&f.path)).filter(|p| std::fs::symlink_metadata(p).is_ok()).collect();
     for b in bins.chunks(200) {
@@ -575,22 +577,22 @@ fn toss(root: &Path, v: &[File]) -> Result<String, String> {
         // Git would clear the way for a file, with everything that's there now.
         let at = root.join(p);
         let is = |p: &Path, dir: bool| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir() == dir);
-        if is(&at, true) && std::fs::read_dir(&at).is_ok_and(|mut d| d.next().is_some()) { return Err(format!("没有恢复：{p} 现在是一个目录")); }
-        if let Some(a) = at.ancestors().skip(1).take_while(|a| *a != root).find(|a| is(a, false)) { return Err(format!("没有恢复 {p}：{} 现在不是目录", a.strip_prefix(root).unwrap_or(a).display())); }
+        if is(&at, true) && std::fs::read_dir(&at).is_ok_and(|mut d| d.next().is_some()) { return Err(tr!("没有恢复：{} 现在是一个目录", p)); }
+        if let Some(a) = at.ancestors().skip(1).take_while(|a| *a != root).find(|a| is(a, false)) { return Err(tr!("没有恢复 {}：{} 现在不是目录", p, a.strip_prefix(root).unwrap_or(a).display())); }
     }
     if !back.is_empty() { git(root, false, &["restore", "--worktree", "--no-recurse-submodules", LIST[0], LIST[1]], Some(&listing(&back)))?; }
-    Ok(if back.is_empty() { "已移到回收站" } else if bins.is_empty() { "已放弃改动" } else { "已放弃改动，新文件移到了回收站" }.into())
+    Ok(if back.is_empty() { tr("已移到回收站") } else if bins.is_empty() { tr("已放弃改动") } else { tr("已放弃改动，新文件移到了回收站") }.into())
 }
 fn commit(root: &Path, r: &Repo, text: &str, all: &[File], amend: bool) -> Result<String, String> {
-    if !r.torn.is_empty() { return Err(format!("没有提交：先解决 {} 的冲突", some(&r.torn.iter().map(|f| &*f.path).collect::<Vec<_>>()))); }
-    if text.is_empty() && !amend && r.midst.is_none() { return Err("先写提交说明".into()); }
-    if amend { mine(root, r, "修改")?; }
+    if !r.torn.is_empty() { return Err(tr!("没有提交：先解决 {} 的冲突", some(&r.torn.iter().map(|f| &*f.path).collect::<Vec<_>>()))); }
+    if text.is_empty() && !amend && r.midst.is_none() { return Err(tr("先写提交说明").into()); }
+    if amend { mine(root, r, false)?; }
     let was = kept(root, all)?;
     stage(root, all)?;
     let made = (|| {
         let n = words(&git(root, true, &["diff", "--cached", "--name-only", "--no-ext-diff", "-M", "-z"], None)?).iter().filter(|p| !p.is_empty()).count();
-        if n == 0 && !amend && r.midst.is_none() { return Err("没有暂存的改动".into()); }
-        if n == 0 && amend && text.is_empty() { return Err("没有要修改的内容".into()); }
+        if n == 0 && !amend && r.midst.is_none() { return Err(tr("没有暂存的改动").into()); }
+        if n == 0 && amend && text.is_empty() { return Err(tr("没有要修改的内容").into()); }
         let msg = tmp(text)?;
         let file = format!("--file={}", msg.0.display());
         let mut a = vec!["commit", "--quiet"];
@@ -598,32 +600,33 @@ fn commit(root: &Path, r: &Repo, text: &str, all: &[File], amend: bool) -> Resul
         // The message that git has ready for a merge has remarks in it.
         if text.is_empty() { a.push("--no-edit"); if !amend { a.push("--cleanup=strip"); } } else { a.extend([&*file, "--cleanup=whitespace"]); }
         git(root, false, &a, None).map_err(|e| {
-            if git(root, true, &["var", "GIT_COMMITTER_IDENT"], None).is_err() || git(root, true, &["var", "GIT_AUTHOR_IDENT"], None).is_err() { return "没有提交：git 还不知道你是谁，先设置 user.name 和 user.email".into(); }
-            if amend && git(root, true, &["diff", "--cached", "--name-only", "HEAD~1"], None).is_ok_and(|o| o.is_empty()) { return "没有修改：这样上一个提交里就没有改动了，可以撤销它".into(); }
+            if git(root, true, &["var", "GIT_COMMITTER_IDENT"], None).is_err() || git(root, true, &["var", "GIT_AUTHOR_IDENT"], None).is_err() { return tr("没有提交：git 还不知道你是谁，先设置 user.name 和 user.email").into(); }
+            if amend && git(root, true, &["diff", "--cached", "--name-only", "HEAD~1"], None).is_ok_and(|o| o.is_empty()) { return tr("没有修改：这样上一个提交里就没有改动了，可以撤销它").into(); }
             e
         })?;
-        Ok(if amend { "已修改上一个提交".into() } else if n == 0 { "已提交".into() } else { format!("已提交 {n} 个文件") })
+        Ok(if amend { tr("已修改上一个提交").into() } else if n == 0 { tr("已提交").into() } else { tr!("已提交 {} 个文件", n) })
     })();
     // It's as it was if nothing came of it.
-    if made.is_err() && !all.is_empty() { unstage(root, all, &was).map_err(|e| format!("没有提交，暂存的内容也没能恢复：{e}"))?; }
+    if made.is_err() && !all.is_empty() { unstage(root, all, &was).map_err(|e| tr!("没有提交，暂存的内容也没能恢复：{}", e))?; }
     made
 }
 /// Pushes the branch exactly where it says, whatever is set, and never with force. Tells where to, or nothing if there was nothing to push.
 fn push(root: &Path, r: &Repo) -> Result<Option<String>, String> {
-    let Some((to, new)) = r.goal() else { return Err(if r.branch.is_empty() { "没有推送：不在分支上" } else if r.unborn { "没有推送：还没有提交" } else { "没有推送：还没有添加远程仓库" }.into()) };
+    let Some((to, new)) = r.goal() else { return Err(if r.branch.is_empty() { tr("没有推送：不在分支上") } else if r.unborn { tr("没有推送：还没有提交") } else { tr("没有推送：还没有添加远程仓库") }.into()) };
     let own = format!("refs/heads/{}", r.branch);
-    if new { plainly(root, &["push", "--set-upstream", to.split_once('/').map_or("origin", |t| t.0), &format!("{own}:{own}")]).map_err(|e| format!("没有推送：{}", astray(&e)))?; return Ok(Some(to)); }
+    if new { plainly(root, &["push", "--set-upstream", to.split_once('/').map_or("origin", |t| t.0), &format!("{own}:{own}")]).map_err(|e| tr!("没有推送：{}", astray(&e)))?; return Ok(Some(to)); }
     if many(root, &["@{upstream}..HEAD"]) == 0 { return Ok(None); }
     let v = words(&git(root, true, &["for-each-ref", "--format=%(upstream:remotename)%00%(upstream:remoteref)%00", &own], None)?);
-    let (Some(at), Some(name)) = (v.first().filter(|s| !s.is_empty()), v.get(1).filter(|s| !s.is_empty())) else { return Err(format!("没有推送：找不到 {to}")) };
-    plainly(root, &["push", at, &format!("{own}:{name}")]).map_err(|e| format!("没有推送：{}", astray(&e)))?;
+    let (Some(at), Some(name)) = (v.first().filter(|s| !s.is_empty()), v.get(1).filter(|s| !s.is_empty())) else { return Err(tr!("没有推送：找不到 {}", to)) };
+    plainly(root, &["push", at, &format!("{own}:{name}")]).map_err(|e| tr!("没有推送：{}", astray(&e)))?;
     Ok(Some(to))
 }
 /// Gets what the remote has and puts it together with what's here, as the user has git set up. What can't be put together stays as git leaves it.
-fn pull(root: &Path, r: &Repo) -> Result<String, String> {
-    let Some(up) = &r.upstream else { return Err(if r.branch.is_empty() { "没有拉取：不在分支上" } else { "没有拉取：这个分支还不在远程仓库里" }.into()) };
-    if let Some(m) = r.midst { return Err(format!("没有拉取：正在{m}，先完成它")); }
-    if !r.torn.is_empty() { return Err("没有拉取：先解决冲突".into()); }
+/// Tells what came, and nothing if there was nothing new.
+fn pull(root: &Path, r: &Repo) -> Result<Option<String>, String> {
+    let Some(up) = &r.upstream else { return Err(if r.branch.is_empty() { tr("没有拉取：不在分支上") } else { tr("没有拉取：这个分支还不在远程仓库里") }.into()) };
+    if let Some(m) = r.midst { return Err(tr!("没有拉取：正在{}，先完成它", tr_as(m, "git"))); }
+    if !r.torn.is_empty() { return Err(tr("没有拉取：先解决冲突").into()); }
     let set = |k: &str| git(root, true, &["config", "--get", k], None).ok().map(|o| say(&o)).filter(|v| !v.is_empty());
     let rebase = set(&format!("branch.{}.rebase", r.branch)).or_else(|| set("pull.rebase")).is_some_and(|v| !["false", "no", "off", "0"].contains(&&*v.to_lowercase()));
     let was = head(root);
@@ -632,20 +635,20 @@ fn pull(root: &Path, r: &Repo) -> Result<String, String> {
     if !rebase && set("pull.ff").is_none_or(|v| v != "only") { a.push("--no-rebase"); }
     if let Err(e) = plainly(root, &a) {
         let torn: Vec<String> = words(&git(root, true, &["diff", "--name-only", "--diff-filter=U", "-z"], None).unwrap_or_default()).into_iter().filter(|p| !p.is_empty()).collect();
-        if !torn.is_empty() { return Err(format!("拉取以后有冲突：{}。{}", some(&torn), if rebase { "解决以后在终端里运行 git rebase --continue，运行 git rebase --abort 可以放弃" } else { "解决以后暂存并提交" })); }
-        return Err(format!("没有拉取：{}", if let Some(v) = held(&e) { format!("{v} 的改动还没提交，和远程的有冲突") }
-            else if ["You have unstaged changes", "contains uncommitted changes"].iter().any(|s| e.contains(s)) { "先提交这里的改动".into() }
-            else if e.contains("Not possible to fast-forward") { "两边都有新的提交，git 设置了 pull.ff=only，不合并".into() }
-            else if e.contains("unrelated histories") { "两边的提交没有共同的来源".into() } else { astray(&e) }));
+        if !torn.is_empty() { return Err(tr!("拉取以后有冲突：{}。{}", some(&torn), if rebase { tr("解决以后在终端里运行 git rebase --continue，运行 git rebase --abort 可以放弃") } else { tr("解决以后暂存并提交") })); }
+        return Err(tr!("没有拉取：{}", if let Some(v) = held(&e) { tr!("{} 的改动还没提交，和远程的有冲突", v) }
+            else if ["You have unstaged changes", "contains uncommitted changes"].iter().any(|s| e.contains(s)) { tr("先提交这里的改动").into() }
+            else if e.contains("Not possible to fast-forward") { tr("两边都有新的提交，git 设置了 pull.ff=only，不合并").into() }
+            else if e.contains("unrelated histories") { tr("两边的提交没有共同的来源").into() } else { astray(&e) }));
     }
     let now = head(root);
-    if now == was { return Ok("已经是最新的".into()); }
+    if now == was { return Ok(None); }
     let n = if was.is_empty() { many(root, &["HEAD"]) } else { many(root, &[&format!("{was}..{up}")]) };
     let same = git(root, true, &["rev-parse", "@{upstream}"], None).is_ok_and(|o| say(&o) == now);
-    Ok(format!("已拉取 {n} 个提交{}", if same { "" } else if rebase { "，这里的提交接在后面" } else { "，和这里的合并了" }))
+    Ok(Some(tr!("已拉取 {} 个提交{}", n, if same { "" } else if rebase { tr("，这里的提交接在后面") } else { tr("，和这里的合并了") })))
 }
 fn run(root: &Path, r: &Repo, op: &Op) -> Result<Vec<Did>, String> {
-    tell(root, r, op).map_err(|e| if e.contains("index.lock") { "另一个 git 正在用这个仓库，等它完成再试。没有别的 git 在运行时，删除 .git/index.lock".into() } else { e })
+    tell(root, r, op).map_err(|e| if e.contains("index.lock") { tr("另一个 git 正在用这个仓库，等它完成再试。没有别的 git 在运行时，删除 .git/index.lock").into() } else { e })
 }
 fn tell(root: &Path, r: &Repo, op: &Op) -> Result<Vec<Did>, String> {
     let act = |a: &[&str], i: Option<&[u8]>| git(root, false, a, i);
@@ -658,46 +661,46 @@ fn tell(root: &Path, r: &Repo, op: &Op) -> Result<Vec<Did>, String> {
             let did = commit(root, r, text.trim(), all.as_deref().unwrap_or_default(), *amend)?;
             let after = match then {
                 Then::Nothing => Ok(did),
-                Then::Push => basis(root).and_then(|r| push(root, &r)).map(|t| t.map_or(did.clone(), |t| format!("{did}，推送到 {t}"))).map_err(|e| format!("{did}。{e}")),
-                Then::Sync => { let mut v = basis(root).and_then(|r| tell(root, &r, &Op::Sync)).unwrap_or_else(|e| vec![Did::Bad(e)]); for d in &mut v { if let Did::Said(s) | Did::Bad(s) = d { *s = format!("{did}。{s}"); } } v.insert(0, Did::Committed); return Ok(v); }
+                Then::Push => basis(root).and_then(|r| push(root, &r)).map(|t| t.map_or(did.clone(), |t| tr!("{}，推送到 {}", did, t))).map_err(|e| tr!("{}。{}", did, e)),
+                Then::Sync => { let mut v = basis(root).and_then(|r| tell(root, &r, &Op::Sync)).unwrap_or_else(|e| vec![Did::Bad(e)]); for d in &mut v { if let Did::Said(s) | Did::Bad(s) = d { *s = tr!("{}。{}", did, s); } } v.insert(0, Did::Committed); return Ok(v); }
             };
             Ok(vec![Did::Committed, after.map_or_else(Did::Bad, Did::Said)])
         }
-        Op::Push => push(root, r)?.map_or(Err("没有可以推送的提交".into()), |t| said(format!("已推送到 {t}"))),
+        Op::Push => push(root, r)?.map_or(Err(tr("没有可以推送的提交").into()), |t| said(tr!("已推送到 {}", t))),
         // Files may be others now even if it didn't end well.
-        Op::Pull => Ok(vec![Did::Moved, pull(root, r).map_or_else(Did::Bad, Did::Said)]),
+        Op::Pull => Ok(vec![Did::Moved, pull(root, r).map_or_else(Did::Bad, |t| Did::Said(t.unwrap_or_else(|| tr("已经是最新的").into())))]),
         Op::Sync => {
-            let got = match r.upstream.as_ref().map(|_| pull(root, r)) { Some(Err(e)) => return Ok(vec![Did::Moved, Did::Bad(e)]), Some(Ok(t)) => Some(t), None => None };
+            let got = match r.upstream.as_ref().map(|_| pull(root, r)) { Some(Err(e)) => return Ok(vec![Did::Moved, Did::Bad(e)]), Some(Ok(t)) => t, None => None };
             let sent = basis(root).and_then(|r| push(root, &r));
-            Ok(vec![Did::Moved, match (got, sent) { (Some(g), Ok(Some(t))) => Did::Said(if g.starts_with("已拉取") { format!("{g}，推送到 {t}") } else { format!("已推送到 {t}") }), (None, Ok(Some(t))) => Did::Said(format!("已推送到 {t}")), (g, Ok(None)) => Did::Said(g.unwrap_or_else(|| "已经是最新的".into())), (Some(g), Err(e)) if g.starts_with("已拉取") => Did::Bad(format!("{g}。{e}")), (_, Err(e)) => Did::Bad(e) }])
+            Ok(vec![Did::Moved, match (got, sent) { (Some(g), Ok(Some(t))) => Did::Said(tr!("{}，推送到 {}", g, t)), (None, Ok(Some(t))) => Did::Said(tr!("已推送到 {}", t)), (g, Ok(None)) => Did::Said(g.unwrap_or_else(|| tr("已经是最新的").into())), (Some(g), Err(e)) => Did::Bad(tr!("{}。{}", g, e)), (None, Err(e)) => Did::Bad(e) }])
         }
         Op::Fetch => {
-            let Some(first) = r.remotes.first() else { return Err("没有获取：还没有添加远程仓库".into()) };
+            let Some(first) = r.remotes.first() else { return Err(tr("没有获取：还没有添加远程仓库").into()) };
             let mut a = vec!["fetch"];
             // Without a branch to follow it asks `origin`, which there may not be.
             if r.upstream.is_none() && !r.remotes.iter().any(|m| m == "origin") { a.push(first); }
-            plainly(root, &a).map_err(|e| format!("没有获取：{}", astray(&e)))?;
+            plainly(root, &a).map_err(|e| tr!("没有获取：{}", astray(&e)))?;
             let n = if r.upstream.is_some() && !r.unborn { many(root, &["HEAD..@{upstream}"]) } else { 0 };
-            said(if n > 0 { format!("已获取，有 {n} 个提交可以拉取") } else { "已获取".into() })
+            said(if n > 0 { tr!("已获取，有 {} 个提交可以拉取", n) } else { tr("已获取").into() })
         }
         Op::Undo => {
-            mine(root, r, "撤销")?;
-            match say(&git(root, true, &["rev-list", "--parents", "-n1", "HEAD"], None)?).split(' ').count() { 0 | 1 => return Err("这是第一个提交，不能撤销".into()), 2 => {} _ => return Err("上一个提交是合并，不能撤销".into()) }
+            mine(root, r, true)?;
+            match say(&git(root, true, &["rev-list", "--parents", "-n1", "HEAD"], None)?).split(' ').count() { 0 | 1 => return Err(tr("这是第一个提交，不能撤销").into()), 2 => {} _ => return Err(tr("上一个提交是合并，不能撤销").into()) }
             let text = say(&git(root, true, &["log", "-1", "--no-show-signature", "--encoding=UTF-8", "--format=%B"], None)?);
             act(&["reset", "--quiet", "--soft", "HEAD~1"], None)?;
-            Ok(vec![Did::Words(text.trim().into()), Did::Moved, Did::Said("已撤销上一个提交，里面的改动都在暂存里".into())])
+            Ok(vec![Did::Words(text.trim().into()), Did::Moved, Did::Said(tr("已撤销上一个提交，里面的改动都在暂存里").into())])
         }
         Op::Switch(b) => {
             switch(root, b, &["switch", if r.branches.contains(b) { "--no-guess" } else { "--track" }, b])?;
-            moved(format!("已切换到 {}", if r.branches.contains(b) { b.as_str() } else { b.split_once('/').map_or(b.as_str(), |b| b.1) }))
+            moved(tr!("已切换到 {}", if r.branches.contains(b) { b.as_str() } else { b.split_once('/').map_or(b.as_str(), |b| b.1) }))
         }
-        Op::Branch(b) => { act(&["check-ref-format", "--branch", b], None).map_err(|_| "分支不能叫这个名字".to_owned())?; switch(root, b, &["switch", "--create", b])?; moved(format!("已新建分支 {b}")) }
-        Op::BranchAt(b, at) => { act(&["check-ref-format", "--branch", b], None).map_err(|_| "分支不能叫这个名字".to_owned())?; switch(root, b, &["switch", "--create", b, at])?; moved(format!("已新建分支 {b}")) }
+        Op::Branch(b) => { act(&["check-ref-format", "--branch", b], None).map_err(|_| tr("分支不能叫这个名字").to_owned())?; switch(root, b, &["switch", "--create", b])?; moved(tr!("已新建分支 {}", b)) }
+        Op::BranchAt(b, at) => { act(&["check-ref-format", "--branch", b], None).map_err(|_| tr("分支不能叫这个名字").to_owned())?; switch(root, b, &["switch", "--create", b, at])?; moved(tr!("已新建分支 {}", b)) }
         Op::Drop(v) => moved(toss(root, v)?),
-        Op::Init => { act(&["init", "--quiet"], None)?; said("已建立 git 仓库".into()) }
+        Op::Init => { act(&["init", "--quiet"], None)?; said(tr("已建立 git 仓库").into()) }
         Op::Words { agent, model } => {
             let (staged, files) = if r.staged.is_empty() { (false, &r.files) } else { (true, &r.staged) };
-            if files.is_empty() { return Err("没有要写说明的改动".into()); }
+            if files.is_empty() { return Err(tr("没有要写说明的改动").into()); }
             let mut d = String::new();
             let last: Vec<&str> = r.log.iter().take(8).map(|c| c.title.as_str()).collect();
             // What may be a secret isn't told to anybody.
@@ -715,7 +718,7 @@ fn tell(root: &Path, r: &Repo, op: &Op) -> Result<Vec<Did>, String> {
             let o = done(c, Some(ask.as_bytes()))?.0;
             let t = say(&o);
             let t = t.trim().trim_matches('`').trim();
-            if t.is_empty() { Err("没有写出提交说明".into()) } else { Ok(vec![Did::Words(t.into())]) }
+            if t.is_empty() { Err(tr("没有写出提交说明").into()) } else { Ok(vec![Did::Words(t.into())]) }
         }
     }
 }

@@ -12,15 +12,16 @@ use crate::leaf::{Go, Leaf, Past, TURNS};
 use crate::signs::Sign;
 use crate::talk::clean;
 use crate::view::{El, HEAD};
+use crate::words::{tr, zh};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tab { Tasks, /** The repository: what isn't committed, and what was. */ Git, File, /** What's in the context. */ Context }
 /// All there are, in their order, with a key, a sign, what they're called and what's said about them.
 const TABS: [(Tab, &str, Sign, &str, &str); 4] = [
-    (Tab::Tasks, "tab-tasks", Sign::Shell, "后台", "后台命令和子代理"),
-    (Tab::Git, "tab-git", Sign::Branch, "git", "git：更改和历史"),
-    (Tab::File, "tab-file", Sign::Eye, "查看", "查看打开的文件和差异"),
-    (Tab::Context, "tab-ctx", Sign::Stack, "上下文", "上下文里有什么"),
+    (Tab::Tasks, "tab-tasks", Sign::Shell, zh!("后台"), zh!("后台命令和子代理")),
+    (Tab::Git, "tab-git", Sign::Branch, "git", zh!("git：更改和历史")),
+    (Tab::File, "tab-file", Sign::Eye, zh!("查看"), zh!("查看打开的文件和差异")),
+    (Tab::Context, "tab-ctx", Sign::Stack, zh!("上下文"), zh!("上下文里有什么")),
 ];
 
 pub struct Panel {
@@ -64,14 +65,15 @@ impl App {
         let count = |of: Tab| Some(many(of)).filter(|n| *n > 0).map(|n| if n > 999 { "999+".into() } else { n.to_string() });
         let one = |word: &str, n: &Option<String>| 14.0 + 16.0 + if word.is_empty() { 0.0 } else { 6.0 + about(word, l.t3) } + n.as_ref().map_or(0.0, |n| 5.0 + about(n, l.t4));
         // Where there isn't room for all of the words, only the one that's shown keeps its own.
-        let all = TABS.iter().map(|t| one(t.3, &count(t.0))).sum::<f32>() <= w - 12.0 - 8.0 - l.h38;
+        let all = TABS.iter().map(|t| one(tr(t.3), &count(t.0))).sum::<f32>() <= w - 12.0 - 8.0 - l.h38;
         let round = (l.r10 - 2.0).max(0.0);
         let tabs = row().child(mark("tabs", TABS.iter().find(|t| t.0 == n.tab).map(|t| t.1), round, t.pick)).children(TABS.iter().map(|(of, key, sign, word, hint)| {
+            let (word, hint) = (tr(word), tr(hint));
             let (on, n) = (n.tab == *of, count(*of));
             let ink = if on { t.ink } else { t.dim };
-            row().key(*key).label(*word).hint(*hint).h(l.h32).px(7.0).center_y().radius(round).hover(t.over).on_press(Do::Tab(*of)).child(self.sign(*sign, 16.0, ink)).children((all || on).then(|| row().pl(6.0).child(self.t(*word, ink)))).children(n.map(|n| row().pl(5.0).child(self.small(n, if on { t.dim } else { t.faint }))))
+            row().key(*key).label(word).hint(hint).h(l.h32).px(7.0).center_y().radius(round).hover(t.over).on_press(Do::Tab(*of)).child(self.sign(*sign, 16.0, ink)).children((all || on).then(|| row().pl(6.0).child(self.t(word, ink)))).children(n.map(|n| row().pl(5.0).child(self.small(n, if on { t.dim } else { t.faint }))))
         }));
-        let head = row().w_full().h(HEAD).pl(12.0).pr(8.0).center_y().child(tabs).child(el::el().grow(1.0)).child(self.button(Sign::Aside, l.h38, l.r12, 17.0, "panel-shut", "收起右栏（Ctrl+Shift+B）", Do::Panel));
+        let head = row().w_full().h(HEAD).pl(12.0).pr(8.0).center_y().child(tabs).child(el::el().grow(1.0)).child(self.button(Sign::Aside, l.h38, l.r12, 17.0, "panel-shut", tr("收起右栏（Ctrl+Shift+B）"), Do::Panel));
         let e = col().w(w).h(h).key("panel").on_press(Do::Nothing).child(head);
         match n.tab { Tab::Git => e.child(self.changes(w, h - HEAD)), Tab::Tasks => e.child(self.tasks(w)), Tab::Context => e.child(self.context(w)), Tab::File => self.leaf(e, w, h) }
     }
@@ -79,7 +81,7 @@ impl App {
         let (l, t) = (&self.look, &self.tone);
         let Some(s) = self.desk.root() else { return col() };
         let (v, left) = order(&s.tasks, self.panel.all);
-        if v.is_empty() { return self.nothing("没有后台任务\n后台命令和子代理会显示在这里", None); }
+        if v.is_empty() { return self.nothing(tr("没有后台任务\n后台命令和子代理会显示在这里"), None); }
         let mut e = col().w_full().grow(1.0).key("tasks").px(8.0).pb(14.0).scroll(self.panel.scroll.at);
         // Whose they are, once there's more than one to talk to.
         let now = self.desk.now.as_deref();
@@ -87,11 +89,11 @@ impl App {
             let on = now == Some(&s.id);
             let agent = s.tasks.iter().find(|j| self.desk.current().and_then(|c| c.agent.as_ref()).is_some_and(|a| a.1 == j.id)).map(|j| format!("job-{}", j.id));
             e = e.child(mark("agents", Some(if on { "job-main" } else { agent.as_deref().unwrap_or("") }), l.r10, t.pick));
-            e = e.child(col().w_full().pb(1.0).child(row().key("job-main").label("主会话").w_full().h(l.h34).px(10.0).gap(10.0).radius(l.r10).center_y().hover(if on { [0; 4] } else { t.over }).on_press(Do::Into(String::new())).child(self.sign(Sign::Chats, 15.0, t.dim)).child(self.t("主会话", t.ink).grow(1.0))));
+            e = e.child(col().w_full().pb(1.0).child(row().key("job-main").label(tr("主会话")).w_full().h(l.h34).px(10.0).gap(10.0).radius(l.r10).center_y().hover(if on { [0; 4] } else { t.over }).on_press(Do::Into(String::new())).child(self.sign(Sign::Chats, 15.0, t.dim)).child(self.t(tr("主会话"), t.ink).grow(1.0))));
         }
         for (deep, j) in v { e = e.child(self.job(s, j, deep, w)); }
-        if left > 0 { e = e.child(row().key("jobs-all").label("展开").w_full().h(l.h34).px(10.0).gap(10.0).radius(l.r10).center_y().hover(t.over).on_press(Do::Ended).child(self.sign(Sign::Right, 12.0, t.faint)).child(self.small(format!("展开 {left} 个已结束的命令"), t.dim))); }
-        if s.lost_tasks > 0 { e = e.child(row().w_full().h(30.0).px(10.0).center_y().child(self.small(format!("更早的 {} 个没有列出", s.lost_tasks), t.faint))); }
+        if left > 0 { e = e.child(row().key("jobs-all").label(tr("展开")).w_full().h(l.h34).px(10.0).gap(10.0).radius(l.r10).center_y().hover(t.over).on_press(Do::Ended).child(self.sign(Sign::Right, 12.0, t.faint)).child(self.small(tr!("展开 {} 个已结束的命令", left), t.dim))); }
+        if s.lost_tasks > 0 { e = e.child(row().w_full().h(30.0).px(10.0).center_y().child(self.small(tr!("更早的 {} 个没有列出", s.lost_tasks), t.faint))); }
         e
     }
     fn job(&self, s: &Session, j: &Job, deep: usize, w: f32) -> El {
@@ -102,7 +104,7 @@ impl App {
         let on = j.agent && self.desk.current().and_then(|c| c.agent.as_ref()).is_some_and(|a| a.1 == j.id);
         let sign = match j.goes { Goes::Runs if !j.agent || j.works => self.spin(15.0), Goes::Runs => self.sign(Sign::Clock, 15.0, t.dim), Goes::Done => self.sign(Sign::Tick, 15.0, t.dim), Goes::Failed => self.sign(Sign::Close, 14.0, t.bad), Goes::Stopped => self.sign(Sign::No, 14.0, t.dim) };
         let time = if runs { crate::say::clock(((crate::talk::now() as i64 - j.since).max(0) / 1000) as u64) } else { String::new() };
-        let end = if hot && runs { self.button(Sign::Close, 26.0, l.r6, 13.0, &stop, "停止", Do::Halt(j.id.clone())) } else { row().h(26.0).center_y().child(self.small(time, t.dim)) };
+        let end = if hot && runs { self.button(Sign::Close, 26.0, l.r6, 13.0, &stop, tr("停止"), Do::Halt(j.id.clone())) } else { row().h(26.0).center_y().child(self.small(time, t.dim)) };
         // What it does, or how it ended, and what that was.
         let one = |s: &str| s.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default().to_owned();
         let about = if j.agent { [j.said.clone(), if j.tokens > 0 { crate::say::count(j.tokens) } else { String::new() }].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(crate::say::SEP) } else if runs { one(&j.command) } else { j.said.clone() };
@@ -127,7 +129,7 @@ impl App {
         let command: Vec<&str> = j.command.trim().lines().collect();
         let mut e = col().w((w - 4.0).max(60.0)).px(10.0).py(8.0).radius(l.r10).fill(t.code);
         for c in command.iter().take(6) { e = e.child(line(c, t.ink)); }
-        if command.len() > 6 { e = e.child(self.small(format!("省略 {} 行", command.len() - 6), t.faint)); }
+        if command.len() > 6 { e = e.child(self.small(tr!("省略 {} 行", command.len() - 6), t.faint)); }
         e = e.child(el::el().h(6.0));
         let more = lines.len() > most || out.is_some_and(|o| o.cut);
         match out {
@@ -136,7 +138,7 @@ impl App {
         }
         if !lines.is_empty() {
             let b = |s: &str, sign: Sign, key: &str, act: Do| row().key(format!("{key}-{}", j.id)).label(s).h(24.0).px(6.0).gap(5.0).radius(l.r6).center_y().hover(t.over).on_press(act).child(self.sign(sign, 13.0, t.dim)).child(self.small(s, t.dim));
-            e = e.child(row().w_full().pt(4.0).gap(2.0).children(more.then(|| b("看全部输出", Sign::File, "whole", Do::Whole(j.id.clone())))).child(b("复制输出", Sign::Copy, "take", Do::Take(j.id.clone()))));
+            e = e.child(row().w_full().pt(4.0).gap(2.0).children(more.then(|| b(tr("看全部输出"), Sign::File, "whole", Do::Whole(j.id.clone())))).child(b(tr("复制输出"), Sign::Copy, "take", Do::Take(j.id.clone()))));
         }
         row().w_full().pl(10.0).pb(6.0).child(e)
     }

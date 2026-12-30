@@ -18,6 +18,7 @@ use qingqi::window::Waker;
 use serde_json::{Value, json};
 
 use crate::pics::{Shot, folder};
+use crate::words::zh;
 
 /// Changes with how they're drawn, so that earlier ones aren't taken for new.
 const HOW: u32 = 1;
@@ -59,7 +60,7 @@ impl Figs {
         let id = { let mut h = DefaultHasher::new(); (HOW, kind, text, c).hash(&mut h); h.finish() };
         if let Some(n) = self.kept.borrow().get(&id) { return n.clone(); }
         let to = file(id);
-        let n = if text.len() > LONG { Now::Bad("太长，没有画".into()) } else if let Some(v) = read(&to) { std::fs::File::open(&to).and_then(|f| f.set_modified(std::time::SystemTime::now())).ok(); here(id, v) } else { Now::Waits };
+        let n = if text.len() > LONG { Now::Bad(zh!("太长，没有画").into()) } else if let Some(v) = read(&to) { std::fs::File::open(&to).and_then(|f| f.set_modified(std::time::SystemTime::now())).ok(); here(id, v) } else { Now::Waits };
         self.kept.borrow_mut().insert(id, n.clone());
         if matches!(n, Now::Waits) && let Some(w) = &self.waker {
             let hex = |c: Color| format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
@@ -90,6 +91,9 @@ fn program() -> Option<PathBuf> {
     let near = own.with_file_name("litemiyu-desktop-figures");
     [near, own.parent()?.join("../lib/litemiyu-desktop/figures"), "/usr/lib/litemiyu-desktop/figures".into()].into_iter().find(|p| p.is_file())
 }
+/// What `figures` says of what it can't draw. It only speaks Chinese, and that's said in the window's language where it's shown.
+#[cfg(test)]
+pub const THEIRS: [&str; 3] = [zh!("公式太大"), zh!("公式里没有内容"), zh!("不认识这种图")];
 struct Helper { child: Child, out: BufReader<ChildStdout> }
 impl Helper {
     fn start() -> Option<Helper> {
@@ -98,12 +102,12 @@ impl Helper {
         Some(Helper { child, out })
     }
     fn ask(&mut self, line: &str) -> Result<Value, String> {
-        writeln!(self.child.stdin.as_mut().unwrap(), "{line}").map_err(|_| "画图的程序停止了")?;
+        writeln!(self.child.stdin.as_mut().unwrap(), "{line}").map_err(|_| zh!("画图的程序停止了"))?;
         let mut p = libc::pollfd { fd: self.out.get_ref().as_raw_fd(), events: libc::POLLIN, revents: 0 };
-        if unsafe { libc::poll(&mut p, 1, MOST) } <= 0 { return Err("画的时间太长，已经停止".into()); }
+        if unsafe { libc::poll(&mut p, 1, MOST) } <= 0 { return Err(zh!("画的时间太长，已经停止").into()); }
         let mut s = String::new();
         self.out.read_line(&mut s).ok();
-        serde_json::from_str(&s).map_err(|_| "太大或者太复杂，画不出来".into())
+        serde_json::from_str(&s).map_err(|_| zh!("太大或者太复杂，画不出来").into())
     }
 }
 impl Drop for Helper { fn drop(&mut self) { self.child.kill().ok(); self.child.wait().ok(); } }
@@ -117,7 +121,7 @@ fn work(rx: &Receiver<Ask>, news: &News, waker: &Waker) {
             helper = Helper::start();
         }
         let r = match &mut helper {
-            None => Err("没有找到画图的程序 litemiyu-desktop-figures".into()),
+            None => Err(zh!("没有找到画图的程序 litemiyu-desktop-figures").into()),
             Some(h) => h.ask(&a.line),
         };
         let r = match r {
@@ -136,6 +140,8 @@ fn work(rx: &Receiver<Ask>, news: &News, waker: &Waker) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn what_figures_says_is_known() { let s = include_str!("../figures/src/main.rs"); for t in super::THEIRS { assert!(s.contains(&format!("\"{t}\"")), "{t}"); } }
     #[test]
     fn what_is_drawn_is_found_again() {
         let p = std::env::temp_dir().join(format!("lmd-fig-{}.svg", std::process::id()));

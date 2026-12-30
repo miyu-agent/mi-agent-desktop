@@ -16,6 +16,7 @@ use crate::keep::{Keep, short};
 use crate::look::{Look, Tone};
 use crate::signs::{Sign, Signs};
 use crate::say::{SEP, clock, count, part};
+use crate::words::{tr, zh};
 
 type El = el::El<Do>;
 
@@ -38,10 +39,10 @@ pub fn with(r: Row, f: impl FnOnce(&mut Entry)) -> Row { let Row::Do(mut e) = r 
 pub fn session(s: &Session, k: &Keep) -> Vec<Row> {
     let id = s.id.clone();
     let busy = s.busy.is_some();
-    vec![entry(if k.pins.contains(&id) { "取消置顶" } else { "置顶" }, Sign::Pin, Cmd::Pin(id.clone())), with(entry("重命名…", Sign::Pen, Cmd::Rename(id.clone())), |e| e.off = busy), entry("复制会话编号", Sign::Copy, Cmd::CopyId(id.clone())), Row::Line, with(entry("删除…", Sign::Bin, Cmd::Delete(id)), |e| e.bad = true)]
+    vec![entry(if k.pins.contains(&id) { tr("取消置顶") } else { tr("置顶") }, Sign::Pin, Cmd::Pin(id.clone())), with(entry(tr("重命名…"), Sign::Pen, Cmd::Rename(id.clone())), |e| e.off = busy), entry(tr("复制会话编号"), Sign::Copy, Cmd::CopyId(id.clone())), Row::Line, with(entry(tr("删除…"), Sign::Bin, Cmd::Delete(id)), |e| e.bad = true)]
 }
 /// The same for several at once.
-pub fn several(v: &[String], k: &Keep) -> Vec<Row> { vec![entry(if v.iter().all(|i| k.pins.contains(i)) { "取消置顶" } else { "置顶" }, Sign::Pin, Cmd::PinAll), Row::Line, with(entry(&format!("删除 {} 个会话…", v.len()), Sign::Bin, Cmd::DeleteAll), |e| e.bad = true)] }
+pub fn several(v: &[String], k: &Keep) -> Vec<Row> { vec![entry(if v.iter().all(|i| k.pins.contains(i)) { tr("取消置顶") } else { tr("置顶") }, Sign::Pin, Cmd::PinAll), Row::Line, with(entry(&tr!("删除 {} 个会话…", v.len()), Sign::Bin, Cmd::DeleteAll), |e| e.bad = true)] }
 /// So many models can be looked through at once.
 const MANY: usize = 12;
 /// What's compared when something is looked for: `opus 5.5` is `claude-opus-5-5` too.
@@ -59,10 +60,10 @@ pub fn models(m: &Choice, find: &str) -> Vec<Row> {
         of = Some(head);
         v.push(with(tick(name, *value == m.now, Cmd::Model(value.clone())), |e| if tier { e.key = about.rsplit('/').next().unwrap_or_default().into(); }));
     }
-    if v.is_empty() { v.push(Row::Head(if m.all.is_empty() { "没有可以选择的模型".into() } else { "无匹配的模型".into() })); }
+    if v.is_empty() { v.push(Row::Head(if m.all.is_empty() { tr("没有可以选择的模型").into() } else { tr("无匹配的模型").into() })); }
     v
 }
-pub fn efforts(e: &Choice) -> Option<(&'static str, Vec<(String, bool, Cmd)>)> { (!e.all.is_empty()).then(|| ("思考强度", e.all.iter().map(|(v, n, _)| (n.clone(), *v == e.now, Cmd::Effort(v.clone()))).collect())) }
+pub fn efforts(e: &Choice) -> Option<(&'static str, Vec<(String, bool, Cmd)>)> { (!e.all.is_empty()).then(|| (tr("思考强度"), e.all.iter().map(|(v, n, _)| (n.clone(), *v == e.now, Cmd::Effort(v.clone()))).collect())) }
 pub fn is_long(m: &Choice) -> bool { m.all.len() > MANY }
 pub fn dirs(now: &str, k: &Keep) -> Vec<Row> {
     let mut all: Vec<&String> = k.dirs.iter().collect();
@@ -70,52 +71,52 @@ pub fn dirs(now: &str, k: &Keep) -> Vec<Row> {
     let home = qingqi::home().to_string_lossy().into_owned();
     if !all.contains(&&home) { all.push(&home); }
     let mut v: Vec<Row> = all.iter().take(14).map(|d| tick(short(d), *d == now, Cmd::Dir((*d).clone()))).collect();
-    v.extend([Row::Line, entry("选择其他目录…", Sign::Dir, Cmd::OtherDir)]);
+    v.extend([Row::Line, entry(tr("选择其他目录…"), Sign::Dir, Cmd::OtherDir)]);
     v
 }
-pub fn dir(d: &str, k: &Keep) -> Vec<Row> { vec![entry("在这里新建会话", Sign::Plus, Cmd::NewIn(d.into())), entry("打开目录", Sign::Dir, Cmd::Show(d.into())), entry("复制路径", Sign::Copy, Cmd::CopyDir(d.into())), Row::Line, entry(if k.projects.iter().any(|p| p == d) { "从项目里移除" } else { "添加到项目" }, Sign::Dirs, Cmd::Project(d.into()))] }
+pub fn dir(d: &str, k: &Keep) -> Vec<Row> { vec![entry(tr("在这里新建会话"), Sign::Plus, Cmd::NewIn(d.into())), entry(tr("打开目录"), Sign::Dir, Cmd::Show(d.into())), entry(tr("复制路径"), Sign::Copy, Cmd::CopyDir(d.into())), Row::Line, entry(if k.projects.iter().any(|p| p == d) { tr("从项目里移除") } else { tr("添加到项目") }, Sign::Dirs, Cmd::Project(d.into()))] }
 pub fn presets(v: &[Preset], now: &str) -> Vec<Row> { v.iter().map(|p| tick(&p.name, p.id == now, Cmd::Preset(p.id.clone()))).collect() }
 /// `said` is whether there's something in the conversation.
-pub fn attach(said: bool) -> Vec<Row> { vec![entry("添加附件…", Sign::Clip, Cmd::Files), Row::Line, with(entry("导出会话…", Sign::Out, Cmd::Export), |e| e.off = !said)] }
+pub fn attach(said: bool) -> Vec<Row> { vec![entry(tr("添加附件…"), Sign::Clip, Cmd::Files), Row::Line, with(entry(tr("导出会话…"), Sign::Out, Cmd::Export), |e| e.off = !said)] }
 /// The branches there are, those that were used last first, and what's typed as a new one.
 pub fn branches(g: &Git, find: &str) -> Vec<Row> {
-    let r = match &g.found { Some(Found::Repo(r)) => r, Some(Found::Bad(e)) => return vec![Row::Head(e.lines().next().unwrap_or_default().into())], Some(Found::None) => return vec![Row::Head("这里不是 git 仓库".into())], None => return vec![Row::Head("正在读取".into())] };
+    let r = match &g.found { Some(Found::Repo(r)) => r, Some(Found::Bad(e)) => return vec![Row::Head(e.lines().next().unwrap_or_default().into())], Some(Found::None) => return vec![Row::Head(tr("这里不是 git 仓库").into())], None => return vec![Row::Head(tr("正在读取").into())] };
     let f = find.trim();
     let has = |b: &&String| f.is_empty() || b.to_lowercase().contains(&f.to_lowercase());
     let mut v: Vec<Row> = r.branches.iter().filter(has).map(|b| tick(b, *b == r.branch, Cmd::Switch(b.clone()))).collect();
     let far: Vec<Row> = r.far.iter().filter(has).map(|b| tick(b, false, Cmd::Switch(b.clone()))).collect();
-    if !far.is_empty() { v.push(Row::Head("只在远程仓库里".into())); v.extend(far); }
-    if !f.is_empty() && !r.branches.iter().any(|b| b == f) { if !v.is_empty() { v.push(Row::Line); } v.push(entry(format!("新建分支 {f}"), Sign::Plus, Cmd::NewBranch(f.into()))); }
+    if !far.is_empty() { v.push(Row::Head(tr("只在远程仓库里").into())); v.extend(far); }
+    if !f.is_empty() && !r.branches.iter().any(|b| b == f) { if !v.is_empty() { v.push(Row::Line); } v.push(entry(tr!("新建分支 {}", f), Sign::Plus, Cmd::NewBranch(f.into()))); }
     let n = r.staged.len() + r.torn.len() + r.files.len();
-    if f.is_empty() && n > 0 { if !v.is_empty() { v.push(Row::Line); } v.push(with(entry("看没提交的改动", Sign::Diff, Cmd::Changes), |e| e.key = format!("{n} 个文件"))); }
+    if f.is_empty() && n > 0 { if !v.is_empty() { v.push(Row::Line); } v.push(with(entry(tr("看没提交的改动"), Sign::Diff, Cmd::Changes), |e| e.key = tr!("{} 个文件", n))); }
     v
 }
 pub fn usage(s: &Session) -> Vec<Row> {
     let u = &s.usage;
     let pair = |a: &str, b: String| Row::Pair(a.into(), b);
-    let mut v = vec![pair("上下文", if u.size > 0 { format!("{} / {}（{}）", count(u.used), count(u.size), part(u.used, u.size)) } else { count(u.used) })];
+    let mut v = vec![pair(tr("上下文"), if u.size > 0 { tr!("{} / {}（{}）", count(u.used), count(u.size), part(u.used, u.size)) } else { count(u.used) })];
     if u.size > 0 { let p = u.used as f32 / u.size as f32; v.push(Row::Meter(p, p * 100.0 >= u.line.unwrap_or(80) as f32 * 0.875)); }
-    let folds = if u.folds > 0 { format!("{} 次", u.folds) } else { String::new() };
-    let line = u.line.map(|l| format!("到 {l}% 自动压缩")).unwrap_or_default();
+    let folds = if u.folds > 0 { tr!("{} 次", u.folds) } else { String::new() };
+    let line = u.line.map(|l| tr!("到 {}% 自动压缩", l)).unwrap_or_default();
     let both = [folds, line].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(SEP);
-    if !both.is_empty() { v.push(pair("压缩", both)); }
+    if !both.is_empty() { v.push(pair(tr("压缩"), both)); }
     if u.total > 0 {
-        v.push(pair("用量", format!("共 {} token", count(u.total))));
-        v.push(pair("", format!("输入 {}{SEP}输出 {}", count(u.input), count(u.output))));
-        if u.input > 0 { v.push(pair("缓存命中", part(u.cached, u.input))); }
+        v.push(pair(tr("用量"), tr!("共 {} token", count(u.total))));
+        v.push(pair("", tr!("输入 {}{}输出 {}", count(u.input), SEP, count(u.output))));
+        if u.input > 0 { v.push(pair(tr("缓存命中"), part(u.cached, u.input))); }
     }
-    if !u.cost.is_empty() { v.push(pair("花费", u.cost.clone())); }
+    if !u.cost.is_empty() { v.push(pair(tr("花费"), u.cost.clone())); }
     let off = s.busy.is_some();
-    v.extend([Row::Line, with(entry("压缩上下文", Sign::Zip, Cmd::Say("/compact")), |e| e.off = off), with(entry("清空上下文", Sign::Bin, Cmd::Say("/clear")), |e| e.off = off)]);
+    v.extend([Row::Line, with(entry(tr("压缩上下文"), Sign::Zip, Cmd::Say("/compact")), |e| e.off = off), with(entry(tr("清空上下文"), Sign::Bin, Cmd::Say("/clear")), |e| e.off = off)]);
     v
 }
 /// When, and what's to be done then.
 pub fn timer(id: &str, t: &Timer) -> Vec<Row> {
     let pair = |a: &str, b: String| Row::Pair(a.into(), b);
-    let mut v = vec![Row::Head(if t.once { "定时触发" } else { "循环" }.into()), Row::Words(if t.what.is_empty() { "由 AI 决定".into() } else { t.what.clone() }, 0), Row::Line];
-    v.push(pair("下一次", t.next.map_or("还没有确定".into(), |n| crate::view::moment(n, true))));
-    if !t.once { v.push(pair("间隔", t.every.map_or("由 AI 决定".into(), |s| if s.is_multiple_of(3600) { format!("{}h", s / 3600) } else if s.is_multiple_of(60) { format!("{}m", s / 60) } else { clock(s) }))); v.push(pair("已经执行", format!("{} 次", t.count))); }
-    v.extend([Row::Line, entry(if t.once { "停止定时触发" } else { "停止循环" }, Sign::Close, Cmd::StopTimer(id.into()))]);
+    let mut v = vec![Row::Head(if t.once { tr("定时触发") } else { tr("循环") }.into()), Row::Words(if t.what.is_empty() { tr("由 AI 决定").into() } else { t.what.clone() }, 0), Row::Line];
+    v.push(pair(tr("下一次"), t.next.map_or(tr("还没有确定").into(), |n| crate::view::moment(n, true))));
+    if !t.once { v.push(pair(tr("间隔"), t.every.map_or(tr("由 AI 决定").into(), |s| if s.is_multiple_of(3600) { format!("{}h", s / 3600) } else if s.is_multiple_of(60) { format!("{}m", s / 60) } else { clock(s) }))); v.push(pair(tr("已经执行"), tr!("{} 次", t.count))); }
+    v.extend([Row::Line, entry(if t.once { tr("停止定时触发") } else { tr("停止循环") }, Sign::Close, Cmd::StopTimer(id.into()))]);
     v
 }
 /// What's typed after a `/`, as in LiteMiyu's terminal, in its order and its words: other names for it, whether there has to be a session, and whether LiteMiyu itself does it.
@@ -123,11 +124,11 @@ pub struct Own { pub name: &'static str, pub also: &'static [&'static str], pub 
 const fn here(name: &'static str, also: &'static [&'static str], about: &'static str) -> Own { Own { name, also, about, inside: false, theirs: false } }
 const fn inside(name: &'static str, also: &'static [&'static str], about: &'static str) -> Own { Own { name, also, about, inside: true, theirs: false } }
 pub const OWN: [Own; 22] = [
-    here("new", &[], "新建会话"), here("sessions", &["resume"], "切换会话"), inside("rename", &[], "重命名会话"), inside("delete", &[], "删除当前会话"),
-    inside("undo", &["rewind"], "撤回最近发送的消息"), inside("redo", &[], "从最近发送的消息重新运行"), inside("edit", &[], "编辑最近发送的消息并重新发送"), inside("jump", &[], "跳转到发送过的消息"),
-    Own { theirs: true, ..inside("clear", &["reset"], "清空上下文") }, Own { theirs: true, ..inside("compact", &[], "压缩上下文") }, inside("context", &[], "查看上下文窗口"), Own { theirs: true, ..here("loop", &[], "循环执行") },
-    inside("stop", &[], "停止当前会话的所有任务"), here("model", &[], "切换模型"), here("effort", &[], "调整思考强度"), here("preset", &[], "切换预设"), here("config", &["settings"], "打开配置"),
-    inside("status", &[], "查看会话状态"), inside("copy", &[], "复制最近的回答"), inside("export", &[], "导出当前会话"), here("help", &[], "查看按键和命令"), here("exit", &["quit"], "退出"),
+    here("new", &[], zh!("新建会话")), here("sessions", &["resume"], zh!("切换会话")), inside("rename", &[], zh!("重命名会话")), inside("delete", &[], zh!("删除当前会话")),
+    inside("undo", &["rewind"], zh!("撤回最近发送的消息")), inside("redo", &[], zh!("从最近发送的消息重新运行")), inside("edit", &[], zh!("编辑最近发送的消息并重新发送")), inside("jump", &[], zh!("跳转到发送过的消息")),
+    Own { theirs: true, ..inside("clear", &["reset"], zh!("清空上下文")) }, Own { theirs: true, ..inside("compact", &[], zh!("压缩上下文")) }, inside("context", &[], zh!("查看上下文窗口")), Own { theirs: true, ..here("loop", &[], zh!("循环执行")) },
+    inside("stop", &[], zh!("停止当前会话的所有任务")), here("model", &[], zh!("切换模型")), here("effort", &[], zh!("调整思考强度")), here("preset", &[], zh!("切换预设")), here("config", &["settings"], zh!("打开配置")),
+    inside("status", &[], zh!("查看会话状态")), inside("copy", &[], zh!("复制最近的回答")), inside("export", &[], zh!("导出当前会话")), here("help", &[], zh!("查看按键和命令")), here("exit", &["quit"], zh!("退出")),
 ];
 pub fn known(name: &str) -> Option<&'static Own> { OWN.iter().find(|c| c.name == name || c.also.contains(&name)) }
 /// Those that begin like this. `theirs` is what LiteMiyu says it can do.
@@ -136,42 +137,42 @@ pub fn slash(theirs: &[(String, String)], begun: &str, home: bool) -> Vec<Row> {
     let one = |c: &str, about: &str, cmd: Cmd| Row::Do(Entry { label: format!("/{c}"), sign: None, key: about.into(), tick: None, bad: false, off: false, cmd });
     let own = OWN.iter().filter(|c| (c.name.starts_with(begun) || c.also.iter().any(|a| !begun.is_empty() && a.starts_with(begun))) && !(home && c.inside) && (!c.theirs || theirs.iter().any(|t| t.0 == c.name)));
     let more = theirs.iter().filter(|(c, _)| c.starts_with(begun) && known(c).is_none());
-    own.map(|c| one(c.name, c.about, if c.name == "loop" { Cmd::Slash("/loop ".into()) } else { Cmd::Own(c.name) })).chain(more.map(|(c, about)| one(c, about, Cmd::Slash(format!("/{c} "))))).collect()
+    own.map(|c| one(c.name, tr(c.about), if c.name == "loop" { Cmd::Slash("/loop ".into()) } else { Cmd::Own(c.name) })).chain(more.map(|(c, about)| one(c, about, Cmd::Slash(format!("/{c} "))))).collect()
 }
 /// What can be done with a picture.
 pub fn shot(p: &Path, large: bool) -> Vec<Row> {
     let of = || p.to_path_buf();
     let mut v = vec![];
-    if !large { v.push(entry("查看大图", Sign::Pic, Cmd::Large(of()))); }
-    v.extend([entry("复制图片", Sign::Copy, Cmd::CopyPicture(of())), entry("另存为…", Sign::File, Cmd::SavePicture(of())), entry("用默认程序打开", Sign::Out, Cmd::Outside(of()))]);
+    if !large { v.push(entry(tr("查看大图"), Sign::Pic, Cmd::Large(of()))); }
+    v.extend([entry(tr("复制图片"), Sign::Copy, Cmd::CopyPicture(of())), entry(tr("另存为…"), Sign::File, Cmd::SavePicture(of())), entry(tr("用默认程序打开"), Sign::Out, Cmd::Outside(of()))]);
     // Where it is means nothing if it's only there because we needed it to be somewhere.
-    if !crate::pics::is_ours(p) && let Some(d) = p.parent() { v.extend([Row::Line, entry("打开所在目录", Sign::Dir, Cmd::Show(d.to_string_lossy().into_owned()))]); }
+    if !crate::pics::is_ours(p) && let Some(d) = p.parent() { v.extend([Row::Line, entry(tr("打开所在目录"), Sign::Dir, Cmd::Show(d.to_string_lossy().into_owned()))]); }
     v
 }
 /// What can be done with a file that's named somewhere.
 pub fn file(p: &Path) -> Vec<Row> {
-    let mut v = vec![entry("用默认程序打开", Sign::Out, Cmd::Outside(p.into()))];
-    if let Some(d) = p.parent() { v.push(entry("打开所在目录", Sign::Dir, Cmd::Show(d.to_string_lossy().into_owned()))); }
-    v.push(entry("复制路径", Sign::Copy, Cmd::CopyDir(p.to_string_lossy().into_owned())));
+    let mut v = vec![entry(tr("用默认程序打开"), Sign::Out, Cmd::Outside(p.into()))];
+    if let Some(d) = p.parent() { v.push(entry(tr("打开所在目录"), Sign::Dir, Cmd::Show(d.to_string_lossy().into_owned()))); }
+    v.push(entry(tr("复制路径"), Sign::Copy, Cmd::CopyDir(p.to_string_lossy().into_owned())));
     v
 }
 pub fn link(u: &str) -> Vec<Row> {
     let mut v = vec![];
-    if crate::flow::is_net(u) { v.push(entry("打开链接", Sign::Web, Cmd::Link(u.into()))); } else if crate::paths::scheme(u).is_none() { v.push(entry("打开", Sign::File, Cmd::Follow(u.into()))); }
-    v.push(entry("复制地址", Sign::Copy, Cmd::CopyDir(u.into())));
+    if crate::flow::is_net(u) { v.push(entry(tr("打开链接"), Sign::Web, Cmd::Link(u.into()))); } else if crate::paths::scheme(u).is_none() { v.push(entry(tr("打开"), Sign::File, Cmd::Follow(u.into()))); }
+    v.push(entry(tr("复制地址"), Sign::Copy, Cmd::CopyDir(u.into())));
     v
 }
 /// What can be done about a line of a file.
-pub fn line(p: std::path::PathBuf, n: u32) -> Vec<Row> { vec![Row::Line, with(entry("在编辑器中打开这一行", Sign::Pen, Cmd::Edit(p, n)), |e| e.key = format!("第 {n} 行"))] }
+pub fn line(p: std::path::PathBuf, n: u32) -> Vec<Row> { vec![Row::Line, with(entry(tr("在编辑器中打开这一行"), Sign::Pen, Cmd::Edit(p, n)), |e| e.key = tr!("第 {} 行", n))] }
 /// What there is to know about a session, and what it has used.
 pub fn status(s: &Session) -> Vec<Row> {
     let pair = |a: &str, b: String| Row::Pair(a.into(), b);
     let name = |c: &Choice| c.all.iter().find(|o| o.0 == c.now).map_or_else(|| c.now.clone(), |o| o.1.clone());
-    let mut v = vec![pair("会话 ID", s.id.clone()), pair("当前工作目录", short(&s.dir)), pair("预设", s.preset.1.clone()), pair("模型", name(&s.model)), Row::Line];
+    let mut v = vec![pair(tr("会话 ID"), s.id.clone()), pair(tr("当前工作目录"), short(&s.dir)), pair(tr("预设"), s.preset.1.clone()), pair(tr("模型"), name(&s.model)), Row::Line];
     v.extend(usage(s));
     v
 }
-pub fn words(sel: bool, field: bool) -> Vec<Row> { let mut v = vec![with(entry("复制", Sign::Copy, Cmd::Copy), |e| { e.off = !sel; e.key = "Ctrl+C".into(); })]; if field { v.push(with(entry("粘贴", Sign::File, Cmd::Paste), |e| e.key = "Ctrl+V".into())); } v.push(with(entry("全选", Sign::Chats, Cmd::All(field)), |e| e.key = "Ctrl+A".into())); v }
+pub fn words(sel: bool, field: bool) -> Vec<Row> { let mut v = vec![with(entry(tr("复制"), Sign::Copy, Cmd::Copy), |e| { e.off = !sel; e.key = "Ctrl+C".into(); })]; if field { v.push(with(entry(tr("粘贴"), Sign::File, Cmd::Paste), |e| e.key = "Ctrl+V".into())); } v.push(with(entry(tr("全选"), Sign::Chats, Cmd::All(field)), |e| e.key = "Ctrl+A".into())); v }
 
 /// What's cut off at an end of the list fades away towards it. `r` is where the list is, in pixels, and `more` whether there's more above and below.
 pub fn fade(v: &mut [qingqi::paint::Quad], r: [f32; 4], more: (bool, bool), k: f32) {
@@ -267,7 +268,7 @@ impl Menu {
         let say = |s: &str, size: f32, c: Color| text(s, size, c).cut(Cut::End);
         let mut e = col().key("menu").radius(l.r16).fill(t.menu).border(t.edge).shadow(28.0).on_press(Do::Nothing);
         if let Some(f) = &self.find {
-            e = e.child(row().h(head).w_full().px(EDGE).pt(EDGE).child(row().w_full().h(l.h36).radius(l.r10).fill(t.used).px(10.0).gap(8.0).center_y().key("menu-seek").on_press(Do::Seek).child(pic(Sign::Find, 14.0, t.dim)).child(el::field(f, if self.from == From::Button("branch".into()) { "搜索，或者输入新分支的名字" } else { "搜索模型" }, l.t3, t.ink, t.faint, t.select).key("menu-find").w_full())));
+            e = e.child(row().h(head).w_full().px(EDGE).pt(EDGE).child(row().w_full().h(l.h36).radius(l.r10).fill(t.used).px(10.0).gap(8.0).center_y().key("menu-seek").on_press(Do::Seek).child(pic(Sign::Find, 14.0, t.dim)).child(el::field(f, if self.from == From::Button("branch".into()) { tr("搜索，或者输入新分支的名字") } else { tr("搜索模型") }, l.t3, t.ink, t.faint, t.select).key("menu-find").w_full())));
         }
         let over = self.scroll.most() > 0.5;
         let mut e = e.child(col().key("menu-rows").w_full().h(h - head).px(EDGE).py(EDGE).scroll(if over { self.scroll.at } else { 0.0 }).child(crate::bend::mark("rows", self.at_row.map(|i| format!("entry-{i}-0")).as_deref(), l.r10, t.over)).children(self.rows.iter().enumerate().map(|(i, r)| match r {

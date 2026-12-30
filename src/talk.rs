@@ -5,6 +5,7 @@ use std::time::Instant;
 use serde_json::Value;
 
 use crate::say::{SEP, count};
+use crate::words::{known, tr, zh};
 
 /// Where one of our own things is in the messages.
 pub fn own(v: &Value) -> &Value { &v["_meta"]["litemiyu"] }
@@ -12,6 +13,9 @@ fn str(v: &Value) -> &str { v.as_str().unwrap_or_default() }
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct File { pub name: String, pub picture: bool, /** Where it is, if that's known. */ pub src: Option<std::path::PathBuf> }
+impl File { /** What it's called. A picture that has no name is called one. */ pub fn said(&self) -> &str { if self.picture { known(&self.name) } else { &self.name } } }
+/// The name of a picture that has none.
+pub const PICTURE: &str = zh!("图片");
 #[derive(Clone, PartialEq, Debug)]
 pub enum From { User { text: String, files: Vec<File> }, /** Something in the background, with a line for each. */ Woke(Vec<String>), /** A command, which only leaves a note. */ Nobody }
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -35,27 +39,27 @@ pub struct Turn { /** Ours, which never changes. */ pub key: u32, /** LiteMiyu's
 /// A conversation as a document: what was said, and a line for everything that was done.
 pub fn paper(title: &str, turns: &[Turn]) -> String {
     use std::fmt::Write;
-    let mut o = format!("# {}\n", if title.trim().is_empty() { "未命名会话" } else { title.trim() });
+    let mut o = format!("# {}\n", if title.trim().is_empty() { tr("未命名会话") } else { title.trim() });
     let quote = |s: &str| s.trim().lines().map(|l| format!("> {l}\n")).collect::<String>();
     for t in turns {
         match &t.from {
-            From::User { text, files } => { let f: Vec<String> = files.iter().map(|f| format!("[{}]", f.name)).collect(); let s = [text.trim(), &f.join(" ")].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n"); write!(o, "\n## 你\n\n{s}\n").ok(); }
+            From::User { text, files } => { let f: Vec<String> = files.iter().map(|f| format!("[{}]", f.said())).collect(); let s = [text.trim(), &f.join(" ")].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n"); o += &tr!("\n## 你\n\n{}\n", s); }
             From::Woke(v) => { write!(o, "\n{}", quote(&v.join("\n"))).ok(); }
             From::Nobody => {}
         }
         let mut said = false;
         for p in &t.parts {
-            if !said && !matches!(p, Part::User(..) | Part::Note { .. }) { said = true; o += "\n## 回答\n"; }
+            if !said && !matches!(p, Part::User(..) | Part::Note { .. }) { said = true; o += tr("\n## 回答\n"); }
             match p {
                 Part::Say(s) => { write!(o, "\n{}\n", s.trim()).ok(); }
-                Part::User(s, f) => { let f: Vec<String> = f.iter().map(|f| format!("[{}]", f.name)).collect(); let s = [s.trim(), &f.join(" ")].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n"); write!(o, "\n## 你\n\n{s}\n").ok(); said = false; }
-                Part::Note { text, .. } => { write!(o, "\n{}", quote(text)).ok(); }
+                Part::User(s, f) => { let f: Vec<String> = f.iter().map(|f| format!("[{}]", f.said())).collect(); let s = [s.trim(), &f.join(" ")].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n"); o += &tr!("\n## 你\n\n{}\n", s); said = false; }
+                Part::Note { text, .. } => { write!(o, "\n{}", quote(known(text))).ok(); }
                 Part::Steps { v, .. } => {
                     o.push('\n');
                     for s in v.iter().filter(|s| s.kind != Kind::Think) {
                         let what = s.command.lines().next().unwrap_or(&s.about).trim();
-                        let end = match s.state { State::Failed => "（失败）", State::Cut => "（已中断）", _ => "" };
-                        writeln!(o, "- {}{}{end}", s.title.trim(), if what.is_empty() { String::new() } else { format!("：`{}`", what.replace('`', "'")) }).ok();
+                        let end = match s.state { State::Failed => tr("（失败）"), State::Cut => tr("（已中断）"), _ => "" };
+                        writeln!(o, "- {}{}{end}", s.name().trim(), if what.is_empty() { String::new() } else { tr!("：`{}`", what.replace('`', "'")) }).ok();
                     }
                 }
             }
@@ -110,6 +114,8 @@ impl Turn {
 }
 impl Step {
     fn end(&mut self, to: State) { if let Some(t) = self.since.take() && self.took.is_none() { self.took = Some(t.elapsed().as_secs_f32()); } self.state = to; }
+    /// What it's called. LiteMiyu writes that itself, but for two kinds.
+    pub fn name(&self) -> &str { if self.kind == Kind::Wait || self.kind == Kind::Command && !self.told { known(&self.title) } else { &self.title } }
     pub fn is_on(&self) -> bool { matches!(self.state, State::Prepares | State::Runs) }
     /// It's done, and the model waits for that.
     pub fn is_run(&self) -> bool { self.state == State::Runs && self.kind != Kind::Think }
@@ -123,10 +129,10 @@ fn named(s: &mut Step, u: &Value) {
     s.command = str(&raw["command"]).trim_end().to_owned();
     let about = str(&raw["description"]);
     s.told = !about.is_empty();
-    (s.title, s.about) = if !about.is_empty() { (about.into(), String::new()) } else if !s.command.is_empty() { ("执行命令".into(), String::new()) }
+    (s.title, s.about) = if !about.is_empty() { (about.into(), String::new()) } else if !s.command.is_empty() { (zh!("执行命令").into(), String::new()) }
         else if s.kind == Kind::View && u["status"] != "pending" { let (a, b) = title.split_once(' ').unwrap_or((title, "")); (a.into(), b.into()) } else { (title.into(), String::new()) };
     // LiteMiyu only gives the tool's own name for this one, and calls it so in the terminal.
-    if s.kind == Kind::Wait { (s.title, s.about) = (if u["status"] == "pending" { "准备定时触发" } else { "定时触发" }.into(), clean(str(&raw["reason"])).trim().into()); }
+    if s.kind == Kind::Wait { (s.title, s.about) = (if u["status"] == "pending" { zh!("准备定时触发") } else { zh!("定时触发") }.into(), clean(str(&raw["reason"])).trim().into()); }
     if s.title.is_empty() { s.title = str(&u["name"]).into(); }
     s.pics = Some(str(&raw["path"])).filter(|p| s.kind == Kind::View && crate::pics::is_called_so(p)).map(|p| vec![p.to_owned()]).unwrap_or_default();
 }
@@ -183,7 +189,7 @@ pub fn take(turns: &mut Vec<Turn>, u: &Value, live: bool) -> bool {
         "user_message_chunk" => {
             let woke = &ours["woke"];
             let c = &u["content"];
-            let file = match str(&c["type"]) { "resource_link" => Some(File { name: str(&c["name"]).into(), picture: str(&c["mimeType"]).starts_with("image/"), src: qingqi::from_uri(str(&c["uri"])) }), "image" => Some(File { name: "图片".into(), picture: true, src: None }), _ => None };
+            let file = match str(&c["type"]) { "resource_link" => Some(File { name: str(&c["name"]).into(), picture: str(&c["mimeType"]).starts_with("image/"), src: qingqi::from_uri(str(&c["uri"])) }), "image" => Some(File { name: PICTURE.into(), picture: true, src: None }), _ => None };
             if woke.is_object() {
                 let mut v = causes(&woke["causes"]);
                 if v.is_empty() { v.push(text()); }
@@ -248,10 +254,10 @@ pub fn take(turns: &mut Vec<Turn>, u: &Value, live: bool) -> bool {
         "compaction_update" => {
             let (id, n) = (str(&u["compactionId"]), |k: &str| ours[k].as_u64().unwrap_or(0));
             let (how, text) = match str(&u["status"]) {
-                "in_progress" => (Tell::Busy, "正在压缩上下文".into()),
-                "completed" => (Tell::Packed, format!("上下文已压缩：{} → {} token", count(n("before")), count(n("after")))),
-                "cancelled" => (Tell::Info, "已中断".into()),
-                _ => (Tell::Warn, "上下文压缩失败".into()),
+                "in_progress" => (Tell::Busy, zh!("正在压缩上下文").into()),
+                "completed" => (Tell::Packed, tr!("上下文已压缩：{} → {} token", count(n("before")), count(n("after")))),
+                "cancelled" => (Tell::Info, zh!("已中断").into()),
+                _ => (Tell::Warn, zh!("上下文压缩失败").into()),
             };
             if let Some(Part::Note { how: h, text: o, .. }) = t.parts.iter_mut().find(|p| matches!(p, Part::Note { id: i, .. } if i == id)) { (*h, *o) = (how, text); }
             else { t.parts.push(Part::Note { how, text, id: id.into() }); }

@@ -18,6 +18,7 @@ use crate::signs::Sign;
 use crate::talk::{From, Part, Turn};
 use crate::turns::{self, Made};
 use crate::view::{El, HEAD, moment};
+use crate::words::tr;
 
 /// In which session something was done, in which turn, and when, in milliseconds since 1970.
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -25,7 +26,7 @@ pub struct Whence { pub session: String, pub name: String, pub turn: Option<i64>
 impl Whence {
     fn said(&self) -> String {
         let n = self.turn.and_then(|t| outline(&self.session)?.iter().position(|o| o.turn == t));
-        join([n.map(|n| format!("第 {} 轮", n + 1)).unwrap_or_default(), if self.begun > 0.0 { moment(self.begun as i64, false) } else { String::new() }, self.name.clone()])
+        join([n.map(|n| tr!("第 {} 轮", n + 1)).unwrap_or_default(), if self.begun > 0.0 { moment(self.begun as i64, false) } else { String::new() }, self.name.clone()])
     }
 }
 fn join<const N: usize>(v: [String; N]) -> String { v.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(SEP) }
@@ -68,7 +69,7 @@ pub fn get(go: Go, with: &str) -> Came {
         Go::Turn { made, one, whence } => {
             let i = one.and_then(|n| made.items.get(n));
             let (s, about) = (turns::told(made, *one, &turns::stores()), whence.said());
-            let n = i.map_or_else(|| format!("{} 个文件的改动", made.items.len()), |i| name(&i.path));
+            let n = i.map_or_else(|| tr!("{} 个文件的改动", made.items.len()), |i| name(&i.path));
             let file = i.filter(|i| i.path.is_file()).map(|i| i.path.clone());
             let lines = i.map_or_else(|| made.lines(), |i| i.change.as_ref()?.lines);
             with_lines(here(go, n, about, file, Some(s)), lines)
@@ -77,7 +78,7 @@ pub fn get(go: Go, with: &str) -> Came {
             let (v, lost) = past(&whence.session, *goes);
             let all: Vec<&Made> = v.iter().map(|p| &*p.made).collect();
             let (m, s) = turns::sum(&all, &turns::stores());
-            let (n, about) = (format!("{} 个文件的改动", m.items.len()), join(["整个会话".into(), format!("{} 轮{}", v.len(), if v.len() > 1 { "合在一起" } else { "" }), whence.name.clone()]));
+            let (n, about) = (tr!("{} 个文件的改动", m.items.len()), join([tr("整个会话").into(), if v.len() > 1 { tr!("{} 轮合在一起", v.len()) } else { tr!("{} 轮", v.len()) }, whence.name.clone()]));
             with_lines(here(go, n, about, None, Some(if lost.is_empty() { s } else { format!("> {lost}\n\n{s}") })), m.lines())
         }
         Go::Git { root, file: Some(f), of, from } => {
@@ -85,14 +86,14 @@ pub fn get(go: Go, with: &str) -> Came {
             let at = Some(root.join(&f.path)).filter(|p| of.commit.is_none() && p.is_file());
             let (n, about) = (name(Path::new(&f.path)), from.clone());
             let lines = f.lines;
-            with_lines(here(go, n, about, at, Some(if s.is_empty() { "没有可以显示的差异。\n".into() } else { s })), lines)
+            with_lines(here(go, n, about, at, Some(if s.is_empty() { tr("没有可以显示的差异。\n").into() } else { s })), lines)
         }
         Go::Git { root, file: None, of, from } => {
             let v = of.commit.as_ref().and_then(|c| crate::git::inside(root, c).ok()).unwrap_or_default();
-            let (n, about, s) = (format!("{} 个文件的改动", v.len()), from.clone(), crate::git::told(root, &v, of, true));
-            with_lines(here(go, n, about, None, Some(if s.is_empty() { "没有改动文件。\n".into() } else { s })), sum(&mut v.iter()))
+            let (n, about, s) = (tr!("{} 个文件的改动", v.len()), from.clone(), crate::git::told(root, &v, of, true));
+            with_lines(here(go, n, about, None, Some(if s.is_empty() { tr("没有改动文件。\n").into() } else { s })), sum(&mut v.iter()))
         }
-        Go::Changes(r) => { let (n, s) = (r.staged.len() + r.torn.len() + r.files.len(), crate::git::all(r)); let lines = sum(&mut r.staged.iter().chain(&r.torn).chain(&r.files)); with_lines(here(go, format!("{n} 个文件的改动"), "没提交的改动".into(), None, Some(s)), lines) }
+        Go::Changes(r) => { let (n, s) = (r.staged.len() + r.torn.len() + r.files.len(), crate::git::all(r)); let lines = sum(&mut r.staged.iter().chain(&r.torn).chain(&r.files)); with_lines(here(go, tr!("{} 个文件的改动", n), tr("没提交的改动").into(), None, Some(s)), lines) }
         Go::Output(_) => Came::None(PathBuf::new()),
     }
 }
@@ -114,7 +115,7 @@ fn matched(told: Vec<Told>, mut kept: std::collections::HashMap<i64, (f64, Made)
     }
     let all = lost.len();
     if all > 6 { lost.truncate(5); }
-    let lost = if all == 0 { String::new() } else { format!("第 {}{} 轮没有记录，这些轮里的改动不在这里。它们不是在桌面版里运行的，或者开始时来不及记录。", lost.join("、"), if all > 6 { format!(" 等 {all}") } else { String::new() }) };
+    let lost = if all == 0 { String::new() } else { { let v = lost.join(tr("、")); tr!("第 {} 轮没有记录，这些轮里的改动不在这里。它们不是在桌面版里运行的，或者开始时来不及记录。", if all > 6 { tr!("{} 等 {}", v, all) } else { v }) } };
     (out, lost)
 }
 
@@ -187,7 +188,7 @@ pub fn fenced(s: &str, of: &str, long: bool) -> String {
     let fence = "`".repeat(most + 1);
     let end = s.match_indices('\n').nth(LINES - 1).map_or(s.len(), |i| i.0);
     let cut = long || end < s.len();
-    format!("{}{fence}{of}\n{}\n{fence}\n", if cut { format!("> 文件太长，只显示前 {} 行。\n\n", s[..end].lines().count()) } else { String::new() }, s[..end].trim_end_matches('\n'))
+    format!("{}{fence}{of}\n{}\n{fence}\n", if cut { tr!("> 文件太长，只显示前 {} 行。\n\n", s[..end].lines().count()) } else { String::new() }, s[..end].trim_end_matches('\n'))
 }
 pub fn page(s: String) -> Holds { let mut t = Turn::new(From::Nobody); t.parts.push(Part::Say(s)); Holds::Text(vec![t]) }
 /// The name of a file.
@@ -213,19 +214,19 @@ impl App {
         let Some(f) = &n.leaf else { return e.child(self.list()) };
         let b = |s: Sign, key: &str, hint: &str, act: Do| self.button(s, 30.0, l.r6, 15.0, key, hint, act);
         let back = !n.was.is_empty() || n.from.is_some();
-        let bar = row().w_full().h(46.0).pl(if back || !n.next.is_empty() { 8.0 } else { 18.0 }).pr(8.0).gap(2.0).center_y().children(back.then(|| b(Sign::Left, "leaf-back", "返回（Alt+←）", Do::Back)))
-            .children((!n.next.is_empty()).then(|| b(Sign::Right, "leaf-next", "前进（Alt+→）", Do::Forth)))
+        let bar = row().w_full().h(46.0).pl(if back || !n.next.is_empty() { 8.0 } else { 18.0 }).pr(8.0).gap(2.0).center_y().children(back.then(|| b(Sign::Left, "leaf-back", tr("返回（Alt+←）"), Do::Back)))
+            .children((!n.next.is_empty()).then(|| b(Sign::Right, "leaf-next", tr("前进（Alt+→）"), Do::Forth)))
             .child(col().grow(1.0).pl(if back { 4.0 } else { 0.0 }).child(row().w_full().gap(7.0).center_y().children(f.file.as_ref().map(|p| self.logo(&p.to_string_lossy(), 15.0))).child(text(f.name.as_str(), l.t3, t.ink).bold().cut(Cut::Middle)).children(self.plus(f.lines)))
                 .children((!f.about.is_empty()).then(|| text(f.about.as_str(), l.t4, t.dim).cut(if matches!(f.go, Go::File { .. }) { Cut::Path } else { Cut::End }))))
-            .children(f.file.as_ref().map(|p| b(Sign::Out, "leaf-out", "用默认程序打开", Do::Outside(p.clone()))))
-            .children(f.file.as_ref().and_then(|p| p.parent()).map(|d| b(Sign::Dir, "leaf-dir", "打开所在目录", Do::Outside(d.into()))))
-            .child(b(Sign::Close, "leaf-shut", "关闭", Do::Shut));
+            .children(f.file.as_ref().map(|p| b(Sign::Out, "leaf-out", tr("用默认程序打开"), Do::Outside(p.clone()))))
+            .children(f.file.as_ref().and_then(|p| p.parent()).map(|d| b(Sign::Dir, "leaf-dir", tr("打开所在目录"), Do::Outside(d.into()))))
+            .child(b(Sign::Close, "leaf-shut", tr("关闭"), Do::Shut));
         // Both ways to look at it, if there's something to be seen in each, or how far it goes.
         let ways = match &f.go {
-            Go::File { of: Some((m, i, _)), .. } if m.items[*i].change.as_ref().is_some_and(crate::sides::One::shows) => Some(self.ways([("way-diff", "差异", false, Do::Flip), ("way-file", "内容", true, Do::Flip)])),
-            Go::Turn { made, one: Some(i), .. } if made.items[*i].size.is_some() && !among(&made.items[*i].path, OUTSIDE) => Some(self.ways([("way-diff", "差异", true, Do::Flip), ("way-file", "内容", false, Do::Flip)])),
-            Go::Turn { one: None, whence, .. } if !whence.session.is_empty() => Some(self.ways([("way-turn", "这一轮", true, Do::Flip), ("way-all", "整个会话", false, Do::Flip)])),
-            Go::Session { turn: Some(_), .. } => Some(self.ways([("way-turn", "这一轮", false, Do::Flip), ("way-all", "整个会话", true, Do::Flip)])),
+            Go::File { of: Some((m, i, _)), .. } if m.items[*i].change.as_ref().is_some_and(crate::sides::One::shows) => Some(self.ways([("way-diff", tr("差异"), false, Do::Flip), ("way-file", tr("内容"), true, Do::Flip)])),
+            Go::Turn { made, one: Some(i), .. } if made.items[*i].size.is_some() && !among(&made.items[*i].path, OUTSIDE) => Some(self.ways([("way-diff", tr("差异"), true, Do::Flip), ("way-file", tr("内容"), false, Do::Flip)])),
+            Go::Turn { one: None, whence, .. } if !whence.session.is_empty() => Some(self.ways([("way-turn", tr("这一轮"), true, Do::Flip), ("way-all", tr("整个会话"), false, Do::Flip)])),
+            Go::Session { turn: Some(_), .. } => Some(self.ways([("way-turn", tr("这一轮"), false, Do::Flip), ("way-all", tr("整个会话"), true, Do::Flip)])),
             _ => None,
         };
         let low = ways.is_some() as u8 as f32 * (l.h32 + 10.0);
@@ -235,8 +236,8 @@ impl App {
             Holds::Picture => {
                 let p = f.file.as_deref().unwrap_or(Path::new(""));
                 e.child(col().w_full().grow(1.0).center().child(match self.pics.of(p) {
-                    Some(o) => { let (pw, ph) = o.fit((w - 32.0) * self.k, (h - HEAD - 46.0 - 32.0 - low).max(40.0) * self.k); self.shot(&o, pw, ph, l.r10).key("leaf-pic").label("查看大图").hint("查看大图").on_press(Do::Show(p.into())) }
-                    None => self.t("这个文件已经不在了", t.dim),
+                    Some(o) => { let (pw, ph) = o.fit((w - 32.0) * self.k, (h - HEAD - 46.0 - 32.0 - low).max(40.0) * self.k); self.shot(&o, pw, ph, l.r10).key("leaf-pic").label(tr("查看大图")).hint(tr("查看大图")).on_press(Do::Show(p.into())) }
+                    None => self.t(tr("这个文件已经不在了"), t.dim),
                 }))
             }
         }
@@ -245,14 +246,14 @@ impl App {
     fn list(&self) -> El {
         let (l, t) = (&self.look, &self.tone);
         let e = col().w_full().grow(1.0).key("shelf").px(8.0).pb(14.0).scroll(self.panel.scroll.at);
-        let Some((_, v, lost)) = &self.panel.past else { return e.child(self.nothing("正在读取", None)) };
+        let Some((_, v, lost)) = &self.panel.past else { return e.child(self.nothing(tr("正在读取"), None)) };
         let lost = || (!lost.is_empty()).then(|| col().w_full().px(10.0).pt(12.0).child(text(lost.as_str(), l.t4, t.faint).cut(Cut::Wrap(8)).line(l.t4 * 1.5)));
-        if v.is_empty() { return e.child(self.nothing("这个会话里还没有改动文件。点对话里的文件或链接，也在这里打开", None)).children(lost()); }
-        let mut e = e.child(row().key("past-all").label("这个会话的全部改动").w_full().h(l.h34).px(10.0).gap(10.0).radius(l.r10).center_y().hover(t.over).on_press(Do::Every).child(self.sign(Sign::Diff, 15.0, t.dim)).child(self.t("这个会话的全部改动", t.ink).grow(1.0)).child(self.small(format!("{} 轮", v.len()), t.faint)));
+        if v.is_empty() { return e.child(self.nothing(tr("这个会话里还没有改动文件。点对话里的文件或链接，也在这里打开"), None)).children(lost()); }
+        let mut e = e.child(row().key("past-all").label(tr("这个会话的全部改动")).w_full().h(l.h34).px(10.0).gap(10.0).radius(l.r10).center_y().hover(t.over).on_press(Do::Every).child(self.sign(Sign::Diff, 15.0, t.dim)).child(self.t(tr("这个会话的全部改动"), t.ink).grow(1.0)).child(self.small(tr!("{} 轮", v.len()), t.faint)));
         for (i, p) in v.iter().enumerate().rev().take(self.panel.shown) {
             let m = &p.made;
-            e = e.child(el::el().h(8.0)).child(row().key(format!("past-{}", p.turn)).label(format!("第 {} 轮", p.nth)).w_full().h(l.h34).px(10.0).gap(8.0).radius(l.r10).center_y().hover(t.over).on_press(Do::Past(i, None))
-                .child(self.t(format!("第 {} 轮", p.nth), t.ink).bold()).child(self.small(moment(p.at as i64, false), t.dim)).child(self.small(p.said.as_str(), t.faint).grow(1.0)).children(if m.items.len() > 1 { self.plus(m.lines()) } else { vec![] }));
+            e = e.child(el::el().h(8.0)).child(row().key(format!("past-{}", p.turn)).label(tr!("第 {} 轮", p.nth)).w_full().h(l.h34).px(10.0).gap(8.0).radius(l.r10).center_y().hover(t.over).on_press(Do::Past(i, None))
+                .child(self.t(tr!("第 {} 轮", p.nth), t.ink).bold()).child(self.small(moment(p.at as i64, false), t.dim)).child(self.small(p.said.as_str(), t.faint).grow(1.0)).children(if m.items.len() > 1 { self.plus(m.lines()) } else { vec![] }));
             let few = if m.items.len() > FEW + 1 { FEW } else { m.items.len() };
             for (j, f) in m.items.iter().take(few).enumerate() {
                 let how = f.change.as_ref().map(|c| c.how);
@@ -261,9 +262,9 @@ impl App {
                     .child(self.logo(&f.path.to_string_lossy(), 15.0)).child(row().grow(1.0).gap(7.0).center_y().child(text(name(&f.path), l.t3, if f.size.is_some() { t.ink } else { t.dim }).cut(Cut::Middle)).children((!dir.is_empty()).then(|| text(dir, l.t4, t.faint).cut(Cut::Path))))
                     .children(how.filter(|h| *h != How::Changed).map(|h| self.small(h.word(), t.dim))).children(self.plus(f.change.as_ref().and_then(|c| c.lines))));
             }
-            if few < m.items.len() { e = e.child(row().key(format!("pm-{}", p.turn)).label("其他文件").w_full().h(30.0).pl(33.0).pr(10.0).radius(l.r10).center_y().hover(t.over).on_press(Do::Past(i, None)).child(self.small(format!("另外 {} 个文件", m.items.len() - few), t.dim))); }
+            if few < m.items.len() { e = e.child(row().key(format!("pm-{}", p.turn)).label(tr("其他文件")).w_full().h(30.0).pl(33.0).pr(10.0).radius(l.r10).center_y().hover(t.over).on_press(Do::Past(i, None)).child(self.small(tr!("另外 {} 个文件", m.items.len() - few), t.dim))); }
         }
-        if v.len() > self.panel.shown { e = e.child(el::el().h(8.0)).child(row().key("past-more").label("更早的").w_full().h(l.h34).px(10.0).radius(l.r10).center_y().hover(t.over).on_press(Do::Earlier).child(self.small(format!("显示更早的 {} 轮", v.len() - self.panel.shown), t.dim))); }
+        if v.len() > self.panel.shown { e = e.child(el::el().h(8.0)).child(row().key("past-more").label(tr("更早的")).w_full().h(l.h34).px(10.0).radius(l.r10).center_y().hover(t.over).on_press(Do::Earlier).child(self.small(tr!("显示更早的 {} 轮", v.len() - self.panel.shown), t.dim))); }
         e.children(lost())
     }
 }

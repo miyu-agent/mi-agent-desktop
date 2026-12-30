@@ -39,6 +39,7 @@ use crate::talk::{self, From, Part, Tell};
 use crate::turns::{self, Made};
 use crate::view::{BESIDE, El, FIELD, Shows, across};
 use crate::settings::Settings;
+use crate::words::{self, tr, zh};
 
 mod hunt;
 pub use hunt::names;
@@ -98,7 +99,7 @@ impl Drop for App { fn drop(&mut self) { *self.left.borrow_mut() = Some(std::mem
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Kind { Text, Uris, Picture }
 
-const RUNS: &str = "这个文件能运行，所以只打开了它所在的目录";
+const RUNS: &str = zh!("这个文件能运行，所以只打开了它所在的目录");
 /// So long something is waited for before that's shown.
 const LATE: Duration = Duration::from_millis(300);
 /// How long LiteMiyu has to have worked to be started again by itself.
@@ -112,7 +113,7 @@ const EDGE: f32 = 5.0;
 const COMES: Duration = Duration::from_millis(160);
 const GOES: Duration = Duration::from_millis(320);
 /// As LiteMiyu says it.
-const BUSY: &str = "回答进行中，请中断或等待完成";
+const BUSY: &str = zh!("回答进行中，请中断或等待完成");
 const TOAST: Duration = Duration::from_millis(2600);
 
 /// Asks what the desktop looks like by now, and tells whenever that changes.
@@ -144,7 +145,7 @@ impl App {
         s.git.wide = s.keep.every;
         s.motion_set(); s.measured(1.0);
         if start {
-            if let Some(w) = wrong.first() { s.tell(format!("设置文件{w}")); }
+            if let Some(w) = wrong.first() { s.tell(tr!("设置文件{}", w)); }
             let (t, w) = (s.to.clone(), s.waker.clone());
             std::thread::spawn(|| { pics::tidy(); turns::tidy(&turns::stores()); });
             follow_theme(move || if t.send(Msg::Interface).is_ok() { w.wake(); });
@@ -161,17 +162,27 @@ impl App {
     fn motion_set(&mut self) { qingqi::design::set_motion(qingqi::theme::motion() && self.set.nums.motion > 0.0); self.slide = Way::new(self.slide.end(), SLIDE * self.set.nums.motion); }
     /// Goes by what the user's file says by now.
     fn reread(&mut self) {
-        let (mut s, wrong) = settings();
-        s.chinese = self.desk.chinese;
+        let (s, wrong) = settings();
         if s == self.set || !self.saves { return; }
         self.set = s;
         self.measured(self.k);
         self.tone = look::tone(&self.theme, self.keep.shade.unwrap_or(self.set.shade));
         self.motion_set();
-        if let Some(x) = wrong.first() { self.tell(format!("设置文件{x}")); }
+        if words::now() != self.set.speaks() { self.speak(); }
+        if let Some(x) = wrong.first() { self.tell(tr!("设置文件{}", x)); }
+    }
+    /// It's another language from now on. What's written anew all the time follows by itself, and the rest is read or laid out again.
+    fn speak(&mut self) {
+        words::set(self.set.speaks());
+        self.flow.renew();
+        self.panel.flow.renew();
+        (self.ctx, self.ctx_key, self.panel.past) = (None, None, None);
+        self.panel.bench.rest();
+        self.git.anew();
+        if self.is_reading() { if let Some(l) = &self.panel.leaf { self.visit(l.go.clone(), Step::Same); } } else { self.panel.shut(); }
     }
     /// Has the desktop say that an answer is there, if nobody looks.
-    fn announce(&self, id: &str) { if self.set.notify && !self.focused && let Some(s) = self.desk.get(id).filter(|s| s.agent.is_none()) { crate::notify::send(&s.title, if s.mark { "出错，没有完成" } else { "回答完成" }); } }
+    fn announce(&self, id: &str) { if self.set.notify && !self.focused && let Some(s) = self.desk.get(id).filter(|s| s.agent.is_none()) { crate::notify::send(&s.title, if s.mark { tr("出错，没有完成") } else { tr("回答完成") }); } }
     /// Starts LiteMiyu.
     fn launch(&mut self) {
         let (t, w) = (self.to.clone(), self.waker.clone());
@@ -182,7 +193,7 @@ impl App {
     }
     /// Starts it again if it isn't there, for something that needs it.
     fn revive(&mut self) { if self.desk.down.is_some() { self.launch(); } }
-    pub fn save(&mut self) { if self.saves { if let Err(e) = self.keep.share(&self.saved, &keep::file()) { self.tell(format!("没有保存：{e}")); } self.saved = self.keep.clone(); } }
+    pub fn save(&mut self) { if self.saves { if let Err(e) = self.keep.share(&self.saved, &keep::file()) { self.tell(tr!("没有保存：{}", e)); } self.saved = self.keep.clone(); } }
     pub fn tell(&mut self, s: impl Into<String>) { self.toast = Some((s.into(), Instant::now() + TOAST)); }
     pub fn size(&self) -> (f32, f32) { self.size }
     pub fn is_home(&self) -> bool { self.desk.now.is_none() }
@@ -251,16 +262,16 @@ impl App {
         let n = Note { text: self.area.edit.text.clone(), files: self.files.clone() };
         if n.is_empty() || !matches!(self.shows(), Shows::Home | Shows::Talk) { return; }
         if let Some(a) = self.desk.current().and_then(|s| s.agent.clone()) {
-            if !self.desk.root().and_then(|r| r.tasks.iter().find(|j| j.id == a.1)).is_some_and(|j| j.talks) { return self.tell("这个子代理已经停止，不能再和它对话"); }
+            if !self.desk.root().and_then(|r| r.tasks.iter().find(|j| j.id == a.1)).is_some_and(|j| j.talks) { return self.tell(tr("这个子代理已经停止，不能再和它对话")); }
             self.remember(&n.text);
             self.area.set("");
             let id = self.desk.now.clone().unwrap();
             self.desk.say(&id, Note { text: n.text, files: vec![] });
             return self.flow.follow(false);
         }
-        if self.reads_files() { self.sends = true; return self.tell("附件还在读取，好了就发送"); }
-        if n.files.is_empty() && self.edit.is_none() { match self.command(&n.text) { Ran::Yes => return self.remember(&n.text), Ran::No => return self.tell("命令不存在"), Ran::Theirs => {} } }
-        if self.edit.is_some() && self.desk.current().is_some_and(|s| s.busy.is_some()) { return self.tell(BUSY); }
+        if self.reads_files() { self.sends = true; return self.tell(tr("附件还在读取，好了就发送")); }
+        if n.files.is_empty() && self.edit.is_none() { match self.command(&n.text) { Ran::Yes => return self.remember(&n.text), Ran::No => return self.tell(tr("命令不存在")), Ran::Theirs => {} } }
+        if self.edit.is_some() && self.desk.current().is_some_and(|s| s.busy.is_some()) { return self.tell(tr(BUSY)); }
         self.remember(&n.text);
         let shown = !self.area.edit.text.trim().is_empty() || !self.files.is_empty();
         if shown && let Some(r) = self.rect("text") {
@@ -305,7 +316,7 @@ impl App {
     }
     fn look_back(&mut self) {
         let all = self.typed();
-        if all.is_empty() { return self.tell("暂无历史记录"); }
+        if all.is_empty() { return self.tell(tr("暂无历史记录")); }
         self.menu = None;
         self.picker = Some(Picker::new(false, all));
     }
@@ -334,7 +345,7 @@ impl App {
         let Some(s) = self.desk.current() else { return };
         let end: String = s.id.chars().rev().take(8).collect::<Vec<_>>().into_iter().rev().collect();
         let t = talk::paper(&s.title, &s.turns);
-        self.keep_as(What::Text(t), format!("litemiyu-session-{end}.md"), "已导出到");
+        self.keep_as(What::Text(t), format!("litemiyu-session-{end}.md"), tr("已导出到"));
     }
     /// Asks where to, and saves it there.
     fn keep_as(&mut self, what: What, name: String, said: &'static str) {
@@ -342,8 +353,8 @@ impl App {
         let (t, w) = (self.to.clone(), self.waker.clone());
         std::thread::spawn(move || {
             let r = match portal::choose(Pick::Save, &parent, &name) {
-                Err(_) => Err("系统的文件选择窗口打不开，请检查 xdg-desktop-portal".into()),
-                Ok(v) => { let Some(to) = v.into_iter().next() else { return }; put(&what, &to).map(|()| to.clone()).map_err(|e| format!("无法保存 {}：{e}", to.display())) }
+                Err(_) => Err(tr("系统的文件选择窗口打不开，请检查 xdg-desktop-portal").into()),
+                Ok(v) => { let Some(to) = v.into_iter().next() else { return }; put(&what, &to).map(|()| to.clone()).map_err(|e| tr!("无法保存 {}：{}", to.display(), e)) }
             };
             t.send(Msg::Saved(said, r)).ok();
             w.wake();
@@ -359,22 +370,22 @@ impl App {
         let id = self.desk.now.clone();
         let busy = self.desk.current().is_some_and(|s| s.busy.is_some());
         if c.inside && id.is_none() {
-            self.tell(match c.name { "undo" => "没有可撤回的消息", "redo" => "没有可重新运行的消息", "edit" => "没有可编辑的消息", "copy" => "没有可复制的回答", "stop" => "没有运行中的任务", "jump" => "没有可跳转的消息", "clear" | "compact" | "context" => "上下文为空", _ => "还没有会话" });
+            self.tell(match c.name { "undo" => tr("没有可撤回的消息"), "redo" => tr("没有可重新运行的消息"), "edit" => tr("没有可编辑的消息"), "copy" => tr("没有可复制的回答"), "stop" => tr("没有运行中的任务"), "jump" => tr("没有可跳转的消息"), "clear" | "compact" | "context" => tr("上下文为空"), _ => tr("还没有会话") });
             return Ran::Yes;
         }
-        if c.theirs { if busy && c.name != "loop" { self.tell(BUSY); return Ran::Yes; } return Ran::Theirs; }
+        if c.theirs { if busy && c.name != "loop" { self.tell(tr(BUSY)); return Ran::Yes; } return Ran::Theirs; }
         let id = id.unwrap_or_default();
         self.area.set("");
         let same = |a: &str| a.eq_ignore_ascii_case(rest);
         match c.name {
             "new" => {
-                if !rest.is_empty() { match self.desk.presets.iter().find(|p| same(&p.name) || same(&p.id)) { Some(p) => self.preset = p.id.clone(), None => { self.tell(format!("预设 {rest} 不存在")); return Ran::Yes; } } }
+                if !rest.is_empty() { match self.desk.presets.iter().find(|p| same(&p.name) || same(&p.id)) { Some(p) => self.preset = p.id.clone(), None => { self.tell(tr!("预设 {} 不存在", rest)); return Ran::Yes; } } }
                 let dir = self.desk.current().map(|s| s.dir.clone());
                 self.desk.bare = false;
                 self.go_home(dir);
             }
             "sessions" => { (self.page, self.focus) = (Page::All, Focus::Find); self.pages.to(0.0); self.find = TextEdit::new(rest); self.desk.list(); }
-            "rename" => match rest { "" => self.rename(&id), "-" => { self.desk.rename(&id, ""); self.tell("已清除标题"); } t => { self.desk.rename(&id, t); self.tell(format!("已改名：{t}")); } },
+            "rename" => match rest { "" => self.rename(&id), "-" => { self.desk.rename(&id, ""); self.tell(tr("已清除标题")); } t => { self.desk.rename(&id, t); self.tell(tr!("已改名：{}", t)); } },
             "delete" => self.dialog = Some(Dialog::Delete(id)),
             "undo" | "redo" | "edit" => self.own(c.name),
             "jump" => self.desk.spoken(&id),
@@ -384,10 +395,10 @@ impl App {
                 let of = self.written().and_then(|id| self.desk.get(&id).and_then(|s| s.effort.all.iter().find(|o| same(&o.0) || same(&o.1)).map(|o| (id, o.0.clone()))));
                 match of { Some((id, v)) if !rest.is_empty() => self.desk.choose(&id, "effort", &v), _ => self.models() }
             }
-            "preset" => match self.desk.presets.iter().find(|p| same(&p.name) || same(&p.id)).map(|p| p.id.clone()) { Some(p) => self.use_preset(p), None if rest.is_empty() => self.presets(), None => self.tell(format!("预设 {rest} 不存在")) },
+            "preset" => match self.desk.presets.iter().find(|p| same(&p.name) || same(&p.id)).map(|p| p.id.clone()) { Some(p) => self.use_preset(p), None if rest.is_empty() => self.presets(), None => self.tell(tr!("预设 {} 不存在", rest)) },
             "status" | "context" => { let v = self.desk.current().map(if c.name == "status" { menu::status } else { menu::usage }).unwrap_or_default(); let key = if self.rect("usage").is_some() { "usage" } else { "where" }; self.drop(key, Side::Above, v); }
-            "copy" => match self.desk.current().and_then(|s| s.turns.iter().rev().map(|t| t.said()).find(|t| !t.is_empty())) { Some(t) => { self.tell(format!("已复制 {} 个字符", t.chars().count())); self.clip = Some(plain(&t)); } None => self.tell("没有可复制的回答") },
-            "export" => { self.exports = Some(id); self.tell("正在导出"); }
+            "copy" => match self.desk.current().and_then(|s| s.turns.iter().rev().map(|t| t.said()).find(|t| !t.is_empty())) { Some(t) => { self.tell(tr!("已复制 {} 个字符", t.chars().count())); self.clip = Some(plain(&t)); } None => self.tell(tr("没有可复制的回答")) },
+            "export" => { self.exports = Some(id); self.tell(tr("正在导出")); }
             "config" => self.opens_sets = true,
             "help" => { self.help.to(0.0); self.dialog = Some(Dialog::Help); }
             _ => self.quits = true,
@@ -414,14 +425,14 @@ impl App {
     /// What LiteMiyu's terminal does with the last message.
     fn own(&mut self, what: &str) {
         let last = self.desk.current().and_then(|s| s.turns.iter().rev().find(|t| t.id.is_some() && matches!(t.from, From::User { .. }))).map(|t| (t.key, t.id));
-        let (Some((key, Some(turn))), Some(id)) = (last, self.desk.now.clone()) else { return self.tell(match what { "undo" => "没有可撤回的消息", "redo" => "没有可重新运行的消息", _ => "没有可编辑的消息" }) };
+        let (Some((key, Some(turn))), Some(id)) = (last, self.desk.now.clone()) else { return self.tell(match what { "undo" => tr("没有可撤回的消息"), "redo" => tr("没有可重新运行的消息"), _ => tr("没有可编辑的消息") }) };
         match what {
             "undo" => if self.is_free(&id) { self.desk.undo(&id, turn); },
             "redo" => self.anew(key, Act::Redo),
             _ => self.anew(key, Act::Edit),
         }
     }
-    fn is_free(&mut self, id: &str) -> bool { let busy = self.desk.get(id).is_some_and(|s| s.busy.is_some()); if busy { self.tell(BUSY); } !busy }
+    fn is_free(&mut self, id: &str) -> bool { let busy = self.desk.get(id).is_some_and(|s| s.busy.is_some()); if busy { self.tell(tr(BUSY)); } !busy }
     /// Takes a message back, has it answered once more, or has it written anew.
     fn anew(&mut self, key: u32, a: Act) {
         let Some(id) = self.desk.now.clone() else { return };
@@ -460,7 +471,7 @@ impl App {
                 News::Spoken(id, v) => if now(self, &id) && self.page == Page::Talk && self.dialog.is_none() {
                     let mut v: Vec<Said> = v.into_iter().map(|(turn, at, text)| Said { at, text, turn: Some(turn) }).collect();
                     v.sort_by_key(|s| std::cmp::Reverse(s.turn));
-                    if v.is_empty() { self.tell("没有可跳转的消息"); } else { self.menu = None; self.picker = Some(Picker::new(true, v)); }
+                    if v.is_empty() { self.tell(tr("没有可跳转的消息")); } else { self.menu = None; self.picker = Some(Picker::new(true, v)); }
                 },
                 News::Unbegun => none = true,
                 News::Draft(id) => if now(self, &id) { let n = self.desk.current_mut().map(|s| std::mem::take(&mut s.draft)).unwrap_or_default(); self.unite(n); self.focus = Focus::Say; self.flow.follow(true); },
@@ -544,7 +555,7 @@ impl App {
             Do::Panel => if self.has_panel() {
                 // What runs is what one wants to see first.
                 if !self.has_out() && self.panel.leaf.is_none() && self.desk.root().is_some_and(|s| s.jobs > 0) { self.panel.tab = Tab::Tasks; }
-                if self.fits() { self.keep.panel ^= true; self.save(); } else { self.panel.over ^= true; } self.look_git(); } else { self.tell("开始对话以后才有右栏"); },
+                if self.fits() { self.keep.panel ^= true; self.save(); } else { self.panel.over ^= true; } self.look_git(); } else { self.tell(tr("开始对话以后才有右栏")); },
             Do::Tab(t) => { if t != self.panel.tab { self.panel.scroll.to(0.0); self.panel.shown = leaf::TURNS; } self.panel.tab = t; self.look_git(); }
             Do::Tasks => { self.panel.tab = Tab::Tasks; self.bring_out(); }
             Do::Sort(s) => { self.ctx_open = if self.ctx_open == Some(s) { None } else { Some(s) }; self.ctx_all = false; }
@@ -552,13 +563,13 @@ impl App {
             Do::Raw(i) => { self.raw.filter = 0; self.dialog = Some(Dialog::Raw); self.raw_to(i); }
             Do::RawAt(i) => self.raw_to(i),
             Do::RawOnly(f) => { self.raw.filter = f; self.raw.list.to(0.0); let v = self.raw_list(); if !v.contains(&self.raw.at) && let Some(i) = v.first() { self.raw_to(*i); } }
-            Do::RawCopy => if let Some(b) = self.ctx.as_ref().and_then(|c| c.bits.get(self.raw.at)) { let t = match &b.out { Some(o) => format!("{}\n\n{o}", b.text), None => b.text.clone() }; w.copy_text(&t); self.tell(format!("已复制 {} 个字符", t.chars().count())); },
+            Do::RawCopy => if let Some(b) = self.ctx.as_ref().and_then(|c| c.bits.get(self.raw.at)) { let t = match &b.out { Some(o) => format!("{}\n\n{o}", b.text), None => b.text.clone() }; w.copy_text(&t); self.tell(tr!("已复制 {} 个字符", t.chars().count())); },
             Do::Order(c) => self.cmd(Cmd::Say(c), w),
             Do::Peek(j) => self.panel.open = if self.panel.open.as_ref() == Some(&j) { None } else { Some(j) },
             Do::Ended => self.panel.all = true,
             Do::Into(j) => self.look_into(&j),
             Do::Halt(j) => if let Some(id) = self.desk.root().map(|s| s.id.clone()) { self.desk.stop_job(&id, &j); },
-            Do::Take(j) => if let Some(o) = self.desk.root().and_then(|s| s.outs.get(&j)) { let t = panel::told(&o.text); w.copy_text(&t); self.tell(format!("已复制 {} 个字符", t.chars().count())); },
+            Do::Take(j) => if let Some(o) = self.desk.root().and_then(|s| s.outs.get(&j)) { let t = panel::told(&o.text); w.copy_text(&t); self.tell(tr!("已复制 {} 个字符", t.chars().count())); },
             Do::Whole(j) => {
                 self.visit(Go::Output(j), Step::New(Some(Tab::Tasks)));
             }
@@ -602,7 +613,7 @@ impl App {
             Do::Attach => { let said = self.desk.current().is_some_and(|s| !s.turns.is_empty()); self.drop("attach", Side::Above, menu::attach(said)); }
             Do::Git(g) => self.git_go(g, w),
             Do::See(of) => if let (Some(f), Some(r)) = (self.git.file(&of).cloned(), self.git.repo()) {
-                let from = match &of.commit { Some(c) => Git::told(r, c), None => if of.staged { "暂存的更改" } else { "没提交的改动" }.into() };
+                let from = match &of.commit { Some(c) => Git::told(r, c), None => if of.staged { tr("暂存的更改") } else { tr("没提交的改动") }.into() };
                 let g = Go::Git { root: r.root.clone(), file: Some(f), of, from };
                 let step = self.after_git(); self.visit(g, step);
             } else if let (Some(c), Some(r)) = (of.commit.clone().filter(|_| of.path.is_empty()), self.git.repo()) {
@@ -674,7 +685,7 @@ impl App {
         match c {
             Cmd::Pin(id) => { keep::toggle(&mut self.keep.pins, &id); self.save(); }
             Cmd::Rename(id) => self.rename(&id),
-            Cmd::CopyId(t) | Cmd::CopyDir(t) => { w.copy_text(&t); self.tell("已复制"); }
+            Cmd::CopyId(t) | Cmd::CopyDir(t) => { w.copy_text(&t); self.tell(tr("已复制")); }
             Cmd::PinAll => self.pin_all(),
             Cmd::DeleteAll => self.delete_all(),
             Cmd::Delete(id) => self.dialog = Some(Dialog::Delete(id)),
@@ -697,9 +708,9 @@ impl App {
             Cmd::SavePicture(p) => {
                 let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 let end = p.extension().map_or("png".into(), |e| e.to_string_lossy().to_lowercase());
-                let name = if crate::figs::is_one(&p) { "图.png".into() } else if pics::is_ours(&p) { format!("图片.{end}") } else { name };
+                let name = if crate::figs::is_one(&p) { tr("图.png").into() } else if pics::is_ours(&p) { tr!("图片.{}", end) } else { name };
                 let g = self.ground(&p);
-                self.keep_as(What::Picture(p, g), name, "已保存到");
+                self.keep_as(What::Picture(p, g), name, tr("已保存到"));
             }
             Cmd::Say(s) => if let Some(id) = self.desk.now.clone() { self.desk.say(&id, Note { text: s.into(), files: vec![] }); self.flow.follow(true); },
             Cmd::Files => self.pick(Pick::Files, w),
@@ -718,7 +729,7 @@ impl App {
             Cmd::All(true) => { self.queue.push(In::Key(Key::Command('a'), Mods { ctrl: true, ..Mods::default() })); }
             Cmd::Paste => self.paste(w),
             Cmd::Show(d) => self.outside(d.into()),
-            Cmd::Link(u) => { if crate::paths::open(&self.set.own.opener, std::ffi::OsStr::new(&u)).is_err() { self.tell("没有能打开链接的程序"); } }
+            Cmd::Link(u) => { if crate::paths::open(&self.set.own.opener, std::ffi::OsStr::new(&u)).is_err() { self.tell(tr("没有能打开链接的程序")); } }
             Cmd::NewIn(d) => self.go_home(Some(d)),
             Cmd::Project(d) => { if keep::toggle(&mut self.keep.projects, &d) { self.keep.open.push(d); } self.save(); }
         }
@@ -921,14 +932,14 @@ impl App {
         self.area.set("");
         self.wrote();
         self.recall = None;
-        self.tell("已清空，按 ↑ 恢复");
+        self.tell(tr("已清空，按 ↑ 恢复"));
     }
     /// Puts what's in the field aside, or gets it back.
     fn lay_aside(&mut self) {
         let n = Note { text: self.area.edit.text.clone(), files: self.files.clone() };
-        if n.is_empty() { let Some(n) = self.aside.take() else { return self.tell("没有暂存的内容") }; self.area.set(&n.text); self.files = n.files; }
-        else if self.aside.is_some() { return self.tell("已经有暂存的内容，清空输入框以后按 Ctrl+S 取回"); }
-        else { self.aside = Some(n); self.area.set(""); self.files.clear(); self.tell("已暂存，再按 Ctrl+S 取回"); }
+        if n.is_empty() { let Some(n) = self.aside.take() else { return self.tell(tr("没有暂存的内容")) }; self.area.set(&n.text); self.files = n.files; }
+        else if self.aside.is_some() { return self.tell(tr("已经有暂存的内容，清空输入框以后按 Ctrl+S 取回")); }
+        else { self.aside = Some(n); self.area.set(""); self.files.clear(); self.tell(tr("已暂存，再按 Ctrl+S 取回")); }
         self.wrote();
     }
     fn edits(&mut self, p: &mut Painter, k: Key, m: Mods, w: &mut Window) {
@@ -950,7 +961,7 @@ impl App {
         if self.flow.clear() { return; }
         if self.edit.is_some() { return self.unedit(); }
         let Some(id) = self.desk.current().filter(|s| s.busy.is_some()).map(|s| s.id.clone()) else { return };
-        if self.escape.is_some_and(|e| e.elapsed().as_secs_f32() * 1000.0 < self.set.nums.escape) { self.escape = None; self.toast = None; self.desk.stop(&id); } else { self.escape = Some(Instant::now()); self.tell("再按一次 Esc 中断"); }
+        if self.escape.is_some_and(|e| e.elapsed().as_secs_f32() * 1000.0 < self.set.nums.escape) { self.escape = None; self.toast = None; self.desk.stop(&id); } else { self.escape = Some(Instant::now()); self.tell(tr("再按一次 Esc 中断")); }
     }
     fn close(&mut self, w: &mut Window) { let n = self.desk.busy(); if n > 0 && self.desk.down.is_none() { self.menu = None; self.dialog = Some(Dialog::Quit(n)); } else { w.close(); } }
     /// Shows this part of the context, and where it is in the list.
@@ -982,7 +993,7 @@ impl App {
         let mut q = View { plain: true, p, k: self.k, rect: r, look: &self.look, tone: &self.tone, set: &self.set, signs: &self.signs, pics: &self.pics, figs: &self.figs, dir, busy: false, waits: false, pointer: self.mouse.filter(|_| clear), floor: f32::MAX };
         let d = self.panel.flow.draw(&mut q, v);
         self.pics.paths.look();
-        if std::mem::take(&mut self.panel.flow.lost) { self.tell("没有找到这个标题"); return Some(Duration::ZERO); }
+        if std::mem::take(&mut self.panel.flow.lost) { self.tell(tr("没有找到这个标题")); return Some(Duration::ZERO); }
         d
     }
     fn copy_leaf(&mut self, p: &mut Painter, w: &mut Window) {
@@ -1003,7 +1014,7 @@ impl App {
     /// What was pressed in the text at the right.
     fn pressed_leaf(&mut self, a: Act, w: &mut Window) {
         match a {
-            Act::Copy(s) => { w.copy_text(&s); self.tell(format!("已复制 {} 个字符", s.chars().count())); }
+            Act::Copy(s) => { w.copy_text(&s); self.tell(tr!("已复制 {} 个字符", s.chars().count())); }
             Act::Show(p) => self.dialog = Some(Dialog::Picture(p)),
             Act::File(p) => self.visit(Go::File { path: p, spot: None, of: None }, Step::New(None)),
             Act::Place(p) => if let Some(d) = p.parent() { self.outside(d.into()); },
@@ -1018,14 +1029,14 @@ impl App {
         if crate::flow::is_net(u) { return self.cmd(Cmd::Link(u.into()), w); }
         // Only what's read at the right has titles to go to.
         if let Some(t) = u.strip_prefix('#') {
-            let Some(l) = self.panel.leaf.as_ref().filter(|_| inside) else { return self.tell("没有找到这个标题") };
+            let Some(l) = self.panel.leaf.as_ref().filter(|_| inside) else { return self.tell(tr("没有找到这个标题")) };
             let at = (l.go.clone(), self.panel.flow.scroll.at);
             self.panel.was.push(at);
             self.panel.next.clear();
             if let Some((_, Some(s))) = crate::paths::aims(&format!("x#{t}"), std::path::Path::new("/")).into_iter().next() { self.panel.flow.aim(s); }
             return;
         }
-        if let Some(s) = crate::paths::scheme(u) { return self.tell(format!("不能打开 {s}: 开头的链接，右键可以复制它")); }
+        if let Some(s) = crate::paths::scheme(u) { return self.tell(tr!("不能打开 {}: 开头的链接，右键可以复制它", s)); }
         let dir = self.panel.leaf.as_ref().filter(|_| inside).and_then(|l| l.file.as_ref()?.parent()).map_or_else(|| PathBuf::from(self.place()), Into::into);
         self.visit(Go::Link { to: u.into(), dir }, Step::New(None));
     }
@@ -1037,9 +1048,9 @@ impl App {
     pub fn visit(&mut self, go: Go, step: Step) {
         self.asks += 1;
         if let Go::Output(j) = &go {
-            let Some((o, n)) = self.desk.root().and_then(|s| Some((s.outs.get(j)?, s.tasks.iter().find(|t| t.id == *j)?))) else { return self.tell("这条命令的输出已经不在了") };
-            let text = format!("{}{}", if o.cut { "> 输出太长，只有末尾的部分。\n\n" } else { "" }, leaf::fenced(&panel::told(&o.text), "", false));
-            let l = Leaf { name: if n.title.is_empty() { n.command.clone() } else { n.title.clone() }, about: "后台命令的输出".into(), lines: None, file: None, holds: leaf::page(text), go };
+            let Some((o, n)) = self.desk.root().and_then(|s| Some((s.outs.get(j)?, s.tasks.iter().find(|t| t.id == *j)?))) else { return self.tell(tr("这条命令的输出已经不在了")) };
+            let text = format!("{}{}", if o.cut { tr("> 输出太长，只有末尾的部分。\n\n") } else { "" }, leaf::fenced(&panel::told(&o.text), "", false));
+            let l = Leaf { name: if n.title.is_empty() { n.command.clone() } else { n.title.clone() }, about: tr("后台命令的输出").into(), lines: None, file: None, holds: leaf::page(text), go };
             return self.panel.look(l, step);
         }
         let (n, with, t, w) = (self.asks, self.set.own.opener.clone(), self.to.clone(), self.waker.clone());
@@ -1094,7 +1105,7 @@ impl App {
             Act::Fetch(u) => { self.pics.fetch(&u); self.flow.stay(); self.flow.renew(); None }
             Act::Link(u) => { self.follow_link(&u, false, w); None }
         };
-        if let Some(t) = copied { w.copy_text(&t); self.tell(format!("已复制 {} 个字符", t.chars().count())); }
+        if let Some(t) = copied { w.copy_text(&t); self.tell(tr!("已复制 {} 个字符", t.chars().count())); }
     }
 
     /// There's something that the right could be about.
@@ -1119,7 +1130,7 @@ impl App {
     /// Opens a file or a folder with the user's program for it. The disk it's on may take its time.
     fn outside(&self, p: PathBuf) {
         let (with, t, w) = (self.set.own.opener.clone(), self.to.clone(), self.waker.clone());
-        std::thread::spawn(move || { let r = if p.exists() { crate::paths::show(&with, &p) } else { Err("这个文件已经不在了".into()) }; if t.send(Msg::Opened(r)).is_ok() { w.wake(); } });
+        std::thread::spawn(move || { let r = if p.exists() { crate::paths::show(&with, &p) } else { Err(tr("这个文件已经不在了").into()) }; if t.send(Msg::Opened(r)).is_ok() { w.wake(); } });
     }
     /// Has what's in the folder written down as a turn begins, and has somebody look for what came of it once it's over.
     fn survey(&mut self) {
@@ -1434,9 +1445,9 @@ impl App {
         let mut any = false;
         while let Ok(m) = self.from.try_recv() {
             match m {
-                Msg::Agent => { if self.desk.hear() { any = true; self.news(); self.set.chinese = self.desk.chinese; self.sets_can(); self.renew_menu(); }
+                Msg::Agent => { if self.desk.hear() { any = true; self.news(); self.sets_can(); self.renew_menu(); }
                     // Once is an accident. If it goes on like that, someone has to look at it.
-                    if self.desk.died && self.begun.elapsed() > STEADY { self.launch(); self.tell("LiteMiyu 意外退出，已经重新启动"); }
+                    if self.desk.died && self.begun.elapsed() > STEADY { self.launch(); self.tell(tr("LiteMiyu 意外退出，已经重新启动")); }
                     continue; }
                 Msg::Interface => { let t = qingqi::theme::load(); self.motion_set(); if t != self.theme { self.theme = t; self.tone = look::tone(&self.theme, self.keep.shade.unwrap_or(self.set.shade)); any = true; } continue; }
                 Msg::Files(id, v) => {
@@ -1471,19 +1482,19 @@ impl App {
                     c => {
                         // One can't go there any more, but further.
                         match step { Step::Back => { self.panel.was.pop(); } Step::Forth => { self.panel.next.pop(); } _ => {} }
-                        match c { Came::Outside(Ok(false)) => {} Came::Outside(Ok(true)) => self.tell(RUNS), Came::Outside(Err(e)) => self.tell(e), Came::None(p) => self.tell(format!("找不到这个文件：{}", keep::short(&crate::paths::plainly(&p).to_string_lossy()))), Came::Here(_) => {} }
+                        match c { Came::Outside(Ok(false)) => {} Came::Outside(Ok(true)) => self.tell(tr(RUNS)), Came::Outside(Err(e)) => self.tell(e), Came::None(p) => self.tell(tr!("找不到这个文件：{}", keep::short(&crate::paths::plainly(&p).to_string_lossy()))), Came::Here(_) => {} }
                     }
                 },
                 Msg::Past(key, v, lost) => { self.listing = None; if self.desk.root().is_none_or(|s| s.id != key.0) { continue; } self.panel.past = Some((key, v, lost)); }
                 Msg::Opened(Ok(false)) => continue,
-                Msg::Opened(Ok(true)) => self.tell(RUNS),
+                Msg::Opened(Ok(true)) => self.tell(tr(RUNS)),
                 Msg::Opened(Err(e)) => self.tell(e),
-                Msg::Clip(Some(f)) => { self.clip = Some(f); self.tell("已复制图片"); }
-                Msg::Clip(None) => self.tell("这张图片无法复制"),
+                Msg::Clip(Some(f)) => { self.clip = Some(f); self.tell(tr("已复制图片")); }
+                Msg::Clip(None) => self.tell(tr("这张图片无法复制")),
                 Msg::Saved(said, Ok(p)) => self.tell(format!("{said} {}", keep::short(&p.to_string_lossy()))),
                 Msg::Saved(_, Err(e)) => self.tell(e),
                 Msg::Chosen(_, Ok(v)) => if !v.is_empty() { self.add(v); },
-                Msg::Chosen(_, Err(_)) => self.tell("系统的文件选择窗口打不开，请检查 xdg-desktop-portal"),
+                Msg::Chosen(_, Err(_)) => self.tell(tr("系统的文件选择窗口打不开，请检查 xdg-desktop-portal")),
             }
             any = true;
         }
@@ -1699,7 +1710,7 @@ impl Program for App {
             let hint = self.tone.faint;
             // What was written there is still on its way out.
             let ink = Ink { text: self.tone.ink, hint: look::a(hint, hint[3] as f32 / 255.0 * ((self.flow.flown() - 0.4) / 0.6).max(0.0)), select: self.tone.select };
-            let c = self.area.paint(p, r, &ink, if home { "想做什么？输入 / 看所有命令" } else if self.desk.current().is_some_and(|s| s.agent.is_some()) { "给子代理发消息" } else { "输入 / 看所有命令" });
+            let c = self.area.paint(p, r, &ink, if home { tr("想做什么？输入 / 看所有命令") } else if self.desk.current().is_some_and(|s| s.agent.is_some()) { tr("给子代理发消息") } else { tr("输入 / 看所有命令") });
             // What's written while a file is chosen is for here too, and an input method has to be ready for it.
             if self.area.edit.focused || self.in_git() && self.has_field() && self.focused { caret = Some(c); }
         }
@@ -1720,7 +1731,7 @@ impl Program for App {
             self.words.fit(p, k, r[2], letters);
             let ink = Ink { text: self.tone.ink, hint: self.tone.faint, select: self.tone.select };
             let on = self.git.repo().map_or("", |r| &r.branch);
-            let hint = [format!("提交说明（Ctrl+Enter 提交到 {on}）"), "提交说明（Ctrl+Enter 提交）".into(), "提交说明".into()].into_iter().find(|s| !(on.is_empty() && s.contains("到")) && p.line(s, Style { size: (letters.size * k * 64.0) as i32, bold: false, mono: false }).width <= r[2] * k).unwrap_or_default();
+            let hint = [tr!("提交说明（Ctrl+Enter 提交到 {}）", on), tr("提交说明（Ctrl+Enter 提交）").into(), tr("提交说明").into()].into_iter().skip(on.is_empty() as usize).find(|s| p.line(s, Style { size: (letters.size * k * 64.0) as i32, bold: false, mono: false }).width <= r[2] * k).unwrap_or_default();
             let c = self.words.paint(p, r, &ink, &hint);
             if self.words.edit.focused { caret = Some(c); }
         }
@@ -1842,7 +1853,7 @@ impl App {
         p.text(&line, st(true), x.round(), y, t.dim);
         let moves = qingqi::design::motion();
         if moves { crate::flow::glow(&mut p.quads[from..], x, line.width, since, say::SWEEP.as_millis() as f32, t.dim, t.ink, line.width * 0.3); }
-        let more = if let Some(r) = &s.retry { Some((r.clone(), t.warn)) } else { matches!(s.live().and_then(|t| t.parts.last()), Some(Part::Note { how: Tell::Busy, .. })).then(|| ("正在压缩上下文".into(), t.dim)) };
+        let more = if let Some(r) = &s.retry { Some((r.clone(), t.warn)) } else { matches!(s.live().and_then(|t| t.parts.last()), Some(Part::Note { how: Tell::Busy, .. })).then(|| (tr("正在压缩上下文").into(), t.dim)) };
         if let Some((m, c)) = more {
             // The words before it change, and this doesn't jump about with them.
             let at = x + line.width.max(self.look.t3 * k * 7.0) + 12.0 * k;
@@ -1876,7 +1887,7 @@ fn put(what: &What, to: &std::path::Path) -> std::io::Result<()> {
     match what {
         What::Text(t) => std::fs::write(to, t),
         What::Picture(p, _) if end(p) == end(to) || end(to) != "png" => std::fs::copy(p, to).map(|_| ()),
-        What::Picture(p, g) => std::fs::write(to, pics::png(p, *g).ok_or_else(|| std::io::Error::other("这张图片无法转换"))?),
+        What::Picture(p, g) => std::fs::write(to, pics::png(p, *g).ok_or_else(|| std::io::Error::other(tr("这张图片无法转换")))?),
     }
 }
 /// Everything it started ends, and what there is of it is kept.

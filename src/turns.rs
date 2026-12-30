@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use crate::git::{Diff, File, How, done, listed, parse, say};
 use crate::paths::{is_shown, made};
 use crate::sides::One;
+use crate::words::{tr, zh};
 
 /// Larger files aren't kept, nor is anything where more has changed or there's more in a folder without a repository.
 const LARGE: u64 = 4 << 20;
@@ -128,7 +129,7 @@ impl Store {
         let mut v = vec!["diff", "--no-ext-diff", "--no-textconv", "-M", "--no-color", a, b, "--"];
         v.extend(f.was.as_deref());
         v.push(&f.path);
-        self.git(None, &v, None).map_or_else(|_| Diff { hunks: vec![], note: Some("差异已经清理") }, |o| parse(&String::from_utf8_lossy(&o[..o.len().min(2 << 20)])))
+        self.git(None, &v, None).map_or_else(|_| Diff { hunks: vec![], note: Some(zh!("差异已经清理")) }, |o| parse(&String::from_utf8_lossy(&o[..o.len().min(2 << 20)])))
     }
 }
 /// Whether git would leave it alone, or it's too large to be kept: then nothing is known of how it changed.
@@ -179,19 +180,19 @@ pub fn came(start: Option<&Start>, said: &str, done: &[String], dir: &Path, begu
 }
 /// How files changed in a turn, as a text for the right: all of them, or that one.
 pub fn told(m: &Made, one: Option<usize>, stores: &Path) -> String {
-    let Some((a, b)) = &m.trees else { return "差异没有保存。\n".into() };
-    let gone = "差异已经清理，只剩下行数。\n";
+    let Some((a, b)) = &m.trees else { return tr("差异没有保存。\n").into() };
+    let gone = tr("差异已经清理，只剩下行数。\n");
     let Some(s) = Store::of(&a.root, stores).filter(|s| s.root == a.root && s.at.is_dir()) else { return gone.into() };
     if s.git(None, &["cat-file", "-e", b], None).is_err() || s.git(None, &["cat-file", "-e", &a.tree], None).is_err() { return gone.into(); }
     let items = || m.items.iter().enumerate().filter(|(n, _)| one.is_none_or(|o| o == *n)).map(|i| i.1);
     let v: Vec<One> = items().filter_map(|i| Some(One::of(i.change.as_ref()?, &format!("{}:", a.tree), Some(&format!("{b}:"))))).collect();
     let loose: Vec<(PathBuf, Option<u64>)> = items().filter(|i| i.change.is_none()).map(|i| (i.path.clone(), i.size)).collect();
     let t = crate::sides::told(&v, &loose, &a.root, &|a, i| s.git(None, a, i), &|o| s.diff(&a.tree, b, &o.file), one.is_none());
-    if t.is_empty() { "没有可以显示的差异。\n".into() } else { t }
+    if t.is_empty() { tr("没有可以显示的差异。\n").into() } else { t }
 }
 /// All that several turns have changed, in their order: each file from how it was before the first of them that did, up to how it was after the last. That's what's left of it: a file that came and went isn't there, and neither is a line.
 pub fn sum(v: &[&Made], stores: &Path) -> (Made, String) {
-    let Some(root) = v.iter().rev().find_map(|m| Some(m.trees.as_ref()?.0.root.clone())) else { return (Made::default(), "差异没有保存。\n".into()) };
+    let Some(root) = v.iter().rev().find_map(|m| Some(m.trees.as_ref()?.0.root.clone())) else { return (Made::default(), tr("差异没有保存。\n").into()) };
     // Where each file is now, from which state on it's been changed, up to which, and what it was called then.
     let mut all: Vec<(String, String, String, String)> = vec![];
     let mut loose: Vec<(PathBuf, Option<u64>)> = vec![];
@@ -203,7 +204,7 @@ pub fn sum(v: &[&Made], stores: &Path) -> (Made, String) {
             match all.iter_mut().find(|x| x.0 == *old) { Some(x) => (x.0, x.2) = (f.path.clone(), b.clone()), None => all.push((f.path.clone(), a.tree.clone(), b.clone(), old.clone())) }
         }
     }
-    let Some(s) = Store::of(&root, stores).filter(|s| s.root == root && s.at.is_dir()) else { return (Made::default(), "差异已经清理，只剩下行数。\n".into()) };
+    let Some(s) = Store::of(&root, stores).filter(|s| s.root == root && s.at.is_dir()) else { return (Made::default(), tr("差异已经清理，只剩下行数。\n").into()) };
     // Those between the same two states are compared at once.
     let (mut ones, mut items, mut lost) = (vec![], vec![], false);
     while let Some((_, a, b, _)) = all.first().cloned() {
@@ -220,8 +221,8 @@ pub fn sum(v: &[&Made], stores: &Path) -> (Made, String) {
     let of: Vec<(String, String, File)> = ones.iter().map(|o| (o.0.clone(), o.1.clone(), o.2.file.clone())).collect();
     let v: Vec<One> = ones.into_iter().map(|o| o.2).collect();
     let mut t = crate::sides::told(&v, &loose, &root, &|a, i| s.git(None, a, i), &|o| of.iter().find(|x| x.2 == o.file).map_or_else(Diff::default, |x| s.diff(&x.0, &x.1, &o.file)), true);
-    if lost { t = format!("> 一部分差异已经清理，不在这里。\n\n{t}"); }
-    if t.is_empty() { t = "改过的文件都变回了原来的样子。\n".into(); }
+    if lost { t = tr!("> 一部分差异已经清理，不在这里。\n\n{}", t); }
+    if t.is_empty() { t = tr("改过的文件都变回了原来的样子。\n").into(); }
     items.extend(loose.into_iter().map(|(path, size)| Item { path, size, change: None }));
     (Made { items, trees: None }, t)
 }
@@ -233,10 +234,10 @@ pub fn patch(f: &File, d: &Diff, named: bool, at: Option<&Path>) -> String {
         s += &format!("@@ -{},{} +{},{} @@ {}\n", h.old, n('-'), h.at, n('+'), h.about);
         for (c, _, l) in &h.lines { s.push(*c); s += l; s.push('\n'); }
     }
-    let note = d.note.map(|n| format!("> {n}\n\n")).unwrap_or_default();
+    let note = d.note.map(|n| format!("> {}\n\n", tr(n))).unwrap_or_default();
     let (add, del) = f.lines.unwrap_or_default();
     let name = if named { f.was.as_ref().map_or(f.path.clone(), |w| format!("{w} → {}", f.path)).replace('`', "'") } else { String::new() };
-    if s.is_empty() { return if named { format!("`{name}`\n\n{note}") } else if note.is_empty() { "内容没有变化。\n".into() } else { note }; }
+    if s.is_empty() { return if named { format!("`{name}`\n\n{note}") } else if note.is_empty() { tr("内容没有变化。\n").into() } else { note }; }
     let most = s.split(|c| c != '`').map(str::len).max().unwrap_or(0).max(2) + 1;
     let fence = "`".repeat(most);
     let at = at.and_then(Path::to_str).filter(|p| !p.contains(['`', '\n', '\u{1f}'])).unwrap_or_default();

@@ -1,9 +1,10 @@
-//! How LiteMiyu itself writes things: numbers, how long something took, the steps in one line, and what stands above the field while
+//! How LiteMiyu itself writes things in the language of the window: numbers, how long something took, the steps in one line, and what stands above the field while
 //! it works. The same words in the same form as in the terminal, from its `meter.rs`, `status.rs`, `timeline.rs` and `tx`.
 
 use std::time::Duration;
 
 use crate::talk::{Kind, State, Step};
+use crate::words::{tr, zh};
 
 /// To the nearest, and to the even one in the middle.
 fn even(n: u64, by: u64) -> u64 { let (q, r) = (n / by, n % by); q + (r * 2 > by || r * 2 == by && q % 2 == 1) as u64 }
@@ -31,23 +32,21 @@ pub fn context(used: u64, size: u64) -> String { if size > 0 { format!("{}/{}({}
 pub const SEP: &str = " · ";
 
 /// The steps in one line, `Ran 2 commands · 1 thought · 3s`, and which parts of it tell of errors. `span` is how long all of it took.
-/// LiteMiyu writes it in English unless Chinese was chosen in its settings.
-pub fn steps(v: &[Step], span: f32, zh: bool) -> Vec<(String, bool)> {
+pub fn steps(v: &[Step], span: f32) -> Vec<(String, bool)> {
     let n = |f: &dyn Fn(&Step) -> bool| v.iter().filter(|s| f(s)).count();
     let (cmds, thoughts, bad) = (n(&|s| s.kind == Kind::Command), n(&|s| s.kind == Kind::Think), n(&|s| s.state == State::Failed));
     let tools = v.len() - cmds - thoughts;
-    let many = |n: usize, one: &str, more: &str, z: &str| if zh { z.replace('%', &n.to_string()) } else { format!("{n} {}", if n == 1 { one } else { more }) };
     let long = clock((span.round() as u64).max(1));
-    if cmds + tools == 0 { return vec![(format!("{}{long}", if zh { "思考了 " } else { "Thought for " }), false)]; }
+    if cmds + tools == 0 { return vec![(tr!("思考了 {}", long), false)]; }
     let mut out = vec![];
     // A single command goes by what it was for.
     let all = cmds == 1 && tools == 0 && bad > 0;
     if let Some(s) = v.iter().find(|s| s.kind == Kind::Command && s.told).filter(|_| cmds == 1) { out.push((s.title.clone(), all)); }
-    else if cmds > 0 { out.push((if zh { format!("执行了 {cmds} 条命令") } else { format!("Ran {}", many(cmds, "command", "commands", "")) }, all)); }
-    else { out.push((if zh { format!("使用了 {tools} 个工具") } else { format!("Used {}", many(tools, "tool", "tools", "")) }, false)); }
-    if cmds > 0 && tools > 0 { out.push((many(tools, "tool", "tools", "% 个工具"), false)); }
-    if thoughts > 0 { out.push((many(thoughts, "thought", "thoughts", "% 次思考"), all)); }
-    if bad > 0 { out.push((many(bad, "err", "err", "% 个错误"), true)); }
+    else if cmds > 0 { out.push((tr!("执行了 {} 条命令", cmds), all)); }
+    else { out.push((tr!("使用了 {} 个工具", tools), false)); }
+    if cmds > 0 && tools > 0 { out.push((tr!("{} 个工具", tools), false)); }
+    if thoughts > 0 { out.push((tr!("{} 次思考", thoughts), all)); }
+    if bad > 0 { out.push((tr!("{} 个错误", bad), true)); }
     out.push((long, all));
     out
 }
@@ -64,9 +63,9 @@ pub fn ended(line: &str) -> Option<bool> {
 /// The sign of what came to pass in the background, and of a packed context.
 pub const DONE: [char; 2] = ['●'; 2];
 
-const FIRST: [&str; 7] = ["深度求索", "思考中", "斟酌中", "琢磨中", "推敲中", "容我想想", "稍等片刻"];
-const LATER: [&str; 4] = ["抽丝剥茧", "穿针引线", "仔细推敲", "细细琢磨"];
-const LAST: [&str; 3] = ["深思熟虑", "反复推敲", "还在琢磨"];
+const FIRST: [&str; 7] = [zh!("深度求索"), zh!("思考中"), zh!("斟酌中"), zh!("琢磨中"), zh!("推敲中"), zh!("容我想想"), zh!("稍等片刻")];
+const LATER: [&str; 4] = [zh!("抽丝剥茧"), zh!("穿针引线"), zh!("仔细推敲"), zh!("细细琢磨")];
+const LAST: [&str; 3] = [zh!("深思熟虑"), zh!("反复推敲"), zh!("还在琢磨")];
 /// A word stays for this long.
 const DWELL: u64 = 16;
 /// How long the light takes from one side to the other.
@@ -76,19 +75,20 @@ pub const SWEEP: Duration = Duration::from_millis(3000);
 pub fn pulse(d: Duration, seed: u32) -> String {
     let s = d.as_secs();
     let pick = |s: u64| -> &'static str {
-        let v: &[&str] = if s >= 90 { &LAST } else if s >= 30 { &LATER } else { &FIRST };
+        let v: &[&'static str] = if s >= 90 { &LAST } else if s >= 30 { &LATER } else { &FIRST };
         // Never the same one twice in a row.
         v[(s / DWELL * (1 + seed as u64 % (v.len() as u64 - 1)) + seed as u64 / 7) as usize % v.len()]
     };
     let shown = 1 + (d.as_millis() % SWEEP.as_millis() * 3 / SWEEP.as_millis()) as usize;
-    format!("{}{:<3} {}", pick(s), &"..."[..shown], clock(s))
+    format!("{}{:<3} {}", tr(pick(s)), &"..."[..shown], clock(s))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::words::{Tongue, set};
     fn step(kind: Kind, state: State) -> Step { Step { id: String::new(), kind, title: "看看".into(), told: false, about: String::new(), command: String::new(), text: String::new(), pics: vec![], state, since: None, took: Some(1.0), open: false } }
-    fn line(v: &[Step], s: f32, zh: bool) -> String { steps(v, s, zh).into_iter().map(|p| p.0).collect::<Vec<_>>().join(SEP) }
+    fn line(v: &[Step], s: f32, zh: bool) -> String { set(if zh { Tongue::Zh } else { Tongue::En }); steps(v, s).into_iter().map(|p| p.0).collect::<Vec<_>>().join(SEP) }
 
     #[test]
     fn numbers_are_as_in_the_terminal() {
@@ -110,7 +110,7 @@ mod tests {
         assert_eq!(line(&v, 9.0, false), "Ran 1 command · 1 tool · 2 thoughts · 1 err · 9s");
         v[0].told = true;
         assert_eq!(line(&v, 9.0, false), "看看 · 1 tool · 2 thoughts · 1 err · 9s");
-        assert_eq!(steps(&v, 9.0, false).iter().filter(|p| p.1).count(), 1);
+        assert_eq!(steps(&v, 9.0).iter().filter(|p| p.1).count(), 1);
     }
     #[test]
     fn a_word_gives_way_to_another() {

@@ -6,6 +6,7 @@ mod ctx;
 mod desk;
 mod figs;
 mod editor;
+mod english;
 mod files;
 mod flow;
 mod git;
@@ -35,9 +36,13 @@ mod signs;
 mod talk;
 mod turns;
 mod view;
+mod words;
+
+use words::tr;
 
 fn main() {
     qingqi::set_name("litemiyu-desktop");
+    words::set(look::read(&std::fs::read_to_string(keep::settings()).unwrap_or_default()).0.speaks());
     let arg = |i: usize| std::env::args().nth(i).unwrap_or_default();
     match arg(1).as_str() {
         "" => {}
@@ -47,7 +52,7 @@ fn main() {
         "--notify" => return notify::serve(),
         "--settings" => return print!("{}", look::reference()),
         "--version" => return println!("litemiyu-desktop {}", env!("CARGO_PKG_VERSION")),
-        _ => { println!("litemiyu-desktop              打开窗口\nlitemiyu-desktop --settings   输出全部设置和默认值\nlitemiyu-desktop --version    输出版本"); std::process::exit(if arg(1) == "--help" { 0 } else { 2 }) }
+        _ => { println!("{}", tr("litemiyu-desktop              打开窗口\nlitemiyu-desktop --settings   输出全部设置和默认值\nlitemiyu-desktop --version    输出版本")); std::process::exit(if arg(1) == "--help" { 0 } else { 2 }) }
     }
     if !qingqi::theme::is_known() { qingqi::theme::refresh_interface(); }
     let theme = qingqi::theme::load();

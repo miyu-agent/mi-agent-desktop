@@ -21,6 +21,7 @@ use crate::rich::Rich;
 use crate::signs::{Sign, Signs, TURN, TURNS};
 use crate::say;
 use crate::talk::{From, Part, Turn};
+use crate::words::tr;
 
 /// A turn that's laid out, or how high it was. `of` is what that depends on.
 #[derive(Default)]
@@ -733,10 +734,10 @@ fn names(v: &mut View, on: &Option<(u32, u64, usize)>, turn: u32, ord: u64, rich
 pub fn is_net(u: &str) -> bool { ["https://", "http://", "mailto:"].iter().any(|p| u.starts_with(p)) }
 /// Which file a link opens, seen from a folder, and where in it.
 fn near(u: &str, dir: &std::path::Path) -> String {
-    if u.starts_with('#') { return "跳到这个标题".into(); }
+    if u.starts_with('#') { return tr("跳到这个标题").into(); }
     let v = paths::aims(u, dir);
     let Some((p, s)) = paths::likely(&v) else { return shown(u) };
-    format!("{}{}", crate::keep::short(&paths::plainly(p).to_string_lossy()), match s { Some(paths::Spot::Line(n)) => format!("，第 {n} 行"), Some(paths::Spot::Title(_)) => "，跳到标题".into(), None => String::new() })
+    format!("{}{}", crate::keep::short(&paths::plainly(p).to_string_lossy()), match s { Some(paths::Spot::Line(n)) => tr!("，第 {} 行", n), Some(paths::Spot::Title(_)) => tr("，跳到标题").into(), None => String::new() })
 }
 /// Where a link leads, so that it can be seen before it's pressed. A name before the host only makes it look like another one.
 fn shown(u: &str) -> String {
@@ -826,10 +827,10 @@ mod tests {
         let t = vec![turn(0, SAID), turn(1, "完")];
         p.calm(&t);
         p.flow.all(&t);
-        assert_eq!(p.copy(&t), "问题 0\n\n看看 · 1 tool · 1 err · 2s\n\n# 一\n\n第一段，很 重 要。\n\n- 甲\n- 乙\n\nfn a() {}\n\na\tb\n1\t2\n\n12:00\n\n问题 1\n\n看看 · 1 tool · 1 err · 2s\n\n完\n\n12:00");
+        assert_eq!(p.copy(&t), "问题 0\n\n看看 · 1 个工具 · 1 个错误 · 2s\n\n# 一\n\n第一段，很 重 要。\n\n- 甲\n- 乙\n\nfn a() {}\n\na\tb\n1\t2\n\n12:00\n\n问题 1\n\n看看 · 1 个工具 · 1 个错误 · 2s\n\n完\n\n12:00");
         // A part of it, in either direction.
         p.flow.sel = Some(((t[1].key, 2u64 << 40, 3), (t[0].key, 2 << 40 | 1 << 20, 9)));
-        assert_eq!(p.copy(&t), "，很 重 要。\n\n- 甲\n- 乙\n\nfn a() {}\n\na\tb\n1\t2\n\n12:00\n\n问题 1\n\n看看 · 1 tool · 1 err · 2s\n\n完");
+        assert_eq!(p.copy(&t), "，很 重 要。\n\n- 甲\n- 乙\n\nfn a() {}\n\na\tb\n1\t2\n\n12:00\n\n问题 1\n\n看看 · 1 个工具 · 1 个错误 · 2s\n\n完");
     }
     #[test]
     fn steps_open_and_text_is_taken() {

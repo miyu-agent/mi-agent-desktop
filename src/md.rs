@@ -2,6 +2,8 @@
 
 use std::ops::Range;
 
+use crate::words::tr;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
 pub struct Mark { pub bold: bool, pub code: bool, pub gone: bool, /** What's in it is a formula, in TeX. */ pub math: bool, /** Which of the links, from 1. */ pub link: u16 }
 /// A text with marks on parts of it, in order and without gaps.
@@ -20,7 +22,7 @@ impl Words {
     pub fn before(&self, o: &Words) -> Words {
         let mut w = Words::default();
         w.push(&self.text, Mark { bold: true, ..Mark::default() });
-        w.push("：", Mark { bold: true, ..Mark::default() });
+        w.push(tr("："), Mark { bold: true, ..Mark::default() });
         for (r, m) in &o.marks { w.push(&o.text[r.clone()], *m); }
         w.links = o.links.clone();
         w
@@ -181,7 +183,7 @@ fn fold(v: &[&str]) -> Option<(String, Vec<String>, usize)> {
     }
     if n == 1 { all = all.replace("</details>", ""); }
     let (t, rest) = match (all.find("<summary>"), all.find("</summary>")) { (Some(a), Some(z)) if a < z => (all[a + 9..z].trim().to_owned(), format!("{}{}", &all[..a], &all[z + 10..])), (Some(a), _) => (all[a + 9..].trim().to_owned(), String::new()), _ => (String::new(), all) };
-    Some((if t.is_empty() { "详情".into() } else { t }, rest.lines().map(Into::into).collect(), n))
+    Some((if t.is_empty() { tr("详情").into() } else { t }, rest.lines().map(Into::into).collect(), n))
 }
 fn foot(l: &str) -> Option<(&str, &str)> { let (n, t) = l.trim_start().strip_prefix("[^")?.split_once("]:")?; (!n.is_empty() && n.len() < 40 && !n.contains([' ', ']', '['])).then(|| (n, t.trim())) }
 /// A number, or a name, as it stands above the line.

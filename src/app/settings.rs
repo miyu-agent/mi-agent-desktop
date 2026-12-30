@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::settings::{APIS, Ask, At, GIT, GROUND, List, OWN, Of, Press, Settings, Sub, TOPICS, Then, Topic, said};
+use crate::words::tr;
 
 /// One of several: what's set by it, and what it's called.
 pub type Choice = (Value, String);
@@ -48,6 +49,7 @@ impl App {
     pub(super) fn own_now(&self, name: &str) -> Value {
         match name {
             "stop-at-start" => self.set.stops().into(), "fold-steps" => self.set.tucks().into(), "notify" => self.set.notify.into(),
+            "language" => self.set.language().into(),
             "colors" => self.keep.shade.unwrap_or(self.set.shade).name().into(),
             "unstaged" => if self.keep.takes { "all" } else { "ask" }.into(), "log" => if self.keep.every { "all" } else { "branch" }.into(),
             GROUND => self.sets.as_ref().map_or("", |s| &s.ground).into(),
@@ -57,7 +59,7 @@ impl App {
     /// Nobody has set it to anything else.
     pub(super) fn own_usual(&self, name: &str) -> bool {
         match name {
-            "stop-at-start" => self.set.stop.is_none(), "fold-steps" => self.set.tuck.is_none(), "notify" => !self.set.notify,
+            "stop-at-start" => self.set.stop.is_none(), "fold-steps" => self.set.tuck.is_none(), "notify" => !self.set.notify, "language" => self.set.tongue.is_none(),
             "colors" => self.own_now(name) == "system", GROUND => self.own_now(name) == "",
             "unstaged" => !self.keep.takes, "log" => self.keep.every,
             _ => look::KEYS.iter().find(|k| k.name == name).is_none_or(|k| self.set.nums.get(name) == Some(k.usual)),
@@ -70,12 +72,12 @@ impl App {
         } _ => return };
         let v = match v { Value::Null => None, Value::Bool(b) => Some(if b { "yes" } else { "no" }.to_owned()), v => Some(said(&v)) };
         // What's usual needn't be written.
-        let v = v.filter(|v| match name { "colors" => v != "system", GROUND => !v.is_empty(), _ => look::KEYS.iter().find(|k| k.name == name).is_none_or(|k| v.parse() != Ok(k.usual)) });
+        let v = v.filter(|v| match name { "colors" | "language" => v != "system", GROUND => !v.is_empty(), _ => look::KEYS.iter().find(|k| k.name == name).is_none_or(|k| v.parse() != Ok(k.usual)) });
         let r = look::write(&if name == GROUND { design() } else { keep::settings() }, name, v.as_deref());
         if let Some(s) = &mut self.sets {
             let a = Ask::Put(At::Own(name));
             s.came.retain(|c| c.0 != a);
-            if let Err(e) = r { return s.came.push((a, false, format!("无法保存：{e}"))); }
+            if let Err(e) = r { return s.came.push((a, false, tr!("无法保存：{}", e))); }
             if name == GROUND { s.ground = ground(); }
         }
         // The button in the sidebar had the last word until now.
@@ -87,7 +89,7 @@ impl App {
     /// What this can be. Nothing if it isn't one of several.
     pub(super) fn options(&self, at: &At) -> Vec<Choice> {
         let Some(s) = &self.sets else { return vec![] };
-        let of = |v: &[(&str, &str)]| v.iter().map(|(a, b)| ((*a).into(), (*b).into())).collect::<Vec<Choice>>();
+        let of = |v: &[(&'static str, &'static str)]| v.iter().map(|(a, b)| ((*a).into(), tr(b).into())).collect::<Vec<Choice>>();
         let count = |v: &[&str]| v.iter().enumerate().map(|(i, b)| (i.into(), (*b).into())).collect::<Vec<Choice>>();
         match at {
             At::Own(n) | At::Git(n) => {
@@ -99,10 +101,10 @@ impl App {
             }
             At::Lite(k) => s.item(k).and_then(|i| i["choices"].as_array()).into_iter().flatten().map(|c| (c["value"].clone(), said(&c["label"]))).collect(),
             At::Provider(_, Of::Api) => of(&APIS),
-            At::Model(_, _, Of::Inputs) => vec![(json!(["text"]), "文字".into()), (json!(["text", "image"]), "文字、图像".into())],
+            At::Model(_, _, Of::Inputs) => vec![(json!(["text"]), tr("文字").into()), (json!(["text", "image"]), tr("文字、图像").into())],
             At::Model(p, m, Of::Effort) => s.provider(p).and_then(|p| p.model(m)).map_or(vec![], |m| m.efforts.iter().map(|e| ((&**e).into(), self.effort(e))).collect()),
             At::New(Of::Api) => count(&APIS.map(|a| a.1)),
-            At::New(Of::Auth) => count(&["密钥", "环境变量", "无"][..if matches!(s.sub(), Some(Sub::Vendor(None))) { 3 } else { 2 }]),
+            At::New(Of::Auth) => count(&[tr("密钥"), tr("环境变量"), tr("无")][..if matches!(s.sub(), Some(Sub::Vendor(None))) { 3 } else { 2 }]),
             At::New(Of::Base) => ["full", "bare"].iter().enumerate().map(|(i, id)| (i.into(), s.presets.as_ref().and_then(|p| p["presets"].as_array()?.iter().find(|p| p["id"] == *id)).map_or((*id).into(), |p| said(&p["name"])))).collect(),
             _ => vec![],
         }
@@ -170,7 +172,7 @@ impl App {
             Press::Leave(at) => { s.edits.remove(&at); s.areas.remove(&at); s.came.retain(|c| c.0 != Ask::Put(at.clone())); if s.typed.as_ref() == Some(&at) { s.typed = None; } }
             Press::Put(at, v) => self.sets_put(at, v),
             // Nobody could write that again.
-            Press::Usual(at) if s.areas.contains_key(&at) && !s.now(&at).trim().is_empty() => { let title = if at == At::Prompt { "清空提示词？".into() } else { format!("恢复默认：{}？", match &at { At::Lite(k) => s.item(k).map_or(String::new(), |i| said(&i["label"])), _ => String::new() }) }; s.sure = Some(crate::settings::Sure { title, about: "现在写的内容会删除，不能恢复。".into(), yes: "删除".into(), bad: true, then: Then::Usual(at) }); }
+            Press::Usual(at) if s.areas.contains_key(&at) && !s.now(&at).trim().is_empty() => { let title = if at == At::Prompt { tr("清空提示词？").into() } else { tr!("恢复默认：{}？", match &at { At::Lite(k) => s.item(k).map_or(String::new(), |i| said(&i["label"])), _ => String::new() }) }; s.sure = Some(crate::settings::Sure { title, about: tr("现在写的内容会删除，不能恢复。").into(), yes: tr("删除").into(), bad: true, then: Then::Usual(at) }); }
             Press::Usual(at) => { s.edits.remove(&at); s.areas.remove(&at); self.sets_put(at, Value::Null); }
             Press::Pick(at) => self.sets_pick(at),
             Press::Add => s.add(),
@@ -184,7 +186,7 @@ impl App {
             Press::Vendors => s.open(Sub::Vendors),
             Press::File => {
                 let p = keep::settings();
-                if !p.exists() && let Err(e) = p.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&p, look::reference())) { self.tell(format!("无法保存：{e}")); return; }
+                if !p.exists() && let Err(e) = p.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&p, look::reference())) { self.tell(tr!("无法保存：{}", e)); return; }
                 self.outside(p);
             }
         }
@@ -197,7 +199,7 @@ impl App {
     pub(super) fn sets_close(&mut self) {
         let Some(s) = &mut self.sets else { self.dialog = None; return };
         s.leave();
-        if s.is_unsaved() { s.sure = Some(crate::settings::Sure { title: "放弃没有保存的内容？".into(), about: "有写了还没有保存的内容，关闭以后不能恢复。".into(), yes: "放弃".into(), bad: true, then: Then::Close }); } else { self.sets_gone(); }
+        if s.is_unsaved() { s.sure = Some(crate::settings::Sure { title: tr("放弃没有保存的内容？").into(), about: tr("有写了还没有保存的内容，关闭以后不能恢复。").into(), yes: tr("放弃").into(), bad: true, then: Then::Close }); } else { self.sets_gone(); }
     }
     fn sets_gone(&mut self) {
         let Some(s) = self.sets.take() else { return };
@@ -392,7 +394,7 @@ impl App {
             let Some(r) = self.over.find(&|e| e.key == at.key() + "-area").map(|e| e.rect) else { continue };
             a.fit(p, k, r[2], letters);
             if let Some(w) = within { p.clip = cut(w); }
-            let c = a.paint(p, r, &ink, if *at == At::Prompt { "还没有写" } else { "" });
+            let c = a.paint(p, r, &ink, if *at == At::Prompt { tr("还没有写") } else { "" });
             p.clip = clip;
             if a.edit.focused { caret = Some(c); }
             if a.scroll.glide() { again = Some(Duration::ZERO); }

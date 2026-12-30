@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use crate::git::{Diff, File, How, say};
 use crate::pics::{self, Shot};
+use crate::words::{tr, tr_as};
 
 /// Where one side of a file is.
 #[derive(Clone, PartialEq, Debug)]
@@ -101,10 +102,10 @@ pub fn told(v: &[One], loose: &[(PathBuf, Option<u64>)], root: &Path, ask: Ask, 
     let title = |s: &str| if many { format!("### {s}\n\n") } else { String::new() };
     let block = |s: &str, v: &[Row]| format!("```{s}\n{}\n```\n\n", v.iter().map(Row::line).collect::<Vec<_>>().join("\n"));
     let mut out = String::new();
-    if kinds[0] { out += &title("文本"); out += &code; }
-    if kinds[1] { out += &title("图片"); out += &block(PICS, &pictures); }
-    if kinds[2] { out += &title("其他文件"); out += &block(FILES, &others); }
-    if cut { out += "\n> 改动太多，只显示前面的。\n"; }
+    if kinds[0] { out += &title(tr("文本")); out += &code; }
+    if kinds[1] { out += &title(tr_as("图片", "kind")); out += &block(PICS, &pictures); }
+    if kinds[2] { out += &title(tr("其他文件")); out += &block(FILES, &others); }
+    if cut { out += tr("\n> 改动太多，只显示前面的。\n"); }
     out
 }
 

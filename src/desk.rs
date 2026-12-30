@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use crate::acp::{Fault, Heard, Link};
 use crate::files::{Added, Limit, back};
 use crate::talk::{self, End, From, Part, Turn, causes, fail, own};
+use crate::words::{tr, tr_as, zh};
 
 fn str(v: &Value) -> &str { v.as_str().unwrap_or_default() }
 
@@ -82,18 +83,18 @@ impl Session {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Preset { pub id: String, pub name: String }
 
-enum About { Hello, List, /** Where, and with which preset. */ New(String, String), Load(String), More(String), Say(String, u32), /** Which session, what of it, and what that was before. */ Set(String, String, String), /** It's to be said in the middle of a turn there. */ Hand(String, u32), /** That's to be taken back. */ Back(String, u32), Undo(String), Rename(String), Delete(String), Presets, Preset(String, String), /** Which language was chosen for LiteMiyu. */ Speaks, /** Only what went wrong matters. */ Aid, /** It says itself what came of it. */ Says, Stopped, Spoken(String), /** What goes on in this one in the background. */ Jobs(String), /** What one of those wrote. */ Output(String, String), /** This subagent is looked at. */ View(String), /** What's in the context of this one. */ Context(String), /** Something about settings, by its number. */ Config(u64), Nothing }
+enum About { Hello, List, /** Where, and with which preset. */ New(String, String), Load(String), More(String), Say(String, u32), /** Which session, what of it, and what that was before. */ Set(String, String, String), /** It's to be said in the middle of a turn there. */ Hand(String, u32), /** That's to be taken back. */ Back(String, u32), Undo(String), Rename(String), Delete(String), Presets, Preset(String, String), /** Only what went wrong matters. */ Aid, /** It says itself what came of it. */ Says, Stopped, Spoken(String), /** What goes on in this one in the background. */ Jobs(String), /** What one of those wrote. */ Output(String, String), /** This subagent is looked at. */ View(String), /** What's in the context of this one. */ Context(String), /** Something about settings, by its number. */ Config(u64), Nothing }
 /// What whoever shows it should know.
 #[derive(Clone, PartialEq, Debug)]
 pub enum News { /** Say this for a moment. */ Tell(String), /** This session has ended a turn. */ Ended(String), /** It has been opened, begun or loaded again: what was known of its turns means nothing now. */ Opened(String), /** This one is gone, and whether it was looked at. */ Gone(String, bool), /** There's no new session, though one was wanted. */ Unbegun, /** Its message is to be written again. */ Draft(String), /** Changing to this preset has a price, as is said here, with what can be done. */ Costs { session: String, preset: String, text: String }, /** What's in the context of this one, if that can be told. */ Context(String, Option<Value>), /** All sessions are known. */ Listed, /** What came of what was asked about settings. */ Config(u64, Result<Value, Fault>), /** What was said in this one: which turn, when, and the beginning of it. */ Spoken(String, Vec<(i64, i64, String)>) }
 
 pub struct Desk {
     link: Option<Link<About>>, pub sessions: Vec<Session>, pub presets: Vec<Preset>, pub usual: String, pub limit: Limit, /** It can tell what's in a context. */ tells: bool, /** It can take in what's said in the middle of a turn. */ pub says: bool, /** All that it can do, as it says itself. */ pub can: Value,
-    /** Why nothing works, if that's so. */ pub down: Option<String>, /** It worked, and then ended by itself. */ pub died: bool, pub ready: bool, pub listed: bool, /** That's what was chosen in LiteMiyu, rather than what the system speaks. */ pub chinese: bool, /** There's no model yet. */ pub bare: bool,
+    /** Why nothing works, if that's so. */ pub down: Option<String>, /** It worked, and then ended by itself. */ pub died: bool, pub ready: bool, pub listed: bool, /** There's no model yet. */ pub bare: bool,
     /** A new session that nothing has been said in, and one that's on its way with the directory and preset it's for. */ pub fresh: Option<String>, coming: Option<(String, String)>, /** The one that's looked at. */ pub now: Option<String>,
     pub news: Vec<News>, turns: u32, told: Vec<String>, /** One that's to be looked at as soon as it has been loaded. */ pub next: Option<String>,
 }
-impl Default for Desk { fn default() -> Self { Desk { link: None, sessions: vec![], presets: vec![], usual: String::new(), chinese: false, limit: Limit::default(), tells: false, says: false, can: Value::Null, down: None, died: false, ready: false, listed: false, bare: false, fresh: None, coming: None, now: None, news: vec![], turns: 12, told: vec![], next: None } } }
+impl Default for Desk { fn default() -> Self { Desk { link: None, sessions: vec![], presets: vec![], usual: String::new(), limit: Limit::default(), tells: false, says: false, can: Value::Null, down: None, died: false, ready: false, listed: false, bare: false, fresh: None, coming: None, now: None, news: vec![], turns: 12, told: vec![], next: None } } }
 
 /// Seconds since 1970 of a time written like `2026-12-29T06:36:14.889Z`.
 pub fn time(s: &str) -> i64 {
@@ -118,7 +119,7 @@ impl Desk {
     pub fn start(&mut self, program: &str, log: Option<std::fs::File>, turns: u32, wake: impl Fn() + Send + 'static) {
         (self.turns, self.down, self.died, self.ready) = (turns, None, false, false);
         match Link::open(program, log, wake) {
-            Ok(mut l) => { l.ask("initialize", json!({"protocolVersion": 1, "clientCapabilities": {"session": {"notices": {}, "compaction": {}}, "_meta": {"litemiyu": {}}}, "clientInfo": {"name": "litemiyu-desktop", "title": "LiteMiyu 桌面版", "version": env!("CARGO_PKG_VERSION")}}), About::Hello); self.link = Some(l); }
+            Ok(mut l) => { l.ask("initialize", json!({"protocolVersion": 1, "clientCapabilities": {"session": {"notices": {}, "compaction": {}}, "_meta": {"litemiyu": {}}}, "clientInfo": {"name": "litemiyu-desktop", "title": tr("LiteMiyu 桌面版"), "version": env!("CARGO_PKG_VERSION")}}), About::Hello); self.link = Some(l); }
             Err(e) => self.down = Some(e),
         }
     }
@@ -128,7 +129,7 @@ impl Desk {
     /// Nobody waits for that any more.
     pub fn never_mind(&mut self, n: u64) { if let Some(l) = &self.link { l.tell("$/cancel_request", json!({"requestId": n})); } }
     /// Settings have changed: which presets there are, and what it speaks.
-    pub fn relearn(&mut self) { self.ask("_litemiyu/presets/list", json!({}), About::Presets); self.ask("_litemiyu/settings/list", json!({}), About::Speaks); }
+    pub fn relearn(&mut self) { self.ask("_litemiyu/presets/list", json!({}), About::Presets); }
     /// The session that nothing has been said in is of before that.
     pub fn renew(&mut self) { self.coming = None; if let Some(f) = self.fresh.take() { self.drop(&f); } }
     pub fn stop_all(&mut self, wait: Duration) { if let Some(mut l) = self.link.take() { l.close(wait); } }
@@ -248,7 +249,7 @@ impl Desk {
         if s.busy.is_some() || s.stage != Stage::Open { if self.says && self.takes(id, &n) { return self.hand(id, n, false); } self.get_mut(id).unwrap().queue.push(n); return; }
         let text = n.text.trim().to_owned();
         let command = s.is_command(&n);
-        if s.title.is_empty() { s.title = if text.is_empty() { n.files[0].file.name.clone() } else { title(&text) }; }
+        if s.title.is_empty() { s.title = if text.is_empty() { n.files[0].file.said().into() } else { title(&text) }; }
         (s.busy, s.lost, s.mark, s.at) = (Some(Instant::now()), None, false, unix());
         let from = if command { From::Nobody } else { From::User { text: text.clone(), files: n.files.iter().map(|f| f.file.clone()).collect() } };
         let key = if let Some(t) = s.turns.iter_mut().find(|t| Some(t.key) == at) { t.from = from; t.anew(); t.key } else { let t = Turn::new(from); let k = t.key; s.turns.push(t); k };
@@ -304,7 +305,7 @@ impl Desk {
     }
     pub fn undo(&mut self, id: &str, turn: i64) { self.ask("_litemiyu/session/undo", json!({"sessionId": id, "turn": turn}), About::Undo(id.into())); }
     pub fn rename(&mut self, id: &str, to: &str) {
-        if self.get(id).is_some_and(|s| matches!(s.stage, Stage::Locked | Stage::Bad(_))) { return self.news.push(News::Tell("会话没有打开，现在不能改名".into())); }
+        if self.get(id).is_some_and(|s| matches!(s.stage, Stage::Locked | Stage::Bad(_))) { return self.news.push(News::Tell(tr("会话没有打开，现在不能改名").into())); }
         // Only an open one can be, and this one may not be.
         let shut = self.get(id).is_some_and(|s| s.stage == Stage::Shut);
         if shut { let p = json!({"sessionId": id, "cwd": self.get(id).unwrap().dir, "mcpServers": []}); self.ask("session/resume", p, About::Aid); }
@@ -361,7 +362,7 @@ impl Desk {
                 Heard::Gone => {
                     let left = self.link.take().map(|mut l| l.left()).unwrap_or_default();
                     for a in left { if !matches!(a, About::Hello) { self.answer(a, Err(Fault::gone())); } }
-                    self.down = Some("LiteMiyu 已经退出，没有回答完的内容已中断。".into());
+                    self.down = Some(zh!("LiteMiyu 已经退出，没有回答完的内容已中断。").into());
                     self.died = self.ready;
                     self.ready = false;
                     (self.fresh, self.coming) = (None, None);
@@ -484,10 +485,9 @@ impl Desk {
                 self.says = can["say"].is_u64();
                 self.can = can.clone();
                 if let (Some(b), Some(s)) = (can["picture"]["maxBytes"].as_u64(), can["picture"]["maxSide"].as_u64()) { self.limit = Limit { bytes: b as usize, side: s as u32 }; }
-                if !can.is_object() { self.down = Some("这个 LiteMiyu 太旧，桌面版不能使用，请先更新。".into()); self.ready = false; return; }
+                if !can.is_object() { self.down = Some(zh!("这个 LiteMiyu 太旧，桌面版不能使用，请先更新。").into()); self.ready = false; return; }
                 self.list();
                 self.ask("_litemiyu/presets/list", json!({}), About::Presets);
-                self.ask("_litemiyu/settings/list", json!({}), About::Speaks);
                 // What was looked at when the one before ended.
                 if let Some(n) = self.now.clone() { self.open(&n); }
             }
@@ -533,7 +533,7 @@ impl Desk {
                 if self.next.as_deref() == Some(&id) {} else if self.now.as_deref() != Some(&id) { self.leave(&id); } else if let Some(s) = self.get_mut(&id) && !s.queue.is_empty() { let n = s.queue.remove(0); self.say(&id, n); }
             }
             (About::Load(id), Err(e)) => {
-                if e.code == -32002 { self.sessions.retain(|s| s.id != id); let shown = self.now.as_ref() == Some(&id); self.news.extend([News::Tell("这个会话已经被删除".into()), News::Gone(id, shown)]); return; }
+                if e.code == -32002 { self.sessions.retain(|s| s.id != id); let shown = self.now.as_ref() == Some(&id); self.news.extend([News::Tell(tr("这个会话已经被删除").into()), News::Gone(id, shown)]); return; }
                 let Some(s) = self.get_mut(&id) else { return };
                 // It has no other sign than its words.
                 s.stage = if e.code == -32603 && !e.data.is_object() && (e.text.contains("其他窗口") || e.text.contains("another window")) { Stage::Locked } else { Stage::Bad(e.text) };
@@ -570,7 +570,7 @@ impl Desk {
                 if let Some(t) = i.map(|i| &mut s.turns[i]) {
                     t.id = turn.or(t.id);
                     if cut { t.end = Some(End { cut, line: String::new(), took: None }); }
-                    if let Ok(v) = &r && v["stopReason"] == "max_turn_requests" { t.parts.push(Part::Note { how: talk::Tell::Warn, text: "请求模型的次数达到了上限，可以让它继续".into(), id: String::new() }); }
+                    if let Ok(v) = &r && v["stopReason"] == "max_turn_requests" { t.parts.push(Part::Note { how: talk::Tell::Warn, text: zh!("请求模型的次数达到了上限，可以让它继续").into(), id: String::new() }); }
                     if let Err(e) = &r { t.fail = Some(fail(&e.text, str(&e.data["class"]))); (bad, s.mark) = (true, true); if t.id.is_none() { s.lost = note; } }
                 }
                 over(s, key, cut);
@@ -640,15 +640,14 @@ impl Desk {
             (About::Config(n), r) => self.news.push(News::Config(n, r)),
             (About::Stopped, Ok(v)) => {
                 let n = |k: &str| v[k].as_u64().unwrap_or(0);
-                let all: Vec<String> = [(v["turn"] == true).then(|| "回答".into()), (n("commands") > 0).then(|| format!("{} 个后台命令", n("commands"))), (n("agents") > 0).then(|| format!("{} 个子代理", n("agents"))), (v["loop"] == true).then(|| "循环".into())].into_iter().flatten().collect();
-                self.news.push(News::Tell(if all.is_empty() { "没有运行中的任务".into() } else { format!("已停止 {}", all.join("、")) }));
+                let all: Vec<String> = [(v["turn"] == true).then(|| tr("这次回答").into()), (n("commands") > 0).then(|| tr!("{} 个后台命令", n("commands"))), (n("agents") > 0).then(|| tr!("{} 个子代理", n("agents"))), (v["loop"] == true).then(|| tr_as("循环", "stop").into())].into_iter().flatten().collect();
+                self.news.push(News::Tell(if all.is_empty() { tr("没有运行中的任务").into() } else { tr!("已停止 {}", all.join(tr("、"))) }));
             }
-            (About::Spoken(id), Ok(v)) => { let all = v["items"].as_array().into_iter().flatten().map(|i| (i["turn"].as_i64().unwrap_or(0), i["at"].as_i64().unwrap_or(0) / 1000, { let t = str(&i["text"]).trim(); if t.is_empty() { "[图片]".into() } else { t.to_owned() } })).collect(); self.news.push(News::Spoken(id, all)); }
+            (About::Spoken(id), Ok(v)) => { let all = v["items"].as_array().into_iter().flatten().map(|i| (i["turn"].as_i64().unwrap_or(0), i["at"].as_i64().unwrap_or(0) / 1000, { let t = str(&i["text"]).trim(); if t.is_empty() { tr("[图片]").into() } else { t.to_owned() } })).collect(); self.news.push(News::Spoken(id, all)); }
             (About::Stopped | About::Spoken(_), Err(e)) => self.news.push(News::Tell(e.text)),
             (About::Says, r) => { let t = match r { Ok(v) => str(&v["said"]).to_owned(), Err(e) => e.text }; if !t.is_empty() { self.news.push(News::Tell(t)); } }
             (About::Set(id, what, was), Err(e)) => { if let Some(s) = self.get_mut(&id) { (if what == "model" { &mut s.model } else { &mut s.effort }).now = was; } self.news.push(News::Tell(e.text)); }
             (About::Rename(_) | About::Preset(..) | About::Aid, Err(e)) => self.news.push(News::Tell(e.text)),
-            (About::Speaks, Ok(v)) => self.chinese = v["items"].as_array().into_iter().flatten().any(|i| i["key"] == "ui.language" && i["value"] == "zh"),
             (About::Jobs(id), Ok(v)) => self.jobs(&id, &v),
             (About::Context(id), r) => self.news.push(News::Context(id, r.ok())),
             (About::Output(id, job), r) => if let Some(o) = self.get_mut(&id).and_then(|s| s.outs.get_mut(&job)) {
@@ -661,7 +660,7 @@ impl Desk {
                 self.news.push(News::Opened(id));
             },
             (About::View(id), Err(e)) => if let Some(s) = self.get_mut(&id) { s.stage = Stage::Bad(e.text); },
-            (About::Jobs(_) | About::Presets | About::Nothing | About::Aid | About::Speaks, _) => {}
+            (About::Jobs(_) | About::Presets | About::Nothing | About::Aid, _) => {}
         }
     }
     /// Has what's there sent again. It isn't closed for that, as that would end what goes on in the background.

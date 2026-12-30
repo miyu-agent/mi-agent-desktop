@@ -21,6 +21,7 @@ use crate::say::{self, SEP};
 use crate::git::How;
 use crate::talk::{File, From, Kind, Part, State, Step, Tell, Turn, span};
 use crate::turns::{Item, Made};
+use crate::words::{known, tr};
 
 /// What a press on something in the conversation does.
 #[derive(Clone, PartialEq, Debug)]
@@ -145,11 +146,11 @@ pub fn turn(w: &mut Way, t: &Turn, last: bool, live: bool, waits: bool, shown: i
             Part::Say(s) => { let v = md::read(s); let last = v.len(); for (j, b) in v.iter().enumerate() { put(w, n, j as u32, hash(&(b, j == 0, j + 1 == last, w.state(b))), Fold::No, &mut |p| p.answer(b, j == 0, j + 1 == last)); } }
             Part::User(s, f) => put(w, n, 0, hash(&(2, s, f.iter().map(|f| (&f.name, f.src.as_ref().and_then(|p| w.pics.of(p)).map(|s| s.id))).collect::<Vec<_>>())), Fold::No, &mut |p| p.asked(s, f, false)),
             Part::Note { how: Tell::Woke, text, .. } => came(w, &mut put, t, n, 0, text, shown(i, Fold::Note(0))),
-            Part::Note { how, text, .. } => put(w, n, 0, hash(&(how, text)), Fold::No, &mut |p| p.note(*how, text)),
+            Part::Note { how, text, .. } => put(w, n, 0, hash(&(how, text)), Fold::No, &mut |p| p.note(*how, known(text))),
             Part::Steps { v, span: s, .. } => {
                 let (now, open) = (goes_on(t, i, live), is_open(t, i, live, w.set));
                 if !now {
-                    let line = say::steps(v, span(v, *s), w.set.chinese);
+                    let line = say::steps(v, span(v, *s));
                     put(w, n, 0, hash(&(3, open, &line)), Fold::Grows, &mut |p| p.sum(i as u32, &line, open));
                 }
                 if shown(i, Fold::Steps) { for (j, s) in v.iter().enumerate() {
@@ -258,7 +259,7 @@ impl Pen<'_, '_> {
             let mut x = if end { x + w - r.iter().map(|s| s.1.0 + gap).sum::<f32>() + gap } else { x };
             for (s, d) in r {
                 let q = [x.round(), (y + at).round(), d.0, d.1];
-                self.c.hits.push(Hit { at: q, act: Act::Show(s.file.clone()), hint: "查看大图", sign: None, over: [0; 4], round, shy: false });
+                self.c.hits.push(Hit { at: q, act: Act::Show(s.file.clone()), hint: tr("查看大图"), sign: None, over: [0; 4], round, shy: false });
                 self.c.puts.push(Put::Shot { at: q, shot: s, round });
                 x += d.0 + gap;
             }
@@ -284,7 +285,7 @@ impl Pen<'_, '_> {
             let mut used = 0.0;
             for f in files {
                 let st = self.base();
-                let name = fit(self.w.p, &f.name, st, most - pad * 2.0 - i - gap, Cut::Middle).pop().unwrap_or_default();
+                let name = fit(self.w.p, f.said(), st, most - pad * 2.0 - i - gap, Cut::Middle).pop().unwrap_or_default();
                 let wide = self.w.p.line(&name, st).width + pad * 2.0 + i + gap;
                 if used + wide > most && used > 0.0 { rows.push(vec![]); used = 0.0; }
                 used += wide + gap;
@@ -312,8 +313,8 @@ impl Pen<'_, '_> {
         }
         let s = self.px(28.0);
         let mut x = w;
-        if known { for (sign, act, hint) in [(Sign::Undo, Act::Undo, "撤回到这里"), (Sign::Pen, Act::Edit, "编辑后重新发送")] { x -= s; self.button(sign, x, y, act, hint, true); } }
-        if !text.is_empty() { self.button(Sign::Copy, x - s, y, Act::CopyAsk, "复制", true); }
+        if known { for (sign, act, hint) in [(Sign::Undo, Act::Undo, tr("撤回到这里")), (Sign::Pen, Act::Edit, tr("编辑后重新发送"))] { x -= s; self.button(sign, x, y, act, hint, true); } }
+        if !text.is_empty() { self.button(Sign::Copy, x - s, y, Act::CopyAsk, tr("复制"), true); }
         self.c.h = y + self.px(28.0);
     }
 
@@ -398,8 +399,8 @@ impl Pen<'_, '_> {
             self.c.puts.push(if on { Put::Breath { at, line, style, color: t.ink } } else { Put::Label { at, line, style, color: if bad { t.bad } else { t.dim }, soft: !bad } });
         }
         // What it's called, what it's about, how long it took and how much it was, with a point between them.
-        let title = if think { if on { "思考中" } else { "已思考" } } else { &s.title };
-        let long = if s.state == State::Cut { "已中断".into() } else { s.took.filter(|t| !on && (think || *t >= 0.05)).map(say::took).unwrap_or_default() };
+        let title = if think { if on { tr("思考中") } else { tr("已思考") } } else { s.name() };
+        let long = if s.state == State::Cut { tr("已中断").into() } else { s.took.filter(|t| !on && (think || *t >= 0.05)).map(say::took).unwrap_or_default() };
         let many = if think { say::tokens(&s.text) } else { String::new() };
         let after = [&long, &many].iter().filter(|s| !s.is_empty()).map(|s| format!("{SEP}{s}")).collect::<String>();
         let arrow = self.px(20.0);
@@ -485,7 +486,7 @@ impl Pen<'_, '_> {
             if !rest.is_empty() && l.n.lines >= 1.0 {
                 let (high, mono) = (self.px(l.t4 * 1.6), self.style(l.t4, false, true));
                 let more = Rich::one(self.w.p, plain(rest), mono, t.dim, w - left, high).rows();
-                self.label(&format!("⋮ 已省略 {more} 行"), st, t.faint, left, y, high, w - left);
+                self.label(&tr!("⋮ 已省略 {} 行", more), st, t.faint, left, y, high, w - left);
                 y += high;
             }
             if has_out(s, &l.n) {
@@ -542,7 +543,7 @@ impl Pen<'_, '_> {
             let back = self.c.puts.len();
             let h = if body.is_empty() {
                 let line = self.px(l.t4 * 1.6);
-                self.label(if s.is_on() { "运行中" } else { "没有输出" }, st, t.dim, left + px, y + py, line, f32::MAX);
+                self.label(if s.is_on() { tr("运行中") } else { tr("没有输出") }, st, t.dim, left + px, y + py, line, f32::MAX);
                 line
             } else {
                 let r = Rich::one(self.w.p, plain(body), mono, if bad { t.bad } else { t.ink }, w - left - px * 2.0, self.px(l.t4 * 1.6));
@@ -553,7 +554,7 @@ impl Pen<'_, '_> {
                 else { self.c.puts.push(Put::Pane { at: [left + px, y + py, w - left - px * 2.0, most], id: hash(&(turn, part, n)), ord, rich: r }); most }
             };
             let mut h = h + py * 2.0;
-            if rest > 0 { let line = self.px(l.t4 * 1.6); self.label(&format!("后面还有 {} KB 没有显示", rest.div_ceil(1000)), st, t.faint, left + px, y + h - py + self.px(4.0), line, f32::MAX); h += line + self.px(4.0); }
+            if rest > 0 { let line = self.px(l.t4 * 1.6); self.label(&tr!("后面还有 {} KB 没有显示", rest.div_ceil(1000)), st, t.faint, left + px, y + h - py + self.px(4.0), line, f32::MAX); h += line + self.px(4.0); }
             self.c.puts.insert(back, Put::Fill { at: [left, y, w - left, h], round: self.px(l.r10), color: t.code });
             y += h + self.px(8.0);
         }
@@ -581,7 +582,7 @@ impl Pen<'_, '_> {
         }
         y += self.px(10.0);
         let (mut at, high, st) = (x, self.px(l.h36), self.base());
-        for (s, act) in [("再发一次", Act::Again), ("更换模型", Act::Model)].into_iter().skip(!again as usize) {
+        for (s, act) in [(tr("再发一次"), Act::Again), (tr("更换模型"), Act::Model)].into_iter().skip(!again as usize) {
             let w = self.w.p.line(s, st).width + self.px(28.0);
             let r = [at, y, w, high];
             self.c.puts.push(Put::Fill { at: r, round: self.px(l.r10), color: t.soft });
@@ -604,16 +605,16 @@ impl Pen<'_, '_> {
         // All of them together.
         if many {
             let high = self.px(l.t3 * 1.5 + 16.0);
-            let word = if m.trees.is_some() { "改动了" } else { "写了" };
-            let mut x = pad + self.label(&format!("{word} {} 个文件", m.items.len()), bold, t.ink, pad, y, high, w / 2.0) + self.px(12.0);
+            let word = if m.trees.is_some() { tr!("改动了 {} 个文件", m.items.len()) } else { tr!("写了 {} 个文件", m.items.len()) };
+            let mut x = pad + self.label(&word, bold, t.ink, pad, y, high, w / 2.0) + self.px(12.0);
             if let Some(n) = m.lines() { x = self.plus(n, st, x, y, high); }
             if m.trees.is_some() {
-                let said = "看差异";
+                let said = tr("看差异");
                 let (b, i) = (self.px(28.0), self.px(13.0));
                 let bw = self.wide(said, small) + i + self.px(24.0);
                 let at = [w - pad + self.px(6.0) - bw, y + (high - b) / 2.0, bw, b];
                 if at[0] > x { self.label(said, small, t.dim, at[0] + i + self.px(15.0), at[1], b, f32::MAX);
-                self.c.hits.push(Hit { at, act: Act::Diff(None), hint: "在右栏看全部差异", sign: Some((Sign::Diff, [at[0] + self.px(9.0), at[1] + (b - i) / 2.0, i, i], Some(t.dim), t.ink)), over: t.over, round: self.px(l.r6), shy: false }); }
+                self.c.hits.push(Hit { at, act: Act::Diff(None), hint: tr("在右栏看全部差异"), sign: Some((Sign::Diff, [at[0] + self.px(9.0), at[1] + (b - i) / 2.0, i, i], Some(t.dim), t.ink)), over: t.over, round: self.px(l.r6), shy: false }); }
             }
             y += high;
         }
@@ -627,7 +628,7 @@ impl Pen<'_, '_> {
         if m.items.len() > CARDS + 1 {
             later.push(Put::Fill { at: [pad, y, w - pad * 2.0, line], round: 0.0, color: t.line });
             let high = self.px(l.t4 * 1.5 + 14.0);
-            let said = if open { "收起".into() } else { format!("另外 {} 个文件", m.items.len() - CARDS) };
+            let said = if open { tr("收起").into() } else { tr!("另外 {} 个文件", m.items.len() - CARDS) };
             let x = self.label(&said, small, t.dim, pad + self.px(28.0), y, high, f32::MAX);
             let s = self.px(12.0);
             self.c.hits.push(Hit { at: [0.0, y, w, high], act: Act::Turn(rest_of(turn)), hint: "", sign: Some((if open { Sign::Below } else { Sign::Right }, [pad + self.px(3.0), y + (high - s) / 2.0, s, s], Some(t.faint), t.ink)), over: t.over, round: self.px(l.r12), shy: false });
@@ -655,19 +656,19 @@ impl Pen<'_, '_> {
         // It's opened, or if there's more to how it has changed, that's shown.
         let diff = f.change.as_ref().is_some_and(|c| c.lines.is_some_and(|l| l != (0, 0)));
         let act = if diff && (gone || how != Some(How::New) && !crate::leaf::is_other(&f.path)) { Act::Diff(Some(n as u32)) } else { Act::File(f.path.clone()) };
-        let hint = match &act { Act::Diff(_) => "看差异", _ => "打开" };
+        let hint = match &act { Act::Diff(_) => tr("看差异"), _ => tr("打开") };
         if !gone || diff { self.c.hits.push(Hit { at: [0.0, y, w, high], act, hint, sign: None, over: t.over, round: self.px(l.r12), shy: false }); }
         let i = self.px(18.0);
         self.logo(&f.path, 18.0, pad, y, high, gone);
         let b = self.px(28.0);
         let mut stop = w - pad + self.px(4.0);
-        if !gone { stop -= b; self.button(Sign::Dir, stop, y + (high - b) / 2.0, Act::Place(f.path.clone()), "打开所在目录", false); }
+        if !gone { stop -= b; self.button(Sign::Dir, stop, y + (high - b) / 2.0, Act::Place(f.path.clone()), tr("打开所在目录"), false); }
         if diff && let Some((a, d)) = f.change.as_ref().and_then(|c| c.lines) {
             let (s, m) = (format!("+{a}"), format!("−{d}"));
             let nw = self.wide(&s, small) + self.wide(&m, small) + self.px(6.0);
             stop -= nw + self.px(12.0);
             self.plus((a, d), small, stop + self.px(4.0), y, high);
-            self.c.hits.push(Hit { at: [stop - self.px(2.0), y + (high - b) / 2.0, nw + self.px(12.0), b], act: Act::Diff(Some(n as u32)), hint: "看差异", sign: None, over: t.over, round: self.px(l.r6), shy: false });
+            self.c.hits.push(Hit { at: [stop - self.px(2.0), y + (high - b) / 2.0, nw + self.px(12.0), b], act: Act::Diff(Some(n as u32)), hint: tr("看差异"), sign: None, over: t.over, round: self.px(l.r6), shy: false });
         }
         let mut x = pad + i + self.px(10.0);
         let word = how.map(How::word);
@@ -684,10 +685,10 @@ impl Pen<'_, '_> {
     fn end(&mut self, line: &str, said: bool, again: bool) {
         let (t, st, high) = (self.w.tone, self.style(self.w.look.t4, false, false), self.px(28.0));
         let room = self.w.w - self.px(64.0);
-        let line = self.cut(if line.is_empty() { "已中断" } else { line }, st, room, Cut::End);
+        let line = self.cut(if line.is_empty() { tr("已中断") } else { line }, st, room, Cut::End);
         let mut x = self.parts(&[(line, st, t.faint)], 0.0, high, false, "\n\n") + self.px(4.0);
-        if said { self.button(Sign::Copy, x, 0.0, Act::CopyTurn, "复制回答", false); x += high; }
-        if again { self.button(Sign::Again, x, 0.0, Act::Redo, "重新运行", false); }
+        if said { self.button(Sign::Copy, x, 0.0, Act::CopyTurn, tr("复制回答"), false); x += high; }
+        if again { self.button(Sign::Again, x, 0.0, Act::Redo, tr("重新运行"), false); }
         self.c.h = high;
     }
 
@@ -807,7 +808,7 @@ impl Pen<'_, '_> {
             }
             Block::Call(k, title, v) => {
                 use md::Call::*;
-                let (sign, name, c) = match k { Note => (Sign::Info, "注意", t.dim), Tip => (Sign::Bulb, "提示", t.dim), Important => (Sign::Star, "重要", t.ink), Warning => (Sign::Bad, "警告", t.warn), Caution => (Sign::No, "小心", t.bad) };
+                let (sign, name, c) = match k { Note => (Sign::Info, tr("注意"), t.dim), Tip => (Sign::Bulb, tr("提示"), t.dim), Important => (Sign::Star, tr("重要"), t.ink), Warning => (Sign::Bad, tr("警告"), t.warn), Caution => (Sign::No, tr("小心"), t.bad) };
                 let (px, py, i) = (self.px(14.0), self.px(11.0), self.px(23.0));
                 let n = self.c.puts.len();
                 let own = md::words(name);
@@ -851,9 +852,9 @@ impl Pen<'_, '_> {
                 let (fw, fh) = ((f.w * size).round().max(1.0), (f.h * size).round().max(1.0));
                 let h = head + fh + pad;
                 self.c.puts.push(Put::Fill { at: [x, y, w, h], round: self.px(l.r14), color: t.code });
-                self.top("mermaid", text, x, y, w, Some((hash(b), "看源码")));
+                self.top("mermaid", text, x, y, w, Some((hash(b), false)));
                 let q = [(x + (w - fw) / 2.0).round(), (y + head).round(), fw, fh];
-                self.c.hits.push(Hit { at: q, act: Act::Show(f.shot.file.clone()), hint: "查看大图", sign: None, over: [0; 4], round: self.px(l.r6), shy: false });
+                self.c.hits.push(Hit { at: q, act: Act::Show(f.shot.file.clone()), hint: tr("查看大图"), sign: None, over: [0; 4], round: self.px(l.r6), shy: false });
                 self.c.puts.push(Put::Shot { at: q, shot: f.shot.clone(), round: 0.0 });
                 h
             }
@@ -880,7 +881,7 @@ impl Pen<'_, '_> {
                     for i in 1..r.rows() { if r.text.as_bytes()[r.begins(i) - 1] == b'\n' { n += 1; lines.push((i as u32, n, n)); } }
                     self.c.puts.push(Put::Gutter { at: [x + px + gutter - self.px(14.0), y + head + self.px(2.0)], high: r.line(), rows: r.rows(), lines, file: None, style: st, color: t.faint });
                 }
-                self.top(lang, &shown, x, y, w, matches!(now, Some(Now::Here(_))).then(|| (hash(b), "看图")));
+                self.top(lang, &shown, x, y, w, matches!(now, Some(Now::Here(_))).then(|| (hash(b), true)));
                 self.text([x + px + gutter, y + head + self.px(2.0)], r, String::new(), "\n\n");
                 if let Some(Now::Bad(e)) = &now { h += self.px(6.0); h += self.why(e, x + px, y + h, w - px * 2.0); }
                 h += self.px(14.0);
@@ -956,7 +957,7 @@ impl Pen<'_, '_> {
         // It's known by its logo, and can be opened from here.
         let i = if lang.contains('\u{1f}') && !name.is_empty() { self.logo(std::path::Path::new(name.rsplit(" → ").next().unwrap_or(&name)), 15.0, x + px, y, self.px(38.0), false); self.px(22.0) } else { 0.0 };
         let name = self.cut(&name, small, (end - x - px - i - room).max(self.px(40.0)), Cut::Path);
-        if let Some(p) = file.filter(|_| i > 0.0) { let (b, wide) = (self.px(28.0), self.wide(&name, small)); self.c.hits.push(Hit { at: [x + px - self.px(6.0), y + self.px(5.0), i + wide + self.px(12.0), b], act: Act::File(p.to_path_buf()), hint: "打开这个文件", sign: None, over: t.over, round: self.px(l.r6), shy: false }); }
+        if let Some(p) = file.filter(|_| i > 0.0) { let (b, wide) = (self.px(28.0), self.wide(&name, small)); self.c.hits.push(Hit { at: [x + px - self.px(6.0), y + self.px(5.0), i + wide + self.px(12.0), b], act: Act::File(p.to_path_buf()), hint: tr("打开这个文件"), sign: None, over: t.over, round: self.px(l.r6), shy: false }); }
         let x = x + i;
         let mut at = x + px + self.label(&name, small, if lang.contains('\u{1f}') { t.ink } else { t.faint }, x + px, y, self.px(38.0), f32::MAX);
         if !name.is_empty() { at += self.px(8.0); }
@@ -972,7 +973,7 @@ impl Pen<'_, '_> {
         let Some(s) = s else { self.sign(Sign::Pic, 18.0, at[0] + (at[2] - self.px(18.0)) / 2.0, at[1], at[3], t.faint); return };
         let d = s.fit(at[2] - pad * 2.0, at[3] - pad * 2.0);
         let q = [(at[0] + (at[2] - d.0) / 2.0).round(), (at[1] + (at[3] - d.1) / 2.0).round(), d.0, d.1];
-        self.c.hits.push(Hit { at, act: Act::Show(s.file.clone()), hint: "查看大图", sign: None, over: [0; 4], round, shy: false });
+        self.c.hits.push(Hit { at, act: Act::Show(s.file.clone()), hint: tr("查看大图"), sign: None, over: [0; 4], round, shy: false });
         self.c.puts.push(Put::Shot { at: q, shot: s.clone(), round: self.px(l.r6) });
     }
     /// Pictures that differ. Those that are only on one side stand beside each other, and one that was there before has a row of its own, with how it was at the left.
@@ -1013,7 +1014,7 @@ impl Pen<'_, '_> {
             let e = self.label(&name, small, t.ink, x, y + h, line, f32::MAX);
             self.label(r.how.map_or("", How::word), small, t.dim, x + e + self.px(8.0), y + h, line, f32::MAX);
             h += line + self.px(5.0);
-            for (n, (word, s)) in [("之前", &r.was), ("现在", &r.is)].into_iter().enumerate() {
+            for (n, (word, s)) in [(tr("之前"), &r.was), (tr("现在"), &r.is)].into_iter().enumerate() {
                 let (at, s) = (x + n as f32 * (wide + gap), s.as_ref().unwrap());
                 self.frame(s.shot.as_ref(), [at, y + h, wide, high]);
                 let s = about(self, word, s, wide);
@@ -1035,7 +1036,7 @@ impl Pen<'_, '_> {
             let gone = r.is.is_none() && r.was.is_some();
             let p = std::path::Path::new(r.name.rsplit(" → ").next().unwrap_or(&r.name));
             self.logo(p, 16.0, x + pad, y, high, gone);
-            if let Some(p) = &r.at { self.c.hits.push(Hit { at: [x + edge, y, w - edge * 2.0, high], act: Act::File(p.clone()), hint: "打开", sign: None, over: t.over, round: self.px(l.r10), shy: false }); }
+            if let Some(p) = &r.at { self.c.hits.push(Hit { at: [x + edge, y, w - edge * 2.0, high], act: Act::File(p.clone()), hint: tr("打开"), sign: None, over: t.over, round: self.px(l.r10), shy: false }); }
             let size = match (&r.was, &r.is) { (Some(a), Some(b)) if a.size != b.size => format!("{} → {}", crate::paths::size(a.size), crate::paths::size(b.size)), (_, Some(s)) | (Some(s), _) => crate::paths::size(s.size), _ => String::new() };
             let sw = self.wide(&size, small);
             self.label(&size, small, t.faint, x + w - pad - sw, y, high, f32::MAX);
@@ -1048,8 +1049,8 @@ impl Pen<'_, '_> {
         }
         high * v.len() as f32 + edge * 2.0
     }
-    /// What's above a piece of code: what it's in, and what can be done with it.
-    fn top(&mut self, lang: &str, text: &str, x: f32, y: f32, w: f32, turn: Option<(u64, &str)>) {
+    /// What's above a piece of code: what it's in, and what can be done with it. `turn` is by what it's turned into its picture, or back into the source of that.
+    fn top(&mut self, lang: &str, text: &str, x: f32, y: f32, w: f32, turn: Option<(u64, bool)>) {
         let (t, l) = (self.w.tone, *self.w.look);
         let small = self.style(l.t4, false, false);
         self.label(lang, small, t.faint, x + self.px(16.0), y, self.px(38.0), w / 2.0);
@@ -1062,13 +1063,13 @@ impl Pen<'_, '_> {
             self.c.hits.push(Hit { at: b, act, hint: "", sign: Some((sign, [b[0] + self.px(9.0), b[1] + (bh - i) / 2.0, i, i], Some(t.faint), t.ink)), over: t.over, round: self.px((l.r14 - 5.0).max(0.0)), shy: false });
             end -= bw + self.px(2.0);
         };
-        put("复制", Sign::Copy, Act::Copy(text.into()));
-        if let Some((id, name)) = turn { put(name, if name == "看图" { Sign::Pic } else { Sign::Code }, Act::Turn(id)); }
+        put(tr("复制"), Sign::Copy, Act::Copy(text.into()));
+        if let Some((id, pic)) = turn { if pic { put(tr("看图"), Sign::Pic, Act::Turn(id)); } else { put(tr("看源码"), Sign::Code, Act::Turn(id)); } }
     }
     /// Why something isn't drawn.
     fn why(&mut self, e: &str, x: f32, y: f32, w: f32) -> f32 {
         let (t, l) = (self.w.tone, *self.w.look);
-        let r = Rich::one(self.w.p, format!("画不出来：{}", plain(e)), self.style(l.t4, false, false), t.warn, w, self.px(l.t4 * 1.6));
+        let r = Rich::one(self.w.p, tr!("画不出来：{}", plain(known(e))), self.style(l.t4, false, false), t.warn, w, self.px(l.t4 * 1.6));
         let h = r.high();
         self.text([x, y], r, String::new(), "\n\n");
         h
@@ -1078,14 +1079,14 @@ impl Pen<'_, '_> {
         let (t, l) = (self.w.tone, *self.w.look);
         let (high, pad, i, st, small) = (self.px(l.h36 + 4.0), self.px(12.0), self.px(15.0), self.base(), self.style(l.t4, false, false));
         let far = is_far(src);
-        let (what, color) = match self.w.pics.net(src) { _ if !far => ("找不到这个文件", t.faint), Net::Comes => ("正在下载", t.dim), Net::Bad => ("没有下载成功，再试一次", t.bad), _ => ("下载并显示", t.link) };
+        let (what, color) = match self.w.pics.net(src) { _ if !far => (tr("找不到这个文件"), t.faint), Net::Comes => (tr("正在下载"), t.dim), Net::Bad => (tr("没有下载成功，再试一次"), t.bad), _ => (tr("下载并显示"), t.link) };
         // Whose it is comes before what it's called: that's who will know.
         let from = if far { src.split_once("://").map_or(src, |s| s.1).split(['/', '?', '#']).next().unwrap_or_default().rsplit('@').next().unwrap_or_default() } else { src };
         let (end, wide) = (self.wide(what, small), w.min(self.px(560.0)));
         self.c.puts.push(Put::Fill { at: [x, y, wide, high], round: self.px(l.r12), color: t.code });
         self.sign(Sign::Pic, 15.0, x + pad, y, high, t.dim);
         let (mut at, stop) = (x + pad + i + self.px(9.0), x + wide - pad - end - self.px(14.0));
-        let name = if name.trim().is_empty() { "图片" } else { name.trim() };
+        let name = if name.trim().is_empty() { tr("图片") } else { name.trim() };
         at += self.label(name, st, t.ink, at, y, high, ((stop - at) * 0.6).max(0.0)) + self.px(9.0);
         self.label(from, small, t.faint, at, y, high, (stop - at).max(0.0));
         self.label(what, small, color, x + wide - pad - end, y, high, f32::MAX);
