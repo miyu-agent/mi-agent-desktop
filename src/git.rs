@@ -52,19 +52,19 @@ pub struct Diff { pub hunks: Vec<Hunk>, /** Why there's nothing to show, or not 
 pub enum Op { Commit { files: Vec<File>, text: String, /** All there are. */ all: bool }, Push, Switch(String), Branch(String), Drop(File), Init, /** Has a message written for these: the program that asks the AI, and which model. */ Words { files: Vec<File>, agent: String, model: String } }
 impl Op { pub fn said(&self) -> &'static str { match self { Op::Commit { .. } => "正在提交", Op::Push => "正在推送", Op::Switch(_) | Op::Branch(_) => "正在切换分支", Op::Drop(_) => "正在放弃改动", Op::Init => "正在建立仓库", Op::Words { .. } => "正在写提交说明" } } }
 
-enum Came { Found(PathBuf, Found), Diff(Of, Diff), Inside(String, Result<Vec<File>, String>), Did(Op, Result<String, String>) }
+enum Came { Found(PathBuf, Found), Inside(String, Result<Vec<File>, String>), Did(Op, Result<String, String>) }
 
 /// The folder that's looked at, and what's known of it.
 pub struct Git {
     dir: Option<PathBuf>, pub found: Option<Found>, /** Files that aren't to be committed. */ pub off: Vec<String>, /** Those that were there when it was last looked at. */ known: Vec<String>,
-    pub open: Vec<Of>, pub diffs: HashMap<Of, Rc<Diff>>, /** Commits that are open, and the files in them. */ pub inside: HashMap<String, Option<Rc<Vec<File>>>>,
+    /** Commits that are open, and the files in them. */ pub inside: HashMap<String, Option<Rc<Vec<File>>>>,
     pub busy: Option<&'static str>, looks: bool, again: bool, to: mpsc::Sender<Came>, from: mpsc::Receiver<Came>, waker: Option<Waker>,
 }
 /// What came of something.
-pub enum Did { Said(String), /** This is the message. */ Words(String), Committed, /** Files here are others now. */ Moved }
+pub enum Did { Said(String), /** It went wrong. */ Bad(String), /** This is the message. */ Words(String), Committed, /** Files here are others now. */ Moved }
 
 impl Git {
-    pub fn new(waker: Option<Waker>) -> Git { let (to, from) = mpsc::channel(); Git { dir: None, found: None, off: vec![], known: vec![], open: vec![], diffs: HashMap::new(), inside: HashMap::new(), busy: None, looks: false, again: false, to, from, waker } }
+    pub fn new(waker: Option<Waker>) -> Git { let (to, from) = mpsc::channel(); Git { dir: None, found: None, off: vec![], known: vec![], inside: HashMap::new(), busy: None, looks: false, again: false, to, from, waker } }
     fn aside(&self, f: impl FnOnce() -> Came + Send + 'static) {
         let Some(w) = self.waker.clone() else { return };
         let t = self.to.clone();
@@ -79,25 +79,14 @@ impl Git {
         self.looks = true;
         self.aside(move || { let f = find(&dir); Came::Found(dir, f) });
     }
-    fn forget(&mut self) { self.off.clear(); self.known.clear(); self.open.clear(); self.diffs.clear(); self.inside.clear(); }
+    fn forget(&mut self) { self.off.clear(); self.known.clear(); self.inside.clear(); }
     /// Nothing of it is wanted any more.
     pub fn rest(&mut self) { (self.dir, self.found) = (None, None); self.forget(); }
-    /// Shows what has changed in it, or hides that.
-    pub fn turn(&mut self, of: Of) {
-        if let Some(i) = self.open.iter().position(|o| *o == of) { self.open.remove(i); self.diffs.remove(&of); return; }
-        self.open.push(of.clone());
-        self.read(of);
-    }
     /// The file that this is about.
     pub fn file(&self, of: &Of) -> Option<&File> { match &of.commit { None => self.repo()?.files.iter().find(|f| f.path == of.path), Some(c) => self.inside.get(c)?.as_ref()?.iter().find(|f| f.path == of.path) } }
-    fn read(&self, of: Of) {
-        let (Some(r), Some(f)) = (self.repo(), self.file(&of)) else { return };
-        let (root, f, unborn) = (r.root.clone(), f.clone(), r.unborn);
-        self.aside(move || { let d = diff(&root, &f, of.commit.as_deref(), unborn); Came::Diff(of, d) });
-    }
     /// Shows what's in a commit, or hides that.
     pub fn unfold(&mut self, id: &str) {
-        if self.inside.remove(id).is_some() { self.open.retain(|o| o.commit.as_deref() != Some(id)); self.diffs.retain(|o, _| o.commit.as_deref() != Some(id)); return; }
+        if self.inside.remove(id).is_some() { return; }
         let Some(root) = self.repo().map(|r| r.root.clone()) else { return };
         self.inside.insert(id.into(), None);
         let id = id.to_owned();
@@ -121,23 +110,18 @@ impl Git {
                     let now = self.dir.clone();
                     if std::mem::take(&mut self.again) || now.as_ref() != Some(&d) { if let Some(n) = &now { self.look(&n.to_string_lossy().into_owned()); } }
                     if now.as_ref() != Some(&d) { continue; }
-                    if self.found.as_ref() == Some(&f) { self.open.iter().filter(|o| o.commit.is_none()).cloned().collect::<Vec<_>>().into_iter().for_each(|o| self.read(o)); continue; }
+                    if self.found.as_ref() == Some(&f) { continue; }
                     if let Found::Repo(r) = &f {
                         // What looks like it holds a secret has to be chosen by the user.
                         for f in r.files.iter().filter(|f| f.fresh && !self.known.contains(&f.path) && secret(&f.path)) { self.off.push(f.path.clone()); }
                         self.known = r.files.iter().map(|f| f.path.clone()).collect();
                         self.off.retain(|p| self.known.contains(p));
-                        self.open.retain(|o| o.commit.is_some() || self.known.contains(&o.path));
                     }
                     self.found = Some(f);
-                    let open = &self.open;
-                    self.diffs.retain(|o, _| open.contains(o));
-                    for o in self.open.iter().filter(|o| o.commit.is_none()) { self.read(o.clone()); }
                     any = true;
                 }
-                Came::Diff(o, d) => if self.open.contains(&o) && self.diffs.get(&o).is_none_or(|n| **n != d) { self.diffs.insert(o, Rc::new(d)); any = true; },
                 Came::Inside(id, Ok(v)) => if let Some(i) = self.inside.get_mut(&id) { *i = Some(Rc::new(v)); any = true; },
-                Came::Inside(id, Err(e)) => { self.inside.remove(&id); did.push(Did::Said(e)); }
+                Came::Inside(id, Err(e)) => { self.inside.remove(&id); did.push(Did::Bad(e)); }
                 Came::Did(op, r) => {
                     self.busy = None;
                     any = true;
@@ -145,7 +129,8 @@ impl Git {
                         (Op::Words { .. }, Ok(t)) => { did.push(Did::Words(t)); continue; }
                         (Op::Commit { .. }, Ok(t)) => { did.push(Did::Committed); did.push(Did::Said(t)); }
                         (Op::Switch(_) | Op::Branch(_) | Op::Drop(_), Ok(t)) => { did.push(Did::Moved); did.push(Did::Said(t)); }
-                        (_, Ok(t) | Err(t)) => did.push(Did::Said(t)),
+                        (_, Ok(t)) => did.push(Did::Said(t)),
+                        (_, Err(t)) => did.push(Did::Bad(t)),
                     }
                     if let Some(d) = self.dir.clone() { self.look(&d.to_string_lossy()); }
                 }
@@ -305,7 +290,7 @@ pub fn listed(o: &[u8]) -> Vec<File> {
     }
     numbers(v[i..].join("\0").as_bytes()).into_iter().map(|(path, lines, was)| File { how: hows.get(&path).copied().unwrap_or(How::Changed), path, was, fresh: false, lines }).collect()
 }
-fn diff(root: &Path, f: &File, commit: Option<&str>, unborn: bool) -> Diff {
+pub fn diff(root: &Path, f: &File, commit: Option<&str>, unborn: bool) -> Diff {
     const HOW: [&str; 4] = ["--no-ext-diff", "--no-textconv", "-M", "--no-color"];
     let mut a: Vec<&str> = vec![];
     match commit {

@@ -1,12 +1,11 @@
 mod acp;
 mod app;
 mod bend;
+mod changes;
 mod desk;
 mod figs;
 mod files;
 mod flow;
-// The part of it that commits and pushes has no place in the window yet.
-#[allow(dead_code)]
 mod git;
 mod head;
 mod keep;

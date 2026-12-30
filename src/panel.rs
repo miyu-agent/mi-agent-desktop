@@ -18,10 +18,10 @@ use crate::turns::Made;
 use crate::view::{El, HEAD};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Tab { Tasks, File }
+pub enum Tab { /** What isn't committed. */ Git, /** What was. */ Log, Tasks, File }
 
 /// A file that's looked at, or something else that's read like one.
-pub struct Leaf { pub name: String, /** Where it is, if it's a file. */ pub file: Option<PathBuf>, pub holds: Holds, /** The turn that has changed it, and which of its files it is, or all of them. */ pub of: Option<(Arc<Made>, Option<usize>)>, /** That's how it has changed. */ pub differs: bool }
+pub struct Leaf { pub name: String, /** Where it is, if it's a file. */ pub file: Option<PathBuf>, pub holds: Holds, /** The turn that has changed it, and which of its files it is, or all of them. */ pub of: Option<(Arc<Made>, Option<usize>)>, /** That's how it has changed. */ pub differs: bool, /** Where it was opened from. */ pub back: Option<Tab> }
 pub enum Holds { Text(Vec<Turn>), Picture }
 pub struct Panel {
     pub tab: Tab, /** The command whose output is shown, and whether all those that are over are. */ pub open: Option<String>, pub all: bool,
@@ -29,11 +29,11 @@ pub struct Panel {
     pub leaf: Option<Leaf>, pub flow: Flow,
 }
 impl Panel {
-    pub fn new(out: bool) -> Self { Panel { tab: Tab::Tasks, open: None, all: false, scroll: Scroll::default(), over: false, slide: Bend::new(out as u8 as f32, 0.24), drawer: Bend::new(0.0, 0.26), leaf: None, flow: Flow::default() } }
+    pub fn new(out: bool) -> Self { Panel { tab: Tab::Git, open: None, all: false, scroll: Scroll::default(), over: false, slide: Bend::new(out as u8 as f32, 0.24), drawer: Bend::new(0.0, 0.26), leaf: None, flow: Flow::default() } }
     /// What a command wrote is shown from its end, and everything else from its beginning.
     pub fn look(&mut self, l: Leaf) { self.flow = if l.differs || l.file.is_some() { Flow::read() } else { Flow::default() }; (self.tab, self.leaf) = (Tab::File, Some(l)); }
     /// What was read is let go of.
-    pub fn shut(&mut self) { (self.tab, self.leaf, self.flow) = (Tab::Tasks, None, Flow::default()); }
+    pub fn shut(&mut self) { let to = self.leaf.take().and_then(|l| l.back).unwrap_or(Tab::Git); if self.tab == Tab::File { self.tab = to; } self.flow = Flow::default(); }
 }
 
 /// How much of a file is read, and how many of its lines are shown.
@@ -95,13 +95,14 @@ impl App {
     pub fn panel(&self, w: f32, h: f32) -> El {
         let (l, t, n) = (&self.look, &self.tone, &self.panel);
         let runs = self.desk.root().map_or(0, |s| s.jobs);
-        let tab = |of: Tab, key: &str, s: String, act: Do| row().key(key).label(&*s).h(l.h32).px(12.0).center_y().radius((l.r10 - 2.0).max(0.0)).hover(t.over).on_press(act).child(self.t(s.as_str(), if n.tab == of { t.ink } else { t.dim }));
-        let on = match n.tab { Tab::Tasks => "tab-tasks", Tab::File => "tab-file" };
-        let tabs = row().child(mark("tabs", Some(on), (l.r10 - 2.0).max(0.0), t.pick)).child(tab(Tab::Tasks, "tab-tasks", if runs > 0 { format!("后台 {runs}") } else { "后台".into() }, Do::Tab(Tab::Tasks)))
+        let tab = |of: Tab, key: &str, s: String, act: Do| row().key(key).label(&*s).h(l.h32).px(9.0).center_y().radius((l.r10 - 2.0).max(0.0)).hover(t.over).on_press(act).child(self.t(s.as_str(), if n.tab == of { t.ink } else { t.dim }));
+        let on = match n.tab { Tab::Git => "tab-git", Tab::Log => "tab-log", Tab::Tasks => "tab-tasks", Tab::File => "tab-file" };
+        let tabs = row().child(mark("tabs", Some(on), (l.r10 - 2.0).max(0.0), t.pick)).child(tab(Tab::Git, "tab-git", match self.git.repo().map_or(0, |r| r.files.len()) { 0 => "改动".into(), n => format!("改动 {n}") }, Do::Tab(Tab::Git))).child(tab(Tab::Log, "tab-log", "提交记录".into(), Do::Tab(Tab::Log)))
+            .child(tab(Tab::Tasks, "tab-tasks", if runs > 0 { format!("后台 {runs}") } else { "后台".into() }, Do::Tab(Tab::Tasks)))
             .children(n.leaf.as_ref().map(|_| tab(Tab::File, "tab-file", "文件".into(), Do::Tab(Tab::File))));
         let head = row().w_full().h(HEAD).pl(12.0).pr(8.0).center_y().child(tabs).child(el::el().grow(1.0)).child(self.button(Sign::Aside, l.h38, l.r12, 17.0, "panel-shut", "收起右栏（Ctrl+Shift+B）", Do::Panel));
         let e = col().w(w).h(h).key("panel").on_press(Do::Nothing).child(head);
-        match n.tab { Tab::Tasks => e.child(self.tasks(w)), Tab::File => self.leaf(e, w, h) }
+        match n.tab { Tab::Git => e.children(self.changes(h - HEAD)), Tab::Log => e.child(self.commits()), Tab::Tasks => e.child(self.tasks(w)), Tab::File => self.leaf(e, w, h) }
     }
     fn tasks(&self, w: f32) -> El {
         let (l, t) = (&self.look, &self.tone);
@@ -173,11 +174,11 @@ impl App {
         let Some(f) = &self.panel.leaf else { return e };
         let dir = f.file.as_ref().and_then(|p| p.parent()).map(|d| short(&d.to_string_lossy())).unwrap_or_default();
         let b = |s: Sign, key: &str, hint: &str, act: Do| self.button(s, 30.0, l.r6, 15.0, key, hint, act);
-        let bar = row().w_full().h(46.0).pl(18.0).pr(8.0).gap(2.0).center_y()
+        let bar = row().w_full().h(46.0).pl(if f.back.is_some() { 8.0 } else { 18.0 }).pr(8.0).gap(2.0).center_y().children(f.back.map(|_| b(Sign::Left, "leaf-back", "返回", Do::Shut)))
             .child(col().grow(1.0).child(text(f.name.as_str(), l.t3, t.ink).bold().cut(Cut::Middle)).children((!dir.is_empty()).then(|| text(dir, l.t4, t.dim).cut(Cut::Path))))
             .children(f.file.as_ref().map(|p| b(Sign::Out, "leaf-out", "用默认程序打开", Do::Outside(p.clone()))))
             .children(f.file.as_ref().and_then(|p| p.parent()).map(|d| b(Sign::Dir, "leaf-dir", "打开所在目录", Do::Outside(d.into()))))
-            .child(b(Sign::Close, "leaf-shut", "关闭", Do::Shut));
+            .children(f.back.is_none().then(|| b(Sign::Close, "leaf-shut", "关闭", Do::Shut)));
         // Both ways to look at it, if there's something to be seen in each.
         let both = f.of.as_ref().and_then(|(m, n)| m.items.get((*n)?)).is_some_and(|i| i.size.is_some() && !among(&i.path, OUTSIDE) && i.change.as_ref().is_some_and(|c| c.lines.is_some_and(|l| l != (0, 0))));
         let way = |on: bool, key: &str, s: &str| row().key(key).label(s).h(l.h32 - 4.0).px(12.0).center_y().radius((l.r10 - 2.0).max(0.0)).hover(if on { [0; 4] } else { t.over }).on_press(if on { Do::Nothing } else { Do::Flip }).child(self.small(s, if on { t.ink } else { t.dim }));
