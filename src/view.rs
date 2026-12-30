@@ -189,12 +189,12 @@ impl App {
     fn pulse(&self, s: &Session) -> Option<El> {
         let (since, t) = (s.busy?, &self.tone);
         self.ticks.set(true);
-        let last = s.turns.last().and_then(|t| t.parts.last());
+        let last = s.live().and_then(|t| t.parts.last());
         let what = match last {
             Some(Part::Note { how: Tell::Busy, .. }) => "正在压缩上下文",
             _ if s.retry.is_some() => "等待重试",
             Some(Part::Say(_)) => "正在回答",
-            Some(Part::Steps { v, .. }) => match v.iter().find(|s| s.is_on()).or(v.last()) { Some(s) if s.kind == Kind::Think => "正在思考", Some(s) if s.state == State::Prepares => "准备执行命令", Some(s) if s.state == State::Runs => if s.kind == Kind::Agent { "子代理正在工作" } else { "正在运行命令" }, _ => "等待模型" },
+            Some(Part::Steps { v, .. }) => match v.iter().find(|s| s.is_on()).or(v.last()) { Some(s) if s.kind == Kind::Think => "正在思考", Some(s) if s.state == State::Prepares => crate::page::prepares(s.kind), Some(s) if s.state == State::Runs => match s.kind { Kind::Command => "正在运行命令", Kind::Agent => "子代理正在工作", Kind::View => "正在查看文件", Kind::Wait => "正在等待", _ => "正在使用工具" }, _ => "等待模型" },
             _ => "正在思考",
         };
         let mut e = row().w_full().h(30.0).px(18.0).pb(10.0).gap(8.0).center_y().child(text(what, self.look.t3, t.link)).child(text(clock(since.elapsed().as_secs()), self.look.t3, t.dim));

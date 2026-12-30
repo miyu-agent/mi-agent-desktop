@@ -51,7 +51,7 @@ fn hash(v: &impl Hash) -> u64 { let mut h = DefaultHasher::new(); v.hash(&mut h)
 pub fn is_open(t: &Turn, part: usize, live: bool, set: &Set) -> bool { let Part::Steps { open, .. } = &t.parts[part] else { return true }; open.unwrap_or(!set.tuck || live && part + 1 == t.parts.len()) }
 
 /// Lays out a turn. What hasn't changed is taken from `old`. `shown` says whether anything is to be seen of a part's steps, and `on` whether the turn is still going on.
-pub fn turn(w: &mut Way, t: &Turn, live: bool, waits: bool, shown: impl Fn(usize) -> bool, old: &[Rc<Chunk>]) -> Vec<Rc<Chunk>> {
+pub fn turn(w: &mut Way, t: &Turn, last: bool, live: bool, waits: bool, shown: impl Fn(usize) -> bool, old: &[Rc<Chunk>]) -> Vec<Rc<Chunk>> {
     let mut out: Vec<Rc<Chunk>> = vec![];
     let mut next = 0;
     let mut put = |w: &mut Way, part: u32, sub: u32, of: u64, folds: bool, f: &mut dyn FnMut(&mut Pen)| {
@@ -87,7 +87,11 @@ pub fn turn(w: &mut Way, t: &Turn, live: bool, waits: bool, shown: impl Fn(usize
     }
     let n = t.parts.len() as u32 + 1;
     if live && t.parts.is_empty() && !waits { put(w, n, 0, 6, false, &mut |p| p.first()); }
-    if let Some(f) = &t.fail { put(w, n, 1, hash(&(&f.class, &f.title, &f.about)), false, &mut |p| p.fail(&f.title, &f.about)); }
+    if let Some(f) = &t.fail { 
+        // Only the last one: sending an earlier one again would take what came after it away.
+        let again = last && matches!(t.from, From::User { .. });
+        put(w, n, 1, hash(&(&f.class, &f.title, &f.about, again)), false, &mut |p| p.fail(&f.title, &f.about, again));
+    }
     if let Some(e) = &t.end { let said = t.parts.iter().any(|p| matches!(p, Part::Say(_))); put(w, n, 2, hash(&(e.cut, &e.line, said)), false, &mut |p| p.end(e.cut, &e.line, said)); }
     out
 }
@@ -167,7 +171,7 @@ impl Pen<'_, '_> {
         let line = r.line();
         match how {
             Tell::Busy => self.c.puts.push(Put::Spin { at: [0.0, top + (line - i) / 2.0, i, i], color: t.link }),
-            _ => { let (s, c) = match how { Tell::Packed => (Sign::Zip, t.dim), Tell::Warn => (Sign::Bad, t.warn), Tell::Woke => (Sign::Tick, t.ok), _ => (Sign::Spark, t.dim) }; self.sign(s, 15.0, 0.0, top, line, c); }
+            _ => { let (s, c) = match how { Tell::Packed => (Sign::Zip, t.dim), Tell::Warn => (Sign::Bad, t.warn), Tell::Woke if s.contains("完成") => (Sign::Tick, t.ok), _ => (Sign::Spark, t.dim) }; self.sign(s, 15.0, 0.0, top, line, c); }
         }
         self.text([x, top], r, String::new(), "\n");
         self.c.h = high + self.px(10.0);
@@ -210,7 +214,7 @@ impl Pen<'_, '_> {
         if on { self.c.puts.push(Put::Spin { at: [self.px(0.5), (row - i) / 2.0, i, i], color: t.link }); }
         else { self.sign(if bad { Sign::Bad } else { match s.kind { Kind::Think => Sign::Spark, Kind::Command => Sign::Cmd, Kind::View => Sign::File, Kind::Agent => Sign::Bot, Kind::Wait => Sign::Clock, Kind::Other => Sign::Set } }, 14.5, self.px(0.75), 0.0, row, if bad { t.bad } else { t.dim }); }
         // What it's called, how long it took, and whether there's more.
-        let title = if think { if on { "正在思考" } else { "已思考" } } else if s.state == State::Prepares { if s.kind == Kind::View { "准备查看" } else { "准备执行命令" } } else { &s.title };
+        let title = if think { if on { "正在思考" } else { "已思考" } } else if s.state == State::Prepares { prepares(s.kind) } else { &s.title };
         let gap = self.px(7.0);
         let took = if s.state == State::Cut { "已中断".into() } else { s.took.filter(|t| !on && *t >= 0.05).map(long).unwrap_or_default() };
         let after = if took.is_empty() { self.px(if on { 60.0 } else { 0.0 }) } else { self.w.p.line(&took, small).width + gap } + self.px(20.0);
@@ -287,7 +291,7 @@ impl Pen<'_, '_> {
     }
     fn first(&mut self) { let (i, h) = (self.px(15.0), self.px(32.0)); self.c.puts.push(Put::Spin { at: [0.0, (h - i) / 2.0, i, i], color: self.w.tone.link }); self.c.h = h; }
 
-    fn fail(&mut self, title: &str, about: &str) {
+    fn fail(&mut self, title: &str, about: &str, again: bool) {
         let (t, l, x) = (self.w.tone, *self.w.look, self.px(26.0));
         let (bold, mono) = (self.style(l.t3, true, false), self.style(l.t4, false, true));
         let mut y = self.px(2.0);
@@ -305,7 +309,7 @@ impl Pen<'_, '_> {
         }
         y += self.px(10.0);
         let (mut at, high, st) = (x, self.px(l.h36), self.base());
-        for (s, act) in [("再发一次", Act::Again), ("更换模型", Act::Model)] {
+        for (s, act) in [("再发一次", Act::Again), ("更换模型", Act::Model)].into_iter().skip(!again as usize) {
             let w = self.w.p.line(s, st).width + self.px(28.0);
             let r = [at, y, w, high];
             self.c.puts.push(Put::Fill { at: r, round: self.px(l.r10), color: t.soft });
@@ -394,6 +398,7 @@ impl Pen<'_, '_> {
             Block::Code { lang, text } => {
                 let (head, px, st, small) = (self.px(38.0), self.px(16.0), self.style(l.t3, false, true), self.style(l.t4, false, false));
                 let s = plain(text);
+                let shown = s.clone();
                 let f = mix(t.ink, t.accent, 0.45);
                 let spans = if s.len() > MOST { vec![Span::new(s.len(), st, t.ink)] } else { md::tint(lang, &s).into_iter().map(|(r, c)| Span::new(r.end, st, match c { Tint::Plain => t.ink, Tint::Word => t.link, Tint::Text => t.ok, Tint::Number => t.warn, Tint::Note => t.faint, Tint::Call => f })).collect() };
                 let r = Rich::new(self.w.p, s, spans, w - px * 2.0, rich::Set { high: self.px(l.t3 * 1.62), pad: 0.0, round: 0.0 });
@@ -404,7 +409,7 @@ impl Pen<'_, '_> {
                 let bw = wide + i + self.px(23.0);
                 let b = [x + w - bw - self.px(5.0), y + self.px(5.0), bw, bh];
                 self.label("复制", small, t.faint, b[0] + i + self.px(14.0), y + self.px(5.0), bh, f32::MAX);
-                self.c.hits.push(Hit { at: b, act: Act::Copy(text.as_str().into()), hint: "", sign: Some((Sign::Copy, [b[0] + self.px(9.0), b[1] + (bh - i) / 2.0, i, i], Some(t.faint), t.ink)), over: t.over, round: self.px((l.r14 - 5.0).max(0.0)), shy: false });
+                self.c.hits.push(Hit { at: b, act: Act::Copy(shown.into()), hint: "", sign: Some((Sign::Copy, [b[0] + self.px(9.0), b[1] + (bh - i) / 2.0, i, i], Some(t.faint), t.ink)), over: t.over, round: self.px((l.r14 - 5.0).max(0.0)), shy: false });
                 self.text([x + px, y + head + self.px(2.0)], r, String::new(), "\n\n");
                 h
             }
@@ -419,8 +424,26 @@ impl Pen<'_, '_> {
     }
     fn table(&mut self, head: &[md::Words], rows: &[Vec<md::Words>], end: &[bool], x: f32, y: f32, w: f32) -> f32 {
         let (t, l) = (self.w.tone, *self.w.look);
-        let n = head.len().max(1);
+        let n = rows.iter().map(Vec::len).max().unwrap_or(0).max(head.len()).max(1);
         let (gap, py, line) = (self.px(16.0), self.px(7.0), l.t3 * 1.5);
+        // Without room for all columns each row is a list of what's in it.
+        if (w - gap * (n - 1) as f32) / (n as f32) < self.px(36.0) && !rows.is_empty() {
+            let (mut at, thin) = (0.0, self.w.k.round().max(1.0));
+            for r in rows {
+                at += py;
+                for (j, c) in r.iter().enumerate().filter(|c| !c.1.text.is_empty()) {
+                    let v = match head.get(j).filter(|h| !h.text.is_empty()) { Some(h) => h.before(c), None => c.clone() };
+                    let o = self.words(&v, l.t3, false, t.ink, line, w);
+                    let high = o.high();
+                    self.say(x, y + at, o, &v.links, String::new(), "\n");
+                    at += high;
+                }
+                at += py;
+                self.c.puts.push(Put::Fill { at: [x, y + at, w, thin], round: 0.0, color: t.line });
+                at += thin;
+            }
+            return at;
+        }
         let empty = md::Words::default();
         let all: Vec<&[md::Words]> = std::iter::once(head).chain(rows.iter().map(|r| &r[..])).collect();
         // As wide as they want to be. When that's too much the widest ones give way.
@@ -453,6 +476,9 @@ impl Pen<'_, '_> {
         at
     }
 }
+/// What it's about to do.
+pub fn prepares(k: Kind) -> &'static str { match k { Kind::Command => "准备执行命令", Kind::View => "准备查看文件", Kind::Agent => "准备派出子代理", Kind::Think => "正在思考", Kind::Wait | Kind::Other => "准备使用工具" } }
+fn snap(s: &str, mut n: usize) -> usize { n = n.min(s.len()); while !s.is_char_boundary(n) { n -= 1; } n }
 /// As much of a text as is laid out, and how much is left.
 fn clip(s: &str) -> (&str, usize) { if s.len() <= MOST { return (s, 0); } let mut n = MOST; while !s.is_char_boundary(n) { n -= 1; } (&s[..n], s.len() - n) }
 
@@ -466,7 +492,9 @@ impl Chunk {
     pub fn copy(&self, sel: impl Fn(u64, usize) -> Range<usize>, out: &mut String) {
         for p in &self.puts {
             let (ord, rich, lead, next) = match p { Put::Text { ord, rich, lead, next, .. } => (*ord, rich, lead.as_str(), *next), Put::Pane { ord, rich, .. } => (*ord, rich, "", "\n"), _ => continue };
+            // It may have changed since it was selected.
             let r = sel(ord, rich.text.len());
+            let r = snap(&rich.text, r.start)..snap(&rich.text, r.end);
             if r.is_empty() { continue; }
             if r.start == 0 && !out.is_empty() { *out += lead; }
             *out += &rich.text[r.clone()];

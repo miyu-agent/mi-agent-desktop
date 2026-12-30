@@ -30,7 +30,7 @@ fn hear(line: &str) -> Option<Heard> {
 }
 
 /// `T` is what a question was about, and comes back with its answer.
-pub struct Link<T> { child: Child, to: Option<mpsc::Sender<String>>, from: mpsc::Receiver<Heard>, next: u64, asked: HashMap<u64, T> }
+pub struct Link<T> { child: Option<Child>, to: Option<mpsc::Sender<String>>, from: mpsc::Receiver<Heard>, next: u64, asked: HashMap<u64, T> }
 impl<T> Link<T> {
     /// Starts it. `wake` is called from another thread whenever there's something to be heard. What it says on stderr goes into `log`.
     pub fn open(program: &str, log: Option<std::fs::File>, wake: impl Fn() + Send + 'static) -> Result<Self, String> {
@@ -53,7 +53,7 @@ impl<T> Link<T> {
             }
             if tx.send(Heard::Gone).is_ok() { wake(); }
         });
-        Ok(Link { child, to: Some(to), from, next: 0, asked: HashMap::new() })
+        Ok(Link { child: Some(child), to: Some(to), from, next: 0, asked: HashMap::new() })
     }
     fn say(&self, m: Value) { if let Some(t) = &self.to { t.send(m.to_string() + "\n").ok(); } }
     pub fn ask(&mut self, method: &str, params: Value, about: T) -> u64 {
@@ -70,11 +70,16 @@ impl<T> Link<T> {
     /// Lets it finish: it stops what it's doing, and keeps what there is. Takes no longer than this.
     pub fn close(&mut self, most: Duration) {
         self.to = None;
-        let end = Instant::now() + most;
-        while self.child.try_wait().is_ok_and(|s| s.is_none()) {
-            if Instant::now() > end { self.child.kill().ok(); self.child.wait().ok(); return; }
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        if let Some(c) = self.child.take() { end(c, most); }
+    }
+}
+/// One that's let go of ends too, and nobody waits for it here.
+impl<T> Drop for Link<T> { fn drop(&mut self) { self.to = None; if let Some(c) = self.child.take() { std::thread::spawn(move || end(c, Duration::from_secs(31))); } } }
+fn end(mut c: Child, most: Duration) {
+    let end = Instant::now() + most;
+    while c.try_wait().is_ok_and(|s| s.is_none()) {
+        if Instant::now() > end { c.kill().ok(); c.wait().ok(); return; }
+        std::thread::sleep(Duration::from_millis(10));
     }
 }
 

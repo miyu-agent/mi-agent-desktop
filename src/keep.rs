@@ -35,6 +35,27 @@ impl Keep {
         std::fs::write(&new, self.text())?;
         std::fs::rename(&new, p).inspect_err(|_| { std::fs::remove_file(&new).ok(); })
     }
+    /// Saves what has changed here since `was`, and takes in what another window has saved meanwhile.
+    pub fn share(&mut self, was: &Keep, p: &Path) -> std::io::Result<()> {
+        if let Some(d) = p.parent() { std::fs::create_dir_all(d)?; }
+        let lock = std::fs::File::create(p.with_extension("lock"))?;
+        // Let go of when the file is closed. Nobody holds it for longer than this takes.
+        unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&lock), libc::LOCK_EX); }
+        if p.exists() { self.join(was, Keep::load(p)); }
+        self.save(p)
+    }
+    /// What's here, with what someone else has made of `was` too.
+    fn join(&mut self, was: &Keep, o: Keep) {
+        if o == *was { return; }
+        if self.side == was.side { self.side = o.side; }
+        if self.shade == was.shade { self.shade = o.shade; }
+        if self.dir == was.dir { self.dir = o.dir; }
+        for (v, was, o) in [(&mut self.projects, &was.projects, o.projects), (&mut self.open, &was.open, o.open), (&mut self.pins, &was.pins, o.pins), (&mut self.unread, &was.unread, o.unread), (&mut self.dirs, &was.dirs, o.dirs)] {
+            v.retain(|s| o.contains(s) || !was.contains(s));
+            for s in o { if !v.contains(&s) && !was.contains(&s) { v.push(s); } }
+        }
+        self.dirs.truncate(8);
+    }
     pub fn used(&mut self, dir: &str) { self.dir = dir.into(); self.dirs.retain(|d| d != dir); self.dirs.insert(0, dir.into()); self.dirs.truncate(8); }
     /// Those of a list that are there no more aren't to be remembered for ever.
     pub fn known(&mut self, is: impl Fn(&str) -> bool) { self.pins.retain(|p| is(p)); self.unread.retain(|p| is(p)); }
@@ -63,6 +84,17 @@ mod tests {
         assert_eq!(Keep::read("side no\n\nproject\nproject \nfoo bar\nproject /a\nproject /a\ncolors pink"), Keep { side: false, projects: vec!["/a".into()], ..Keep::default() });
         k.projects.push("/bad\npin x".into());
         assert_eq!(Keep::read(&k.text()).projects.len(), 2);
+    }
+    #[test]
+    fn two_windows_share_it() {
+        let v = |s: &[&str]| s.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let was = Keep { projects: v(&["/a", "/b"]), pins: v(&["1"]), ..Keep::default() };
+        let (mut a, mut b) = (was.clone(), was.clone());
+        a.projects = v(&["/b", "/c"]);
+        b.projects = v(&["/a", "/b", "/d"]);
+        (b.side, b.pins) = (false, vec![]);
+        a.join(&was, b);
+        assert_eq!((a.projects, a.side, a.pins), (v(&["/b", "/c", "/d"]), false, vec![]));
     }
     #[test]
     fn saved_in_one_go() {

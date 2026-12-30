@@ -18,7 +18,7 @@ use crate::talk::{From, Part, Turn};
 
 /// A turn that's laid out, or how high it was. `of` is what that depends on.
 #[derive(Default)]
-struct Sheet { of: Option<(u32, bool, bool, u32)>, chunks: Vec<Rc<Chunk>>, /** In pixels, with what's below it. */ h: f32 }
+struct Sheet { of: Option<(u32, bool, bool, u32, bool)>, chunks: Vec<Rc<Chunk>>, /** In pixels, with what's below it. */ h: f32 }
 /// A place in the text: which turn, which text in it, and which byte.
 type Spot = (u32, u64, usize);
 /// A part that's in sight, where, and what's to be seen of it. In pixels.
@@ -87,7 +87,7 @@ impl Flow {
     // ---------- Laying it out ----------
 
     fn lay(&mut self, v: &mut View, t: &Turn, last: bool) -> bool {
-        let of = Some((t.age, v.busy && last, v.waits && last, self.epoch));
+        let of = Some((t.age, v.busy && last, v.waits && last, self.epoch, last));
         let s = self.sheets.entry(t.key).or_default();
         if s.of == of { return false; }
         let live = v.busy && last;
@@ -99,7 +99,7 @@ impl Flow {
         let old = if s.of.is_some_and(|o| o.3 == self.epoch) { std::mem::take(&mut s.chunks) } else { vec![] };
         let folds = &self.folds;
         let shown = |i: usize| folds.get(&(t.key, i as u32)).is_some_and(|f| f.end() > 0.0 || f.moving());
-        s.chunks = page::turn(&mut Way { p: v.p, k: v.k, w: self.of.as_ref().unwrap().w, look: v.look, tone: v.tone, set: v.set }, t, live, v.waits && last, shown, &old);
+        s.chunks = page::turn(&mut Way { p: v.p, k: v.k, w: self.of.as_ref().unwrap().w, look: v.look, tone: v.tone, set: v.set }, t, last, live, v.waits && last, shown, &old);
         s.of = of;
         true
     }

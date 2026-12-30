@@ -75,6 +75,8 @@ fn named(s: &mut Step, u: &Value) {
 fn kind(u: &Value) -> Kind {
     match str(&u["name"]) { "schedule_wakeup" => Kind::Wait, "agent" => Kind::Agent, "view" => Kind::View, _ => match str(&u["kind"]) { "execute" => Kind::Command, "read" => Kind::View, "think" => Kind::Think, _ => Kind::Other } }
 }
+/// Without what can't be seen, so that what's copied is what was read: signs for a terminal, and those that turn the order of letters around.
+fn clean(s: &str) -> String { s.chars().filter(|c| matches!(c, '\n' | '\t') || !c.is_control() && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')).collect() }
 /// The words in a list of contents.
 fn words(v: &Value) -> String { v.as_array().into_iter().flatten().filter_map(|c| c["content"]["text"].as_str()).collect::<Vec<_>>().join("\n") }
 pub fn count(n: u64) -> String { if n < 1000 { n.to_string() } else if n < 100_000 { format!("{:.1}k", n as f32 / 1e3) } else if n < 1_000_000 { format!("{}k", n / 1000) } else { format!("{:.1}M", n as f32 / 1e6) } }
@@ -115,7 +117,7 @@ pub fn take(turns: &mut Vec<Turn>, u: &Value, live: bool) -> bool {
         l.touch();
         return true;
     }
-    let text = || { let c = &u["content"]; c["text"].as_str().map(str::to_owned).unwrap_or_default() };
+    let text = || { let c = &u["content"]; clean(c["text"].as_str().unwrap_or_default()) };
     // Another number is another turn, whoever began it.
     if turns.last().is_none_or(|l| number.is_some() && l.id.is_some() && l.id != number) {
         if !live && let Some(l) = turns.last_mut() { l.settle(); }

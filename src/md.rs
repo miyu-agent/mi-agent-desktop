@@ -15,6 +15,17 @@ impl Words {
         if let Some(l) = self.marks.last_mut().filter(|l| l.1 == m) { l.0.end = self.text.len(); } else { self.marks.push((from..self.text.len(), m)); }
     }
 }
+impl Words {
+    /// This as the name of what's in the other one.
+    pub fn before(&self, o: &Words) -> Words {
+        let mut w = Words::default();
+        w.push(&self.text, Mark { bold: true, ..Mark::default() });
+        w.push("：", Mark { bold: true, ..Mark::default() });
+        for (r, m) in &o.marks { w.push(&o.text[r.clone()], *m); }
+        w.links = o.links.clone();
+        w
+    }
+}
 #[derive(Clone, PartialEq, Debug, Hash)]
 pub enum Sign { Dot, Number(u32), Box(bool) }
 #[derive(Clone, PartialEq, Debug, Hash)]
@@ -37,7 +48,7 @@ fn item(l: &str) -> Option<(Sign, usize, &str)> {
 }
 fn fence(l: &str) -> Option<(&str, &str)> { let t = l.trim_start(); let c = t.chars().next().filter(|c| matches!(c, '`' | '~'))?; let n = t.chars().take_while(|x| *x == c).count(); (n >= 3 && !(c == '`' && t[n..].contains('`'))).then(|| (&t[..n], t[n..].trim())) }
 fn is_line(l: &str) -> bool { let t = l.trim(); ['-', '*', '_'].iter().any(|c| t.chars().filter(|x| x == c).count() >= 3 && t.chars().all(|x| x == *c || x == ' ')) }
-fn title(l: &str) -> Option<(u8, &str)> { let t = l.trim_start(); let n = t.bytes().take_while(|b| *b == b'#').count(); ((1..=6).contains(&n) && t[n..].starts_with(' ')).then(|| (n as u8, t[n..].trim().trim_end_matches('#').trim_end())) }
+fn title(l: &str) -> Option<(u8, &str)> { let t = l.trim_start(); let n = t.bytes().take_while(|b| *b == b'#').count(); ((1..=6).contains(&n) && t[n..].starts_with(' ')).then(|| (n as u8, { let t = t[n..].trim(); let c = t.trim_end_matches('#'); if c.is_empty() || c.ends_with(' ') { c.trim_end() } else { t } })) }
 fn cells(l: &str) -> Vec<String> {
     let t = l.trim();
     let t = t.strip_prefix('|').unwrap_or(t);
@@ -116,6 +127,9 @@ pub fn words(s: &str) -> Words { let mut w = Words::default(); inline(s, Mark::d
 fn inline(s: &str, m: Mark, w: &mut Words, deep: u8) {
     let (mut i, mut from) = (0, 0);
     let b = s.as_bytes();
+    // Signs that nothing closes from here on. Without that a long text full of them takes for ever.
+    let mut open: Vec<(u8, usize)> = vec![];
+    let closes = s.rfind(']').unwrap_or(0);
     macro_rules! flush { () => { w.push(&s[from..i], m) } }
     while i < b.len() {
         let rest = &s[i..];
@@ -125,7 +139,7 @@ fn inline(s: &str, m: Mark, w: &mut Words, deep: u8) {
                 let n = rest.bytes().take_while(|b| *b == b'`').count();
                 let mark = &rest[..n];
                 let mut at = n;
-                let end = loop { let Some(j) = rest[at..].find(mark) else { break None }; let j = at + j; let more = rest[j..].bytes().take_while(|b| *b == b'`').count(); if more == n { break Some(j); } at = j + more; };
+                let end = if open.contains(&(b'`', n)) { None } else { loop { let Some(j) = rest[at..].find(mark) else { break None }; let j = at + j; let more = rest[j..].bytes().take_while(|b| *b == b'`').count(); if more == n { break Some(j); } at = j + more; } };
                 if let Some(j) = end {
                     flush!();
                     let t = &rest[n..j];
@@ -133,7 +147,7 @@ fn inline(s: &str, m: Mark, w: &mut Words, deep: u8) {
                     w.push(t, Mark { code: true, ..m });
                     i += j + n;
                     from = i;
-                } else { i += n; }
+                } else { open.push((b'`', n)); i += n; }
                 continue;
             }
             b'*' | b'_' | b'~' if deep < DEEP => {
@@ -143,7 +157,7 @@ fn inline(s: &str, m: Mark, w: &mut Words, deep: u8) {
                 let after = rest[n..].chars().next();
                 // In the middle of a word `_` is only that.
                 let inside = c == b'_' && s[..i].chars().next_back().is_some_and(char::is_alphanumeric);
-                if k > 0 && after.is_some_and(|a| !a.is_whitespace()) && !inside {
+                if k > 0 && after.is_some_and(|a| !a.is_whitespace()) && !inside && !open.contains(&(c, k)) {
                     let mark = &rest[..k];
                     let mut at = k;
                     let end = loop {
@@ -162,12 +176,13 @@ fn inline(s: &str, m: Mark, w: &mut Words, deep: u8) {
                         from = i;
                         continue;
                     }
+                    open.push((c, k));
                 }
                 i += n;
                 continue;
             }
             b'!' if b.get(i + 1) == Some(&b'[') && link(&rest[1..]).is_some() => { flush!(); i += 1; from = i; continue; }
-            b'[' if m.link == 0 && deep < DEEP => if let Some((name, to, n)) = link(rest) {
+            b'[' if m.link == 0 && deep < DEEP && closes > i => if let Some((name, to, n)) = link(rest) {
                 flush!();
                 w.links.push(to.into());
                 inline(if name.is_empty() { to } else { name }, Mark { link: w.links.len().min(u16::MAX as usize) as u16, ..m }, w, deep + 1);
@@ -264,6 +279,13 @@ mod tests {
     }
     fn is(s: &str, want: &str) { assert_eq!(show(&read(s)), want, "{s:?}"); }
 
+    #[test]
+    fn long_texts_take_no_time() {
+        let from = std::time::Instant::now();
+        for (s, n) in [("**a ", 60_000), ("[a ", 60_000), ("`a``b ", 60_000), ("*a _b ", 60_000), ("a|b\n", 60_000)] { read(&s.repeat(n / s.len())); }
+        assert!(from.elapsed().as_secs_f32() < 2.0, "{:?}", from.elapsed());
+        assert_eq!(read("## 学习 C#\n\n# 一 ##"), [Block::Title(2, words("学习 C#")), Block::Title(1, words("一"))]);
+    }
     #[test]
     fn blocks_are_told_apart() {
         is("## 顺序\n\n第一段\n接着\n\n---\n\n第二段", "h2 顺序 | 第一段/接着 | --- | 第二段");

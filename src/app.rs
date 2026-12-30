@@ -36,7 +36,7 @@ pub enum Focus { Say, Find }
 pub enum Do { Nothing, Side, Veil, Look, New(Option<String>), Page(Page), Open(String), More(String), Project(String), AddProject, Say, Attach, Model, Send, Stop, Unsay(usize), Unfile(usize), Where, Preset, Usage, Bottom, Jump(u32), Filter(u8), Find, Name, No, Yes, Entry(usize, usize), Restart, Again }
 #[derive(Clone, PartialEq, Debug)]
 pub enum Dialog { Undo { id: String, turn: i64, turns: usize }, Delete(String), Rename(String), Costs { id: String, preset: String, text: String }, /** So many sessions are at work. */ Quit(usize) }
-enum Msg { Agent, Interface, Files(Vec<Result<Added, String>>), Chosen(Pick, Result<Vec<PathBuf>, String>) }
+enum Msg { Agent, Interface, /** For this session, or the one that isn't there yet. */ Files(Option<String>, Vec<Result<Added, String>>), Chosen(Pick, Result<Vec<PathBuf>, String>) }
 /// What has to wait until text can be measured.
 enum In { Down { x: f32, y: f32, clicks: u32, extend: bool }, Drag(f32, f32), Up(f32, f32), Key(Key, Mods) }
 /// What the pointer has hold of, outside of the conversation.
@@ -52,9 +52,9 @@ pub struct App {
     pub page: Page, pub focus: Focus, pub over_side: bool, pub area: Area, pub files: Vec<Added>, /** What was written for a new session. */ home: Note, pub find: TextEdit, pub name: TextEdit, pub filter: u8,
     pub flow: Flow, pub list: Scroll, pub pages: Scroll, pub hot: String, pub menu: Option<Menu>, menus: u64, pub dialog: Option<Dialog>, pub toast: Option<(String, Instant)>, pub dropping: bool,
     /** The first message, which has no session yet. */ first: Option<Note>, preset: String, since: Instant, /** When LiteMiyu was started. */ begun: Instant, escape: Option<Instant>,
-    base: El, over: El, shown: Option<(u64, [f32; 4], El)>, /** Which menu the window knows of. */ popped: Option<u64>, hint: Hint, mouse: Option<(f32, f32)>, held: Option<Held>, queue: Vec<In>, drawn: Instant, size: (f32, f32), focused: bool, reads: HashMap<u64, Kind>, listed: Instant,
+    base: El, over: El, shown: Option<(u64, [f32; 4], El)>, /** Which menu the window knows of. */ popped: Option<u64>, hint: Hint, mouse: Option<(f32, f32)>, held: Option<Held>, queue: Vec<In>, drawn: Instant, size: (f32, f32), focused: bool, reads: HashMap<u64, Kind>, /** Files that are still being read, by whose they are. */ adds: Vec<Option<String>>, /** It's to be sent once they have been. */ sends: bool, listed: Instant,
     /** Something in the frame turns, or counts seconds. */ pub turns: Cell<bool>, pub ticks: Cell<bool>,
-    waker: Waker, to: mpsc::Sender<Msg>, from: mpsc::Receiver<Msg>, saves: bool, /** Where LiteMiyu goes when the window does. */ left: Left,
+    /** What was last saved. */ saved: Keep, /** How long drawing it took. */ cost: Duration, waker: Waker, to: mpsc::Sender<Msg>, from: mpsc::Receiver<Msg>, saves: bool, /** Where LiteMiyu goes when the window does. */ left: Left,
 }
 type Left = std::rc::Rc<std::cell::RefCell<Option<Desk>>>;
 impl Drop for App { fn drop(&mut self) { *self.left.borrow_mut() = Some(std::mem::take(&mut self.desk)); } }
@@ -83,11 +83,11 @@ impl App {
         let keep = if start { Keep::load(&keep::file()) } else { Keep::default() };
         let (set, wrong) = if start { settings() } else { (Set::default(), vec![]) };
         let mut s = App {
-            desk: Desk::default(), look: look::look(set.nums), tone: look::tone(&theme, keep.shade.unwrap_or(set.shade)), keep, set, theme, signs: Signs::default(), k: 1.0, born: Instant::now(),
+            desk: Desk::default(), look: look::look(set.nums), tone: look::tone(&theme, keep.shade.unwrap_or(set.shade)), keep: keep.clone(), set, theme, signs: Signs::default(), k: 1.0, born: Instant::now(),
             page: Page::Talk, focus: Focus::Say, over_side: false, area: Area::default(), files: vec![], home: Note::default(), find: TextEdit::default(), name: TextEdit::default(), filter: 0,
             flow: Flow::default(), list: Scroll::default(), pages: Scroll::default(), hot: String::new(), menu: None, menus: 0, dialog: None, toast: None, dropping: false,
-            first: None, preset: String::new(), since: Instant::now(), begun: Instant::now(), escape: None, base: qingqi::el::el(), over: qingqi::el::el(), shown: None, popped: None, hint: Hint::default(), mouse: None, held: None, queue: vec![], drawn: Instant::now(), size: (0.0, 0.0), focused: true, reads: HashMap::new(), listed: Instant::now(),
-            turns: Cell::new(false), ticks: Cell::new(false), waker, to, from, saves: start, left,
+            first: None, preset: String::new(), since: Instant::now(), begun: Instant::now(), escape: None, base: qingqi::el::el(), over: qingqi::el::el(), shown: None, popped: None, hint: Hint::default(), mouse: None, held: None, queue: vec![], drawn: Instant::now(), size: (0.0, 0.0), focused: true, reads: HashMap::new(), adds: vec![], sends: false, listed: Instant::now(),
+            turns: Cell::new(false), ticks: Cell::new(false), saved: keep.clone(), cost: Duration::ZERO, waker, to, from, saves: start, left,
         };
         s.motion_set();
         if start {
@@ -104,12 +104,12 @@ impl App {
         let (t, w) = (self.to.clone(), self.waker.clone());
         let d = qingqi::cache_dir().join("litemiyu-desktop");
         std::fs::create_dir_all(&d).ok();
-        self.desk.start(&self.set.agent.clone(), std::fs::File::create(d.join("litemiyu.log")).ok(), self.set.nums.turns as u32, move || { t.send(Msg::Agent).ok(); w.wake(); });
+        self.desk.start(&self.set.agent.clone(), log(&d.join("litemiyu.log")), self.set.nums.turns as u32, move || { t.send(Msg::Agent).ok(); w.wake(); });
         (self.since, self.begun) = (Instant::now(), Instant::now());
     }
     /// Starts it again if it isn't there, for something that needs it.
     fn revive(&mut self) { if self.desk.down.is_some() { self.launch(); } }
-    fn save(&mut self) { if self.saves && let Err(e) = self.keep.save(&keep::file()) { self.tell(format!("没有保存：{e}")); } }
+    fn save(&mut self) { if self.saves { if let Err(e) = self.keep.share(&self.saved, &keep::file()) { self.tell(format!("没有保存：{e}")); } self.saved = self.keep.clone(); } }
     pub fn tell(&mut self, s: impl Into<String>) { self.toast = Some((s.into(), Instant::now() + TOAST)); }
     pub fn is_home(&self) -> bool { self.desk.now.is_none() }
     pub fn is_dark(&self) -> bool { self.tone.view[0] < 128 }
@@ -121,6 +121,7 @@ impl App {
 
     /// What's in the field belongs to what's shown.
     fn stow(&mut self) {
+        self.sends = false;
         let n = Note { text: self.area.edit.text.clone(), files: std::mem::take(&mut self.files) };
         match self.desk.current_mut() { Some(s) if !s.fresh => s.draft = n, _ => self.home = n }
         self.area.set("");
@@ -130,6 +131,20 @@ impl App {
         self.area.set(&n.text);
         self.files = n.files;
     }
+    /// What was waiting or has been taken back comes before what's in the field.
+    fn unite(&mut self, n: Note) {
+        let t = [n.text.trim(), self.area.edit.text.trim()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n");
+        self.area.set(&t);
+        self.files.splice(0..0, n.files);
+    }
+    /// A file for the field, or what's kept for another one, has been read.
+    fn added(&mut self, whose: &Option<String>, f: Added) {
+        if self.desk.now == *whose { self.files.push(f); self.focus = Focus::Say; }
+        else if let Some(id) = whose { if let Some(s) = self.desk.get_mut(id) { s.draft.files.push(f); } } else { self.home.files.push(f); }
+    }
+    fn reads_files(&self) -> bool { self.adds.contains(&self.desk.now) || self.reads.values().any(|k| *k != Kind::Text) }
+    /// Sends what had to wait for its files.
+    fn sent_late(&mut self) { if self.sends && !self.reads_files() { self.sends = false; self.send(); } }
     fn show(&mut self, id: &str) {
         (self.page, self.over_side, self.focus) = (Page::Talk, false, Focus::Say);
         if self.desk.now.as_deref() == Some(id) { return; }
@@ -151,6 +166,7 @@ impl App {
     fn send(&mut self) {
         let n = Note { text: self.area.edit.text.clone(), files: self.files.clone() };
         if n.is_empty() || !matches!(self.shows(), Shows::Home | Shows::Talk) { return; }
+        if self.reads_files() { self.sends = true; return self.tell("附件还在读取，好了就发送"); }
         self.area.set("");
         self.files.clear();
         self.revive();
@@ -172,14 +188,16 @@ impl App {
         self.save();
     }
     fn news(&mut self) {
+        let mut none = false;
         for n in std::mem::take(&mut self.desk.news) {
             let now = |s: &App, id: &str| s.desk.now.as_deref() == Some(id);
             match n {
                 News::Tell(t) => self.tell(t),
                 News::Ended(id) => if !(now(self, &id) && self.page == Page::Talk && self.focused) && !self.keep.unread.contains(&id) && !now(self, &id) { self.keep.unread.push(id); self.save(); },
                 News::Opened(id) => if now(self, &id) { self.flow = Flow::default(); } else if self.desk.fresh.as_ref() == Some(&id) && self.first.is_some() { self.begin(); },
-                News::Gone(id) => { if self.desk.now.is_none() || now(self, &id) { self.desk.now = None; self.flow = Flow::default(); self.fetch(); let (d, p) = self.at_home(); self.desk.begin(&d, &p); } self.keep.known(|k| k != id); self.save(); }
-                News::Draft(id) => if now(self, &id) { self.fetch(); self.focus = Focus::Say; self.flow.follow(true); },
+                News::Gone(id, shown) => { if shown { self.desk.now = None; self.flow = Flow::default(); self.fetch(); let (d, p) = self.at_home(); self.desk.begin(&d, &p); } self.keep.known(|k| k != id); self.save(); }
+                News::Unbegun => none = true,
+                News::Draft(id) => if now(self, &id) { let n = self.desk.current_mut().map(|s| std::mem::take(&mut s.draft)).unwrap_or_default(); self.unite(n); self.focus = Focus::Say; self.flow.follow(true); },
                 News::Costs { session, preset, text } => self.dialog = Some(Dialog::Costs { id: session, preset, text }),
                 News::Listed => {
                     let k = self.keep.clone();
@@ -191,7 +209,7 @@ impl App {
             }
         }
         // It couldn't begin, so what was written is still there to be sent.
-        if self.first.is_some() && (self.desk.bare || self.desk.down.is_some()) { let n = self.first.take().unwrap(); self.area.set(&n.text); self.files = n.files; }
+        if self.first.is_some() && (none || self.desk.bare || self.desk.down.is_some()) { let n = self.first.take().unwrap(); self.unite(n); }
     }
 
     // ---------- Doing things ----------
@@ -238,7 +256,7 @@ impl App {
             Do::Model => self.models(),
             Do::Send => self.send(),
             Do::Stop => if let Some(id) = self.desk.now.clone() { self.desk.stop(&id); },
-            Do::Unsay(i) => if let Some(n) = self.desk.now.clone().and_then(|id| self.desk.unsay(&id, i)) { let t = [n.text.trim(), self.area.edit.text.trim()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n"); self.area.set(&t); self.files.splice(0..0, n.files); self.focus = Focus::Say; },
+            Do::Unsay(i) => if let Some(n) = self.desk.now.clone().and_then(|id| self.desk.unsay(&id, i)) { self.unite(n); self.focus = Focus::Say; },
             Do::Unfile(i) => if i < self.files.len() { self.files.remove(i); },
             Do::Where => { let (side, v) = match self.desk.current() { Some(s) => (Side::Above, menu::dir(&s.dir, &self.keep)), None => (Side::Below, menu::dirs(&self.at_home().0, &self.keep)) }; self.drop("where", side, v); }
             Do::Preset => { let (side, now) = match self.desk.current() { Some(s) => (Side::Above, s.preset.0.clone()), None => (Side::Below, if self.preset.is_empty() { self.desk.usual.clone() } else { self.preset.clone() }) }; let v = menu::presets(&self.desk.presets, &now); self.drop("preset", side, v); }
@@ -296,9 +314,10 @@ impl App {
         std::thread::spawn(move || { t.send(Msg::Chosen(what, portal::choose(what, &parent))).ok(); w.wake(); });
     }
     /// Reads files somewhere else, as large pictures take a moment.
-    fn add(&self, v: Vec<PathBuf>) {
-        let (t, w, l) = (self.to.clone(), self.waker.clone(), self.desk.limit);
-        std::thread::spawn(move || { t.send(Msg::Files(v.iter().map(|p| files::add(p, l)).collect())).ok(); w.wake(); });
+    fn add(&mut self, v: Vec<PathBuf>) {
+        let (t, w, l, id) = (self.to.clone(), self.waker.clone(), self.desk.limit, self.desk.now.clone());
+        self.adds.push(id.clone());
+        std::thread::spawn(move || { t.send(Msg::Files(id, v.iter().map(|p| files::add(p, l)).collect())).ok(); w.wake(); });
     }
     fn paste(&mut self, w: &mut Window) {
         let has = w.formats();
@@ -313,7 +332,7 @@ impl App {
         match k {
             Kind::Text => { let s = String::from_utf8_lossy(&d); self.write(&s, false); }
             Kind::Uris => { let s = String::from_utf8_lossy(&d).into_owned(); let v: Vec<PathBuf> = s.lines().filter_map(|l| qingqi::from_uri(l.trim())).collect(); if v.is_empty() { self.write(&s, false); } else { self.add(v); } }
-            Kind::Picture => { let (t, w, l) = (self.to.clone(), self.waker.clone(), self.desk.limit); std::thread::spawn(move || { t.send(Msg::Files(vec![files::paste(d, l)])).ok(); w.wake(); }); }
+            Kind::Picture => { let (t, w, l, id) = (self.to.clone(), self.waker.clone(), self.desk.limit, self.desk.now.clone()); self.adds.push(id.clone()); std::thread::spawn(move || { t.send(Msg::Files(id, vec![files::paste(d, l)])).ok(); w.wake(); }); }
         }
     }
     /// Puts text wherever it's written now.
@@ -546,7 +565,11 @@ impl App {
                     if self.desk.died && self.begun.elapsed() > STEADY { self.launch(); self.tell("LiteMiyu 意外退出，已经重新启动"); }
                     continue; }
                 Msg::Interface => { let t = qingqi::theme::load(); self.motion_set(); if t != self.theme { self.theme = t; self.tone = look::tone(&self.theme, self.keep.shade.unwrap_or(self.set.shade)); any = true; } continue; }
-                Msg::Files(v) => for f in v { match f { Ok(f) => { self.files.push(f); self.focus = Focus::Say; } Err(e) => self.tell(e) } },
+                Msg::Files(id, v) => {
+                    if let Some(i) = self.adds.iter().position(|a| *a == id) { self.adds.swap_remove(i); }
+                    for f in v { match f { Ok(f) => self.added(&id, f), Err(e) => { self.sends = false; self.tell(e); } } }
+                    self.sent_late();
+                }
                 Msg::Chosen(Pick::Dir, Ok(v)) => if let Some(d) = v.first().map(|d| d.to_string_lossy().into_owned()) {
                     if self.page == Page::Projects { if !self.keep.projects.contains(&d) { self.keep.projects.push(d.clone()); self.keep.open.push(d); self.save(); } } else { self.go_home(Some(d)); }
                 },
@@ -559,9 +582,15 @@ impl App {
     }
     /// Draws again, though not more often than that's any use while an answer is written.
     fn soon(&mut self, w: &mut Window) {
-        let one = Duration::from_secs_f32(1.0 / self.set.nums.frames);
+        // What takes long to draw is drawn less often, so that it never takes more than a fifth of the time.
+        let one = Duration::from_secs_f32(1.0 / self.set.nums.frames).max(self.cost * 4);
         match one.checked_sub(self.drawn.elapsed()).filter(|_| self.desk.current().is_some_and(|s| s.busy.is_some())) { Some(d) => w.redraw_briefly_in(d), None => w.redraw_briefly() }
     }
+}
+/// Where what LiteMiyu says on stderr goes: after what's there, as that may be about what went wrong before.
+fn log(p: &std::path::Path) -> Option<std::fs::File> {
+    if std::fs::metadata(p).is_ok_and(|m| m.len() > 1 << 20) { std::fs::rename(p, p.with_extension("log.old")).ok(); }
+    std::fs::OpenOptions::new().create(true).append(true).open(p).ok()
 }
 /// The user's settings, and what's wrong with them.
 fn settings() -> (Set, Vec<String>) { std::fs::read_to_string(keep::settings()).map(|s| look::read(&s)).unwrap_or_default() }
@@ -620,10 +649,11 @@ impl Program for App {
                 if on(self.rect("list")) { self.list.wheel(dy, wheel, end); } else if on(self.rect("say")) && self.area.scroll.most() > 0.0 { self.area.scroll.wheel(dy, wheel, end); } else if self.page != Page::Talk { self.pages.wheel(dy, wheel, end); } else { self.flow.wheel(dy, wheel, end); }
                 return w.redraw();
             }
+            Event::Preedit(_) if self.menu.as_ref().is_some_and(|m| m.find.is_some()) => return,
             Event::Preedit(t) => { if let Some(e) = self.line() { e.preedit = t; } else if self.has_field() { self.area.compose(t); } else { return; } }
             Event::Commit(t) => { if let Some(m) = self.menu.as_mut().filter(|m| m.find.is_some()) { m.find.as_mut().unwrap().push_str(&t); self.filter_menu(); w.redraw_popups(); } else { self.write(&t, true); } }
             Event::Erase(a, b) => { if let Some(e) = self.line() { let c = e.sel.1; e.set_selection(c.saturating_sub(a), c + b); e.insert(""); } else { self.area.erase_around(a, b); } self.wrote(); }
-            Event::Data(n, d) => { let (Some(k), Some(d)) = (self.reads.remove(&n), d) else { return }; self.pasted(k, d); }
+            Event::Data(n, d) => { let Some(k) = self.reads.remove(&n) else { return }; if let Some(d) = d { self.pasted(k, d); } self.sent_late(); }
             Event::DragOver(..) => { if self.dropping || !self.has_field() { return; } self.dropping = true; }
             Event::DragLeave => self.dropping = false,
             Event::Dropped { uris, .. } => { self.dropping = false; let v: Vec<PathBuf> = uris.lines().filter_map(|l| qingqi::from_uri(l.trim())).collect(); if !v.is_empty() && self.has_field() { self.add(v); } }
@@ -635,6 +665,7 @@ impl Program for App {
     }
 
     fn draw(&mut self, p: &mut Painter, w: &mut Window, size: (f32, f32), k: f32) {
+        let from = Instant::now();
         self.k = k;
         self.size = (size.0 / k, size.1 / k);
         self.catch_up(p, w);
@@ -713,6 +744,7 @@ impl Program for App {
         if self.flow.is_pulling() && let Some((x, y)) = self.mouse { self.queue.push(In::Drag(x, y)); sooner(Duration::from_millis(16)); }
         if !self.queue.is_empty() { sooner(Duration::ZERO); }
         self.drawn = Instant::now();
+        self.cost = self.drawn - from;
         w.set_title(&match self.desk.current().filter(|s| !s.title.is_empty() && self.page == Page::Talk) { Some(s) => format!("{} · LiteMiyu", s.title), None => "LiteMiyu".into() });
         if glides { w.redraw(); } else { match next { Some(Duration::ZERO) => if self.flow.moves() { w.redraw() } else { w.redraw_briefly() }, Some(d) => w.redraw_briefly_in(d), None => {} } }
     }

@@ -62,7 +62,7 @@ impl Rich {
             stops.push((line.len() as u32, x));
             let v = lines(line, &stops, room);
             for (i, a) in v.iter().enumerate() { r.rows.push((at as u32 + a, at as u32 + v.get(i + 1).copied().unwrap_or(line.len() as u32))); }
-            let far = |b: u32| stops.iter().find(|s| s.0 >= b).map_or(x, |s| s.1);
+            let far = |b: u32| stops.get(stops.partition_point(|s| s.0 < b)).map_or(x, |s| s.1);
             for (i, a) in v.iter().enumerate() { r.wide = r.wide.max((v.get(i + 1).map_or(x, |b| far(*b)) - far(*a)).min(room)); }
             at = end + 1;
         }
