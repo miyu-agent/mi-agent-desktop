@@ -694,6 +694,8 @@ impl Program for App {
 
     fn draw(&mut self, p: &mut Painter, w: &mut Window, size: (f32, f32), k: f32) {
         let from = Instant::now();
+        // Text this small is only clear when a letter looks the same wherever it is.
+        if !p.fonts.whole { (p.fonts.whole, p.fonts.close) = (true, true); p.forget(); }
         if self.k != k { self.menu = None; self.measured(k); }
         self.size = (size.0 / k, size.1 / k);
         self.catch_up(p, w);
@@ -791,7 +793,9 @@ impl Program for App {
         let Some(m) = self.menu.as_mut().filter(|m| m.id == id) else { return };
         let mut e = m.view(k, &self.look, &self.tone, &self.signs, place[3]);
         e.layout(p, k, [AROUND, AROUND, place[2], place[3]]);
+        let from = p.quads.len();
         e.paint(p, k, &self.hot, false);
+        if let Some(l) = e.find(&|e| e.key == "menu-rows") { crate::menu::fade(&mut p.quads[from..], l.rect.map(|v| v * k), m.more(), k); }
         self.shown = Some((id, place, e));
     }
     fn idle(&mut self) { if let Some(s) = self.desk.current() { self.flow.forget(&s.turns); } self.flow.rest(); self.signs.forget(); qingqi::memory::release(); }

@@ -92,6 +92,19 @@ pub fn usage(s: &Session) -> Vec<Row> {
 pub fn slash(commands: &[(String, String)], begun: &str) -> Vec<Row> { commands.iter().filter(|c| format!("/{}", c.0).starts_with(begun)).map(|(c, about)| Row::Do(Entry { label: format!("/{c}"), sign: None, key: about.clone(), tick: None, bad: false, off: false, cmd: Cmd::Slash(format!("/{c} ")) })).collect() }
 pub fn words(sel: bool, field: bool) -> Vec<Row> { let mut v = vec![with(entry("复制", Sign::Copy, Cmd::Copy), |e| { e.off = !sel; e.key = "Ctrl+C".into(); })]; if field { v.push(with(entry("粘贴", Sign::File, Cmd::Paste), |e| e.key = "Ctrl+V".into())); } v.push(with(entry("全选", Sign::Chats, Cmd::All(field)), |e| e.key = "Ctrl+A".into())); v }
 
+/// What's cut off at an end of the list fades away towards it. `r` is where the list is, in pixels, and `more` whether there's more above and below.
+pub fn fade(v: &mut [qingqi::paint::Quad], r: [f32; 4], more: (bool, bool), k: f32) {
+    let long = 26.0 * k;
+    for q in v.iter_mut().filter(|q| q.clip[1] >= r[1] - 0.5 && q.clip[3] <= r[1] + r[3] + 0.5) {
+        let y = q.rect[1] + q.rect[3] / 2.0;
+        let near = |d: f32| ((d - 5.0 * k) / long).clamp(0.0, 1.0);
+        let shown = if more.0 { near(y - r[1]) } else { 1.0 } * if more.1 { near(r[1] + r[3] - y) } else { 1.0 };
+        q.color[3] = (q.color[3] as f32 * shown) as u8;
+    }
+}
+
+/// Names of models that are longer than this has room for are cut in the middle.
+const MODELS: f32 = 316.0;
 const EDGE: f32 = 6.0;
 impl Menu {
     pub fn new(id: u64, from: From, at: [f32; 4], side: Side, rows: Vec<Row>) -> Menu { Menu { id, from, at, side, rows, at_row: None, find: None, foot: None, most: 508.0, cols: 0, least: 0.0, size: None, scroll: Scroll::default(), wanted: false } }
@@ -133,7 +146,7 @@ impl Menu {
             Row::Pair(a, b) => wide(a, l.t3) + wide(b, l.t3) + 22.0 + 32.0,
             _ => 0.0,
         }).fold(self.least, f32::max).ceil() + EDGE * 2.0;
-        let w = self.size.map_or(w.clamp(180.0, 420.0), |s| s.0);
+        let w = self.size.map_or(w.clamp(180.0, if self.has_models() { MODELS } else { 420.0 }), |s| s.0);
         self.cols = 1;
         if let Some((_, v)) = &self.foot {
             let one = v.iter().map(|v| wide(&v.0, l.t4) + 12.0).fold(1.0, f32::max);
@@ -148,10 +161,14 @@ impl Menu {
         // It doesn't cover what it came from, if there's room for that at all.
         let room = if matches!(self.from, From::Button(_)) { (self.at[1]).max(window - self.at[1] - self.at[3]) - 8.0 } else { window - 40.0 };
         let h = all.min(self.most).min((room.min(window - 40.0) - more).max(120.0));
+        // It ends between two rows, rather than within one.
+        let h = if h < all { self.rows.iter().scan(EDGE, |y, r| { *y += row_high(r, l); Some(*y) }).take_while(|y| *y <= h).last().filter(|y| *y > 100.0).unwrap_or(h) } else { h };
         self.size = Some((w, h + more));
         self.scroll.fit(h, all);
         self.wanted = true;
     }
+    /// Whether there's more of the rows above and below what's in sight.
+    pub fn more(&self) -> (bool, bool) { (self.scroll.at > 0.5, self.scroll.at < self.scroll.most() - 0.5) }
     pub fn view(&mut self, k: f32, l: &Look, t: &Tone, signs: &Signs, h: f32) -> El {
         let all = self.high(l);
         let (head, tail) = (self.head(l), self.tail());
@@ -175,7 +192,7 @@ impl Menu {
                 let mut o = row().h(l.h32).w_full().px(10.0).gap(10.0).center_y().radius(l.r10).fill(if self.at_row == Some(i) { t.over } else { [0; 4] });
                 if !e.off { o = o.key(format!("entry-{i}-0")).label(e.label.as_str()).hover(t.over).on_press(Do::Entry(i, 0)); }
                 if let Some(s) = e.sign { o = o.child(pic(s, 16.0, c)); }
-                o = o.child(say(&e.label, l.t3, c).grow(1.0));
+                o = o.child(text(e.label.as_str(), l.t3, c).cut(if matches!(e.cmd, Cmd::Model(_)) { Cut::Middle } else { Cut::End }).grow(1.0));
                 if !e.key.is_empty() { o = o.child(text(e.key.as_str(), l.t4, t.dim)); }
                 if let Some(on) = e.tick { o = o.child(if on { pic(Sign::Tick, 16.0, t.accent) } else { el::el().size(16.0, 16.0) }); }
                 o
