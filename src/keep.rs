@@ -87,7 +87,7 @@ mod tests {
     use super::*;
     #[test]
     fn comes_back_as_it_was() {
-        let mut k = Keep { side: false, log: Some(300), every: false, takes: true, shade: Some(Shade::Light), git: Git { wrap: true, all: true, branch: true }, projects: vec!["/a b/c".into(), "/d".into()], pins: vec!["1".into(), "2".into()], unread: vec!["2".into()], ..Keep::default() };
+        let mut k = Keep { side: false, log: Some(300), every: false, takes: true, shade: Some(Shade::Light), projects: vec!["/a b/c".into(), "/d".into()], pins: vec!["1".into(), "2".into()], unread: vec!["2".into()], ..Keep::default() };
         k.used("/x"); k.used("/y"); k.used("/x");
         assert_eq!((Keep::read(&k.text()), k.dirs.join(","), k.dir.as_str()), (k.clone(), "/x,/y".into(), "/x"));
         k.known(|p| p == "1");

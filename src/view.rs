@@ -100,8 +100,8 @@ impl App {
     }
     /// Those on the page of all that are looked for.
     fn found(&self) -> Vec<&Session> {
-        let f = self.find.text.trim().to_lowercase();
-        self.desk.listed().filter(|s| match self.filter { 1 => s.busy.is_some() || s.jobs > 0, 2 => self.keep.unread.contains(&s.id) || s.mark, 3 => s.timer.is_some(), _ => true } && (f.is_empty() || s.title.to_lowercase().contains(&f) || s.dir.to_lowercase().contains(&f))).collect()
+        let f = self.find.text.trim();
+        self.desk.listed().filter(|s| match self.filter { 1 => s.busy.is_some() || s.jobs > 0, 2 => self.keep.unread.contains(&s.id) || s.mark, 3 => s.timer.is_some(), _ => true } && (f.is_empty() || crate::app::names(s, f) || self.hunt.hit(&s.id).is_some())).collect()
     }
     /// What can be done with several at once.
     fn several(&self) -> El {
@@ -146,7 +146,8 @@ impl App {
             .child(row().w_full().h(HEAD - 2.0 * at.1).pl(FOLD - at.0 + l.h38 + 8.0).pr(8.0).center_y().child(text("LiteMiyu", l.t2, t.ink).bold().shown(if at.1 > 0.0 { 1.0 } else { ((self.slid() - 0.6) / 0.4).clamp(0.0, 1.0) })))
             .child(col().w_full().px(8.0).pt(2.0).pb(8.0).child(mark("nav", on, l.r10, t.pick))
                 .child(nav(Sign::Plus, "新建会话", "Ctrl+N", "nav-new", self.page == Page::Talk && self.is_home(), Do::New(None)))
-                .child(nav(Sign::Chats, "全部会话", "Ctrl+K", "nav-all", self.page == Page::All, Do::Page(Page::All)))
+                .child(nav(Sign::Find, "搜索", "Ctrl+K", "nav-hunt", false, Do::Hunt))
+                .child(nav(Sign::Chats, "全部会话", "", "nav-all", self.page == Page::All, Do::Page(Page::All)))
                 .child(nav(Sign::Dir, "项目", "", "nav-projects", self.page == Page::Projects, Do::Page(Page::Projects))))
             .child(col().w_full().grow(1.0).key("list").px(8.0).pb(14.0).scroll(self.list.at).child(mark("list", now.as_deref(), l.r10, t.pick)).children(v))
             .children((!self.picked.is_empty() && self.page != Page::All).then(|| row().w_full().px(8.0).child(self.several())))
@@ -365,7 +366,7 @@ impl App {
         let rows = v[from..to].iter().map(|s| {
             let mark = self.mark(s).map(|(e, said, c)| row().gap(6.0).center_y().child(row().size(16.0, 16.0).center().child(e)).child(self.small(said, c)));
             let title = named(&s.title);
-            row().key(format!("a-{}", s.id)).label(&*title).w_full().h(ROW).px(12.0).gap(12.0).radius(l.r10).center_y().fill(if self.picked.contains(&s.id) { t.picked } else if self.at_row.as_ref() == Some(&s.id) { t.pick } else { [0; 4] }).hover(t.over).on_press(Do::Open(s.id.clone())).child(col().grow(1.0).child(self.t(title, t.ink)).child(text(if self.keep.projects.contains(&s.dir) { name(&s.dir) } else { short(&s.dir) }, l.t4, t.dim).cut(Cut::Path))).children(mark).child(row().w(l.t4 * 6.2).child(el::el().grow(1.0)).child(self.small(when(s.at, day, year), t.dim)))
+            row().key(format!("a-{}", s.id)).label(&*title).w_full().h(ROW).px(12.0).gap(12.0).radius(l.r10).center_y().fill(if self.picked.contains(&s.id) { t.picked } else if self.at_row.as_ref() == Some(&s.id) { t.pick } else { [0; 4] }).hover(t.over).on_press(Do::Open(s.id.clone())).child(col().grow(1.0).child(self.t(title, t.ink)).child(match self.hunt.hit(&s.id).filter(|_| !self.find.text.trim().is_empty()) { Some(h) => self.hunt_line(h), None => row().w_full().child(text(if self.keep.projects.contains(&s.dir) { name(&s.dir) } else { short(&s.dir) }, l.t4, t.dim).cut(Cut::Path)) })).children(mark).child(row().w(l.t4 * 6.2).child(el::el().grow(1.0)).child(self.small(when(s.at, day, year), t.dim)))
         });
         col().w_full().grow(1.0).key("page").center_x().scroll(self.pages.at).child(e.child(el::el().h(from as f32 * ROW).w_full()).children(rows).child(el::el().h((v.len() - to) as f32 * ROW + 32.0).w_full()))
     }
@@ -546,7 +547,7 @@ impl App {
             Dialog::DeleteAll(v) => (format!("删除这 {} 个会话？", v.len()), "这些会话和它们派出的子代理的会话会从硬盘上删除，不能恢复。项目里的文件不受影响。".into(), "删除", true),
             Dialog::Rename(_) => ("重命名".into(), String::new(), "改名", false),
             Dialog::Costs { text, .. } => ("切换预设".into(), text.clone(), "切换", false),
-            Dialog::Picture(_) | Dialog::Help | Dialog::Raw | Dialog::Settings => Default::default(),
+            Dialog::Picture(_) | Dialog::Help | Dialog::Raw | Dialog::Settings | Dialog::Hunt => Default::default(),
             Dialog::Switch(op, n) => (if matches!(op, Op::Branch(_) | Op::BranchAt(..)) { "新建并切换分支？" } else { "切换分支？" }.into(), format!("有 {n} 个会话正在这个仓库里工作，切换以后它们用到的文件会跟着变。"), "切换", false),
             Dialog::BranchAt(id) => ("新建分支".into(), format!("从提交 {} 开始，建好以后切换过去。", &id[..id.len().min(7)]), "新建", false),
             Dialog::Git { title, about, yes, bad, .. } => (title.clone(), about.clone(), yes, *bad),
@@ -556,6 +557,7 @@ impl App {
         if let Dialog::Help = d { return self.help(s); }
         if let Dialog::Raw = d { return self.raw(s); }
         if let Dialog::Settings = d { return self.settings(s); }
+        if let Dialog::Hunt = d { return self.hunt_view(s); }
         let mut e = col().key("dialog").w(w).padding(22.0).radius(l.r16).fill(t.menu).border(t.edge).shadow(40.0).on_press(Do::Nothing).child(text(title, l.t2, t.ink).bold().cut(Cut::Wrap(3)).w_full());
         if !about.is_empty() { e = e.child(text(about, l.t3, t.dim).cut(Cut::Wrap(12)).line(l.t3 * 1.5).w_full().pt(8.0)); }
         if let Dialog::Rename(_) | Dialog::BranchAt(_) = d { let hint = if matches!(d, Dialog::Rename(_)) { "标题" } else { "分支的名字" }; e = e.child(col().w_full().pt(12.0).child(row().w_full().h(l.h38).px(12.0).radius(l.r10).center_y().fill(t.used).key("name").on_press(Do::Name).child(field(&self.name, hint, l.t3, t.ink, t.faint, t.select).key("name-text").w_full()))); }
@@ -566,7 +568,7 @@ impl App {
 }
 const KEYS: &[(&str, &str)] = &[
     ("Enter", "发送；列表打开时执行选中项"), ("Shift+Enter Ctrl+J", "换行"), ("Ctrl+Enter", "命令运行时不等它结束，中断后立即发送"), ("Ctrl+S", "暂存输入框里的内容，再按一次取回"), ("Tab", "补全命令"), ("↑ ↓", "在首行、末行时浏览输入历史"), ("Ctrl+R", "输入历史列表"), ("Esc Esc", "回答时中断，等待的消息退回输入框"),
-    ("Ctrl+N", "新建会话"), ("Ctrl+K", "全部会话"), ("Ctrl+,", "设置"), ("Ctrl+B", "收起、展开左栏"), ("Ctrl+V", "粘贴；剪贴板中的图片作为附件"), ("Ctrl+Z Ctrl+Y", "撤销、恢复输入"), ("Ctrl+A Ctrl+C", "全选、复制；没有选中时 Ctrl+C 清空输入框"), ("Ctrl+W", "删除一个词；输入框为空时关闭窗口"), ("Alt+↑ Alt+↓", "上一个、下一个会话"), ("Alt+← Alt+→", "右栏“查看”里后退、前进"), ("Ctrl+Shift+B", "收起、展开右栏"),
+    ("Ctrl+N", "新建会话"), ("Ctrl+K", "搜索会话"), ("Ctrl+,", "设置"), ("Ctrl+B", "收起、展开左栏"), ("Ctrl+V", "粘贴；剪贴板中的图片作为附件"), ("Ctrl+Z Ctrl+Y", "撤销、恢复输入"), ("Ctrl+A Ctrl+C", "全选、复制；没有选中时 Ctrl+C 清空输入框"), ("Ctrl+W", "删除一个词；输入框为空时关闭窗口"), ("Alt+↑ Alt+↓", "上一个、下一个会话"), ("Alt+← Alt+→", "右栏“查看”里后退、前进"), ("Ctrl+Shift+B", "收起、展开右栏"),
     ("PgUp PgDn", "滚动正文"), ("Ctrl+Home", "跳转到开头"), ("Ctrl+End", "跳转到底部"), ("Ctrl 点选", "在左栏和全部会话里多选"), ("Shift 点选", "连着选一段"), ("Ctrl+Q", "退出"),
 ];
 /// So far to the right is what's in a project.
@@ -601,7 +603,7 @@ pub fn day(at: i64) -> String { let m = parts(at); format!("{}-{:02}-{:02}", m.t
 /// The day and the time of something.
 pub fn exact(at: i64) -> String { let m = parts(at); format!("{} {:02}:{:02}", day(at), m.tm_hour, m.tm_min) }
 /// When something was, as it's said in a list.
-fn when(at: i64, day: i64, year: i64) -> String {
+pub fn when(at: i64, day: i64, year: i64) -> String {
     let m = parts(at);
     let time = format!("{:02}:{:02}", m.tm_hour, m.tm_min);
     if at <= 0 { String::new() } else if at >= day { time } else if at >= day - 86400 { format!("昨天 {time}") } else if at >= day - 6 * 86400 { format!("{} {time}", ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][m.tm_wday.rem_euclid(7) as usize]) } else if at > year { format!("{} 月 {} 日", m.tm_mon + 1, m.tm_mday) } else { format!("{}-{:02}-{:02}", m.tm_year + 1900, m.tm_mon + 1, m.tm_mday) }

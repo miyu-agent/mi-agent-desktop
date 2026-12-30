@@ -54,7 +54,7 @@ qingqi-core = { path = "…/qingqi/crates/core" }
 | Ctrl+A、Ctrl+E | 全选，移到末尾 |
 | Alt+↑、Alt+↓ | 左栏里的上一个、下一个会话 |
 | Ctrl+N | 新建会话 |
-| Ctrl+K | 全部会话，可以搜索 |
+| Ctrl+K | 搜索会话的标题、目录和说过的话 |
 | Ctrl+, | 设置 |
 | Ctrl+B | 收起或者展开左栏 |
 | Ctrl+Shift+B | 收起或者展开右栏 |

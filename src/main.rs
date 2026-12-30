@@ -27,7 +27,7 @@ mod pics;
 mod portal;
 mod rich;
 mod say;
-#[allow(dead_code)] // Until the window shows it.
+ // Until the window shows it.
 mod search;
 mod settings;
 mod sides;

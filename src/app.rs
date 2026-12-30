@@ -40,6 +40,8 @@ use crate::turns::{self, Made};
 use crate::view::{BESIDE, El, FIELD, Shows, across};
 use crate::settings::Settings;
 
+mod hunt;
+pub use hunt::names;
 mod settings;
 mod settings_view;
 
@@ -49,9 +51,9 @@ pub enum Page { Talk, All, Projects }
 pub enum Focus { Say, Find, /** What a commit is to say. */ Words, /** The files that aren't committed. */ Git }
 /// What a press does.
 #[derive(Clone, PartialEq, Debug)]
-pub enum Do { Nothing, Side, Veil, /** The edge of what's at the left, or at the right. */ Grip(bool), Look, New(Option<String>), Page(Page), Open(String), More(String), Project(String), AddProject, Say, Attach, Model, Send, Stop, Unsay(usize), Unfile(usize), Where, Preset, Usage, Bottom, Jump(u32), Filter(u8), Find, Name, No, Yes, Entry(usize, usize), Restart, Again, Timer, Unedit, Show(PathBuf), /** Opens it with the program that's for it. */ Outside(PathBuf), PinAll, DeleteAll, PickNone, /** What's looked for in a menu is written there. */ Seek, /** One of the list of what was typed. */ Said(usize), Unpick, /** What's at the right. */ Panel, Tab(Tab), /** What goes on in the background, wherever that's shown. */ Tasks, /** The output of a command. */ Peek(String), /** The conversation of a subagent, or the one it's from. */ Into(String), Halt(String), Ended, Whole(String), Take(String), Shut, /** The branches there are. */ Branch, /** Something on the page about the repository. */ Git(crate::changes::Go), /** How one has changed. */ See(Of), AllChanges, Words, WriteWords, Init, /** Shows how a file has changed, or what's in it, and what a turn did, or all of them. */ Flip, /** What was looked at before, and after that. */ Back, Forth, /** What a turn of those listed changed: one file, or all. */ Past(usize, Option<usize>), /** What all of them did. */ Every, /** Lists more of them. */ Earlier, /** Shows what there is of one sort in the context, and all of that. */ Sort(Sort), SortAll, /** Every part of it as it's sent, from this one on. */ Raw(usize), RawAt(usize), RawOnly(u8), RawCopy, /** A command, as if it had been typed. */ Order(&'static str), /** Something in the window for settings. */ Set(crate::settings::Press) }
+pub enum Do { Nothing, Side, Veil, /** The edge of what's at the left, or at the right. */ Grip(bool), Look, New(Option<String>), Page(Page), /** Looks for a session, and goes to one that was found. */ Hunt, Found(String), Open(String), More(String), Project(String), AddProject, Say, Attach, Model, Send, Stop, Unsay(usize), Unfile(usize), Where, Preset, Usage, Bottom, Jump(u32), Filter(u8), Find, Name, No, Yes, Entry(usize, usize), Restart, Again, Timer, Unedit, Show(PathBuf), /** Opens it with the program that's for it. */ Outside(PathBuf), PinAll, DeleteAll, PickNone, /** What's looked for in a menu is written there. */ Seek, /** One of the list of what was typed. */ Said(usize), Unpick, /** What's at the right. */ Panel, Tab(Tab), /** What goes on in the background, wherever that's shown. */ Tasks, /** The output of a command. */ Peek(String), /** The conversation of a subagent, or the one it's from. */ Into(String), Halt(String), Ended, Whole(String), Take(String), Shut, /** The branches there are. */ Branch, /** Something on the page about the repository. */ Git(crate::changes::Go), /** How one has changed. */ See(Of), AllChanges, Words, WriteWords, Init, /** Shows how a file has changed, or what's in it, and what a turn did, or all of them. */ Flip, /** What was looked at before, and after that. */ Back, Forth, /** What a turn of those listed changed: one file, or all. */ Past(usize, Option<usize>), /** What all of them did. */ Every, /** Lists more of them. */ Earlier, /** Shows what there is of one sort in the context, and all of that. */ Sort(Sort), SortAll, /** Every part of it as it's sent, from this one on. */ Raw(usize), RawAt(usize), RawOnly(u8), RawCopy, /** A command, as if it had been typed. */ Order(&'static str), /** Something in the window for settings. */ Set(crate::settings::Press) }
 #[derive(Clone, PartialEq, Debug)]
-pub enum Dialog { Undo { id: String, turn: i64, turns: usize }, Redo { id: String, key: u32, turns: usize }, Delete(String), DeleteAll(Vec<String>), Rename(String), Costs { id: String, preset: String, text: String }, /** So many sessions are at work where the files will be others. */ Switch(Op, usize), /** Something that git is only to do once it's been said what that means. It may be said to go without asking from then on. */ Git { title: String, about: String, yes: &'static str, bad: bool, always: bool, then: Op }, /** A new branch from this commit. */ BranchAt(String), /** What git had to say. */ Said(String), /** So many sessions are at work. */ Quit(usize), Picture(PathBuf), /** Commands and keys. */ Help, /** Every part of the context. */ Raw, Settings }
+pub enum Dialog { Undo { id: String, turn: i64, turns: usize }, Redo { id: String, key: u32, turns: usize }, Delete(String), DeleteAll(Vec<String>), Rename(String), Costs { id: String, preset: String, text: String }, /** So many sessions are at work where the files will be others. */ Switch(Op, usize), /** Something that git is only to do once it's been said what that means. It may be said to go without asking from then on. */ Git { title: String, about: String, yes: &'static str, bad: bool, always: bool, then: Op }, /** A new branch from this commit. */ BranchAt(String), /** What git had to say. */ Said(String), /** So many sessions are at work. */ Quit(usize), Picture(PathBuf), /** Commands and keys. */ Help, /** Every part of the context. */ Raw, Settings, /** Sessions are looked for. */ Hunt }
 /// A message that's written anew: whose it is, and what was in the field before.
 pub struct Edit { id: String, turn: i64, pub key: u32, before: Note }
 /// What left the field, and where its text began, in points. The turn that comes of it is newer than `key`.
@@ -85,7 +87,7 @@ pub struct App {
     /** Something in the frame turns, and a picture comes. */ pub turns: Cell<bool>, pub comes: Cell<bool>,
     /** The folder that's worked in, and which branch that's on. */ pub head: (String, Option<Head>), /** That's being read, and whether it's to be read again after that. */ heeds: Option<bool>, /** The session it was read for last. */ head_of: Option<String>,
     /** What was typed before: the list of it, and what the arrows bring back. */ pub picker: Option<Picker>, recall: Option<Recall>, /** This turn is to be gone to once it's there. */ seeks: Option<(String, i64)>, /** This session is to be saved as a document once all of it is there. */ exports: Option<String>, /** What the clipboard is to get, and whether the window is to close. */ clip: Option<Formats>, quits: bool, /** The window for settings is to open. */ opens_sets: bool, pub help: Scroll,
-    /** What's known of the repository that's worked in. */ pub git: Git, /** What the next commit is to say, and what was begun for other folders. */ pub words: Area, begun_words: HashMap<String, String>, words_of: String, /** What was chosen with the keys on a page. */ pub at_row: Option<String>, /** What was in the field as it was cleared, the last first, and what was put aside. */ cleared: Vec<String>, aside: Option<Note>,
+    /** What's known of the repository that's worked in. */ pub git: Git, /** Looks for sessions. */ pub hunt: hunt::Hunt, /** What the next commit is to say, and what was begun for other folders. */ pub words: Area, begun_words: HashMap<String, String>, words_of: String, /** What was chosen with the keys on a page. */ pub at_row: Option<String>, /** What was in the field as it was cleared, the last first, and what was put aside. */ cleared: Vec<String>, aside: Option<Note>,
     /** What was there as the turns began that go on, by session. */ watch: HashMap<String, (u32, turns::Start)>, /** So often something was asked for at the right: only the last one counts. And whether the list there may be another by now, with what it's being read for. */ asks: u32, made: usize, listing: Option<(String, usize)>,
     /** What's in the context, as long as that's looked at: which of it is unfolded, and what it was asked for. */ pub ctx: Option<Context>, pub ctx_open: Option<Sort>, pub ctx_all: bool, /** The window for settings, as long as it's open. */ pub sets: Option<Box<Settings>>, ctx_key: Option<(String, u64, usize, bool)>, pub raw: Raw,
     /** What the portal knows our window by. */ handle: String,
@@ -137,7 +139,7 @@ impl App {
             flow: Flow::default(), list: Scroll::default(), pages: Scroll::default(), hot: String::new(), picked: vec![], anchor: None, menu: None, menus: 0, dialog: None, toast: None, dropping: false,
             first: None, preset: String::new(), since: Instant::now(), begun: Instant::now(), escape: None, panel: Panel::new(keep.panel), in_leaf: false, mid: qingqi::el::el(), mid_marks: Marks::default(), base: qingqi::el::el(), over: qingqi::el::el(), shown: None, popped: None, repop: false, hint: Hint::default(), mouse: None, held: None, queue: vec![], drawn: Instant::now(), size: (0.0, 0.0), focused: true, reads: HashMap::new(), adds: vec![], sends: false, listed: Instant::now(),
             opens: HashMap::new(), drawer: Bend::new(0.0, 0.26), dialog_in: Bend::new(0.0, 0.14), rail_in: Bend::new(0.0, 0.16), stops: Bend::new(0.0, 0.18), sends_now: Bend::new(0.0, 0.14), marks: Default::default(), lands: None, leaves: None, edit: None, menu_at: Instant::now(),
-            head: Default::default(), heeds: None, head_of: None, turns: Cell::new(false), comes: Cell::new(false), picker: None, recall: None, seeks: None, exports: None, clip: None, quits: false, opens_sets: false, git: Git::new(start.then(|| waker.clone())), words: Area::default(), begun_words: HashMap::new(), words_of: String::new(), at_row: None, cleared: vec![], aside: None, watch: HashMap::new(), asks: 0, made: 0, listing: None, ctx: None, ctx_open: None, ctx_all: false, sets: None, ctx_key: None, raw: Raw::default(), handle: String::new(), help: Scroll::default(), saved: keep.clone(), cost: Duration::ZERO, waker, to, from, saves: start, left,
+            head: Default::default(), heeds: None, head_of: None, turns: Cell::new(false), comes: Cell::new(false), picker: None, recall: None, seeks: None, exports: None, clip: None, quits: false, opens_sets: false, git: Git::new(start.then(|| waker.clone())), hunt: hunt::Hunt::new(start.then(|| waker.clone())), words: Area::default(), begun_words: HashMap::new(), words_of: String::new(), at_row: None, cleared: vec![], aside: None, watch: HashMap::new(), asks: 0, made: 0, listing: None, ctx: None, ctx_open: None, ctx_all: false, sets: None, ctx_key: None, raw: Raw::default(), handle: String::new(), help: Scroll::default(), saved: keep.clone(), cost: Duration::ZERO, waker, to, from, saves: start, left,
         };
         s.git.wide = s.keep.every;
         s.motion_set(); s.measured(1.0);
@@ -588,8 +590,10 @@ impl App {
                 self.tone = look::tone(&self.theme, self.keep.shade.unwrap_or(self.set.shade));
             }
             Do::New(d) => { self.desk.bare = false; self.go_home(d); }
+            Do::Hunt => self.hunt_begin(),
+            Do::Found(id) => self.hunt_go(id),
             Do::Page(p) => { self.desk.next = None; self.picker = None; (self.page, self.over_side) = (p, false); self.at_row = None; self.pages.to(0.0); if p == Page::All { self.focus = Focus::Find; self.find.set_selection(0, usize::MAX); } self.desk.list(); }
-            Do::Open(id) => self.show(&id),
+            Do::Open(id) => if self.page == Page::All { self.hunt_go(id); } else { self.show(&id); },
             Do::More(id) if self.picked.len() > 1 && self.picked.contains(&id) => { let v = menu::several(&self.picked, &self.keep); self.drop(&format!("m-{id}"), Side::Below, v); }
             Do::More(id) => { let key = if self.hot == "title" { "title".to_owned() } else { format!("m-{id}") }; if let Some(s) = self.desk.get(&id) { let v = menu::session(s, &self.keep); self.drop(&key, Side::Below, v); } }
             Do::Project(d) => { if self.page == Page::Projects { if !self.keep.open.contains(&d) { self.keep.open.push(d.clone()); } self.keep.side = true; self.go_home(Some(d)); } else { keep::toggle(&mut self.keep.open, &d); } self.save(); }
@@ -650,7 +654,7 @@ impl App {
         }
     }
     fn yes(&mut self, w: &mut Window) {
-        if !matches!(self.dialog, Some(Dialog::Quit(_) | Dialog::Picture(_) | Dialog::Help | Dialog::Raw | Dialog::Settings)) { self.revive(); }
+        if !matches!(self.dialog, Some(Dialog::Quit(_) | Dialog::Picture(_) | Dialog::Help | Dialog::Raw | Dialog::Settings | Dialog::Hunt)) { self.revive(); }
         match self.dialog.take() {
             Some(Dialog::Undo { id, turn, .. }) => self.desk.undo(&id, turn),
             Some(Dialog::Redo { id, key, .. }) => { self.desk.again(&id, key); self.flow.follow(false); }
@@ -663,7 +667,7 @@ impl App {
             Some(Dialog::Git { then, .. }) => self.git_do(then),
             Some(Dialog::BranchAt(id)) => { let b = self.name.text.trim().to_owned(); if b.is_empty() { self.dialog = Some(Dialog::BranchAt(id)); } else { self.go_to(Op::BranchAt(b, id)); } }
             Some(Dialog::Said(_)) => {}
-            Some(Dialog::Picture(_) | Dialog::Help | Dialog::Raw | Dialog::Settings) | None => {}
+            Some(Dialog::Picture(_) | Dialog::Help | Dialog::Raw | Dialog::Settings | Dialog::Hunt) | None => {}
         }
     }
     fn cmd(&mut self, c: Cmd, w: &mut Window) {
@@ -760,15 +764,16 @@ impl App {
         self.wrote();
     }
     /// The single line that's written in, if it's one.
-    fn line(&mut self) -> Option<&mut TextEdit> { if self.menu.as_ref().is_some_and(|m| m.find.is_some()) { self.menu.as_mut().unwrap().find.as_mut() } else if self.picker.is_some() { self.picker.as_mut().map(|p| &mut p.find) } else if matches!(self.dialog, Some(Dialog::Rename(_) | Dialog::BranchAt(_))) { Some(&mut self.name) } else if self.in_sets() { self.sets_line() } else if self.dialog.is_none() && self.focus == Focus::Find && self.page == Page::All { Some(&mut self.find) } else { None } }
+    fn line(&mut self) -> Option<&mut TextEdit> { if self.menu.as_ref().is_some_and(|m| m.find.is_some()) { self.menu.as_mut().unwrap().find.as_mut() } else if self.picker.is_some() { self.picker.as_mut().map(|p| &mut p.find) } else if matches!(self.dialog, Some(Dialog::Rename(_) | Dialog::BranchAt(_))) { Some(&mut self.name) } else if self.is_hunting() { Some(&mut self.hunt.find) } else if self.in_sets() { self.sets_line() } else if self.dialog.is_none() && self.focus == Focus::Find && self.page == Page::All { Some(&mut self.find) } else { None } }
     fn has_field(&self) -> bool { self.page == Page::Talk && matches!(self.shows(), Shows::Home | Shows::Talk) && self.dialog.is_none() && self.picker.is_none() }
     /// Text has changed. A command that's begun is completed from a menu.
     fn wrote(&mut self) {
         self.escape = None;
         if self.menu.as_ref().is_some_and(|m| m.find.is_some()) { self.repop = true; return self.filter_menu(); }
         if self.in_sets() { return self.sets_wrote(); }
+        if self.is_hunting() { return self.hunt_wrote(); }
         if let Some(p) = &mut self.picker { return p.filter(); }
-        if self.focus == Focus::Find && self.page == Page::All { self.pages.to(0.0); self.at_row = None; }
+        if self.focus == Focus::Find && self.page == Page::All { self.pages.to(0.0); self.at_row = None; self.hunt_wrote(); }
         let t = &self.area.edit.text;
         let begun = t.starts_with('/') && !t[1..].contains(|c: char| !(c.is_alphanumeric() || matches!(c, '-' | '_'))) && self.has_field() && self.desk.current().is_none_or(|s| s.agent.is_none());
         let of = self.written();
@@ -833,6 +838,7 @@ impl App {
             return;
         }
         if self.in_sets() { return self.sets_key(k, m, p, w); }
+        if self.is_hunting() { return self.hunt_key(k, m, w); }
         if let Some(Dialog::Raw) = self.dialog {
             let v = self.raw_list();
             let at = v.iter().position(|i| *i == self.raw.at).unwrap_or(0);
@@ -847,7 +853,7 @@ impl App {
             match (&k, m.ctrl) {
                 (Key::Command(','), _) => return self.act(Do::Set(crate::settings::Press::Begin(crate::settings::Topic::Common)), w),
                 (Key::Command('n'), _) => return self.act(Do::New(None), w),
-                (Key::Command('k'), _) => return self.act(Do::Page(Page::All), w),
+                (Key::Command('k'), _) => return self.act(Do::Hunt, w),
                 (Key::Command('b'), _) if m.shift => return self.act(Do::Panel, w),
                 (Key::Command('b'), _) => return self.act(Do::Side, w),
                 (Key::Command('w'), _) | (Key::Escape, _) if self.in_words() => { if k == Key::Escape { self.focus = Focus::Say; } else { self.words.press(p, &Key::Backspace, Mods { ctrl: true, ..Mods::default() }); } return; }
@@ -1362,6 +1368,7 @@ impl App {
             }
             Some(Do::Words) => { self.focus = Focus::Words; self.held = Some(Held::Words); self.queue.push(In::Down { x, y, clicks, extend }); }
             Some(Do::Say) => { self.focus = Focus::Say; if key == "say" { self.held = Some(Held::Field); self.queue.push(In::Down { x, y, clicks, extend }); } }
+            Some(Do::Find) if self.is_hunting() => if let Some(b) = self.over.find(&|e| e.key == "hunt-text").map(|e| e.byte_at(&self.hunt.find, x)) { if clicks > 1 { self.hunt.find.set_selection(0, usize::MAX); } else { self.hunt.find.go(b, extend); } },
             Some(Do::Find) if self.picker.is_some() => { if let Some(p) = &mut self.picker && let Some(b) = self.over.find(&|e| e.key == "said-find").map(|e| e.byte_at(&p.find, x)) { if clicks > 1 { p.find.set_selection(0, usize::MAX); } else { p.find.go(b, extend); } } }
             Some(Do::Find | Do::Name) => {
                 let of = if key == "name" { "name-text" } else { "find-text" };
@@ -1480,6 +1487,7 @@ impl App {
             }
             any = true;
         }
+        any |= self.hunt_take();
         let (looked, did) = self.git.take();
         if looked { any = true; self.files_came(); self.renew_menu(); }
         for d in did { match d {
@@ -1582,6 +1590,7 @@ impl Program for App {
                 let Some((x, y)) = self.mouse else { return };
                 self.hint.enough();
                 if let Some(m) = &mut self.menu { m.scroll.wheel(dy, wheel, end); return w.redraw(); }
+                if self.is_hunting() { self.hunt.scroll.wheel(dy, wheel, end); return w.redraw(); }
                 if self.in_sets() { self.sets_wheel((x, y), dy, wheel, end); return w.redraw(); }
                 if matches!(self.dialog, Some(Dialog::Help)) { self.help.wheel(dy, wheel, end); return w.redraw(); }
                 if let Some(Dialog::Raw) = self.dialog { if x < self.rect("leaf").map_or(0.0, |r| r[0]) { self.raw.list.wheel(dy, wheel, end); } else { self.panel.flow.wheel(dy, wheel, end); } return w.redraw(); }
@@ -1726,6 +1735,7 @@ impl Program for App {
         if let Some(r) = room && let Some(n) = &mut self.picker { n.find.focused = self.focused && self.dialog.is_none(); n.place(r, self.look.h32, self.look.h38); glides |= n.scroll.glide(); }
         let top = p.quads.len();
         self.sets_ready();
+        glides |= self.hunt_ready();
         let mut over = self.over(&shape, talk);
         over.layout(p, k, [0.0, 0.0, self.size.0, self.size.1]);
         moves |= self.marks.1.place(&mut over, dt, 0.14 * self.set.nums.motion);
@@ -1734,7 +1744,7 @@ impl Program for App {
         let (c, again) = self.sets_drawn(p, top);
         caret = caret.or(c);
         if let Some(d) = again { sooner(d); }
-        for (key, s) in [("said", self.picker.as_ref().map(|n| &n.scroll)), ("help", Some(&self.help))] { if let Some(s) = s && let Some(e) = self.over.find(&|e| e.key == key) { menu::fade(&mut p.quads[top..], e.rect.map(|v| v * k), (s.at > 0.5, s.at < s.most() - 0.5), k); } }
+        for (key, s) in [("said", self.picker.as_ref().map(|n| &n.scroll)), ("help", Some(&self.help)), ("hunt-list", Some(&self.hunt.scroll))] { if let Some(s) = s && let Some(e) = self.over.find(&|e| e.key == key) { menu::fade(&mut p.quads[top..], e.rect.map(|v| v * k), (s.at > 0.5, s.at < s.most() - 0.5), k); } }
         if let Some((h, all)) = self.over.find(&|e| e.key == "help" && e.scroll.is_some()).map(|e| (e.rect[3], e.content)) { self.help.fit(h, all); glides |= self.help.glide(); }
         if let Some(r) = self.rect("raw-list") { let (_, all) = self.raw_place(); self.raw.list.fit(r[3], all + 8.0); glides |= self.raw.list.glide(); menu::fade(&mut p.quads[top..], r.map(|v| v * k), (self.raw.list.at > 0.5, self.raw.list.at < self.raw.list.most() - 0.5), k); }
         if matches!(self.dialog, Some(Dialog::Raw)) && let Some(d) = self.draw_leaf(p) { sooner(d); }

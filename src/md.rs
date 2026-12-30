@@ -427,9 +427,12 @@ mod tests {
     }
     #[test]
     fn long_texts_take_no_time() {
-        let from = std::time::Instant::now();
+        // Only what this thread itself takes: others may keep the machine busy.
+        let now = || { let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 }; unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut t) }; t.tv_sec as f64 + t.tv_nsec as f64 / 1e9 };
+        let from = now();
         for (s, n) in [("**a ", 60_000), ("[a ", 60_000), ("`a``b ", 60_000), ("*a _b ", 60_000), ("a|b\n", 60_000), ("$a ", 60_000), ("$$\n", 60_000), ("\\(a ", 60_000), ("<b>", 60_000), ("<details>\n", 60_000), ("[^", 60_000)] { read(&s.repeat(n / s.len())); }
-        assert!(from.elapsed().as_secs_f32() < 2.0, "{:?}", from.elapsed());
+        let took = now() - from;
+        assert!(took < 3.0, "{took}");
         assert_eq!(read("## 学习 C#\n\n# 一 ##"), [Block::Title(2, words("学习 C#")), Block::Title(1, words("一"))]);
     }
     #[test]
