@@ -44,7 +44,7 @@ pub enum Page { Talk, All, Projects }
 pub enum Focus { Say, Find, /** What a commit is to say. */ Words }
 /// What a press does.
 #[derive(Clone, PartialEq, Debug)]
-pub enum Do { Nothing, Side, Veil, Look, New(Option<String>), Page(Page), Open(String), More(String), Project(String), AddProject, Say, Attach, Model, Send, Stop, Unsay(usize), Unfile(usize), Where, Preset, Usage, Bottom, Jump(u32), Filter(u8), Find, Name, No, Yes, Entry(usize, usize), Restart, Again, Timer, Unedit, Show(PathBuf), /** Opens it with the program that's for it. */ Outside(PathBuf), PinAll, DeleteAll, PickNone, /** What's looked for in a menu is written there. */ Seek, /** One of the list of what was typed. */ Said(usize), Unpick, /** What's at the right. */ Panel, Tab(Tab), /** What goes on in the background, wherever that's shown. */ Tasks, /** The output of a command. */ Peek(String), /** The conversation of a subagent, or the one it's from. */ Into(String), Halt(String), Ended, Whole(String), Take(String), Shut, /** The branches there are. */ Branch, /** One file is to be committed, or not, and all of them. */ Check(String), CheckAll, /** How one has changed. */ See(Of), /** What's in a commit. */ Unfold(String), Drop(String), AllChanges, Words, WriteWords, Commit, Push, Init, /** Shows how a file has changed, or what's in it. */ Flip, /** Shows what there is of one sort in the context, and all of that. */ Sort(Sort), SortAll, /** Every part of it as it's sent, from this one on. */ Raw(usize), RawAt(usize), RawOnly(u8), RawCopy, /** A command, as if it had been typed. */ Order(&'static str) }
+pub enum Do { Nothing, Side, Veil, /** The edge of what's at the left, or at the right. */ Grip(bool), Look, New(Option<String>), Page(Page), Open(String), More(String), Project(String), AddProject, Say, Attach, Model, Send, Stop, Unsay(usize), Unfile(usize), Where, Preset, Usage, Bottom, Jump(u32), Filter(u8), Find, Name, No, Yes, Entry(usize, usize), Restart, Again, Timer, Unedit, Show(PathBuf), /** Opens it with the program that's for it. */ Outside(PathBuf), PinAll, DeleteAll, PickNone, /** What's looked for in a menu is written there. */ Seek, /** One of the list of what was typed. */ Said(usize), Unpick, /** What's at the right. */ Panel, Tab(Tab), /** What goes on in the background, wherever that's shown. */ Tasks, /** The output of a command. */ Peek(String), /** The conversation of a subagent, or the one it's from. */ Into(String), Halt(String), Ended, Whole(String), Take(String), Shut, /** The branches there are. */ Branch, /** One file is to be committed, or not, and all of them. */ Check(String), CheckAll, /** How one has changed. */ See(Of), /** What's in a commit. */ Unfold(String), Drop(String), AllChanges, Words, WriteWords, Commit, Push, Init, /** Shows how a file has changed, or what's in it. */ Flip, /** Shows what there is of one sort in the context, and all of that. */ Sort(Sort), SortAll, /** Every part of it as it's sent, from this one on. */ Raw(usize), RawAt(usize), RawOnly(u8), RawCopy, /** A command, as if it had been typed. */ Order(&'static str) }
 #[derive(Clone, PartialEq, Debug)]
 pub enum Dialog { Undo { id: String, turn: i64, turns: usize }, Redo { id: String, key: u32, turns: usize }, Delete(String), DeleteAll(Vec<String>), Rename(String), Costs { id: String, preset: String, text: String }, /** So many sessions are at work where the files will be others. */ Switch(Op, usize), /** Where to, how many, and whether the branch is new there. */ Push { to: String, n: u32, new: bool }, DropFile(git::File), /** What git had to say. */ Said(String), /** So many sessions are at work. */ Quit(usize), Picture(PathBuf), /** Commands and keys. */ Help, /** Every part of the context. */ Raw }
 /// A message that's written anew: whose it is, and what was in the field before.
@@ -62,7 +62,7 @@ enum Ran { Yes, Theirs, No }
 enum In { Down { x: f32, y: f32, clicks: u32, extend: bool }, Drag(f32, f32), Up(f32, f32), Key(Key, Mods), /** From an input method. */ Write(String) }
 /// What the pointer has hold of, outside of the conversation.
 #[derive(Clone, PartialEq, Debug)]
-enum Held { Press(String), Field, Words, Flow, /** The conversation's text at the right. */ Leaf, List(f32), Pages(f32), Find, Name, Seek }
+enum Held { Press(String), Field, Words, Flow, /** The conversation's text at the right. */ Leaf, List(f32), Pages(f32), Find, Name, Seek, /** The edge of what's at the left or at the right, and how far from it that was taken. */ Grip(bool, f32) }
 
 /// How the window is divided, in points.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -70,7 +70,7 @@ pub struct Shape { pub w: f32, pub h: f32, /** It's too narrow for the sidebar t
 
 pub struct App {
     pub desk: Desk, pub keep: Keep, set: Set, theme: Theme, pub look: Look, pub tone: Tone, pub signs: Signs, pub pics: Pics, pub figs: Figs, pub k: f32, pub born: Instant,
-    pub page: Page, pub focus: Focus, pub over_side: bool, /** How far the sidebar is out. */ slide: Way, pub area: Area, pub files: Vec<Added>, /** What was written for a new session. */ home: Note, pub find: TextEdit, pub name: TextEdit, pub filter: u8,
+    pub page: Page, pub focus: Focus, pub over_side: bool, /** How far the sidebar is out. */ slide: Way, /** It lies over the rest as long as the pointer is there. When that changes, and that it doesn't come out until the pointer was elsewhere. */ pub peek: bool, peek_at: Option<Instant>, peek_off: bool, /** How far it has gone from there to its own place. */ pub pins: Bend, pub area: Area, pub files: Vec<Added>, /** What was written for a new session. */ home: Note, pub find: TextEdit, pub name: TextEdit, pub filter: u8,
     pub flow: Flow, pub list: Scroll, pub pages: Scroll, pub hot: String, /** Sessions that something is to be done with together, and the one that a range begins at. */ pub picked: Vec<String>, anchor: Option<String>, pub menu: Option<Menu>, menus: u64, pub dialog: Option<Dialog>, pub toast: Option<(String, Instant)>, pub dropping: bool,
     /** The first message, which has no session yet. */ first: Option<Note>, preset: String, since: Instant, /** When LiteMiyu was started. */ begun: Instant, escape: Option<Instant>,
     pub panel: Panel, /** The menu is about what's at the right. */ in_leaf: bool, mid: El, mid_marks: Marks,
@@ -97,6 +97,12 @@ const LATE: Duration = Duration::from_millis(300);
 const STEADY: Duration = Duration::from_secs(10);
 /// How long the sidebar takes, in seconds.
 const SLIDE: f32 = 0.24;
+/// The narrowest that both sides can be.
+pub const LEAST: (f32, f32) = (190.0, 300.0);
+/// So near to the edge the pointer brings the sidebar out, after so long, and it goes so long after the pointer has.
+const EDGE: f32 = 5.0;
+const COMES: Duration = Duration::from_millis(160);
+const GOES: Duration = Duration::from_millis(320);
 /// As LiteMiyu says it.
 const BUSY: &str = "回答进行中，请中断或等待完成";
 const TOAST: Duration = Duration::from_millis(2600);
@@ -121,7 +127,7 @@ impl App {
         let (set, wrong) = if start { settings() } else { (Set::default(), vec![]) };
         let mut s = App {
             desk: Desk::default(), look: look::look(set.all(), 1.0), tone: look::tone(&theme, keep.shade.unwrap_or(set.shade)), keep: keep.clone(), set, theme, signs: Signs::default(), pics: Pics::new(start.then(|| waker.clone())), figs: Figs::new(start.then(|| waker.clone())), k: 1.0, born: Instant::now(),
-            page: Page::Talk, focus: Focus::Say, over_side: false, slide: Way::new(keep.side as u8 as f32, SLIDE), area: Area::default(), files: vec![], home: Note::default(), find: TextEdit::default(), name: TextEdit::default(), filter: 0,
+            page: Page::Talk, focus: Focus::Say, over_side: false, slide: Way::new(keep.side as u8 as f32, SLIDE), peek: false, peek_at: None, peek_off: false, pins: Bend::new(1.0, SLIDE), area: Area::default(), files: vec![], home: Note::default(), find: TextEdit::default(), name: TextEdit::default(), filter: 0,
             flow: Flow::default(), list: Scroll::default(), pages: Scroll::default(), hot: String::new(), picked: vec![], anchor: None, menu: None, menus: 0, dialog: None, toast: None, dropping: false,
             first: None, preset: String::new(), since: Instant::now(), begun: Instant::now(), escape: None, panel: Panel::new(keep.panel), in_leaf: false, mid: qingqi::el::el(), mid_marks: Marks::default(), base: qingqi::el::el(), over: qingqi::el::el(), shown: None, popped: None, repop: false, hint: Hint::default(), mouse: None, held: None, queue: vec![], drawn: Instant::now(), size: (0.0, 0.0), focused: true, reads: HashMap::new(), adds: vec![], sends: false, listed: Instant::now(),
             opens: HashMap::new(), drawer: Bend::new(0.0, 0.26), dialog_in: Bend::new(0.0, 0.14), rail_in: Bend::new(0.0, 0.16), stops: Bend::new(0.0, 0.18), sends_now: Bend::new(0.0, 0.14), marks: Default::default(), lands: None, leaves: None, edit: None, menu_at: Instant::now(),
@@ -496,7 +502,18 @@ impl App {
             Do::DeleteAll => self.delete_all(),
             Do::PickNone => self.picked.clear(),
             Do::Nothing => {}
-            Do::Side => if self.is_slim() { self.over_side ^= true; } else { self.keep.side ^= true; self.save(); },
+            Do::Side => {
+                let peeked = std::mem::take(&mut self.peek);
+                self.peek_off = true;
+                if self.is_slim() { self.over_side ^= true; } else {
+                    self.keep.side ^= true;
+                    // From where it lies it goes to where it belongs.
+                    if peeked && self.keep.side && self.drawer.now() > 0.0 { self.pins.put(0.0); self.pins.go(1.0); }
+                    if self.keep.side { self.drawer.put(0.0); }
+                    self.save();
+                }
+            }
+            Do::Grip(_) => {}
             Do::Veil => (self.over_side, self.panel.over) = (false, false),
             Do::Panel => if self.has_panel() {
                 // What runs is what one wants to see first, and what isn't committed otherwise.
@@ -879,6 +896,7 @@ impl App {
         if self.panel.over { self.panel.over = false; return; }
         if !self.picked.is_empty() { return self.picked.clear(); }
         if self.over_side { self.over_side = false; return; }
+        if self.peek { (self.peek, self.peek_off) = (false, true); return; }
         if self.page != Page::Talk { self.page = Page::Talk; self.focus = Focus::Say; return; }
         if self.flow.clear() { return; }
         if self.edit.is_some() { return self.unedit(); }
@@ -982,7 +1000,9 @@ impl App {
     /// There's something that the right could be about.
     pub fn has_panel(&self) -> bool { self.page == Page::Talk && self.desk.root().is_some_and(|s| !s.fresh) }
     /// There's room for it beside the conversation.
-    pub fn fits(&self) -> bool { self.size.0 - if !self.is_slim() && self.keep.side { self.wide() } else { 0.0 } - self.panel_wide() >= BESIDE }
+    pub fn fits(&self) -> bool { self.spare() >= LEAST.1 }
+    /// So much is left for it beside the conversation.
+    pub fn spare(&self) -> f32 { self.size.0 - if !self.is_slim() && self.keep.side { self.wide() } else { 0.0 } - BESIDE }
     pub fn has_out(&self) -> bool { self.has_panel() && if self.fits() { self.keep.panel } else { self.panel.over } }
     fn bring_out(&mut self) { if !self.has_out() { if self.fits() { self.keep.panel = true; self.save(); } else { self.panel.over = true; } self.look_git(); } }
     /// Shows what a subagent does, or with no name what it was sent by.
@@ -1152,9 +1172,27 @@ impl App {
 
     // ---------- The pointer ----------
 
-    fn is_slim(&self) -> bool { self.size.0 < self.look.n.narrow }
+    pub fn is_slim(&self) -> bool { self.size.0 < self.look.n.narrow }
     /// How wide the sidebar is when it's out.
-    pub fn wide(&self) -> f32 { self.look.n.side.min(self.size.0 * 0.5) }
+    pub fn wide(&self) -> f32 { self.keep.wide.0.map_or(self.look.n.side, f32::from).max(LEAST.0).min(480.0).min(self.size.0 * 0.5).round() }
+    /// Has the sidebar come out while the pointer rests at the edge or on its button, and go once it's elsewhere. Says when to look again.
+    fn peep(&mut self) -> Option<Duration> {
+        let now = Instant::now();
+        if self.keep.side && !self.is_slim() || self.over_side { (self.peek, self.peek_at) = (false, None); return None; }
+        let at = self.mouse.filter(|m| m.1 >= 0.0 && m.1 < self.size.1);
+        let zone = at.is_some_and(|(x, y)| (0.0..EDGE).contains(&x) || (8.0..8.0 + self.look.h38).contains(&x) && y < crate::view::HEAD);
+        if !zone { self.peek_off = false; }
+        let free = self.menu.is_none() && self.held.is_none() && self.dialog.is_none();
+        let changes = if self.peek { free && self.picked.is_empty() && !zone && at.is_none_or(|(x, _)| x > self.wide() + 20.0) } else { zone && !self.peek_off && free };
+        if !changes { self.peek_at = None; return None; }
+        let due = *self.peek_at.get_or_insert(now + if self.peek { GOES } else { COMES });
+        if due > now { return Some(due - now); }
+        (self.peek, self.peek_at) = (!self.peek, None);
+        Some(Duration::ZERO)
+    }
+    pub fn grips_on(&self, right: bool) -> bool { matches!(self.held, Some(Held::Grip(r, _)) if r == right) }
+    /// Where the edge is that can be taken: at the right of the sidebar, or at the left of what's at the right.
+    fn grips(&self, right: bool) -> f32 { if right { self.size.0 - self.panel_wide() - if self.fits() { 0.0 } else { 8.0 } } else { self.wide() + if self.keep.side && !self.is_slim() { 0.0 } else { 8.0 } } }
     /// Has both sides go where they belong. What's between them is laid out anew all the while.
     fn slides(&mut self) {
         let to = (!self.is_slim() && self.keep.side) as u8 as f32;
@@ -1164,7 +1202,7 @@ impl App {
         self.panel.slide.go(right);
         self.slide.go(to);
     }
-    fn shape(&self, high: f32) -> Shape {
+    pub fn shape(&self, high: f32) -> Shape {
         let (w, h) = self.size;
         let slim = self.is_slim();
         let docked = !slim && self.keep.side;
@@ -1192,7 +1230,7 @@ impl App {
             (String::new(), f.cursor(x, y), f.hint(x, y).map(|(key, text, at)| About { key, text: text.into(), at, within: None }))
         } else {
             let e = self.hit(x, y);
-            let c = match e.map(|e| (e.key.as_str(), e.action.as_ref())) { Some((k, Some(Do::Say))) => if k == "say" { Cursor::Text } else { Cursor::Default }, Some((_, Some(Do::Find | Do::Name))) => Cursor::Text, None | Some((_, None | Some(Do::Nothing | Do::Veil | Do::No | Do::Unpick))) if e.is_none_or(|e| e.key != "no") => Cursor::Default, _ => Cursor::Pointer };
+            let c = match e.map(|e| (e.key.as_str(), e.action.as_ref())) { Some((_, Some(Do::Grip(_)))) => Cursor::ColResize, Some((k, Some(Do::Say))) => if k == "say" { Cursor::Text } else { Cursor::Default }, Some((_, Some(Do::Find | Do::Name))) => Cursor::Text, None | Some((_, None | Some(Do::Nothing | Do::Veil | Do::No | Do::Unpick))) if e.is_none_or(|e| e.key != "no") => Cursor::Default, _ => Cursor::Pointer };
             (e.map(|e| e.key.clone()).unwrap_or_default(), c, e.and_then(About::of))
         };
         w.set_cursor(cursor);
@@ -1231,6 +1269,10 @@ impl App {
         let Some((key, act)) = self.hit(x, y).map(|e| (e.key.clone(), e.action.clone())) else { self.flow.clear(); return };
         self.flow.clear();
         match act {
+            Some(Do::Grip(right)) => {
+                if clicks > 1 { if right { self.keep.wide.1 = None; } else { self.keep.wide.0 = None; } self.save(); return; }
+                self.held = Some(Held::Grip(right, x - self.grips(right)));
+            }
             Some(Do::Words) => { self.focus = Focus::Words; self.held = Some(Held::Words); self.queue.push(In::Down { x, y, clicks, extend }); }
             Some(Do::Say) => { self.focus = Focus::Say; if key == "say" { self.held = Some(Held::Field); self.queue.push(In::Down { x, y, clicks, extend }); } }
             Some(Do::Find) if self.picker.is_some() => { if let Some(p) = &mut self.picker && let Some(b) = self.over.find(&|e| e.key == "said-find").map(|e| e.byte_at(&p.find, x)) { if clicks > 1 { p.find.set_selection(0, usize::MAX); } else { p.find.go(b, extend); } } }
@@ -1413,6 +1455,12 @@ impl Program for App {
                     Some(Held::List(g)) => { if let Some(r) = self.rect("list") { self.list.drag(y - r[1], g); } return w.redraw(); }
                     Some(Held::Pages(g)) => { if let Some(r) = self.rect("page") { self.pages.drag(y - r[1], g); } return w.redraw(); }
                     Some(Held::Seek) => { self.seek(x, 1, true); return w.redraw_popups(); }
+                    Some(Held::Grip(right, by)) => {
+                        let to = x - by;
+                        if right { let (a, r) = if self.fits() { (self.spare(), 0.0) } else { (self.size.0 - 48.0, 8.0) }; self.keep.wide.1 = Some((self.size.0 - r - to).clamp(LEAST.1, a.clamp(LEAST.1, 1200.0)) as u16); }
+                        else { let r = if self.keep.side && !self.is_slim() { 0.0 } else { 8.0 }; self.keep.wide.0 = Some((to - r).clamp(LEAST.0, 480.0) as u16); }
+                        return w.redraw();
+                    }
                     Some(Held::Find | Held::Name) => {
                         let name = self.held == Some(Held::Name);
                         let of = if name { "name-text" } else { "find-text" };
@@ -1424,16 +1472,18 @@ impl Program for App {
                 }
                 let (flow, leaf) = (self.on_flow(x, y), self.on_leaf(x, y));
                 let new = self.point(w);
+                match self.peep() { Some(Duration::ZERO) => return w.redraw_briefly(), Some(d) => w.wake_after(d), None => {} }
                 if self.menu.is_some() { if new { if let Some(m) = &mut self.menu { m.at_row = None; } w.redraw_popups(); } return; }
                 // What's lit in the conversation is known only once it's drawn.
                 let mut lit = flow && self.flow.lights(x, y);
                 lit |= if leaf { self.panel.flow.lights(x, y) } else { self.panel.flow.lights(-1.0, -1.0) };
                 if !new && !lit { return; }
             }
-            Event::Leave => { self.mouse = None; self.hint.over(None); let lit = self.flow.lights(-1.0, -1.0) | self.panel.flow.lights(-1.0, -1.0); if !self.point(w) && !lit { return; } }
+            Event::Leave => { self.mouse = None; if self.peek { w.redraw_briefly(); } self.hint.over(None); let lit = self.flow.lights(-1.0, -1.0) | self.panel.flow.lights(-1.0, -1.0); if !self.point(w) && !lit { return; } }
             Event::Down { button, x, y, clicks } => { self.mouse = Some((x, y)); let extend = w.mods().shift; self.down(button, (x, y), clicks, extend, w); }
             Event::Up { button: Button::Left, x, y } => {
                 self.mouse = Some((x, y));
+                if matches!(self.held, Some(Held::Grip(..))) { self.save(); }
                 match self.held.clone() {
                     Some(Held::Flow | Held::Field | Held::Leaf | Held::Words) => self.queue.push(In::Up(x, y)),
                     Some(Held::Press(k)) => { self.held = None; if let Some(a) = self.hit(x, y).filter(|e| e.key == k).and_then(|e| e.action.clone()) { let m = w.mods(); match a { Do::Open(id) if m.ctrl || m.shift => self.choose(&id, k.starts_with("a-"), m.shift), a => self.act(a, w) } } }
@@ -1479,6 +1529,7 @@ impl Program for App {
         if std::mem::take(&mut self.quits) { self.close(w); }
         if !self.is_slim() { self.over_side = false; }
         self.slides();
+        let peeps = self.peep();
         let dt = self.drawn.elapsed().as_secs_f32().clamp(0.003, STEP);
         let mut moves = self.bends(dt);
         self.turns.take(); self.comes.take();
@@ -1519,11 +1570,12 @@ impl Program for App {
         for (key, s) in [("list", &self.list), ("page", &self.pages), ("tasks", &self.panel.scroll)] { if let Some(r) = self.base.find(&|e| e.key == key).map(|e| e.rect) { menu::fade(&mut p.quads[first..], r.map(|v| v * k), (s.at > 0.5, s.at < s.most() - 0.5), k); } }
         let mut next: Option<Duration> = None;
         let mut sooner = |d: Duration| next = Some(next.map_or(d, |n| n.min(d)));
+        if let Some(d) = peeps { sooner(d); }
 
         let talk = self.rect("talk").filter(|_| self.page == Page::Talk);
         if let Some(r) = talk && let Some(s) = self.desk.now.as_ref().and_then(|n| self.desk.sessions.iter().find(|s| s.id == *n)) {
             let floor = if self.lands.is_some() { self.rect("dock").map_or(f32::MAX, |r| r[1]) } else { f32::MAX };
-            let clear = self.dialog.is_none() && self.menu.is_none() && !(shape.slim && self.over_side);
+            let clear = self.dialog.is_none() && self.menu.is_none() && !self.over_side;
             let mut v = View { plain: s.agent.is_some(), p, k, rect: r, look: &self.look, tone: &self.tone, set: &self.set, signs: &self.signs, pics: &self.pics, figs: &self.figs, dir: std::path::Path::new(&s.dir), busy: s.busy.is_some(), waits: s.retry.is_some(), pointer: self.mouse.filter(|_| clear), floor };
             if let Some(l) = &self.leaves {
                 let new = s.turns.last().filter(|t| t.key > l.key && matches!(t.from, From::User { .. }));
@@ -1640,7 +1692,7 @@ impl App {
         let empty = self.area.edit.text.trim().is_empty() && self.files.is_empty();
         let stops = empty && self.desk.current().is_some_and(|s| s.busy.is_some());
         let b = |v: bool| v as u8 as f32;
-        self.drawer.go(b(self.over_side));
+        self.drawer.go(b(self.over_side || self.peek));
         self.panel.drawer.go(b(self.panel.over));
         self.stops.go(b(stops));
         self.sends_now.go(b(!empty));
@@ -1650,7 +1702,7 @@ impl App {
         if self.lands.is_some() && matches!(self.shows(), Shows::Talk) && let Some((_, l)) = &mut self.lands { if l.end() == 0.0 { l.go(1.0); } else if !l.moving() { self.lands = None; } }
         if self.lands.is_some() && self.leaves.as_ref().is_none_or(|l| l.at.elapsed() > Duration::from_secs(2)) && self.lands.as_ref().is_some_and(|l| l.1.end() == 0.0) { self.lands = None; }
         let mut any = self.lands.is_some();
-        for b in self.opens.values_mut().chain([&mut self.drawer, &mut self.panel.slide, &mut self.panel.drawer, &mut self.stops, &mut self.sends_now, &mut self.dialog_in, &mut self.rail_in]).chain(self.lands.as_mut().map(|l| &mut l.1)) { b.step(if m > 0.0 { dt / m } else { 1.0 }); any |= b.moving(); }
+        for b in self.opens.values_mut().chain([&mut self.drawer, &mut self.pins, &mut self.panel.slide, &mut self.panel.drawer, &mut self.stops, &mut self.sends_now, &mut self.dialog_in, &mut self.rail_in]).chain(self.lands.as_mut().map(|l| &mut l.1)) { b.step(if m > 0.0 { dt / m } else { 1.0 }); any |= b.moving(); }
         any
     }
     /// All that isn't on top or in the conversation, in its place.

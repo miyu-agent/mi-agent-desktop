@@ -349,7 +349,9 @@ impl Pen<'_, '_> {
     /// The steps in one line. It has no sign of its own, and an arrow only under the pointer.
     fn sum(&mut self, part: u32, line: &[(String, bool)], open: bool) {
         let (t, l) = (self.w.tone, *self.w.look);
-        let (st, high) = (self.style(l.t4, true, false), self.px(row(&l)));
+        let (st, high) = (self.style(l.t4, false, false), self.px(row(&l)));
+        // It isn't what was said, and so it's darker than that, and what follows its first words even more.
+        let quiet = [if open { t.dim } else { mix(t.dim, t.faint, 0.45) }, t.faint];
         let (mut x, i) = (0.0, self.px(12.0));
         let room = self.w.w - i - self.px(8.0);
         let mut v = vec![];
@@ -359,7 +361,7 @@ impl Pen<'_, '_> {
             let rest: f32 = if n == 0 { line[1..].iter().map(|s| self.w.p.line(&format!("{SEP}{}", s.0), st).width).sum() } else { 0.0 };
             let s = self.cut(&if n > 0 { format!("{SEP}{s}") } else { s.clone() }, st, (room - x - rest).max(self.px(60.0)), Cut::End);
             x += self.wide(&s, st);
-            v.push((s, st, if *bad { t.bad } else { t.dim }));
+            v.push((s, st, if *bad { mix(t.bad, t.dim, 0.25) } else { quiet[(n > 0) as usize] }));
         }
         let x = self.parts(&v, 0.0, high, true, if open { "\n" } else { "\n\n" });
         self.c.hits.push(Hit { at: [0.0, 0.0, x + i + self.px(8.0), high], act: Act::Group(part), hint: "", sign: Some((if open { Sign::Below } else { Sign::Right }, [x + self.px(6.0), (high - i) / 2.0, i, i], None, t.ink)), over: [0; 4], round: 0.0, shy: false });

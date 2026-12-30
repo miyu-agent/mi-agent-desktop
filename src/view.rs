@@ -20,6 +20,8 @@ use crate::signs::Sign;
 pub type El = el::El<Do>;
 
 pub const HEAD: f32 = 54.0;
+/// How far the button for the sidebar is from the edge of the window.
+const FOLD: f32 = 8.0;
 /// The room around what's written, in the field.
 pub const FIELD: [f32; 4] = [14.0, 12.0, 14.0, 6.0];
 /// How high something in the list of all sessions is.
@@ -111,7 +113,8 @@ impl App {
             .child(self.button(Sign::Close, l.h32, l.r10, 14.0, "pick-none", "取消选择（Esc）", Do::PickNone))
     }
     fn group(&self, s: &str) -> El { row().w_full().h(38.0).pt(8.0).pl(10.0).center_y().child(self.small(s, self.tone.faint)) }
-    fn side(&self, w: f32, h: f32) -> El {
+    /// `at` is where its corner is in the window: the button for it is always in the same place there.
+    fn side(&self, w: f32, h: f32, at: (f32, f32)) -> El {
         let (l, t, k) = (&self.look, &self.tone, &self.keep);
         let nav = |s: Sign, label: &str, keys: &str, key: &str, on: bool, act: Do| row().key(key).label(label).w_full().h(l.h34).px(10.0).gap(10.0).radius(l.r10).center_y().hover(if on { [0; 4] } else { t.over }).on_press(act).child(self.sign(s, 17.0, t.dim)).child(self.t(label, t.ink).grow(1.0)).children((self.hot == key && !keys.is_empty()).then(|| self.small(keys, t.faint)));
         let (pins, projects, rest) = self.shelves();
@@ -139,7 +142,7 @@ impl App {
         let on = match self.page { Page::Talk if self.is_home() => Some("nav-new"), Page::Talk => None, Page::All => Some("nav-all"), Page::Projects => Some("nav-projects") };
         let now = self.desk.next.as_ref().or(self.desk.now.as_ref().filter(|_| self.page == Page::Talk)).map(|n| format!("s-{n}"));
         col().w(w).h(h).key("side").on_press(Do::Nothing)
-            .child(row().w_full().h(HEAD).pl(18.0).pr(8.0).center_y().child(text("LiteMiyu", l.t2, t.ink).bold().grow(1.0)).child(self.button(Sign::Side, l.h38, l.r12, 17.0, "fold", "收起左栏（Ctrl+B）", Do::Side)))
+            .child(row().w_full().h(HEAD - 2.0 * at.1).pl(FOLD - at.0 + l.h38 + 8.0).pr(8.0).center_y().child(text("LiteMiyu", l.t2, t.ink).bold().shown(if at.1 > 0.0 { 1.0 } else { ((self.slid() - 0.6) / 0.4).clamp(0.0, 1.0) })))
             .child(col().w_full().px(8.0).pt(2.0).pb(8.0).child(mark("nav", on, l.r10, t.pick))
                 .child(nav(Sign::Plus, "新建会话", "Ctrl+N", "nav-new", self.page == Page::Talk && self.is_home(), Do::New(None)))
                 .child(nav(Sign::Chats, "全部会话", "Ctrl+K", "nav-all", self.page == Page::All, Do::Page(Page::All)))
@@ -153,8 +156,8 @@ impl App {
 
     fn head(&self, s: &Shape) -> El {
         let (l, t) = (&self.look, &self.tone);
-        let mut e = row().w_full().h(HEAD).pl(if s.docked { 8.0 } else { 8.0 }).pr(8.0).gap(4.0).center_y();
-        if !s.docked { e = e.child(self.button(Sign::Side, l.h38, l.r12, 17.0, "unfold", "展开左栏（Ctrl+B）", Do::Side)); }
+        // The button for the sidebar is there as long as that's away.
+        let mut e = row().w_full().h(HEAD).pl((FOLD + l.h38 + 4.0 - s.side).max(8.0)).pr(8.0).gap(4.0).center_y();
         if self.page == Page::Talk && let Some(n) = self.desk.current().filter(|n| !n.fresh) {
             if let Some(r) = self.desk.root().filter(|r| r.id != n.id) {
                 // A subagent, and what sent it.
@@ -395,7 +398,7 @@ impl App {
         if s.side > 0.0 {
             // On its way it's as wide as ever, and part of it is outside.
             let all = self.wide();
-            e = e.child(if s.side < all { row().size(s.side, s.h).child(self.side(all, s.h).fill(t.chrome).pin(Some(s.side - all), Some(0.0), None, None)) } else { self.side(all, s.h).fill(t.chrome) });
+            e = e.child(if s.side < all { row().size(s.side, s.h).child(if self.pins.moving() { el::el().size(all, s.h) } else { self.side(all, s.h, (0.0, 0.0)) }.fill(t.chrome).pin(Some(s.side - all), Some(0.0), None, None)) } else if self.pins.moving() { el::el().size(all, s.h).fill(t.chrome) } else { self.side(all, s.h, (0.0, 0.0)).fill(t.chrome) });
         }
         let w = s.stage;
         let mut o = col().w(w).h(s.h).child(self.head(s));
@@ -416,15 +419,29 @@ impl App {
         if s.panel > 0.0 { let all = self.panel_wide(); e = e.child(row().size(s.panel, s.h).child(self.panel(all, s.h).fill(t.chrome).pin(Some(0.0), Some(0.0), None, None).w(all)).child(el::el().pin(Some(0.0), Some(0.0), None, Some(0.0)).w(1.0).fill(t.line))); }
         // The line beside the sidebar lies on its edge.
         if s.side > 0.0 { e = e.child(el::el().pin(Some(s.side - 1.0), Some(0.0), None, Some(0.0)).w(1.0).fill(t.line)); }
-        e
+        e.child(self.fold((FOLD, (HEAD - self.look.h38) / 2.0)))
+    }
+    fn slid(&self) -> f32 { self.shape(0.0).side / self.wide().max(1.0) }
+    /// The button for the sidebar, at a place in the window.
+    fn fold(&self, (x, y): (f32, f32)) -> El {
+        let l = &self.look;
+        self.button(Sign::Side, l.h38, l.r12, 17.0, "fold", if self.keep.side && !self.is_slim() || self.over_side { "收起左栏（Ctrl+B）" } else if self.peek { "固定左栏（Ctrl+B）" } else { "展开左栏（Ctrl+B）" }, Do::Side).pin(Some(x), Some(y), None, None)
+    }
+    /// An edge that can be taken, with a line on it while it is.
+    fn grip(&self, x: f32, y: f32, h: f32, right: bool) -> El {
+        let key = if right { "grip-panel" } else { "grip-side" };
+        let on = self.hot == key || self.grips_on(right);
+        row().key(key).pin(Some(x - 5.0), Some(y), None, None).size(10.0, h).center_x().on_press(Do::Grip(right)).children(on.then(|| el::el().size(2.0, h).fill(a(self.tone.ink, 0.28))))
     }
     /// What's at the right, where it has to lie over the conversation.
     pub fn mid(&self, s: &Shape) -> El {
         let (l, t, f) = (&self.look, &self.tone, self.panel.drawer.now());
-        let e: El = el::el().size(s.w, s.h);
-        if f <= 0.0 || self.fits() { return e; }
+        let mut e: El = el::el().size(s.w, s.h);
         let w = self.panel_wide();
-        e.child(el::el().key("veil").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(t.shade).shown(f).on_press(Do::Veil)).child(self.panel(w, s.h - 16.0).pin(Some((s.w - 8.0 - w + (w + 40.0) * (1.0 - f)).round()), Some(8.0), None, None).radius(l.r16).fill(t.menu).border(t.edge).shadow(28.0))
+        if s.side == self.wide() && !s.slim { e = e.child(self.grip(s.side, 0.0, s.h, false)); }
+        if s.panel == w { e = e.child(self.grip(s.w - w, 0.0, s.h, true)); }
+        if f <= 0.0 || self.fits() { return e; }
+        e.child(el::el().key("veil").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(t.shade).shown(f).on_press(Do::Veil)).child(self.panel(w, s.h - 16.0).pin(Some((s.w - 8.0 - w + (w + 40.0) * (1.0 - f)).round()), Some(8.0), None, None).radius(l.r16).fill(t.menu).border(t.edge).shadow(28.0)).children((f >= 1.0).then(|| self.grip(s.w - 8.0 - w, 24.0, s.h - 48.0, true)))
     }
     /// What lies over it.
     pub fn over(&self, s: &Shape, talk: Option<[f32; 4]>) -> El {
@@ -438,9 +455,18 @@ impl App {
         }
         if let Some(p) = &self.picker && p.area[2] > 0.0 { e = e.child(el::el().key("picker-veil").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).on_press(Do::Unpick)).child(self.picker(p)); }
         let f = self.drawer.now();
-        if s.slim && f > 0.0 {
-            let w = l.n.side.max(290.0).min(s.w - 56.0);
-            e = e.child(el::el().key("veil").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(t.shade).shown(f).on_press(Do::Veil)).child(self.side(w, s.h - 16.0).pin(Some((8.0 - (w + 40.0) * (1.0 - f)).round()), Some(8.0), None, None).radius(l.r16).fill(t.menu).border(t.edge).shadow(28.0));
+        if self.pins.moving() {
+            // From where it lay it goes to where it belongs.
+            let (g, w) = (self.pins.now(), self.wide());
+            let o = 8.0 * (1.0 - g);
+            e = e.child(self.side(w, s.h - 2.0 * o, (o, o)).pin(Some(o), Some(o), None, None).radius(l.r16 * (1.0 - g)).fill(mix(t.menu, t.chrome, g)).border(a(t.edge, t.edge[3] as f32 / 255.0 * (1.0 - g))).shadow(28.0 * (1.0 - g)));
+        } else if f > 0.0 {
+            let w = if s.slim { self.wide().max(280.0).min(s.w - 56.0) } else { self.wide() };
+            if self.over_side { e = e.child(el::el().key("veil").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(t.shade).shown(f).on_press(Do::Veil)); }
+            e = e.child(self.side(w, s.h - 16.0, (8.0, 8.0)).pin(Some((8.0 - (w + 40.0) * (1.0 - f)).round()), Some(8.0), None, None).radius(l.r16).fill(t.menu).border(t.edge).shadow(28.0));
+            // It's the same button in the same place.
+            e = e.child(self.fold((FOLD, (HEAD - l.h38) / 2.0)));
+            if f >= 1.0 && !s.slim { e = e.child(self.grip(8.0 + w, 24.0, s.h - 48.0, false)); }
         }
         if let Some(d) = &self.dialog { e = e.child(self.dialog(d, s).shown(self.dialog_in.now())); }
         if let Some((m, _)) = &self.toast { e = e.child(row().pin(Some(12.0), None, Some(12.0), Some(22.0)).center_x().child(row().px(16.0).py(10.0).radius(l.r16).fill(t.menu).border(t.edge).shadow(20.0).child(text(m.as_str(), l.t3, t.ink).cut(Cut::Wrap(4))))); }

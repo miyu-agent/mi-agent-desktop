@@ -6,7 +6,7 @@ use std::sync::Arc;
 use qingqi::el::{self, Cut, col, row, text};
 use qingqi::scroll::Scroll;
 
-use crate::app::{App, Do};
+use crate::app::{App, Do, LEAST};
 use crate::bend::{Bend, mark};
 use crate::desk::{Goes, Job, Session};
 use crate::flow::Flow;
@@ -91,7 +91,7 @@ fn order(v: &[Job], all: bool) -> (Vec<(usize, &Job)>, usize) {
 
 impl App {
     /// How wide it is beside the conversation.
-    pub fn panel_wide(&self) -> f32 { self.look.n.panel.min((self.size().0 - 48.0).max(200.0)) }
+    pub fn panel_wide(&self) -> f32 { self.keep.wide.1.map_or(self.look.n.panel, f32::from).max(LEAST.1).min(if self.fits() { self.spare() } else { (self.size().0 - 48.0).max(200.0) }).round() }
     pub fn panel(&self, w: f32, h: f32) -> El {
         let (l, t, n) = (&self.look, &self.tone, &self.panel);
         let runs = self.desk.root().map_or(0, |s| s.jobs);
