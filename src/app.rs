@@ -49,10 +49,10 @@ mod settings_view;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page { Talk, All, Projects }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Focus { Say, Find, /** What a commit is to say. */ Words, /** The files that aren't committed. */ Git, /** The browser page. */ Web }
+pub enum Focus { Say, Find, /** What a commit is to say. */ Words, /** The files that aren't committed. */ Git, /** What goes on in the background. */ Tree, /** The browser page. */ Web }
 /// What a press does.
 #[derive(Clone, PartialEq, Debug)]
-pub enum Do { Nothing, Side, Veil, /** The edge of what's at the left, or at the right. */ Grip(bool), Look, New(Option<String>), Page(Page), /** Looks for a session, and goes to one that was found. */ Hunt, Found(String), Open(String), More(String), Project(String), AddProject, Say, Attach, Model, Send, Stop, Unsay(usize), Unfile(usize), Where, Preset, Usage, Bottom, Jump(u32), Filter(u8), Find, Name, No, Yes, Entry(usize, usize), Restart, Again, Timer, Unedit, Show(PathBuf), /** Opens it with the program that's for it. */ Outside(PathBuf), PinAll, DeleteAll, PickNone, /** What's looked for in a menu is written there. */ Seek, /** One of the list of what was typed. */ Said(usize), Unpick, /** What's at the right. */ Panel, Tab(Tab), /** What goes on in the background, wherever that's shown. */ Tasks, /** The output of a command. */ Peek(String), /** The conversation of a subagent, or the one it's from. */ Into(String), Halt(String), Ended, Whole(String), Take(String), Shut, /** The branches there are. */ Branch, /** Something on the page about the repository. */ Git(crate::changes::Go), /** How one has changed. */ See(Of), AllChanges, Words, WriteWords, Init, /** Shows how a file has changed, or what's in it, and what a turn did, or all of them. */ Flip, /** What was looked at before, and after that. */ Back, Forth, /** What a turn of those listed changed: one file, or all. */ Past(usize, Option<usize>), /** What all of them did. */ Every, /** Lists more of them. */ Earlier, /** Shows what there is of one sort in the context, and all of that. */ Sort(Sort), SortAll, /** Every part of it as it's sent, from this one on. */ Raw(usize), RawAt(usize), RawOnly(u8), RawCopy, /** A command, as if it had been typed. */ Order(&'static str), /** Something in the window for settings. */ Set(crate::settings::Press), /** Something on the browser page. */ Web(crate::webview::Act) }
+pub enum Do { Nothing, Side, Veil, /** The edge of what's at the left, or at the right. */ Grip(bool), Look, New(Option<String>), Page(Page), /** Looks for a session, and goes to one that was found. */ Hunt, Found(String), Open(String), More(String), Project(String), AddProject, Say, Attach, Model, Send, Stop, Unsay(usize), Unfile(usize), Where, Preset, Usage, Bottom, Jump(u32), Filter(u8), Find, Name, No, Yes, Entry(usize, usize), Restart, Again, Timer, Unedit, Show(PathBuf), /** Opens it with the program that's for it. */ Outside(PathBuf), PinAll, DeleteAll, PickNone, /** What's looked for in a menu is written there. */ Seek, /** One of the list of what was typed. */ Said(usize), Unpick, /** What's at the right. */ Panel, Tab(Tab), /** What goes on in the background, wherever that's shown. */ Tasks, /** The output of a command. */ Peek(String), /** The conversation of a subagent, or the one it's from. */ Into(String), Halt(String), /** Shows what's below a row of the tree, or doesn't any more. */ Limb(String), Whole(String), Take(String), Shut, /** The branches there are. */ Branch, /** Something on the page about the repository. */ Git(crate::changes::Go), /** How one has changed. */ See(Of), AllChanges, Words, WriteWords, Init, /** Shows how a file has changed, or what's in it, and what a turn did, or all of them. */ Flip, /** What was looked at before, and after that. */ Back, Forth, /** What a turn of those listed changed: one file, or all. */ Past(usize, Option<usize>), /** What all of them did. */ Every, /** Lists more of them. */ Earlier, /** Shows what there is of one sort in the context, and all of that. */ Sort(Sort), SortAll, /** Every part of it as it's sent, from this one on. */ Raw(usize), RawAt(usize), RawOnly(u8), RawCopy, /** A command, as if it had been typed. */ Order(&'static str), /** Something in the window for settings. */ Set(crate::settings::Press), /** Something on the browser page. */ Web(crate::webview::Act) }
 #[derive(Clone, PartialEq, Debug)]
 pub enum Dialog { Undo { id: String, turn: i64, turns: usize }, Redo { id: String, key: u32, turns: usize }, Delete(String), DeleteAll(Vec<String>), Rename(String), Costs { id: String, preset: String, text: String }, /** So many sessions are at work where the files will be others. */ Switch(Op, usize), /** Something that git is only to do once it's been said what that means. It may be said to go without asking from then on. */ Git { title: String, about: String, yes: &'static str, bad: bool, always: bool, then: Op }, /** A new branch from this commit. */ BranchAt(String), /** What git had to say. */ Said(String), /** So many sessions are at work. */ Quit(usize), Picture(PathBuf), /** Commands and keys. */ Help, /** Every part of the context. */ Raw, Settings, /** Sessions are looked for. */ Hunt }
 /// A message that's written anew: whose it is, and what was in the field before.
@@ -571,9 +571,9 @@ impl App {
             Do::RawOnly(f) => { self.raw.filter = f; self.raw.list.to(0.0); let v = self.raw_list(); if !v.contains(&self.raw.at) && let Some(i) = v.first() { self.raw_to(*i); } }
             Do::RawCopy => if let Some(b) = self.ctx.as_ref().and_then(|c| c.bits.get(self.raw.at)) { let t = match &b.out { Some(o) => format!("{}\n\n{o}", b.text), None => b.text.clone() }; w.copy_text(&t); self.tell(tr!("已复制 {} 个字符", t.chars().count())); },
             Do::Order(c) => self.cmd(Cmd::Say(c), w),
-            Do::Peek(j) => self.panel.open = if self.panel.open.as_ref() == Some(&j) { None } else { Some(j) },
-            Do::Ended => self.panel.all = true,
-            Do::Into(j) => self.look_into(&j),
+            Do::Peek(j) => { (self.panel.at, self.focus) = (Some(format!("job-{j}")), Focus::Tree); self.panel.open = if self.panel.open.as_ref() == Some(&j) { None } else { Some(j) } }
+            Do::Limb(k) => self.limb_turn(&k),
+            Do::Into(j) => { self.panel.at = Some(if j.is_empty() { crate::tree::MAIN.into() } else { format!("job-{j}") }); self.look_into(&j); }
             Do::Halt(j) => if let Some(id) = self.desk.root().map(|s| s.id.clone()) { self.desk.stop_job(&id, &j); },
             Do::Take(j) => if let Some(o) = self.desk.root().and_then(|s| s.outs.get(&j)) { let t = panel::told(&o.text); w.copy_text(&t); self.tell(tr!("已复制 {} 个字符", t.chars().count())); },
             Do::Whole(j) => {
@@ -869,7 +869,7 @@ impl App {
         if let Some(d) = &self.dialog {
             match k { Key::Escape => { self.dialog = None; return; } Key::Enter if !matches!(d, Dialog::Rename(_) | Dialog::BranchAt(_)) || self.name.preedit.is_empty() => return self.yes(w), _ => {} }
         } else {
-            if self.in_git() && self.git_key(&k, m, w) { return; }
+            if self.in_git() && self.git_key(&k, m, w) || self.in_tree() && self.tree_key(&k, m, w) { return; }
             match (&k, m.ctrl) {
                 (Key::Command(','), _) => return self.act(Do::Set(crate::settings::Press::Begin(crate::settings::Topic::Common)), w),
                 (Key::Command('n'), _) => return self.act(Do::New(None), w),
@@ -953,6 +953,11 @@ impl App {
     }
     fn edits(&mut self, p: &mut Painter, k: Key, m: Mods, w: &mut Window) {
         if let Key::Text(t) = &k { return self.write(t, true); }
+        // From an empty field one gets to what goes on in the background, and back to the session that it belongs to.
+        if self.focus == Focus::Say && !m.shift && !m.ctrl && !m.alt && self.area.edit.text.is_empty() && self.recall.is_none() {
+            if k == Key::Down && self.tree_in() { return; }
+            if k == Key::Left && self.desk.current().is_some_and(|s| s.agent.is_some()) { return self.act(Do::Into(String::new()), w); }
+        }
         match self.area.press(p, &k, m) { Did::Copy(s) | Did::Cut(s) => { w.copy_text(&s); self.wrote(); } Did::Paste => self.paste(w), Did::Typed => { self.recall = None; self.wrote(); } Did::No if matches!(k, Key::Up | Key::Down) && !m.shift && self.area.edit.range().is_empty() => { self.bring(k == Key::Up); } _ => {} }
     }
     /// Does what's chosen in the menu, which closes. That may open another one.

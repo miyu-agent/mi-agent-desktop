@@ -76,7 +76,7 @@ impl App {
     fn session(&self, s: &Session, inside: f32) -> El {
         let (l, t) = (&self.look, &self.tone);
         let (key, more) = (format!("s-{}", s.id), format!("m-{}", s.id));
-        let on = match &self.desk.next { Some(n) => *n == s.id, None => self.page == Page::Talk && self.desk.now.as_ref() == Some(&s.id) };
+        let on = self.page == Page::Talk && self.desk.now.as_ref() == Some(&s.id);
         let open = self.menu.as_ref().is_some_and(|m| m.from == crate::menu::From::Button(more.clone()));
         let hot = self.hot == key || self.hot == more || open;
         let picked = self.picked.contains(&s.id);
@@ -141,16 +141,15 @@ impl App {
         }
         if v.is_empty() && self.desk.listed { v.push(row().w_full().h(60.0).pl(10.0).center_y().child(self.t(tr("还没有会话"), t.faint))); }
         let dark = self.is_dark();
-        let on = match self.page { Page::Talk if self.is_home() => Some("nav-new"), Page::Talk => None, Page::All => Some("nav-all"), Page::Projects => Some("nav-projects") };
-        let now = self.desk.next.as_ref().or(self.desk.now.as_ref().filter(|_| self.page == Page::Talk)).map(|n| format!("s-{n}"));
-        col().w(w).h(h).key("side").on_press(Do::Nothing)
+        let on = match self.page { Page::Talk if self.is_home() => Some("nav-new".into()), Page::Talk => self.desk.now.as_ref().map(|n| format!("s-{n}")), Page::All => Some("nav-all".into()), Page::Projects => Some("nav-projects".into()) };
+        col().w(w).h(h).key("side").on_press(Do::Nothing).child(mark("side", on.as_deref(), l.r10, t.pick))
             .child(row().w_full().h(HEAD - 2.0 * at.1).pl(FOLD - at.0 + l.h38 + 8.0).pr(8.0).center_y().child(text("LiteMiyu", l.t2, t.ink).bold().shown(if at.1 > 0.0 { 1.0 } else { ((self.slid() - 0.6) / 0.4).clamp(0.0, 1.0) })))
-            .child(col().w_full().px(8.0).pt(2.0).pb(8.0).child(mark("nav", on, l.r10, t.pick))
+            .child(col().w_full().px(8.0).pt(2.0).pb(8.0)
                 .child(nav(Sign::Plus, tr("新建会话"), "Ctrl+N", "nav-new", self.page == Page::Talk && self.is_home(), Do::New(None)))
                 .child(nav(Sign::Find, tr("搜索"), "Ctrl+K", "nav-hunt", false, Do::Hunt))
                 .child(nav(Sign::Chats, tr("全部会话"), "", "nav-all", self.page == Page::All, Do::Page(Page::All)))
                 .child(nav(Sign::Dir, tr("项目"), "", "nav-projects", self.page == Page::Projects, Do::Page(Page::Projects))))
-            .child(col().w_full().grow(1.0).key("list").px(8.0).pb(14.0).scroll(self.list.at).child(mark("list", now.as_deref(), l.r10, t.pick)).children(v))
+            .child(col().w_full().grow(1.0).key("list").px(8.0).pb(14.0).scroll(self.list.at).children(v))
             .children((!self.picked.is_empty() && self.page != Page::All).then(|| row().w_full().px(8.0).child(self.several())))
             .child(row().w_full().h(l.h38 + 16.0).px(8.0).center_y().child(el::el().grow(1.0)).child(self.button(Sign::Gear, l.h38, l.r12, 17.0, "settings", tr("设置（Ctrl+,）"), Do::Set(Press::Begin(Topic::Common)))).child(self.button(if dark { Sign::Sun } else { Sign::Moon }, l.h38, l.r12, 17.0, "look", if dark { tr("换成浅色") } else { tr("换成深色") }, Do::Look)))
     }

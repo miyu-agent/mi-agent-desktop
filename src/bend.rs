@@ -29,7 +29,15 @@ impl Bend {
 pub fn mark<S>(group: &str, chosen: Option<&str>, round: f32, color: Color) -> El<S> { el().key(format!("{MARK}{group}\u{1}{}", chosen.unwrap_or_default())).pin(Some(0.0), Some(0.0), None, None).size(0.0, 0.0).radius(round).fill(color) }
 const MARK: &str = "mark\u{1}";
 
-struct One { key: String, from: [f32; 4], to: [f32; 4], t: f32, shown: f32, used: bool }
+struct One { key: String, from: [f32; 4], to: [f32; 4], t: f32, shown: f32, used: bool, /** It was in sight. */ seen: bool }
+/// Farther than this it doesn't slide, but is there.
+const FAR: f32 = 300.0;
+/// Where one is, and between which heights it's in sight there.
+fn place_of<S>(e: &El<S>, key: &str, clip: (f32, f32)) -> Option<([f32; 4], (f32, f32))> {
+    if e.key == key { return Some((e.rect, clip)); }
+    let c = if e.scroll.is_some() { (clip.0.max(e.rect[1]), clip.1.min(e.rect[1] + e.rect[3])) } else { clip };
+    e.kids.iter().find_map(|k| place_of(k, key, c))
+}
 /// Where all of them are.
 #[derive(Default)]
 pub struct Marks(HashMap<String, One>);
@@ -47,17 +55,21 @@ impl Marks {
             let Some((group, key)) = e.kids[i].key.strip_prefix(MARK).and_then(|k| k.split_once('\u{1}')).map(|(g, k)| (g.to_owned(), k.to_owned())) else { moves |= self.within(&mut e.kids[i], dt, long); continue };
             let (r, at) = (e.rect, e.scroll.unwrap_or(0.0));
             // Where the chosen one is, from the corner of what holds it all.
-            let to = if key.is_empty() { None } else { e.find(&|e| e.key == key).map(|e| [e.rect[0] - r[0], e.rect[1] - r[1] + at, e.rect[2], e.rect[3]]) };
+            let found = if key.is_empty() { None } else { e.kids.iter().find_map(|k| place_of(k, &key, (f32::MIN, f32::MAX))) };
+            let to = found.map(|(q, _)| [q[0] - r[0], q[1] - r[1] + at, q[2], q[3]]);
+            // Something above it that scrolls may hide it.
+            let sight = found.map_or((f32::MIN, f32::MAX), |f| f.1);
+            let seen = found.is_some_and(|(q, c)| q[1] + q[3] > c.0 && q[1] < c.1);
             let motion = qingqi::design::motion() && long > 0.0;
             let old = self.0.get(&group).is_some();
-            let o = self.0.entry(group).or_insert_with(|| One { key: key.clone(), from: to.unwrap_or_default(), to: to.unwrap_or_default(), t: 1.0, shown: to.is_some() as u8 as f32, used: true });
+            let o = self.0.entry(group).or_insert_with(|| One { key: key.clone(), from: to.unwrap_or_default(), to: to.unwrap_or_default(), t: 1.0, shown: to.is_some() as u8 as f32, used: true, seen });
             o.used = true;
             if let Some(to) = to {
                 if o.shown <= 0.0 && old { (o.from, o.to, o.t) = (to, to, 1.0); }
-                else if o.key != key { (o.from, o.to, o.t) = (o.now(), to, 0.0); }
+                else if o.key != key { let from = o.now(); (o.from, o.to, o.t) = if seen && o.seen && (from[1] - to[1]).abs() < FAR { (from, to, 0.0) } else { (to, to, 1.0) }; }
                 // The same one is elsewhere: it isn't left behind.
                 else if o.to != to { let by: [f32; 4] = std::array::from_fn(|i| to[i] - o.to[i]); o.from = std::array::from_fn(|i| o.from[i] + by[i]); o.to = to; }
-                o.key = key;
+                (o.key, o.seen) = (key, seen);
             }
             let want = to.is_some() as u8 as f32;
             if motion { o.t = (o.t + dt / long).min(1.0); o.shown = if want > o.shown { (o.shown + dt / 0.12).min(1.0) } else { (o.shown - dt / 0.12).max(want) }; } else { (o.t, o.shown) = (1.0, want); }
@@ -65,6 +77,7 @@ impl Marks {
             let q = o.now();
             let mut m = std::mem::replace(&mut e.kids[i], col()).shown(o.shown);
             m.rect = [r[0] + q[0], r[1] + q[1] - at, q[2], q[3]];
+            if o.t >= 1.0 { let (a, z) = (m.rect[1].max(sight.0), (m.rect[1] + m.rect[3]).min(sight.1)); m.rect[1] = a; m.rect[3] = (z - a).max(0.0); }
             e.kids[i] = m;
         }
         moves

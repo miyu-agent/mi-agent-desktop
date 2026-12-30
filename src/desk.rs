@@ -38,7 +38,7 @@ pub struct Timer { /** Only once, which the AI has set itself. */ pub once: bool
 pub enum Goes { Runs, Done, Failed, Stopped }
 /// A command in the background, or a subagent.
 #[derive(Clone, PartialEq, Debug)]
-pub struct Job { pub id: String, pub agent: bool, pub title: String, pub command: String, pub goes: Goes, /** How it ended, or what it does right now, as LiteMiyu says it. */ pub said: String, /** In milliseconds since 1970. */ pub since: i64, /** Which subagent it's from. */ pub parent: Option<String>, pub session: String, /** It listens. */ pub talks: bool, /** It does something right now, and doesn't only wait. */ pub works: bool, pub tokens: u64 }
+pub struct Job { pub id: String, pub agent: bool, /** It knows what was said before it was sent out. */ pub fork: bool, pub title: String, pub command: String, pub goes: Goes, /** How it ended, or what it does right now, as LiteMiyu says it. */ pub said: String, /** In milliseconds since 1970. */ pub since: i64, /** How long it took, in milliseconds. */ pub took: u64, /** Which subagent it's from. */ pub parent: Option<String>, pub session: String, /** It listens. */ pub talks: bool, /** It does something right now, and doesn't only wait. */ pub works: bool, pub tokens: u64 }
 /// What one of them wrote, or its end.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Out { pub text: String, /** What was before that isn't there. */ pub cut: bool, /** What there is to say if it's nothing. */ pub note: String, /** When it was asked for. */ at: Instant, asked: bool }
@@ -449,7 +449,7 @@ impl Desk {
             let goes = match str(&j["state"]) { "running" => Goes::Runs, "failed" => Goes::Failed, "stopped" => Goes::Stopped, _ => Goes::Done };
             let agent = j["kind"] == "agent";
             let said = if goes == Goes::Runs { str(&j["status"]) } else { str(&j["label"]).trim_start_matches(['（', '(']).trim_end_matches(['）', ')']) };
-            Job { id: str(&j["job"]).into(), agent, title: str(&j["title"]).into(), command: str(&j["command"]).into(), goes, said: said.into(), since: j["startedAt"].as_i64().unwrap_or(0), parent: j["parent"].as_str().map(str::to_owned), session: str(&j["session"]).into(), talks: j["talkable"] == true, works: j["activity"]["working"] == true, tokens: j["activity"]["tokens"].as_u64().unwrap_or(0) }
+            Job { id: str(&j["job"]).into(), agent, fork: j["fork"] == true, took: j["tookMs"].as_u64().unwrap_or(0), title: str(&j["title"]).into(), command: str(&j["command"]).into(), goes, said: said.into(), since: j["startedAt"].as_i64().unwrap_or(0), parent: j["parent"].as_str().map(str::to_owned), session: str(&j["session"]).into(), talks: j["talkable"] == true, works: j["activity"]["working"] == true, tokens: j["activity"]["tokens"].as_u64().unwrap_or_else(|| s.tasks.iter().find(|o| o.id == str(&j["job"])).map_or(0, |o| o.tokens)) }
         }).collect();
         // What it wrote last is still to be read, and what a subagent says changes with what it does.
         s.outs.retain(|k, _| new.iter().any(|n| n.id == *k));

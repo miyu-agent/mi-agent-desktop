@@ -34,6 +34,7 @@ mod settings;
 mod sides;
 mod signs;
 mod talk;
+mod tree;
 mod turns;
 mod view;
 mod web;

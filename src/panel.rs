@@ -1,12 +1,14 @@
 //! What's at the right: what goes on in the background, the repository, what's in the context, and what's looked at. Where there's no room beside the conversation, it lies over it.
 
+use std::collections::BTreeSet;
+
 use qingqi::el::{self, Cut, col, row, text};
 use qingqi::scroll::Scroll;
 
 use crate::app::{App, Do, LEAST};
 use crate::bend::{Bend, mark};
 use crate::changes::Bench;
-use crate::desk::{Goes, Job, Session};
+use crate::desk::{Job, Session};
 use crate::flow::Flow;
 use crate::leaf::{Go, Leaf, Past, TURNS};
 use crate::signs::Sign;
@@ -26,35 +28,18 @@ const TABS: [(Tab, &str, Sign, &str, &str); 5] = [
 ];
 
 pub struct Panel {
-    pub tab: Tab, /** The command whose output is shown, and whether all those that are over are. */ pub open: Option<String>, pub all: bool,
+    pub tab: Tab, /** The command whose output is shown. */ pub open: Option<String>, /** The rows of the tree that are folded or open, other than they'd be by themselves, and the one the keys go from. */ pub flip: BTreeSet<String>, pub at: Option<String>,
     pub scroll: Scroll, /** It lies over the rest. */ pub over: bool, /** How far it's out, beside the conversation and over it. */ pub slide: Bend, pub drawer: Bend,
     /** What's looked at, what was before it and after it, with how far that was scrolled, and the page one came from to all that. */ pub leaf: Option<Leaf>, pub was: Vec<(Go, f32)>, pub next: Vec<(Go, f32)>, pub from: Option<Tab>, pub flow: Flow,
     /** The turns that changed files while nothing is looked at, what they were read for, and what isn't there. So many of them are shown. */ pub past: Option<((String, usize), Vec<Past>, String)>, pub shown: usize,
     /** What the page about the repository has of its own. */ pub bench: Bench,
 }
 impl Panel {
-    pub fn new(out: bool) -> Self { Panel { tab: Tab::Tasks, open: None, all: false, scroll: Scroll::default(), over: false, slide: Bend::new(out as u8 as f32, 0.24), drawer: Bend::new(0.0, 0.26), leaf: None, was: vec![], next: vec![], from: None, flow: Flow::default(), past: None, shown: TURNS, bench: Bench::default() } }
+    pub fn new(out: bool) -> Self { Panel { tab: Tab::Tasks, open: None, flip: BTreeSet::new(), at: None, scroll: Scroll::default(), over: false, slide: Bend::new(out as u8 as f32, 0.24), drawer: Bend::new(0.0, 0.26), leaf: None, was: vec![], next: vec![], from: None, flow: Flow::default(), past: None, shown: TURNS, bench: Bench::default() } }
 }
 
 /// How wide a short text is, about: letters that fill a square, and others.
 pub fn about(s: &str, size: f32) -> f32 { s.chars().map(|c| if c.is_ascii() { size * 0.58 } else { size }).sum() }
-
-/// In which order they stand, and how far each is in: those that run come first, and what one of them has begun comes right after it. Of the commands that are over only the last is there unless `all` are wanted; how many aren't is said as well.
-fn order(v: &[Job], all: bool) -> (Vec<(usize, &Job)>, usize) {
-    let top = |j: &Job| j.parent.as_ref().is_none_or(|p| !v.iter().any(|o| o.id == *p));
-    fn under<'a>(v: &'a [Job], j: &'a Job, deep: usize, out: &mut Vec<(usize, &'a Job)>) {
-        out.push((deep, j));
-        if deep < 8 { for c in v.iter().filter(|c| c.parent.as_deref() == Some(&j.id)) { under(v, c, deep + 1, out); } }
-    }
-    let mut out = vec![];
-    for j in v.iter().filter(|j| top(j) && j.goes == Goes::Runs) { under(v, j, 0, &mut out); }
-    let over: Vec<&Job> = v.iter().rev().filter(|j| top(j) && j.goes != Goes::Runs).collect();
-    let (agents, commands): (Vec<&Job>, Vec<&Job>) = over.into_iter().partition(|j| j.agent);
-    for j in agents { under(v, j, 0, &mut out); }
-    let left = if all { 0 } else { commands.len().saturating_sub(1) };
-    for j in commands.iter().take(commands.len() - left) { under(v, j, 0, &mut out); }
-    (out, left)
-}
 
 impl App {
     /// How wide it is beside the conversation.
@@ -79,49 +64,8 @@ impl App {
         let e = col().w(w).h(h).key("panel").on_press(Do::Nothing).child(head);
         match n.tab { Tab::Git => e.child(self.changes(w, h - HEAD)), Tab::Tasks => e.child(self.tasks(w)), Tab::Context => e.child(self.context(w)), Tab::File => self.leaf(e, w, h), Tab::Web => e.child(self.web_page(w)) }
     }
-    fn tasks(&self, w: f32) -> El {
-        let (l, t) = (&self.look, &self.tone);
-        let Some(s) = self.desk.root() else { return col() };
-        let (v, left) = order(&s.tasks, self.panel.all);
-        if v.is_empty() { return self.nothing(tr("没有后台任务\n后台命令和子代理会显示在这里"), None); }
-        let mut e = col().w_full().grow(1.0).key("tasks").px(8.0).pb(14.0).scroll(self.panel.scroll.at);
-        // Whose they are, once there's more than one to talk to.
-        let now = self.desk.now.as_deref();
-        if v.iter().any(|(_, j)| j.agent) {
-            let on = now == Some(&s.id);
-            let agent = s.tasks.iter().find(|j| self.desk.current().and_then(|c| c.agent.as_ref()).is_some_and(|a| a.1 == j.id)).map(|j| format!("job-{}", j.id));
-            e = e.child(mark("agents", Some(if on { "job-main" } else { agent.as_deref().unwrap_or("") }), l.r10, t.pick));
-            e = e.child(col().w_full().pb(1.0).child(row().key("job-main").label(tr("主会话")).w_full().h(l.h34).px(10.0).gap(10.0).radius(l.r10).center_y().hover(if on { [0; 4] } else { t.over }).on_press(Do::Into(String::new())).child(self.sign(Sign::Chats, 15.0, t.dim)).child(self.t(tr("主会话"), t.ink).grow(1.0))));
-        }
-        for (deep, j) in v { e = e.child(self.job(s, j, deep, w)); }
-        if left > 0 { e = e.child(row().key("jobs-all").label(tr("展开")).w_full().h(l.h34).px(10.0).gap(10.0).radius(l.r10).center_y().hover(t.over).on_press(Do::Ended).child(self.sign(Sign::Right, 12.0, t.faint)).child(self.small(tr!("展开 {} 个已结束的命令", left), t.dim))); }
-        if s.lost_tasks > 0 { e = e.child(row().w_full().h(30.0).px(10.0).center_y().child(self.small(tr!("更早的 {} 个没有列出", s.lost_tasks), t.faint))); }
-        e
-    }
-    fn job(&self, s: &Session, j: &Job, deep: usize, w: f32) -> El {
-        let (l, t) = (&self.look, &self.tone);
-        let (key, stop) = (format!("job-{}", j.id), format!("stop-{}", j.id));
-        let runs = j.goes == Goes::Runs;
-        let hot = self.hot == key || self.hot == stop;
-        let on = j.agent && self.desk.current().and_then(|c| c.agent.as_ref()).is_some_and(|a| a.1 == j.id);
-        let sign = match j.goes { Goes::Runs if !j.agent || j.works => self.spin(15.0), Goes::Runs => self.sign(Sign::Clock, 15.0, t.dim), Goes::Done => self.sign(Sign::Tick, 15.0, t.dim), Goes::Failed => self.sign(Sign::Close, 14.0, t.bad), Goes::Stopped => self.sign(Sign::No, 14.0, t.dim) };
-        let time = if runs { crate::say::clock(((crate::talk::now() as i64 - j.since).max(0) / 1000) as u64) } else { String::new() };
-        let end = if hot && runs { self.button(Sign::Close, 26.0, l.r6, 13.0, &stop, tr("停止"), Do::Halt(j.id.clone())) } else { row().h(26.0).center_y().child(self.small(time, t.dim)) };
-        // What it does, or how it ended, and what that was.
-        let one = |s: &str| s.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default().to_owned();
-        let about = if j.agent { [j.said.clone(), if j.tokens > 0 { crate::say::count(j.tokens) } else { String::new() }].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(crate::say::SEP) } else if runs { one(&j.command) } else { j.said.clone() };
-        let title = if j.title.trim().is_empty() { one(&j.command) } else { one(&j.title) };
-        let inner = 10.0 + deep as f32 * 18.0;
-        let line = text(about, l.t4, if j.goes == Goes::Failed { t.bad } else { t.dim }).cut(Cut::End);
-        let e = col().key(&*key).label(&*title).w_full().pl(inner).pr(6.0).py(5.0).radius(l.r10).hover(if on { [0; 4] } else { t.over }).on_press(if j.agent { Do::Into(j.id.clone()) } else { Do::Peek(j.id.clone()) })
-            .child(row().w_full().h(26.0).gap(10.0).center_y().child(row().w(15.0).center().child(sign)).child(self.t(title, t.ink).grow(1.0)).child(end))
-            .child(row().w_full().pl(25.0).pb(2.0).child(if j.agent || !runs { line } else { line.mono() }));
-        let mut e = col().w_full().pb(1.0).child(e);
-        if self.panel.open.as_ref() == Some(&j.id) { e = e.child(self.output(s, j, w - 16.0 - inner)); }
-        e
-    }
     /// All of a command, and the end of what it wrote.
-    fn output(&self, s: &Session, j: &Job, w: f32) -> El {
+    pub fn output(&self, s: &Session, j: &Job, w: f32) -> El {
         let (l, t) = (&self.look, &self.tone);
         let out = s.outs.get(&j.id);
         let all = out.map(|o| told(&o.text)).unwrap_or_default();
@@ -164,16 +108,6 @@ pub fn told(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn job(id: &str, agent: bool, goes: Goes, parent: Option<&str>) -> Job { Job { id: id.into(), agent, title: id.into(), command: String::new(), goes, said: String::new(), since: 0, parent: parent.map(str::to_owned), session: String::new(), talks: false, works: false, tokens: 0 } }
-    #[test]
-    fn what_runs_comes_first() {
-        let v = [job("j1", false, Goes::Done, None), job("j2", true, Goes::Runs, None), job("j2.1", false, Goes::Done, Some("j2")), job("j3", false, Goes::Failed, None), job("j4", false, Goes::Runs, None), job("j5", false, Goes::Runs, Some("j9"))];
-        let ids = |all| { let (v, n) = order(&v, all); (v.iter().map(|(d, j)| format!("{d}{}", j.id)).collect::<Vec<_>>().join(" "), n) };
-        assert_eq!(ids(false), ("0j2 1j2.1 0j4 0j5 0j3".into(), 1));
-        assert_eq!(ids(true), ("0j2 1j2.1 0j4 0j5 0j3 0j1".into(), 0));
-        // One that's its own parent isn't there forever.
-        assert_eq!(order(&[job("a", true, Goes::Runs, Some("b")), job("b", true, Goes::Runs, Some("a"))], true).0.len(), 0);
-    }
     #[test]
     fn output_is_read_like_in_a_terminal() { assert_eq!(told("\u{1b}[1;31m错\u{1b}[0m\r\n 1%\r 50%\r100%\n\u{1b}]0;x\u{7}好\u{1b}(B"), "错\n100%\n好"); }
 }
