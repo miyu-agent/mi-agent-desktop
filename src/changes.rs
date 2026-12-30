@@ -60,18 +60,20 @@ impl App {
         if r.behind > 0 { top = top.child(self.small(format!("落后 {} 个提交", r.behind), t.dim)); }
         if let Some((n, _, new)) = r.pushes().filter(|p| p.0 > 0 || p.2) { top = top.child(self.act_on(Some(Sign::Send), if n > 0 { format!("推送 {n} 个提交") } else if new { "推送这个分支".into() } else { String::new() }, "git-push", Do::Push)); }
         out.push(top);
-        if r.files.is_empty() { out.push(self.nothing("没有还没提交的改动", None)); return out; }
-        let on = r.files.iter().filter(|f| !self.git.off.contains(&f.path)).count();
-        let sum = r.files.iter().filter_map(|f| f.lines).reduce(|a, b| (a.0 + b.0, a.1 + b.1));
-        let state = if on == 0 { 0 } else if on == r.files.len() { 2 } else { 1 };
-        out.push(row().w_full().h(32.0).pl(14.0).pr(8.0).gap(8.0).center_y().child(self.tick(state, "git-all", "全部", Do::CheckAll)).child(self.small(format!("{} 个文件", r.files.len()), t.dim)).children(self.count_of(sum)).child(el::el().grow(1.0)).child(self.act_on(Some(Sign::Diff), "全部差异", "git-diff", Do::AllChanges)));
+        // One file can be there twice: what's prepared of it, with a tick, and what isn't.
+        let files: Vec<(&File, bool)> = r.staged.iter().map(|f| (f, true)).chain(r.torn.iter().chain(&r.files).map(|f| (f, false))).collect();
+        if files.is_empty() { out.push(self.nothing("没有还没提交的改动", None)); return out; }
+        let on = r.staged.len();
+        let sum = files.iter().filter_map(|f| f.0.lines).reduce(|a, b| (a.0 + b.0, a.1 + b.1));
+        let state = if on == 0 { 0 } else if on == files.len() { 2 } else { 1 };
+        out.push(row().w_full().h(32.0).pl(14.0).pr(8.0).gap(8.0).center_y().child(self.tick(state, "git-all", "全部", Do::CheckAll)).child(self.small(format!("{} 个文件", files.len()), t.dim)).children(self.count_of(sum)).child(el::el().grow(1.0)).child(self.act_on(Some(Sign::Diff), "全部差异", "git-diff", Do::AllChanges)));
         // Only those in sight are there.
         let foot = self.look.t3 * 1.55 * LINES + 18.0 + 9.0 + l.h36 + 26.0;
         let room = (h - 36.0 - 32.0 - foot).max(FILE * 2.0);
         let at = self.panel.scroll.at;
-        let from = ((at / FILE).floor().max(0.0) as usize).min(r.files.len());
-        let to = (from + (room / FILE) as usize + 2).min(r.files.len());
-        out.push(col().w_full().grow(1.0).key("shelf").px(8.0).scroll(at).child(el::el().h(from as f32 * FILE).w_full()).children(r.files[from..to].iter().map(|f| self.changed(f))).child(el::el().h((r.files.len() - to) as f32 * FILE + 8.0).w_full()));
+        let from = ((at / FILE).floor().max(0.0) as usize).min(files.len());
+        let to = (from + (room / FILE) as usize + 2).min(files.len());
+        out.push(col().w_full().grow(1.0).key("shelf").px(8.0).scroll(at).child(el::el().h(from as f32 * FILE).w_full()).children(files[from..to].iter().map(|f| self.changed(f.0, f.1))).child(el::el().h((files.len() - to) as f32 * FILE + 8.0).w_full()));
         // What it's to say.
         let ready = on > 0 && !self.words.edit.text.trim().is_empty() && busy.is_none();
         let word = format!("提交 {on} 个文件");
@@ -89,15 +91,16 @@ impl App {
         let e = match state { 0 => e.border(a(t.ink, 0.35)), 1 => e.fill(t.accent).child(el::el().size(8.0, 2.0).radius(1.0).fill(t.on)), _ => e.fill(t.accent).child(self.sign(Sign::Tick, 12.0, t.on)) };
         row().size(24.0, 28.0).center().key(key).label(label).on_press(act).child(e)
     }
-    fn changed(&self, f: &File) -> El {
+    fn changed(&self, f: &File, on: bool) -> El {
         let (l, t) = (&self.look, &self.tone);
-        let (key, drop, tick) = (format!("f-{}", f.path), format!("fd-{}", f.path), format!("fc-{}", f.path));
+        let side = if on { "s" } else { "" };
+        let (key, drop, tick) = (format!("f{side}-{}", f.path), format!("fd-{}", f.path), format!("fc{side}-{}", f.path));
+        let of = Of { commit: None, staged: on, path: f.path.clone() };
         let hot = self.hot == key || self.hot == drop || self.hot == tick;
         let (n, d) = apart(&f.path);
-        let on = !self.git.off.contains(&f.path);
-        let end = if hot && self.git.busy.is_none() { vec![self.button(Sign::Undo, 26.0, l.r6, 13.0, &drop, "放弃这个文件的改动", Do::Drop(f.path.clone()))] } else { self.count_of(f.lines) };
-        row().key(key).label(n).w_full().h(FILE).pl(6.0).pr(6.0).gap(6.0).radius(l.r10).center_y().hover(t.over).on_press(Do::See(Of { commit: None, path: f.path.clone() }))
-            .child(self.tick(if on { 2 } else { 0 }, &tick, n, Do::Check(f.path.clone()))).child(self.letter(f.how))
+        let end = if hot && !on && f.how != How::Torn && self.git.busy.is_none() { vec![self.button(Sign::Undo, 26.0, l.r6, 13.0, &drop, "放弃这个文件的改动", Do::Drop(f.path.clone()))] } else { self.count_of(f.lines) };
+        row().key(key).label(n).w_full().h(FILE).pl(6.0).pr(6.0).gap(6.0).radius(l.r10).center_y().hover(t.over).on_press(Do::See(of.clone()))
+            .child(self.tick(if on { 2 } else { 0 }, &tick, n, Do::Check(of))).child(self.letter(f.how))
             .child(row().grow(1.0).gap(7.0).center_y().child(text(n, l.t3, if on { t.ink } else { t.dim }).cut(Cut::Middle)).children((!d.is_empty()).then(|| text(d, l.t4, t.faint).cut(Cut::Path)))).children(end)
     }
     pub fn commits(&self) -> El {
@@ -117,7 +120,7 @@ impl App {
                     if v.is_empty() { e = e.child(row().h(FILE).pl(30.0).center_y().child(self.small("没有改动文件", t.faint))); }
                     for f in v.iter().take(300) {
                         let (n, d) = apart(&f.path);
-                        e = e.child(row().key(format!("cf-{}-{}", c.id, f.path)).label(n).w_full().h(FILE).pl(26.0).pr(10.0).gap(6.0).radius(l.r10).center_y().hover(t.over).on_press(Do::See(Of { commit: Some(c.id.clone()), path: f.path.clone() }))
+                        e = e.child(row().key(format!("cf-{}-{}", c.id, f.path)).label(n).w_full().h(FILE).pl(26.0).pr(10.0).gap(6.0).radius(l.r10).center_y().hover(t.over).on_press(Do::See(Of { commit: Some(c.id.clone()), staged: false, path: f.path.clone() }))
                             .child(self.letter(f.how)).child(row().grow(1.0).gap(7.0).center_y().child(text(n, l.t3, t.ink).cut(Cut::Middle)).children((!d.is_empty()).then(|| text(d, l.t4, t.faint).cut(Cut::Path)))).children(self.count_of(f.lines)));
                     }
                     if v.len() > 300 { e = e.child(row().h(FILE).pl(30.0).center_y().child(self.small(format!("另外 {} 个文件没有列出", v.len() - 300), t.faint))); }

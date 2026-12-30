@@ -86,7 +86,8 @@ pub fn branches(g: &Git, find: &str) -> Vec<Row> {
     let far: Vec<Row> = r.far.iter().filter(has).map(|b| tick(b, false, Cmd::Switch(b.clone()))).collect();
     if !far.is_empty() { v.push(Row::Head("只在远程仓库里".into())); v.extend(far); }
     if !f.is_empty() && !r.branches.iter().any(|b| b == f) { if !v.is_empty() { v.push(Row::Line); } v.push(entry(format!("新建分支 {f}"), Sign::Plus, Cmd::NewBranch(f.into()))); }
-    if f.is_empty() && !r.files.is_empty() { if !v.is_empty() { v.push(Row::Line); } v.push(with(entry("看没提交的改动", Sign::Diff, Cmd::Changes), |e| e.key = format!("{} 个文件", r.files.len()))); }
+    let n = r.staged.len() + r.torn.len() + r.files.len();
+    if f.is_empty() && n > 0 { if !v.is_empty() { v.push(Row::Line); } v.push(with(entry("看没提交的改动", Sign::Diff, Cmd::Changes), |e| e.key = format!("{n} 个文件"))); }
     v
 }
 pub fn usage(s: &Session) -> Vec<Row> {

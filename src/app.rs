@@ -44,7 +44,7 @@ pub enum Page { Talk, All, Projects }
 pub enum Focus { Say, Find, /** What a commit is to say. */ Words }
 /// What a press does.
 #[derive(Clone, PartialEq, Debug)]
-pub enum Do { Nothing, Side, Veil, /** The edge of what's at the left, or at the right. */ Grip(bool), Look, New(Option<String>), Page(Page), Open(String), More(String), Project(String), AddProject, Say, Attach, Model, Send, Stop, Unsay(usize), Unfile(usize), Where, Preset, Usage, Bottom, Jump(u32), Filter(u8), Find, Name, No, Yes, Entry(usize, usize), Restart, Again, Timer, Unedit, Show(PathBuf), /** Opens it with the program that's for it. */ Outside(PathBuf), PinAll, DeleteAll, PickNone, /** What's looked for in a menu is written there. */ Seek, /** One of the list of what was typed. */ Said(usize), Unpick, /** What's at the right. */ Panel, Tab(Tab), /** What goes on in the background, wherever that's shown. */ Tasks, /** The output of a command. */ Peek(String), /** The conversation of a subagent, or the one it's from. */ Into(String), Halt(String), Ended, Whole(String), Take(String), Shut, /** The branches there are. */ Branch, /** One file is to be committed, or not, and all of them. */ Check(String), CheckAll, /** How one has changed. */ See(Of), /** What's in a commit. */ Unfold(String), Drop(String), AllChanges, Words, WriteWords, Commit, Push, Init, /** Shows how a file has changed, or what's in it. */ Flip, /** Shows what there is of one sort in the context, and all of that. */ Sort(Sort), SortAll, /** Every part of it as it's sent, from this one on. */ Raw(usize), RawAt(usize), RawOnly(u8), RawCopy, /** A command, as if it had been typed. */ Order(&'static str) }
+pub enum Do { Nothing, Side, Veil, /** The edge of what's at the left, or at the right. */ Grip(bool), Look, New(Option<String>), Page(Page), Open(String), More(String), Project(String), AddProject, Say, Attach, Model, Send, Stop, Unsay(usize), Unfile(usize), Where, Preset, Usage, Bottom, Jump(u32), Filter(u8), Find, Name, No, Yes, Entry(usize, usize), Restart, Again, Timer, Unedit, Show(PathBuf), /** Opens it with the program that's for it. */ Outside(PathBuf), PinAll, DeleteAll, PickNone, /** What's looked for in a menu is written there. */ Seek, /** One of the list of what was typed. */ Said(usize), Unpick, /** What's at the right. */ Panel, Tab(Tab), /** What goes on in the background, wherever that's shown. */ Tasks, /** The output of a command. */ Peek(String), /** The conversation of a subagent, or the one it's from. */ Into(String), Halt(String), Ended, Whole(String), Take(String), Shut, /** The branches there are. */ Branch, /** One file is to be committed, or not, and all of them. */ Check(Of), CheckAll, /** How one has changed. */ See(Of), /** What's in a commit. */ Unfold(String), Drop(String), AllChanges, Words, WriteWords, Commit, Push, Init, /** Shows how a file has changed, or what's in it. */ Flip, /** Shows what there is of one sort in the context, and all of that. */ Sort(Sort), SortAll, /** Every part of it as it's sent, from this one on. */ Raw(usize), RawAt(usize), RawOnly(u8), RawCopy, /** A command, as if it had been typed. */ Order(&'static str) }
 #[derive(Clone, PartialEq, Debug)]
 pub enum Dialog { Undo { id: String, turn: i64, turns: usize }, Redo { id: String, key: u32, turns: usize }, Delete(String), DeleteAll(Vec<String>), Rename(String), Costs { id: String, preset: String, text: String }, /** So many sessions are at work where the files will be others. */ Switch(Op, usize), /** Where to, how many, and whether the branch is new there. */ Push { to: String, n: u32, new: bool }, DropFile(git::File), /** What git had to say. */ Said(String), /** So many sessions are at work. */ Quit(usize), Picture(PathBuf), /** Commands and keys. */ Help, /** Every part of the context. */ Raw }
 /// A message that's written anew: whose it is, and what was in the field before.
@@ -559,24 +559,30 @@ impl App {
             Do::AddProject => self.pick(Pick::Dir, w),
             Do::Say => self.focus = Focus::Say,
             Do::Attach => { let said = self.desk.current().is_some_and(|s| !s.turns.is_empty()); self.drop("attach", Side::Above, menu::attach(said)); }
-            Do::Check(p) => { keep::toggle(&mut self.git.off, &p); }
-            Do::CheckAll => { let all: Vec<String> = self.git.repo().map(|r| r.files.iter().map(|f| f.path.clone()).collect()).unwrap_or_default(); self.git.off = if self.git.off.is_empty() { all } else { vec![] }; }
+            Do::Check(of) => if let Some(f) = self.git.file(&of).cloned() { self.git.act(if of.staged { Op::Unstage(vec![f]) } else { Op::Stage(vec![f]) }); },
+            Do::CheckAll => if let Some(r) = self.git.repo() {
+                // What looks like it holds a secret has to be chosen by itself.
+                let shut = Git::risky(&r.files);
+                let v: Vec<_> = r.files.iter().filter(|f| !shut.contains(&f.path)).cloned().collect();
+                let op = if v.is_empty() { Op::Unstage(r.staged.clone()) } else { Op::Stage(v) };
+                self.git.act(op);
+            },
             Do::Unfold(id) => self.git.unfold(&id),
             Do::See(of) => if let (Some(f), Some(r)) = (self.git.file(&of).cloned(), self.git.repo()) {
-                let (root, unborn, t, w) = (r.root.clone(), r.unborn, self.to.clone(), self.waker.clone());
+                let (root, t, w) = (r.root.clone(), self.to.clone(), self.waker.clone());
                 std::thread::spawn(move || {
-                    let s = turns::patch(&f, &git::diff(&root, &f, of.commit.as_deref(), unborn), false);
+                    let s = turns::patch(&f, &git::diff(&root, &f, &of), false);
                     let at = Some(root.join(&f.path)).filter(|p| of.commit.is_none() && p.exists());
                     let name = f.path.rsplit('/').next().unwrap_or_default().to_owned();
                     if t.send(Msg::Seen(name, at, s)).is_ok() { w.wake(); }
                 });
             },
             Do::AllChanges => self.cmd(Cmd::Changes, w),
-            Do::Drop(p) => self.dialog = self.git.file(&Of { commit: None, path: p }).cloned().map(Dialog::DropFile),
+            Do::Drop(path) => self.dialog = self.git.file(&Of { path, ..Of::default() }).cloned().map(Dialog::DropFile),
             Do::Words => self.focus = Focus::Words,
             Do::WriteWords => {
                 let model = self.desk.root().map_or(String::new(), |s| s.model.now.clone());
-                self.git.act(Op::Words { files: self.git.picked(), agent: self.set.agent.clone(), model });
+                self.git.act(Op::Words { agent: self.set.agent.clone(), model });
             }
             Do::Commit => self.commit_now(),
             Do::Push => self.dialog = self.git.repo().and_then(|r| r.pushes()).map(|(n, to, new)| Dialog::Push { to, n, new }),
@@ -629,7 +635,7 @@ impl App {
             Some(Dialog::Quit(_)) => w.close(),
             Some(Dialog::Switch(op, _)) => self.git.act(op),
             Some(Dialog::Push { .. }) => self.git.act(Op::Push),
-            Some(Dialog::DropFile(f)) => self.git.act(Op::Drop(f)),
+            Some(Dialog::DropFile(f)) => self.git.act(Op::Drop(vec![f])),
             Some(Dialog::Said(_)) => {}
             Some(Dialog::Picture(_) | Dialog::Help | Dialog::Raw) | None => {}
         }
@@ -670,7 +676,7 @@ impl App {
             Cmd::NewBranch(b) => self.go_to(Op::Branch(b)),
             Cmd::Changes => if let Some(r) = self.git.repo().cloned() {
                 let (t, w) = (self.to.clone(), self.waker.clone());
-                std::thread::spawn(move || { let s = git::told(&r); if t.send(Msg::Changes(r.files.len(), s)).is_ok() { w.wake(); } });
+                std::thread::spawn(move || { let s = git::told(&r); if t.send(Msg::Changes(r.staged.len() + r.torn.len() + r.files.len(), s)).is_ok() { w.wake(); } });
             },
             Cmd::Copy => { self.queue.push(In::Key(Key::Command('c'), Mods { ctrl: true, ..Mods::default() })); }
             Cmd::All(false) if self.in_leaf => if let Some((_, v)) = reads(&self.dialog, &self.raw, &self.panel.leaf, self.panel.tab) { self.panel.flow.all(v); },
@@ -1088,12 +1094,10 @@ impl App {
         self.git.look(&d);
     }
     fn commit_now(&mut self) {
-        let files = self.git.picked();
         let text = self.words.edit.text.trim().to_owned();
-        if files.is_empty() { return self.tell("没有选中文件"); }
+        if self.git.repo().is_none_or(|r| r.staged.is_empty()) { return self.tell("没有选中文件"); }
         if text.is_empty() { self.focus = Focus::Words; return self.tell("先写提交说明"); }
-        let all = self.git.off.is_empty();
-        self.git.act(Op::Commit { files, text, all });
+        self.git.act(Op::Commit { text, all: None, amend: false, push: false });
     }
     /// What a commit is to say is being written.
     fn in_words(&self) -> bool { self.focus == Focus::Words && self.panel.tab == Tab::Git && self.dialog.is_none() && self.picker.is_none() && self.has_out() && self.rect("words").is_some() }
