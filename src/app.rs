@@ -1155,15 +1155,14 @@ impl App {
     fn is_slim(&self) -> bool { self.size.0 < self.look.n.narrow }
     /// How wide the sidebar is when it's out.
     pub fn wide(&self) -> f32 { self.look.n.side.min(self.size.0 * 0.5) }
-    /// Has the sidebar go where it belongs. Where what's beside it would have to be laid out anew all the time, it's there at once.
+    /// Has both sides go where they belong. What's between them is laid out anew all the while.
     fn slides(&mut self) {
         let to = (!self.is_slim() && self.keep.side) as u8 as f32;
-        // Beside a conversation that's as wide as ever it slides, too.
         let right = (self.has_panel() && self.fits() && self.keep.panel) as u8 as f32;
         if self.fits() { self.panel.over = false; }
         if !self.has_panel() { self.panel.over = false; }
-        if self.size.0 - self.wide() - self.panel_wide() >= self.look.n.column && self.has_panel() { self.panel.slide.go(right); } else { self.panel.slide.put(right); }
-        if self.size.0 - self.wide() >= self.look.n.column && !self.is_slim() { self.slide.go(to); } else { self.slide.put(to); }
+        self.panel.slide.go(right);
+        self.slide.go(to);
     }
     fn shape(&self, high: f32) -> Shape {
         let (w, h) = self.size;

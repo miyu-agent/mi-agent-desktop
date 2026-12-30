@@ -182,7 +182,7 @@ fn guess(turns: &[Turn]) -> Vec<Bit> {
         for p in &t.parts {
             match p {
                 Part::Say(t) => out.push(Bit::new(Sort::Say, line(t), t.as_str())),
-                Part::User(t) => out.push(Bit::new(Sort::User, line(t), t.as_str())),
+                Part::User(t, _) => out.push(Bit::new(Sort::User, line(t), t.as_str())),
                 Part::Note { how: Tell::Packed, .. } => out.clear(),
                 Part::Note { .. } => {}
                 Part::Steps { v, .. } => for s in v {

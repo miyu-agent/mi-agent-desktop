@@ -138,7 +138,7 @@ pub fn turn(w: &mut Way, t: &Turn, last: bool, live: bool, waits: bool, shown: i
         let n = i as u32 + 1;
         match part {
             Part::Say(s) => { let v = md::read(s); let last = v.len(); for (j, b) in v.iter().enumerate() { put(w, n, j as u32, hash(&(b, j == 0, j + 1 == last, w.state(b))), Fold::No, &mut |p| p.answer(b, j == 0, j + 1 == last)); } }
-            Part::User(s) => put(w, n, 0, hash(&(2, s)), Fold::No, &mut |p| p.asked(s, &[], false)),
+            Part::User(s, f) => put(w, n, 0, hash(&(2, s, f.iter().map(|f| (&f.name, f.src.as_ref().and_then(|p| w.pics.of(p)).map(|s| s.id))).collect::<Vec<_>>())), Fold::No, &mut |p| p.asked(s, f, false)),
             Part::Note { how: Tell::Woke, text, .. } => came(w, &mut put, t, n, 0, text, shown(i, Fold::Note(0))),
             Part::Note { how, text, .. } => put(w, n, 0, hash(&(how, text)), Fold::No, &mut |p| p.note(*how, text)),
             Part::Steps { v, span: s, .. } => {

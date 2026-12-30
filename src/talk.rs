@@ -23,7 +23,7 @@ pub struct Step { pub id: String, pub kind: Kind, pub title: String, /** That's 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Tell { /** Something goes on. */ Busy, Packed, Info, Warn, Woke }
 #[derive(Clone, Debug)]
-pub enum Part { Steps { v: Vec<Step>, /** What the user wants, if they've said. */ open: Option<bool>, /** When it began and when the last of it was over, in milliseconds. */ span: (f64, f64) }, Say(String), /** The user again, in the middle of a turn. */ User(String), Note { how: Tell, text: String, /** Which packing it's about. */ id: String } }
+pub enum Part { Steps { v: Vec<Step>, /** What the user wants, if they've said. */ open: Option<bool>, /** When it began and when the last of it was over, in milliseconds. */ span: (f64, f64) }, Say(String), /** The user again, in the middle of a turn. */ User(String, Vec<File>), Note { how: Tell, text: String, /** Which packing it's about. */ id: String } }
 #[derive(Clone, PartialEq, Debug)]
 pub struct Fail { pub class: String, pub title: String, pub about: String }
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -45,10 +45,10 @@ pub fn paper(title: &str, turns: &[Turn]) -> String {
         }
         let mut said = false;
         for p in &t.parts {
-            if !said && !matches!(p, Part::User(_) | Part::Note { .. }) { said = true; o += "\n## 回答\n"; }
+            if !said && !matches!(p, Part::User(..) | Part::Note { .. }) { said = true; o += "\n## 回答\n"; }
             match p {
                 Part::Say(s) => { write!(o, "\n{}\n", s.trim()).ok(); }
-                Part::User(s) => { write!(o, "\n## 你\n\n{}\n", s.trim()).ok(); said = false; }
+                Part::User(s, f) => { let f: Vec<String> = f.iter().map(|f| format!("[{}]", f.name)).collect(); let s = [s.trim(), &f.join(" ")].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n"); write!(o, "\n## 你\n\n{s}\n").ok(); said = false; }
                 Part::Note { text, .. } => { write!(o, "\n{}", quote(text)).ok(); }
                 Part::Steps { v, .. } => {
                     o.push('\n');
@@ -65,7 +65,7 @@ pub fn paper(title: &str, turns: &[Turn]) -> String {
     o
 }
 /// Numbers for turns.
-fn key() -> u32 { static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1); NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) }
+pub fn key() -> u32 { static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1); NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) }
 
 impl Turn {
     pub fn new(from: From) -> Self { Turn { key: key(), id: None, from, parts: vec![], end: None, fail: None, wide: vec![], made: None, age: 0 } }
@@ -111,6 +111,8 @@ impl Turn {
 impl Step {
     fn end(&mut self, to: State) { if let Some(t) = self.since.take() && self.took.is_none() { self.took = Some(t.elapsed().as_secs_f32()); } self.state = to; }
     pub fn is_on(&self) -> bool { matches!(self.state, State::Prepares | State::Runs) }
+    /// It's done, and the model waits for that.
+    pub fn is_run(&self) -> bool { self.state == State::Runs && self.kind != Kind::Think }
 }
 /// How long steps took from the first to the last, in seconds: with what went on between them, if that's known.
 pub fn span(v: &[Step], (from, to): (f64, f64)) -> f32 { if from > 0.0 && to > from { ((to - from) / 1e3) as f32 } else { v.iter().filter_map(|s| s.took).sum() } }
@@ -188,11 +190,11 @@ pub fn take(turns: &mut Vec<Turn>, u: &Value, live: bool) -> bool {
                 if woke["inTurn"] == true || !t.parts.is_empty() { for s in v { t.parts.push(Part::Note { how: Tell::Woke, text: s, id: String::new() }); } }
                 else if let From::Woke(o) = &mut t.from { o.extend(v); } else if t.from == From::Nobody { t.from = From::Woke(v); }
                 else { for s in v { t.parts.push(Part::Note { how: Tell::Woke, text: s, id: String::new() }); } }
-            } else if !t.parts.is_empty() { t.parts.push(Part::User(file.map_or_else(text, |f| f.name))); }
+            } else if !t.parts.is_empty() { match (file, t.parts.last_mut()) { (Some(f), Some(Part::User(_, v))) => v.push(f), (Some(f), _) => t.parts.push(Part::User(String::new(), vec![f])), (None, _) => t.parts.push(Part::User(text(), vec![])) } }
             else {
                 if t.from == From::Nobody { t.from = From::User { text: String::new(), files: vec![] }; }
                 if let From::User { text: s, files } = &mut t.from { match file { Some(f) => files.push(f), None => { let t = text(); *s += if s.is_empty() && !files.is_empty() { t.trim_start_matches('\n') } else { &t }; } } }
-                else { t.parts.push(Part::User(text())); }
+                else { t.parts.push(Part::User(text(), vec![])); }
             }
         }
         "agent_thought_chunk" => {

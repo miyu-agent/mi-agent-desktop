@@ -860,7 +860,7 @@ mod tests {
     fn everything_there_can_be() {
         let mut p = Place::new();
         let mut a = Turn::user("", vec![File { name: "a.png".into(), picture: true, src: None }, File { name: "很长的名字".repeat(20), picture: false, src: None }]);
-        a.parts = vec![Part::Note { how: crate::talk::Tell::Busy, text: "正在压缩".into(), id: "1".into() }, Part::User("再问".into()), Part::Steps { v: vec![Step { since: Some(Instant::now()), took: None, text: "想\n".repeat(50), ..step(Kind::Think, "", State::Runs) }, Step { open: true, text: "很长\n".repeat(500), ..step(Kind::Agent, "派出", State::Done) }, step(Kind::Wait, "等", State::Cut), step(Kind::Other, "搜", State::Prepares)], open: Some(true), span: (0.0, 0.0) }];
+        a.parts = vec![Part::Note { how: crate::talk::Tell::Busy, text: "正在压缩".into(), id: "1".into() }, Part::User("再问".into(), vec![]), Part::Steps { v: vec![Step { since: Some(Instant::now()), took: None, text: "想\n".repeat(50), ..step(Kind::Think, "", State::Runs) }, Step { open: true, text: "很长\n".repeat(500), ..step(Kind::Agent, "派出", State::Done) }, step(Kind::Wait, "等", State::Cut), step(Kind::Other, "搜", State::Prepares)], open: Some(true), span: (0.0, 0.0) }];
         a.fail = Some(crate::talk::Fail { class: "auth".into(), title: "密钥无效".into(), about: "401\n...".into() });
         let b = Turn::new(From::Woke(vec!["构建完成".into(), "测试完成".into()]));
         for w in [60.0, 200.0, 700.0, 2000.0] { for h in [1.0, 100.0, 900.0] { (p.w, p.h, p.busy) = (w, h, h > 100.0); for _ in 0..3 { p.draw(&[a.clone(), b.clone()]); } p.draw(&[]); } }

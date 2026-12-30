@@ -234,9 +234,10 @@ impl App {
             e = e.child(row().w_full().px(2.0).pb(9.0).gap(7.0).children(set).child(place(dir_w + 0.5 < wants).w(dir_w.ceil())).children(on.filter(|_| on_w > 0.0).map(|e| e.w(on_w.ceil()))));
         }
         if let Some(s) = s.filter(|_| !home) {
+            let (last, none) = (s.waits().count(), s.waits().next().is_none());
             // What it says is written by hand, as light runs along it.
             if s.busy.is_some() || s.timer.is_some() {
-                let mut o = row().key("pulse").w_full().h(self.look.t3 * 1.5 + 12.0).pb(8.0).center_y().child(el::el().grow(1.0));
+                let mut o = row().key("pulse").w_full().h(self.look.t3 * 1.5 + if none { 12.0 } else { 6.0 }).pb(if none { 8.0 } else { 2.0 }).center_y().child(el::el().grow(1.0));
                 // When something is done next, as in the terminal: nothing counts down, so nothing has to be drawn for it.
                 if let Some(n) = &s.timer {
                     let on = self.hot == "timer" || self.menu.as_ref().is_some_and(|m| m.from == crate::menu::From::Button("timer".into()));
@@ -246,17 +247,16 @@ impl App {
                 }
                 e = e.child(o);
             }
-            let last = s.queue.len();
             // One row for each that waits, under what's said while it works.
-            for (i, n) in s.queue.iter().enumerate() {
+            for (i, n) in s.waits().enumerate() {
                 let key = format!("q-{i}");
                 let label = n.text.split_whitespace().collect::<Vec<_>>().join(" ");
                 let pics = n.files.iter().filter_map(|f| self.pics.of(f.file.src.as_ref()?)).take(4).map(|s| { let (w, h) = s.fit(28.0 * self.k, 18.0 * self.k); self.shot(&s, w, h, 3.0) }).collect::<Vec<_>>();
                 let names = n.files.iter().filter(|f| f.file.src.as_ref().is_none_or(|p| self.pics.of(p).is_none())).map(|f| format!("[{}]", f.file.name)).collect::<Vec<_>>().join(" ");
                 let label = [names, label].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
                 let on = self.hot == key;
-                e = e.child(row().key(&*key).label("点击撤回").w_full().h(self.look.t3 * 1.5 + 6.0).px(14.0).gap(8.0).radius(l.r6).center_y().hover(t.over).on_press(Do::Unsay(i)).child(self.t("↳", t.faint)).children(pics).child(self.t(label, if on { t.ink } else { t.dim }).grow(1.0)).children(on.then(|| self.small("点击撤回", t.dim))));
-                if i + 1 == last { e = e.child(el::el().h(6.0)); }
+                e = e.child(row().key(&*key).label("点击撤回").w_full().h(self.look.t3 * 1.5 + 4.0).px(14.0).gap(8.0).radius(l.r6).center_y().hover(t.over).on_press(Do::Unsay(i)).child(self.sign(Sign::Then, 14.0, t.faint)).children(pics).child(self.t(label, if on { t.ink } else { t.dim }).grow(1.0)).children(if on { Some(self.small("点击撤回", t.dim)) } else { (i == 0).then(|| self.small(if !self.desk.says { "这一轮结束后发送" } else if s.runs() { "命令结束后发送" } else { "" }, t.faint)) }));
+                if i + 1 == last { e = e.child(el::el().h(8.0)); }
             }
         }
         if let Some(d) = self.edit.as_ref().filter(|_| !home) {
@@ -288,7 +288,7 @@ impl App {
         let (f, g) = (self.stops.now(), self.sends_now.now());
         let mut o = row().size(d, d).radius(d / 2.0).fill(mix(mix(t.soft, t.accent, g), a(t.bad, 0.2), f));
         if stops { o = o.key("send").label("中断").hint("中断（按两次 Esc）").hover(a(t.bad, 0.1)).press(a(t.bad, 0.18)).on_press(Do::Stop); }
-        else if !empty { o = o.key("send").label("发送").hint(if busy { "排队发送" } else { "发送（Enter）" }).hover(a(t.on, 0.1)).press(a(t.on, 0.18)).on_press(Do::Send); }
+        else if !empty { o = o.key("send").label("发送").hint(match (busy, s.is_some_and(|s| s.runs())) { (false, _) => "发送（Enter）", (_, true) if self.desk.says => "命令结束后发送（Ctrl+Enter 不等命令）", (_, true) => "这一轮结束后发送（Ctrl+Enter 不等命令）", _ if self.desk.says => "立即发送（Enter）", _ => "这一轮结束后发送" }).hover(a(t.on, 0.1)).press(a(t.on, 0.18)).on_press(Do::Send); }
         let (i, q) = ((d - 16.0) / 2.0, 10.0 * (0.5 + 0.5 * f));
         if f < 1.0 { o = o.child(self.sign(Sign::Send, 16.0, mix(t.faint, t.on, g)).pin(Some(i), Some(i), None, None).shown(1.0 - f)); }
         if f > 0.0 { o = o.child(el::el().size(q, q).radius(q * 0.28).fill(t.bad).pin(Some((d - q) / 2.0), Some((d - q) / 2.0), None, None).shown(f)); }
@@ -537,7 +537,7 @@ impl App {
     }
 }
 const KEYS: &[(&str, &str)] = &[
-    ("Enter", "发送；列表打开时执行选中项"), ("Shift+Enter Ctrl+J", "换行"), ("Ctrl+Enter", "中断正在运行的命令，立即发送"), ("Ctrl+S", "暂存输入框里的内容，再按一次取回"), ("Tab", "补全命令"), ("↑ ↓", "在首行、末行时浏览输入历史"), ("Ctrl+R", "输入历史列表"), ("Esc Esc", "回答时中断，排队的消息退回输入框"),
+    ("Enter", "发送；列表打开时执行选中项"), ("Shift+Enter Ctrl+J", "换行"), ("Ctrl+Enter", "命令运行时不等它结束，中断后立即发送"), ("Ctrl+S", "暂存输入框里的内容，再按一次取回"), ("Tab", "补全命令"), ("↑ ↓", "在首行、末行时浏览输入历史"), ("Ctrl+R", "输入历史列表"), ("Esc Esc", "回答时中断，等待的消息退回输入框"),
     ("Ctrl+N", "新建会话"), ("Ctrl+K", "全部会话"), ("Ctrl+B", "收起、展开左栏"), ("Ctrl+V", "粘贴；剪贴板中的图片作为附件"), ("Ctrl+Z Ctrl+Y", "撤销、恢复输入"), ("Ctrl+A Ctrl+C", "全选、复制；没有选中时 Ctrl+C 清空输入框"), ("Ctrl+W", "删除一个词；输入框为空时关闭窗口"), ("Alt+↑ Alt+↓", "上一个、下一个会话"), ("Ctrl+Shift+B", "收起、展开右栏"),
     ("PgUp PgDn", "滚动正文"), ("Ctrl+Home", "跳转到开头"), ("Ctrl+End", "跳转到底部"), ("Ctrl 点选", "在左栏和全部会话里多选"), ("Shift 点选", "连着选一段"), ("Ctrl+Q", "退出"),
 ];
