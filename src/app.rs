@@ -25,7 +25,7 @@ use crate::page::Act;
 use crate::portal::{self, Pick};
 use crate::signs::Signs;
 use crate::talk::{From, Part};
-use crate::view::{El, FIELD, HEAD, Shows};
+use crate::view::{El, FIELD, Shows};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page { Talk, All, Projects }
@@ -51,8 +51,8 @@ pub struct App {
     pub desk: Desk, pub keep: Keep, set: Set, theme: Theme, pub look: Look, pub tone: Tone, pub signs: Signs, pub k: f32, pub born: Instant,
     pub page: Page, pub focus: Focus, pub over_side: bool, pub area: Area, pub files: Vec<Added>, /** What was written for a new session. */ home: Note, pub find: TextEdit, pub name: TextEdit, pub filter: u8,
     pub flow: Flow, pub list: Scroll, pub pages: Scroll, pub hot: String, pub menu: Option<Menu>, menus: u64, pub dialog: Option<Dialog>, pub toast: Option<(String, Instant)>, pub dropping: bool,
-    /** The first message, which has no session yet. */ first: Option<Note>, preset: String, since: Instant, escape: Option<Instant>,
-    base: El, over: El, shown: Option<(u64, [f32; 4], El)>, hint: Hint, mouse: Option<(f32, f32)>, held: Option<Held>, queue: Vec<In>, drawn: Instant, size: (f32, f32), focused: bool, reads: HashMap<u64, Kind>, listed: Instant,
+    /** The first message, which has no session yet. */ first: Option<Note>, preset: String, since: Instant, /** When LiteMiyu was started. */ begun: Instant, escape: Option<Instant>,
+    base: El, over: El, shown: Option<(u64, [f32; 4], El)>, /** Which menu the window knows of. */ popped: Option<u64>, hint: Hint, mouse: Option<(f32, f32)>, held: Option<Held>, queue: Vec<In>, drawn: Instant, size: (f32, f32), focused: bool, reads: HashMap<u64, Kind>, listed: Instant,
     /** Something in the frame turns, or counts seconds. */ pub turns: Cell<bool>, pub ticks: Cell<bool>,
     waker: Waker, to: mpsc::Sender<Msg>, from: mpsc::Receiver<Msg>, saves: bool, /** Where LiteMiyu goes when the window does. */ left: Left,
 }
@@ -63,6 +63,8 @@ enum Kind { Text, Uris, Picture }
 
 /// So long something is waited for before that's shown.
 const LATE: Duration = Duration::from_millis(300);
+/// How long LiteMiyu has to have worked to be started again by itself.
+const STEADY: Duration = Duration::from_secs(10);
 const TOAST: Duration = Duration::from_millis(2600);
 
 /// Asks what the desktop looks like by now, and tells whenever that changes.
@@ -84,7 +86,7 @@ impl App {
             desk: Desk::default(), look: look::look(set.nums), tone: look::tone(&theme, keep.shade.unwrap_or(set.shade)), keep, set, theme, signs: Signs::default(), k: 1.0, born: Instant::now(),
             page: Page::Talk, focus: Focus::Say, over_side: false, area: Area::default(), files: vec![], home: Note::default(), find: TextEdit::default(), name: TextEdit::default(), filter: 0,
             flow: Flow::default(), list: Scroll::default(), pages: Scroll::default(), hot: String::new(), menu: None, menus: 0, dialog: None, toast: None, dropping: false,
-            first: None, preset: String::new(), since: Instant::now(), escape: None, base: qingqi::el::el(), over: qingqi::el::el(), shown: None, hint: Hint::default(), mouse: None, held: None, queue: vec![], drawn: Instant::now(), size: (0.0, 0.0), focused: true, reads: HashMap::new(), listed: Instant::now(),
+            first: None, preset: String::new(), since: Instant::now(), begun: Instant::now(), escape: None, base: qingqi::el::el(), over: qingqi::el::el(), shown: None, popped: None, hint: Hint::default(), mouse: None, held: None, queue: vec![], drawn: Instant::now(), size: (0.0, 0.0), focused: true, reads: HashMap::new(), listed: Instant::now(),
             turns: Cell::new(false), ticks: Cell::new(false), waker, to, from, saves: start, left,
         };
         s.motion_set();
@@ -103,8 +105,10 @@ impl App {
         let d = qingqi::cache_dir().join("litemiyu-desktop");
         std::fs::create_dir_all(&d).ok();
         self.desk.start(&self.set.agent.clone(), std::fs::File::create(d.join("litemiyu.log")).ok(), self.set.nums.turns as u32, move || { t.send(Msg::Agent).ok(); w.wake(); });
-        self.since = Instant::now();
+        (self.since, self.begun) = (Instant::now(), Instant::now());
     }
+    /// Starts it again if it isn't there, for something that needs it.
+    fn revive(&mut self) { if self.desk.down.is_some() { self.launch(); } }
     fn save(&mut self) { if self.saves && let Err(e) = self.keep.save(&keep::file()) { self.tell(format!("没有保存：{e}")); } }
     pub fn tell(&mut self, s: impl Into<String>) { self.toast = Some((s.into(), Instant::now() + TOAST)); }
     pub fn is_home(&self) -> bool { self.desk.now.is_none() }
@@ -130,6 +134,7 @@ impl App {
         (self.page, self.over_side, self.focus) = (Page::Talk, false, Focus::Say);
         if self.desk.now.as_deref() == Some(id) { return; }
         self.stow();
+        self.revive();
         self.desk.open(id);
         self.flow = Flow::default();
         self.since = Instant::now();
@@ -148,6 +153,7 @@ impl App {
         if n.is_empty() || !matches!(self.shows(), Shows::Home | Shows::Talk) { return; }
         self.area.set("");
         self.files.clear();
+        self.revive();
         if self.is_home() { self.first = Some(n); self.begin(); return; }
         let id = self.desk.now.clone().unwrap();
         self.desk.say(&id, n);
@@ -250,6 +256,7 @@ impl App {
         }
     }
     fn yes(&mut self, w: &mut Window) {
+        if !matches!(self.dialog, Some(Dialog::Quit(_))) { self.revive(); }
         match self.dialog.take() {
             Some(Dialog::Undo { id, turn, .. }) => self.desk.undo(&id, turn),
             Some(Dialog::Delete(id)) => self.desk.delete(&id),
@@ -275,7 +282,8 @@ impl App {
             Cmd::Files => self.pick(Pick::Files, w),
             Cmd::Pictures => self.pick(Pick::Pictures, w),
             Cmd::Copy => { self.queue.push(In::Key(Key::Command('c'), Mods { ctrl: true, ..Mods::default() })); }
-            Cmd::All => { self.queue.push(In::Key(Key::Command('a'), Mods { ctrl: true, ..Mods::default() })); }
+            Cmd::All(false) => if let Some(id) = &self.desk.now && let Some(s) = self.desk.get(id) { self.flow.all(&s.turns); },
+            Cmd::All(true) => { self.queue.push(In::Key(Key::Command('a'), Mods { ctrl: true, ..Mods::default() })); }
             Cmd::Paste => self.paste(w),
             Cmd::Show(d) => { if qingqi::apps::spawn(std::process::Command::new("xdg-open").arg(d)).is_err() { self.tell("没有能打开目录的程序"); } }
             Cmd::NewIn(d) => self.go_home(Some(d)),
@@ -312,6 +320,7 @@ impl App {
     fn write(&mut self, s: &str, typed: bool) {
         if let Some(e) = self.line() { let s: String = s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect(); e.insert(&s); self.wrote(); return; }
         if self.dialog.is_some() { return; }
+        self.over_side = false;
         if typed { self.area.typed(s); } else { self.area.insert(s); }
         self.wrote();
     }
@@ -416,6 +425,7 @@ impl App {
             Act::CopyAsk => if let From::User { text, .. } = &t.from { Some(text.clone()) } else { None },
             Act::CopyTurn => Some(t.said()),
             Act::Undo => { let turn = t.id; if busy { self.tell("AI 正在回答，请先停止"); } else if let Some(turn) = turn { self.dialog = Some(Dialog::Undo { id, turn, turns: n - i }); } None }
+            Act::Again if self.desk.down.is_some() => { self.revive(); None }
             Act::Again => { self.desk.again(&id, turn); self.flow.follow(false); None }
             Act::Model => { self.models(); None }
             Act::Link(u) => {
@@ -531,7 +541,10 @@ impl App {
         let mut any = false;
         while let Ok(m) = self.from.try_recv() {
             match m {
-                Msg::Agent => { if self.desk.hear() { any = true; self.news(); } continue; }
+                Msg::Agent => { if self.desk.hear() { any = true; self.news(); }
+                    // Once is an accident. If it goes on like that, someone has to look at it.
+                    if self.desk.died && self.begun.elapsed() > STEADY { self.launch(); self.tell("LiteMiyu 意外退出，已经重新启动"); }
+                    continue; }
                 Msg::Interface => { let t = qingqi::theme::load(); self.motion_set(); if t != self.theme { self.theme = t; self.tone = look::tone(&self.theme, self.keep.shade.unwrap_or(self.set.shade)); any = true; } continue; }
                 Msg::Files(v) => for f in v { match f { Ok(f) => { self.files.push(f); self.focus = Focus::Say; } Err(e) => self.tell(e) } },
                 Msg::Chosen(Pick::Dir, Ok(v)) => if let Some(d) = v.first().map(|d| d.to_string_lossy().into_owned()) {
@@ -689,6 +702,8 @@ impl Program for App {
         if let Some(t) = self.hint.next() { sooner(t.saturating_duration_since(Instant::now())); }
 
         if let Some(m) = &mut self.menu && m.size.is_none() { m.measure(p, k, &self.look, self.size.1); w.redraw_popups(); }
+        // It may have come or gone just now.
+        if self.menu.as_ref().map(|m| m.id) != self.popped { w.redraw_popups(); }
         if let Some(m) = &mut self.menu && m.scroll.glide() { w.redraw_popups(); sooner(Duration::ZERO); }
 
         if self.turns.get() && qingqi::design::motion() { sooner(turning(self.born).1); }
@@ -704,6 +719,7 @@ impl Program for App {
 
     fn popups(&mut self) -> Vec<Popup> {
         let v: Vec<Popup> = self.menu.as_ref().and_then(|m| Some(Popup { id: m.id, at: m.at, side: m.side, size: m.size? })).into_iter().collect();
+        self.popped = v.first().map(|p| p.id);
         if v.is_empty() { self.shown = None; }
         v
     }
@@ -714,7 +730,7 @@ impl Program for App {
         e.paint(p, k, &self.hot, false);
         self.shown = Some((id, place, e));
     }
-    fn idle(&mut self) { self.flow.rest(); self.signs.forget(); qingqi::memory::release(); }
+    fn idle(&mut self) { if let Some(s) = self.desk.current() { self.flow.forget(&s.turns); } self.flow.rest(); self.signs.forget(); qingqi::memory::release(); }
 }
 impl App {
     /// The bar of something that scrolls. Says when it looks different by itself.

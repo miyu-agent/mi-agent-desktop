@@ -47,11 +47,11 @@ pub enum News { /** Say this for a moment. */ Tell(String), /** This session has
 
 pub struct Desk {
     link: Option<Link<About>>, pub sessions: Vec<Session>, pub presets: Vec<Preset>, pub usual: String, pub limit: Limit,
-    /** Why nothing works, if that's so. */ pub down: Option<String>, pub ready: bool, pub listed: bool, /** There's no model yet. */ pub bare: bool,
+    /** Why nothing works, if that's so. */ pub down: Option<String>, /** It worked, and then ended by itself. */ pub died: bool, pub ready: bool, pub listed: bool, /** There's no model yet. */ pub bare: bool,
     /** A new session that nothing has been said in, and one that's on its way with the directory and preset it's for. */ pub fresh: Option<String>, coming: Option<(String, String)>, /** The one that's looked at. */ pub now: Option<String>,
     pub news: Vec<News>, turns: u32, told: Vec<String>,
 }
-impl Default for Desk { fn default() -> Self { Desk { link: None, sessions: vec![], presets: vec![], usual: String::new(), limit: Limit::default(), down: None, ready: false, listed: false, bare: false, fresh: None, coming: None, now: None, news: vec![], turns: 12, told: vec![] } } }
+impl Default for Desk { fn default() -> Self { Desk { link: None, sessions: vec![], presets: vec![], usual: String::new(), limit: Limit::default(), down: None, died: false, ready: false, listed: false, bare: false, fresh: None, coming: None, now: None, news: vec![], turns: 12, told: vec![] } } }
 
 /// Seconds since 1970 of a time written like `2026-12-29T06:36:14.889Z`.
 pub fn time(s: &str) -> i64 {
@@ -74,7 +74,7 @@ impl Desk {
 
     /// Starts LiteMiyu, or starts it again.
     pub fn start(&mut self, program: &str, log: Option<std::fs::File>, turns: u32, wake: impl Fn() + Send + 'static) {
-        (self.turns, self.down, self.ready) = (turns, None, false);
+        (self.turns, self.down, self.died, self.ready) = (turns, None, false, false);
         match Link::open(program, log, wake) {
             Ok(mut l) => { l.ask("initialize", json!({"protocolVersion": 1, "clientCapabilities": {"session": {"notices": {}, "compaction": {}}, "_meta": {"litemiyu": {}}}, "clientInfo": {"name": "litemiyu-desktop", "title": "LiteMiyu 桌面版", "version": env!("CARGO_PKG_VERSION")}}), About::Hello); self.link = Some(l); }
             Err(e) => self.down = Some(e),
@@ -199,6 +199,7 @@ impl Desk {
                     let left = self.link.take().map(|mut l| l.left()).unwrap_or_default();
                     for a in left { if !matches!(a, About::Hello) { self.answer(a, Err(Fault::gone())); } }
                     self.down = Some("LiteMiyu 已经退出，没有回答完的内容已经停止。".into());
+                    self.died = self.ready;
                     self.ready = false;
                     (self.fresh, self.coming) = (None, None);
                     self.sessions.retain(|s| !s.fresh);
@@ -267,6 +268,8 @@ impl Desk {
                 if !can.is_object() { self.down = Some("这个 LiteMiyu 太旧，桌面版不能使用，请先更新。".into()); self.ready = false; return; }
                 self.list();
                 self.ask("_litemiyu/presets/list", json!({}), About::Presets);
+                // What was looked at when the one before ended.
+                if let Some(n) = self.now.clone() { self.open(&n); }
             }
             (About::Hello, Err(e)) => self.down = Some(e.text),
             (About::List, Ok(v)) => {

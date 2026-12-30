@@ -146,7 +146,7 @@ impl App {
             for (i, c) in self.files.chunks(((w / 190.0) as usize).max(1)).enumerate() { rows.push(row().w_full().px(8.0).pt(8.0).gap(6.0).children(c.iter().enumerate().map(|(j, f)| self.chip(&f.file.name, f.file.picture, i * ((w / 190.0) as usize).max(1) + j)))); }
             b = b.children(rows);
         }
-        let model = s.map(|s| (&s.model, &s.effort)).filter(|m| !m.0.now.is_empty());
+        let model = s.or(self.desk.fresh.as_deref().and_then(|f| self.desk.get(f))).map(|s| (&s.model, &s.effort)).filter(|m| !m.0.now.is_empty());
         let mut tools = row().w_full().h(l.h36 + 8.0).px(6.0).pt(2.0).pb(6.0).gap(2.0).center_y().child(self.button(Sign::Plus, l.h36, l.r6, 17.0, "attach", "添加文件或图片", Do::Attach));
         if let Some((m, e)) = model {
             let name = m.all.iter().find(|o| o.0 == m.now).map_or(m.now.as_str(), |o| &o.1);

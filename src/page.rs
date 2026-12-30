@@ -212,7 +212,7 @@ impl Pen<'_, '_> {
         // What it's called, how long it took, and whether there's more.
         let title = if think { if on { "正在思考" } else { "已思考" } } else if s.state == State::Prepares { if s.kind == Kind::View { "准备查看" } else { "准备执行命令" } } else { &s.title };
         let gap = self.px(7.0);
-        let took = if s.state == State::Cut { "已中断".into() } else { s.took.filter(|_| !on).map(long).unwrap_or_default() };
+        let took = if s.state == State::Cut { "已中断".into() } else { s.took.filter(|t| !on && *t >= 0.05).map(long).unwrap_or_default() };
         let after = if took.is_empty() { self.px(if on { 60.0 } else { 0.0 }) } else { self.w.p.line(&took, small).width + gap } + self.px(20.0);
         let mut x = left;
         x += self.label(title, st, if bad { t.bad } else { t.ink }, x, 0.0, row, w - x - after) + gap;
@@ -276,7 +276,7 @@ impl Pen<'_, '_> {
         }
         let (at, thin, node) = (self.px(8.0).floor(), self.w.k.round().max(1.0), (row - self.px(20.0)) / 2.0);
         if !first { self.c.puts.push(Put::Fill { at: [at, 0.0, thin, node], round: 0.0, color: t.rail }); }
-        if !last || more { self.c.puts.push(Put::Fill { at: [at, row - node, thin, y - row + node], round: 0.0, color: t.rail }); }
+        if !last || more { self.c.puts.push(Put::Fill { at: [at, row - node, thin, y - row + node + thin], round: 0.0, color: t.rail }); }
         if can {
             let i = self.px(12.0);
             // The command belongs to it as well.

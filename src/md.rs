@@ -210,6 +210,7 @@ fn link(s: &str) -> Option<(&str, &str, usize)> {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tint { Plain, Word, Text, Number, Note, Call }
 const WORDS: &str = " abstract and as assert async await begin bool break case catch char class const continue crate def default defer del delete do done double elif else elsif end enum esac except export extends extern false fi final finally float fn for from func function global go goto if impl implements import in include inline instanceof int interface is lambda let local long loop macro match mod module move mut namespace new nil none None not null nullptr or override package pass private protected pub public raise ref require return select self Self short signed sizeof static struct super switch template then this throw trait true True False try type typedef typeof undefined union unless unsafe unsigned until use using var virtual void where while with yield echo exit set unset sudo ";
+const SQL: &str = " select from where and or not null insert into values update set delete create table index view drop alter add column primary key foreign references join left right inner outer full on as order by group having limit offset union all distinct exists in is like between case when then else end begin commit rollback with if replace unique default constraint publication subscription database schema grant revoke to for tables ";
 /// Cuts code into pieces that have one colour each. It knows no language, only what most of them have in common.
 pub fn tint(lang: &str, s: &str) -> Vec<(Range<usize>, Tint)> {
     let l = lang.to_ascii_lowercase();
@@ -218,7 +219,8 @@ pub fn tint(lang: &str, s: &str) -> Vec<(Range<usize>, Tint)> {
     if matches!(l.as_str(), "" | "text" | "txt" | "plain" | "plaintext" | "markdown" | "md" | "console" | "output") { put(0..s.len(), Tint::Plain); return out; }
     if matches!(l.as_str(), "diff" | "patch") { let mut at = 0; for p in s.split_inclusive('\n') { put(at..at + p.len(), if p.starts_with('+') { Tint::Text } else if p.starts_with('-') { Tint::Number } else if p.starts_with("@@") { Tint::Word } else { Tint::Plain }); at += p.len(); } return out; }
     let hash = !matches!(l.as_str(), "c" | "cpp" | "c++" | "h" | "hpp" | "rust" | "rs" | "js" | "ts" | "javascript" | "typescript" | "jsx" | "tsx" | "java" | "go" | "kotlin" | "swift" | "css" | "scss" | "html" | "xml" | "svg" | "json" | "kdl" | "csharp" | "cs" | "php" | "zig" | "dart");
-    let dash = matches!(l.as_str(), "sql" | "lua" | "haskell" | "hs");
+    let sql = matches!(l.as_str(), "sql" | "mysql" | "postgresql" | "sqlite" | "psql");
+    let dash = sql || matches!(l.as_str(), "sql" | "lua" | "haskell" | "hs");
     let slash = !hash || matches!(l.as_str(), "php");
     let b = s.as_bytes();
     let mut i = 0;
@@ -239,7 +241,8 @@ pub fn tint(lang: &str, s: &str) -> Vec<(Range<usize>, Tint)> {
         else if c.is_ascii_alphabetic() || c == b'_' || !c.is_ascii() {
             let n = r.find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(r.len()).max(r.chars().next().unwrap().len_utf8());
             let w = &r[..n];
-            put(i..i + n, if WORDS.contains(&format!(" {w} ")) { Tint::Word } else if r[n..].starts_with('(') || r[n..].starts_with("!(") { Tint::Call } else { Tint::Plain });
+            let is = |w: &str| w.len() < 14 && WORDS.contains(&format!(" {w} "));
+            put(i..i + n, if is(w) || sql && SQL.contains(&format!(" {} ", w.to_ascii_lowercase())) && w.is_ascii() { Tint::Word } else if r[n..].starts_with('(') || r[n..].starts_with("!(") { Tint::Call } else { Tint::Plain });
             n
         }
         else { put(i..i + 1, Tint::Plain); 1 };

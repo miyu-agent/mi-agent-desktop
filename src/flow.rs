@@ -60,7 +60,6 @@ impl Flow {
 
     /// Follows the newest from now on: up to where the answer begins, or all the way.
     pub fn follow(&mut self, all: bool) { (self.stick, self.hold, self.fresh, self.up) = (true, !all, false, false); }
-    pub fn follows(&self) -> bool { self.stick }
     /// Goes to a turn.
     pub fn go(&mut self, key: u32) { (self.goal, self.stick, self.hold) = (Some(key), false, false); }
     /// What was pressed stays where it is.
@@ -393,7 +392,6 @@ impl Flow {
             _ => None,
         }
     }
-    pub fn is_held(&self) -> bool { self.held.is_some() }
     /// Nothing is held or selected any more. True if something was.
     pub fn clear(&mut self) -> bool { self.held = None; self.sel.take().is_some_and(|s| s.0 != s.1) }
     pub fn has_selection(&self) -> bool { self.sel.is_some_and(|s| s.0 != s.1) }
@@ -427,7 +425,7 @@ impl Flow {
         for (k, s) in &mut self.sheets { if !seen.contains(k) && !s.chunks.is_empty() { s.chunks = vec![]; if let Some(o) = &mut s.of { o.0 = u32::MAX; } } }
     }
     /// These are gone.
-    pub fn forget(&mut self, turns: &[Turn]) { self.sheets.retain(|k, _| turns.iter().any(|t| t.key == *k)); self.folds.retain(|k, _| turns.iter().any(|t| t.key == k.0)); self.sel = None; }
+    pub fn forget(&mut self, turns: &[Turn]) { self.sheets.retain(|k, _| turns.iter().any(|t| t.key == *k)); self.folds.retain(|k, _| turns.iter().any(|t| t.key == k.0)); }
 }
 impl Seen { fn on(&self, r: [f32; 4]) -> [f32; 4] { [self.x + r[0], self.y + r[1], r[2], r[3]] } }
 fn inside(r: [f32; 4], clip: [f32; 4], x: f32, y: f32) -> bool { x >= r[0].max(clip[0]) && y >= r[1].max(clip[1]) && x < (r[0] + r[2]).min(clip[2]) && y < (r[1] + r[3]).min(clip[3]) }
@@ -464,14 +462,14 @@ mod tests {
         let mut p = Place::new();
         let mut t: Vec<Turn> = (0..5).map(|i| turn(i, SAID)).collect();
         p.calm(&t);
-        assert!(p.flow.away() < 1.0 && p.flow.scroll.at > 300.0 && p.flow.follows());
+        assert!(p.flow.away() < 1.0 && p.flow.scroll.at > 300.0 && p.flow.stick);
         t.push(turn(5, SAID));
         p.calm(&t);
         assert!(p.flow.away() < 1.0);
         p.flow.page(-0.5);
         p.calm(&t);
         let (at, seen) = (p.flow.scroll.at, p.flow.anchor.unwrap());
-        assert!(!p.flow.follows());
+        assert!(!p.flow.stick);
         // More below changes nothing here, and more above doesn't move what's seen.
         t.push(turn(6, SAID));
         p.calm(&t);
@@ -486,7 +484,7 @@ mod tests {
         assert_eq!(p.flow.anchor.unwrap().0, seen.0);
         p.flow.page(100.0);
         p.calm(&t);
-        assert!(p.flow.follows());
+        assert!(p.flow.stick);
     }
     #[test]
     fn stops_where_the_answer_begins() {

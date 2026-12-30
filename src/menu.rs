@@ -16,7 +16,7 @@ use crate::talk::count;
 type El = el::El<Do>;
 
 #[derive(Clone, PartialEq, Debug)]
-pub enum Cmd { Pin(String), Rename(String), CopyId(String), Delete(String), Model(String), Effort(String), Dir(String), OtherDir, Preset(String), /** It's written into the field. */ Slash(String), /** It's sent at once. */ Say(&'static str), Files, Pictures, Copy, All, Paste, Show(String), CopyDir(String), NewIn(String), Project(String) }
+pub enum Cmd { Pin(String), Rename(String), CopyId(String), Delete(String), Model(String), Effort(String), Dir(String), OtherDir, Preset(String), /** It's written into the field. */ Slash(String), /** It's sent at once. */ Say(&'static str), Files, Pictures, Copy, All(/** Of the field, not of the conversation. */ bool), Paste, Show(String), CopyDir(String), NewIn(String), Project(String) }
 #[derive(Clone, PartialEq, Debug)]
 pub struct Entry { pub label: String, pub sign: Option<Sign>, /** A letter instead of that. */ pub logo: Option<char>, /** At the right: a key, or what there is to say about it. */ pub key: String, /** It's one of several, and whether it's the one. */ pub tick: Option<bool>, pub bad: bool, pub off: bool, pub cmd: Cmd }
 #[derive(Clone, PartialEq, Debug)]
@@ -82,7 +82,7 @@ pub fn usage(s: &Session) -> Vec<Row> {
     v
 }
 pub fn slash(commands: &[(String, String)], begun: &str) -> Vec<Row> { commands.iter().filter(|c| format!("/{}", c.0).starts_with(begun)).map(|(c, about)| Row::Do(Entry { label: format!("/{c}"), sign: None, logo: None, key: about.clone(), tick: None, bad: false, off: false, cmd: Cmd::Slash(format!("/{c} ")) })).collect() }
-pub fn words(sel: bool, field: bool) -> Vec<Row> { let mut v = vec![with(entry("复制", Sign::Copy, Cmd::Copy), |e| { e.off = !sel; e.key = "Ctrl+C".into(); })]; if field { v.push(with(entry("粘贴", Sign::File, Cmd::Paste), |e| e.key = "Ctrl+V".into())); } v.push(with(entry("全选", Sign::Chats, Cmd::All), |e| e.key = "Ctrl+A".into())); v }
+pub fn words(sel: bool, field: bool) -> Vec<Row> { let mut v = vec![with(entry("复制", Sign::Copy, Cmd::Copy), |e| { e.off = !sel; e.key = "Ctrl+C".into(); })]; if field { v.push(with(entry("粘贴", Sign::File, Cmd::Paste), |e| e.key = "Ctrl+V".into())); } v.push(with(entry("全选", Sign::Chats, Cmd::All(field)), |e| e.key = "Ctrl+A".into())); v }
 
 const EDGE: f32 = 6.0;
 impl Menu {
@@ -152,7 +152,7 @@ mod tests {
     use super::*;
     #[test]
     fn what_cannot_be_chosen_is_passed_over() {
-        let s = Session { id: "a".into(), busy: Some(std::time::Instant::now()), ..Session::default() };
+        let mut s = Session::default(); (s.id, s.busy) = ("a".into(), Some(std::time::Instant::now()));
         let mut m = Menu { id: 1, from: From::Place, at: [0.0; 4], side: Side::Below, rows: session(&s, &Keep::default()), at_row: None, find: None, least: 0.0, size: None, scroll: Scroll::default(), wanted: false };
         let mut v = vec![];
         for _ in 0..4 { m.step(1); v.push(m.at_row.unwrap()); }

@@ -141,7 +141,7 @@ pub fn take(turns: &mut Vec<Turn>, u: &Value, live: bool) -> bool {
             } else if !t.parts.is_empty() { t.parts.push(Part::User(file.map_or_else(text, |f| f.name))); }
             else {
                 if t.from == From::Nobody { t.from = From::User { text: String::new(), files: vec![] }; }
-                if let From::User { text: s, files } = &mut t.from { match file { Some(f) => files.push(f), None => *s += &text() } }
+                if let From::User { text: s, files } = &mut t.from { match file { Some(f) => files.push(f), None => { let t = text(); *s += if s.is_empty() && !files.is_empty() { t.trim_start_matches('\n') } else { &t }; } } }
                 else { t.parts.push(Part::User(text())); }
             }
         }
