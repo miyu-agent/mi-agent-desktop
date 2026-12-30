@@ -1,0 +1,191 @@
+//! Files that are named in a text: where they're written, whether they're there, and how they're opened.
+
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, UNIX_EPOCH};
+
+use qingqi::window::Waker;
+
+/// Longer texts aren't looked through, and no more than so many are found in one.
+const LONG: usize = 256 << 10;
+const MANY: usize = 1000;
+/// One that wasn't there is looked for again after this, once it's seen anew.
+const AGAIN: Duration = Duration::from_secs(2);
+
+/// What can't be in a path that's written without quotes, as in LiteMiyu.
+fn ends(c: char) -> bool { c.is_whitespace() || c.is_control() || matches!(c, '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>' | '"' | '\'' | '`' | '|' | ';' | ':' | ',' | '*' | '?' | '$' | '&' | '=' | '!' | '\\' | '#' | '“' | '”' | '‘' | '’' | '「' | '」' | '『' | '』' | '（' | '）' | '《' | '》' | '【' | '】' | '，' | '。' | '；' | '：' | '、' | '？' | '！' | '…' | '—' | '·' | '\u{fffc}') }
+/// Whether it's written like one: with a slash, or with an ending.
+fn like(s: &str) -> bool {
+    if s.starts_with("//") || s.starts_with('-') || s.len() > 1024 { return false; }
+    if s.contains('/') { return s.chars().any(char::is_alphanumeric); }
+    s.rsplit_once('.').is_some_and(|(a, b)| !a.is_empty() && (1..=8).contains(&b.len()) && b.starts_with(|c: char| c.is_ascii_alphabetic()) && b.chars().all(|c| c.is_ascii_alphanumeric()))
+}
+/// Where paths are in a text. Where one ends isn't always clear in Chinese, so they may lie over each other: the longer one comes first.
+pub fn spans(t: &str) -> Vec<Range<usize>> {
+    let mut v: Vec<Range<usize>> = vec![];
+    if t.len() > LONG { return v; }
+    let mut add = |a: usize, b: usize| {
+        let b = a + t[a..b].trim_end_matches('.').len();
+        if like(&t[a..b]) && !v.contains(&(a..b)) { v.push(a..b); }
+        v.len() < MANY
+    };
+    let mut from = 0;
+    for (i, c) in t.char_indices().chain([(t.len(), ' ')]) {
+        if !ends(c) { continue; }
+        let a = std::mem::replace(&mut from, i + c.len_utf8());
+        if a >= i { continue; }
+        if !add(a, i) { break; }
+        if t[a..i].is_ascii() { continue; }
+        // `在/home/a.html里`
+        let mut run = None;
+        for (j, c) in t[a..i].char_indices().map(|(j, c)| (a + j, c)).chain([(i, '一')]) {
+            if c.is_ascii() { run.get_or_insert(j); } else if let Some(r) = run.take() { add(r, j); }
+        }
+    }
+    v
+}
+pub fn full(s: &str, dir: &Path) -> PathBuf { if s == "~" { qingqi::home() } else if let Some(r) = s.strip_prefix("~/") { qingqi::home().join(r) } else { dir.join(s.strip_prefix("./").unwrap_or(s)) } }
+
+type News = Arc<Mutex<Vec<(PathBuf, bool)>>>;
+/// Which of them there are. Somebody else looks, as a disk may take its time.
+pub struct Paths { kept: RefCell<HashMap<PathBuf, (bool, Instant)>>, wants: RefCell<HashSet<PathBuf>>, asked: RefCell<HashSet<PathBuf>>, news: News, threads: Cell<Option<Arc<()>>>, waker: Option<Waker> }
+impl Paths {
+    pub fn new(waker: Option<Waker>) -> Self { Paths { kept: Default::default(), wants: Default::default(), asked: Default::default(), news: Default::default(), threads: Default::default(), waker } }
+    /// Whether it's there, as far as that's known. It's looked for if it isn't.
+    pub fn is(&self, p: &Path) -> bool {
+        let known = self.kept.borrow().get(p).copied();
+        if known.is_none_or(|(on, at)| !on && at.elapsed() > AGAIN) && !self.asked.borrow().contains(p) { self.wants.borrow_mut().insert(p.into()); }
+        known.is_some_and(|k| k.0)
+    }
+    /// Has those looked for that were asked about since the last time.
+    pub fn look(&self) {
+        let Some(w) = self.waker.clone() else { return };
+        if self.wants.borrow().is_empty() { return; }
+        // Some disk doesn't answer. No more threads are to wait for it.
+        let on = self.threads.take().unwrap_or_default();
+        self.threads.set(Some(on.clone()));
+        if Arc::strong_count(&on) > 6 { return; }
+        let v: Vec<PathBuf> = self.wants.borrow_mut().drain().collect();
+        self.asked.borrow_mut().extend(v.iter().cloned());
+        let news = self.news.clone();
+        std::thread::spawn(move || {
+            let _on = on;
+            let found: Vec<(PathBuf, bool)> = v.into_iter().map(|p| { let on = p.exists(); (p, on) }).collect();
+            news.lock().unwrap().extend(found);
+            w.wake();
+        });
+    }
+    /// Takes in what was found. True if one is there that wasn't known to be.
+    pub fn take(&self) -> bool {
+        let v = std::mem::take(&mut *self.news.lock().unwrap());
+        let mut any = false;
+        // Those in sight are looked for once more, which nobody notices.
+        if self.kept.borrow().len() > 4 * MANY { self.kept.borrow_mut().clear(); }
+        for (p, on) in v { self.asked.borrow_mut().remove(&p); any |= on && !self.kept.borrow().get(&p).is_some_and(|k| k.0); self.kept.borrow_mut().insert(p, (on, Instant::now())); }
+        any
+    }
+}
+
+/// Endings of what's made to be looked at, and not to be worked on.
+const SHOWN: &str = " html htm xhtml pdf png jpg jpeg webp gif svg bmp avif ico tiff mp4 webm mkv mov mp3 wav ogg flac m4a doc docx xls xlsx ppt pptx odt ods odp epub md csv ";
+/// Those that would run something, as in LiteMiyu.
+const RUNS: &str = " desktop exe msi msp bat cmd lnk url reg hta vbs vbe jar jnlp appimage ";
+fn ending(p: &Path) -> String { p.extension().map_or(String::new(), |e| e.to_string_lossy().to_lowercase()) }
+fn among(p: &Path, v: &str) -> bool { let e = ending(p); !e.is_empty() && v.contains(&format!(" {e} ")) }
+/// Opening it could run it. Then its folder is opened.
+pub fn runs(p: &Path) -> bool {
+    use std::io::Read;
+    use std::os::unix::fs::PermissionsExt;
+    let Ok(m) = std::fs::metadata(p) else { return false };
+    if m.is_dir() { return false; }
+    if !m.is_file() || m.permissions().mode() & 0o111 != 0 || among(p, RUNS) { return true; }
+    let mut b = [0; 64];
+    let n = std::fs::File::open(p).and_then(|mut f| f.read(&mut b)).unwrap_or(0);
+    let b = &b[..n];
+    [&b"\x7fELF"[..], b"MZ", b"[Desktop Entry]", b"!<arch>\ndebian", b"\xed\xab\xee\xdb"].iter().any(|s| b.starts_with(s))
+}
+/// Opens a file, or the folder it's in if opening it could run something. True if it was the folder.
+pub fn show(with: &str, p: &Path) -> Result<bool, String> {
+    let other = runs(p);
+    open(with, if other { p.parent().unwrap_or(p) } else { p }.as_os_str()).map(|()| other)
+}
+/// Opens something with the program the user has for that: `with`, if LiteMiyu was told one, and otherwise the desktop's.
+pub fn open(with: &str, what: &std::ffi::OsStr) -> Result<(), String> {
+    let mut v = with.split_whitespace();
+    let mut c = match v.next() { Some(p) => { let mut c = Command::new(p); c.args(v); c } None => { let mut c = Command::new("gio"); c.arg("open"); c } };
+    qingqi::apps::spawn(c.arg(what))
+}
+
+/// What came of a turn: files to look at, and others.
+#[derive(Clone, PartialEq, Debug, Default, Hash)]
+pub struct Made { pub shown: Vec<(PathBuf, u64)>, pub rest: Vec<(PathBuf, u64)> }
+impl Made { pub fn is_empty(&self) -> bool { self.shown.is_empty() && self.rest.is_empty() } }
+/// Files named in what was `said` and `done` that were written since then, which is in milliseconds since 1970.
+pub fn made(said: &str, done: &[String], dir: &Path, since: f64) -> Made {
+    let mut m = Made::default();
+    if since <= 0.0 { return m; }
+    let mut dirs = vec![dir.to_path_buf()];
+    // Commands go somewhere else first.
+    for c in done { let mut w = c.split_whitespace(); while let Some(a) = w.next() { if a == "cd" && let Some(d) = w.next() { let d = full(d.trim_matches(|c| matches!(c, '"' | '\'' | ';')), dir); if !dirs.contains(&d) && dirs.len() < 8 { dirs.push(d); } } } }
+    let mut seen = HashSet::new();
+    for t in std::iter::once(said).chain(done.iter().map(String::as_str)) {
+        for r in spans(t) {
+            for d in &dirs {
+                let p = full(&t[r.clone()], d);
+                if !seen.insert(p.clone()) || seen.len() > 4 * MANY { continue; }
+                let Ok(f) = std::fs::metadata(&p) else { continue };
+                let at = f.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0.0, |d| d.as_secs_f64() * 1000.0);
+                if !f.is_file() || at + 1000.0 < since { continue; }
+                // The same one may be written in two ways.
+                let real = p.canonicalize().unwrap_or(p);
+                let v = if among(&real, SHOWN) { &mut m.shown } else { &mut m.rest };
+                if !v.iter().any(|o| o.0 == real) { v.push((real, f.len())); }
+                break;
+            }
+        }
+    }
+    m
+}
+/// How large a file is, for people.
+pub fn size(n: u64) -> String { if n < 1000 { format!("{n} B") } else if n < 1_000_000 { format!("{:.1} KB", n as f64 / 1e3) } else if n < 1_000_000_000 { format!("{:.1} MB", n as f64 / 1e6) } else { format!("{:.1} GB", n as f64 / 1e9) } }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn found(t: &str) -> Vec<&str> { spans(t).into_iter().map(|r| &t[r]).collect() }
+    #[test]
+    fn they_are_seen_where_they_are() {
+        assert_eq!(found("文件在 /home/a/pelican-bicycle.html，打开 `src/main.rs:12` 或 ~/a.txt。"), ["/home/a/pelican-bicycle.html", "src/main.rs", "~/a.txt"]);
+        assert_eq!(found("在/etc/hosts里，看 数据/说明.md 和报告.pdf."), ["在/etc/hosts里", "/etc/hosts", "数据/说明.md", "/", ".md", "和报告.pdf", ".pdf"].iter().filter(|s| like(s)).copied().collect::<Vec<_>>());
+        assert_eq!(found("见 https://example.com/a.html 0.6s/圈 1.5 e.g. and/or --out=/x/y"), ["0.6s/圈", "0.6s/", "e.g", "and/or", "/x/y"]);
+        assert!(found("").is_empty() && found("...").is_empty() && found(&"a/".repeat(LONG)).is_empty());
+        assert_eq!(full("~/x", Path::new("/d")), qingqi::home().join("x"));
+        assert_eq!([full("./x", Path::new("/d")), full("/x", Path::new("/d")), full("a/b", Path::new("/d"))], ["/d/x", "/x", "/d/a/b"].map(PathBuf::from));
+    }
+    #[test]
+    fn what_was_made_is_known() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("lmd-made-{}", std::process::id())).join("x");
+        std::fs::create_dir_all(d.join("sub")).unwrap();
+        let d = d.canonicalize().unwrap();
+        for f in ["old.html", "page.html", "sub/a.rs", "sub/图.png", "run.sh"] { std::fs::write(d.join(f), "x").unwrap(); }
+        std::fs::File::open(d.join("old.html")).unwrap().set_modified(UNIX_EPOCH + Duration::from_secs(1000)).unwrap();
+        let since = std::time::SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs_f64() * 1000.0 - 500.0;
+        let m = made("好了，见 `page.html`、old.html 和 none.pdf", &["cd sub && cat > a.rs <<E; touch 图.png".into(), format!("ls {}/page.html", d.display())], &d, since);
+        let names = |v: &[(PathBuf, u64)]| v.iter().map(|p| p.0.strip_prefix(&d).unwrap().to_string_lossy().into_owned()).collect::<Vec<_>>();
+        assert_eq!((names(&m.shown), names(&m.rest)), (vec!["page.html".to_owned(), "sub/图.png".to_owned()], vec!["sub/a.rs".to_owned()]));
+        assert!(made("page.html", &[], &d, 0.0).is_empty());
+        // What would run isn't opened.
+        assert!(!runs(&d.join("page.html")) && !runs(&d.join("run.sh")) && !runs(&d) && !runs(&d.join("none")));
+        std::fs::set_permissions(d.join("run.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        for (f, b) in [("a.desktop", &b"x"[..]), ("b.html", b"\x7fELF"), ("c.txt", b"[Desktop Entry]\n")] { std::fs::write(d.join(f), b).unwrap(); assert!(runs(&d.join(f)), "{f}"); }
+        assert!(runs(&d.join("run.sh")));
+        std::fs::remove_dir_all(d.parent().unwrap()).unwrap();
+    }
+    #[test]
+    fn sizes_are_short() { assert_eq!([size(12), size(1234), size(5_600_000)], ["12 B", "1.2 KB", "5.6 MB"]); }
+}

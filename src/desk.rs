@@ -33,7 +33,7 @@ pub fn kept(i: usize) -> Value { json!({"kept": i}) }
 #[derive(Default)]
 pub struct Session {
     pub id: String, pub title: String, pub dir: String, /** When it was last used, in seconds since 1970. */ pub at: i64, pub stage: Stage, pub turns: Vec<Turn>,
-    /** Since when it's been answering. */ pub busy: Option<Instant>, /** The message that's answered, or waits for that, and its turn. */ asked: Option<(u32, Note)>, /** The turn that was begun without one. */ woke: Option<u32>, /** The turn that ended last. */ ended: Option<u32>, /** It was told to stop, and hasn't yet. */ stops: bool, /** A message that LiteMiyu didn't take, and its turn. */ lost: Option<(u32, Note)>, /** What LiteMiyu says while it waits to ask once more. */ pub retry: Option<String>, /** What it's asked to take back is to be sent again. */ again: Option<Again>,
+    /** Since when it's been answering. */ pub busy: Option<Instant>, /** The message that's answered, or waits for that, and its turn. */ asked: Option<(u32, Note)>, /** The turn that was begun without one. */ woke: Option<u32>, /** The turn that ended last. */ ended: Option<u32>, /** It was told to stop, and hasn't yet. */ stops: bool, /** A message that LiteMiyu didn't take, and its turn. */ lost: Option<(u32, Note)>, /** What LiteMiyu says while it waits to ask once more. */ pub retry: Option<String>, /** What it's asked to take back is to be sent again. */ again: Option<(u32, Again)>,
     before: Option<String>, /** There's more before what's loaded, and whether it's on its way. */ pub more: bool, pub loads: bool,
     pub model: Choice, pub effort: Choice, pub preset: (String, String), pub usage: Use, /** Name and what it does. */ pub commands: Vec<(String, String)>,
     pub jobs: u64, pub timer: Option<Timer>, pub queue: Vec<Note>, pub draft: Note, /** Its last turn failed, and nobody has looked at it. */ pub mark: bool,
@@ -42,24 +42,29 @@ pub struct Session {
 impl Session {
     /// Nothing would be lost by closing it.
     fn is_idle(&self) -> bool { self.busy.is_none() && self.jobs == 0 && self.timer.is_none() && self.queue.is_empty() }
+    /// Turns that are over and whose files nobody has looked for yet: what tells about them.
+    pub fn unlooked(&mut self) -> Vec<(u32, String, Vec<String>, f64)> {
+        let live = self.busy.and_then(|_| self.live().map(|t| t.key));
+        self.turns.iter_mut().filter(|t| Some(t.key) != live && t.made.is_none()).map(|t| { t.made = Some(Default::default()); let w = t.work(); (t.key, w.0, w.1, w.2) }).filter(|t| t.3 > 0.0).collect()
+    }
     /// The turn that something is done in now.
     pub fn live(&self) -> Option<&Turn> { let k = self.woke.or(self.asked.as_ref().map(|a| a.0)); self.turns.iter().rev().find(|t| Some(t.key) == k).or(self.turns.last()) }
 }
 #[derive(Clone, PartialEq, Debug)]
 pub struct Preset { pub id: String, pub name: String }
 
-enum About { Hello, List, /** Where, and with which preset. */ New(String, String), Load(String), More(String), Say(String, u32), /** Which session, what of it, and what that was before. */ Set(String, String, String), Undo(String), Rename(String), Delete(String), Presets, Preset(String, String), /** Which language was chosen for LiteMiyu. */ Speaks, /** Only what went wrong matters. */ Aid, /** It says itself what came of it. */ Says, Nothing }
+enum About { Hello, List, /** Where, and with which preset. */ New(String, String), Load(String), More(String), Say(String, u32), /** Which session, what of it, and what that was before. */ Set(String, String, String), Undo(String), Rename(String), Delete(String), Presets, Preset(String, String), /** Which language was chosen for LiteMiyu. */ Speaks, /** Only what went wrong matters. */ Aid, /** It says itself what came of it. */ Says, Stopped, Spoken(String), Nothing }
 /// What whoever shows it should know.
 #[derive(Clone, PartialEq, Debug)]
-pub enum News { /** Say this for a moment. */ Tell(String), /** This session has ended a turn. */ Ended(String), /** It has been opened, begun or loaded again: what was known of its turns means nothing now. */ Opened(String), /** This one is gone, and whether it was looked at. */ Gone(String, bool), /** There's no new session, though one was wanted. */ Unbegun, /** Its message is to be written again. */ Draft(String), /** Changing to this preset has a price, as is said here, with what can be done. */ Costs { session: String, preset: String, text: String }, /** All sessions are known. */ Listed }
+pub enum News { /** Say this for a moment. */ Tell(String), /** This session has ended a turn. */ Ended(String), /** It has been opened, begun or loaded again: what was known of its turns means nothing now. */ Opened(String), /** This one is gone, and whether it was looked at. */ Gone(String, bool), /** There's no new session, though one was wanted. */ Unbegun, /** Its message is to be written again. */ Draft(String), /** Changing to this preset has a price, as is said here, with what can be done. */ Costs { session: String, preset: String, text: String }, /** All sessions are known. */ Listed, /** What was said in this one: which turn, when, and the beginning of it. */ Spoken(String, Vec<(i64, i64, String)>) }
 
 pub struct Desk {
     link: Option<Link<About>>, pub sessions: Vec<Session>, pub presets: Vec<Preset>, pub usual: String, pub limit: Limit,
     /** Why nothing works, if that's so. */ pub down: Option<String>, /** It worked, and then ended by itself. */ pub died: bool, pub ready: bool, pub listed: bool, /** That's what was chosen in LiteMiyu, rather than what the system speaks. */ pub chinese: bool, /** There's no model yet. */ pub bare: bool,
     /** A new session that nothing has been said in, and one that's on its way with the directory and preset it's for. */ pub fresh: Option<String>, coming: Option<(String, String)>, /** The one that's looked at. */ pub now: Option<String>,
-    pub news: Vec<News>, turns: u32, told: Vec<String>,
+    pub news: Vec<News>, turns: u32, told: Vec<String>, /** One that's to be looked at as soon as it has been loaded. */ pub next: Option<String>,
 }
-impl Default for Desk { fn default() -> Self { Desk { link: None, sessions: vec![], presets: vec![], usual: String::new(), chinese: false, limit: Limit::default(), down: None, died: false, ready: false, listed: false, bare: false, fresh: None, coming: None, now: None, news: vec![], turns: 12, told: vec![] } } }
+impl Default for Desk { fn default() -> Self { Desk { link: None, sessions: vec![], presets: vec![], usual: String::new(), chinese: false, limit: Limit::default(), down: None, died: false, ready: false, listed: false, bare: false, fresh: None, coming: None, now: None, news: vec![], turns: 12, told: vec![], next: None } } }
 
 /// Seconds since 1970 of a time written like `2026-12-29T06:36:14.889Z`.
 pub fn time(s: &str) -> i64 {
@@ -113,7 +118,16 @@ impl Desk {
     /// Opens it. The one that was looked at is closed if nothing goes on in it, so that it can be opened elsewhere, and costs nothing here.
     pub fn open(&mut self, id: &str) {
         if let Some(old) = self.now.clone().filter(|o| o != id) { self.leave(&old); }
-        self.now = Some(id.into());
+        (self.now, self.next) = (Some(id.into()), None);
+        self.load(id);
+    }
+    /// Has it loaded while something else is still looked at. True if there's nothing to wait for.
+    pub fn prepare(&mut self, id: &str) -> bool {
+        self.next = Some(id.into());
+        self.load(id);
+        self.get(id).is_none_or(|s| s.stage != Stage::Opens)
+    }
+    fn load(&mut self, id: &str) {
         let (turns, ready) = (self.turns, self.ready);
         let Some(s) = self.get_mut(id) else { return };
         s.mark = false;
@@ -126,7 +140,8 @@ impl Desk {
     fn leave(&mut self, id: &str) {
         let Some(s) = self.get_mut(id) else { return };
         if s.stage != Stage::Open || !s.is_idle() || s.fresh { return; }
-        (s.stage, s.turns) = (Stage::Shut, vec![]);
+        s.stage = Stage::Shut;
+        s.turns.clear();
         self.ask("session/close", json!({"sessionId": id}), About::Nothing);
     }
     /// Nothing is looked at.
@@ -139,16 +154,17 @@ impl Desk {
         self.ask("_litemiyu/session/history", json!({"sessionId": id, "before": b, "turns": turns}), About::More(id.into()));
     }
     /// Says something, or keeps it until the answer before is over.
-    pub fn say(&mut self, id: &str, n: Note) {
+    pub fn say(&mut self, id: &str, n: Note) { self.put(id, n, None); }
+    /// The same, in the place of a turn that's there already.
+    fn put(&mut self, id: &str, n: Note, at: Option<u32>) {
         let Some(s) = self.get_mut(id) else { return };
         if s.busy.is_some() || s.stage != Stage::Open { s.queue.push(n); return; }
         let text = n.text.trim().to_owned();
         let command = n.files.is_empty() && s.commands.iter().any(|(c, _)| text.strip_prefix('/').and_then(|t| t.strip_prefix(c.as_str())).is_some_and(|r| r.is_empty() || r.starts_with(char::is_whitespace)));
         if s.title.is_empty() { s.title = if text.is_empty() { n.files[0].file.name.clone() } else { title(&text) }; }
         (s.busy, s.lost, s.mark, s.at) = (Some(Instant::now()), None, false, unix());
-        let t = if command { Turn::new(From::Nobody) } else { Turn::user(&text, n.files.iter().map(|f| f.file.clone()).collect()) };
-        let key = t.key;
-        s.turns.push(t);
+        let from = if command { From::Nobody } else { From::User { text: text.clone(), files: n.files.iter().map(|f| f.file.clone()).collect() } };
+        let key = if let Some(t) = s.turns.iter_mut().find(|t| Some(t.key) == at) { t.from = from; t.anew(); t.key } else { let t = Turn::new(from); let k = t.key; s.turns.push(t); k };
         s.asked = Some((key, n.clone()));
         let was = std::mem::take(&mut s.fresh);
         // The words come first, as the session is named after what comes first.
@@ -190,16 +206,31 @@ impl Desk {
         let Some(s) = self.get_mut(id).filter(|s| s.busy.is_none()) else { return };
         let Some(i) = s.turns.iter().position(|t| t.key == key) else { return };
         match (s.turns[i].id, &s.turns[i].from) {
-            // It comes back with everything that was sent along with it, and goes out again.
-            (Some(n), _) => { s.again = Some(Again::Same); self.undo(id, n); }
+            // It comes back with everything that was sent along with it, and goes out again. Nothing of that is seen: it stays where it is.
+            (Some(n), _) => { s.turns.truncate(i + 1); s.turns[i].anew(); (s.again, s.busy) = (Some((key, Again::Same)), Some(Instant::now())); self.undo(id, n); }
             // LiteMiyu never kept it.
-            (None, From::User { text, .. }) => { let n = s.lost.take().filter(|l| l.0 == key).map_or_else(|| Note { text: text.clone(), files: vec![] }, |l| l.1); s.turns.truncate(i); self.say(id, n); }
+            (None, From::User { text, .. }) => { let n = s.lost.take().filter(|l| l.0 == key).map_or_else(|| Note { text: text.clone(), files: vec![] }, |l| l.1); s.turns.truncate(i + 1); self.put(id, n, Some(key)); }
             _ => {}
         }
     }
 
     /// Sends this in place of the message of that turn, which goes with all that came after it.
-    pub fn edit(&mut self, id: &str, turn: i64, n: Note) { if let Some(s) = self.get_mut(id).filter(|s| s.busy.is_none()) { s.again = Some(Again::With(n)); self.undo(id, turn); } }
+    pub fn edit(&mut self, id: &str, turn: i64, n: Note) { 
+        let Some(s) = self.get_mut(id).filter(|s| s.busy.is_none()) else { return };
+        let Some(i) = s.turns.iter().position(|t| t.id == Some(turn)) else { return };
+        s.turns.truncate(i + 1);
+        let key = s.turns[i].key;
+        // What's kept of its files is only known once it has come back.
+        let old = if let From::User { files, .. } = &s.turns[i].from { files.clone() } else { vec![] };
+        s.turns[i].from = From::User { text: n.text.trim().into(), files: n.files.iter().map(|f| f.block["kept"].as_u64().and_then(|i| old.get(i as usize)).unwrap_or(&f.file).clone()).collect() };
+        s.turns[i].anew();
+        (s.again, s.busy) = (Some((key, Again::With(n))), Some(Instant::now()));
+        self.undo(id, turn);
+    }
+    /// Everything that goes on in it ends, and nothing begins by itself after that.
+    pub fn stop_everything(&mut self, id: &str) { if let Some(s) = self.get_mut(id) && s.busy.is_some() { s.stops = true; } self.ask("_litemiyu/session/stop_all", json!({"sessionId": id}), About::Stopped); }
+    /// All that was said in it, for a list of that. What isn't here yet is there as well.
+    pub fn spoken(&mut self, id: &str) { self.ask("_litemiyu/session/spoken", json!({"sessionId": id}), About::Spoken(id.into())); }
     pub fn stop_timer(&mut self, id: &str) { self.ask("_litemiyu/session/loop/stop", json!({"sessionId": id}), About::Says); }
 
     // ---------- What comes of it ----------
@@ -339,7 +370,7 @@ impl Desk {
                 tidy(&mut s.turns);
                 s.stage = Stage::Open;
                 self.news.push(News::Opened(id.clone()));
-                if self.now.as_deref() != Some(&id) { self.leave(&id); } else if let Some(s) = self.get_mut(&id) && !s.queue.is_empty() { let n = s.queue.remove(0); self.say(&id, n); }
+                if self.next.as_deref() == Some(&id) {} else if self.now.as_deref() != Some(&id) { self.leave(&id); } else if let Some(s) = self.get_mut(&id) && !s.queue.is_empty() { let n = s.queue.remove(0); self.say(&id, n); }
             }
             (About::Load(id), Err(e)) => {
                 if e.code == -32002 { self.sessions.retain(|s| s.id != id); let shown = self.now.as_ref() == Some(&id); self.news.extend([News::Tell("这个会话已经被删除".into()), News::Gone(id, shown)]); return; }
@@ -395,15 +426,13 @@ impl Desk {
                 let p = v["prompt"].as_array().cloned().unwrap_or_default();
                 let n = Note { text: p.iter().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("\n"), files: p.iter().filter_map(back).collect() };
                 s.mark = false;
-                match s.again.take() {
-                    Some(Again::Same) => { if !n.is_empty() { self.say(&id, n); } return; }
+                if let Some((key, a)) = s.again.take() {
                     // What was sent along with it and is still wanted goes out as it came back.
-                    Some(Again::With(mut w)) => {
-                        w.files = w.files.into_iter().filter_map(|f| match f.block["kept"].as_u64() { Some(i) => n.files.get(i as usize).cloned(), None => Some(f) }).collect();
-                        if !w.is_empty() { self.say(&id, w); }
-                        return;
-                    }
-                    None => {}
+                    let n = if let Again::With(mut w) = a { w.files = w.files.into_iter().filter_map(|f| match f.block["kept"].as_u64() { Some(i) => n.files.get(i as usize).cloned(), None => Some(f) }).collect(); w } else { n };
+                    s.busy = None;
+                    // It was told to stop before it had begun, or there's nothing left of it.
+                    if std::mem::take(&mut s.stops) || n.is_empty() { s.turns.retain(|t| t.key != key); if !n.is_empty() { s.draft = n; self.news.push(News::Draft(id.clone())); } if !self.get(&id).is_some_and(|s| s.queue.is_empty()) { self.after(&id, true); } return; }
+                    return self.put(&id, n, Some(key));
                 }
                 let old = std::mem::take(&mut s.draft);
                 s.draft = Note { text: [n.text.as_str(), old.text.as_str()].into_iter().filter(|t| !t.trim().is_empty()).collect::<Vec<_>>().join("\n"), files: n.files.into_iter().chain(old.files).collect() };
@@ -412,7 +441,12 @@ impl Desk {
                 self.news.push(News::Draft(id));
             }
             (About::Undo(id), Err(e)) => {
-                if let Some(s) = self.get_mut(&id) && let Some(Again::With(mut n)) = s.again.take() { n.files.retain(|f| f.block["kept"].is_null()); s.draft = n; self.news.push(News::Draft(id)); }
+                if let Some(s) = self.get_mut(&id) && let Some((_, a)) = s.again.take() {
+                    (s.busy, s.stops) = (None, false);
+                    if let Again::With(mut n) = a { n.files.retain(|f| f.block["kept"].is_null()); s.draft = n; self.news.push(News::Draft(id.clone())); }
+                    // It was made to look as if it had worked.
+                    self.reload(&id);
+                }
                 self.news.push(News::Tell(e.text));
             }
             (About::Rename(id), Ok(v)) => if let Some(s) = self.get_mut(&id) { s.title = str(&v["title"]).into(); },
@@ -425,6 +459,13 @@ impl Desk {
                 if let Some(t) = v["said"].as_str() { self.news.push(News::Tell(t.into())); }
             }
             (About::Rename(_), Err(e)) if e.code == -32002 => {}
+            (About::Stopped, Ok(v)) => {
+                let n = |k: &str| v[k].as_u64().unwrap_or(0);
+                let all: Vec<String> = [(v["turn"] == true).then(|| "回答".into()), (n("commands") > 0).then(|| format!("{} 个后台命令", n("commands"))), (n("agents") > 0).then(|| format!("{} 个子代理", n("agents"))), (v["loop"] == true).then(|| "循环".into())].into_iter().flatten().collect();
+                self.news.push(News::Tell(if all.is_empty() { "没有运行中的任务".into() } else { format!("已停止 {}", all.join("、")) }));
+            }
+            (About::Spoken(id), Ok(v)) => { let all = v["items"].as_array().into_iter().flatten().map(|i| (i["turn"].as_i64().unwrap_or(0), i["at"].as_i64().unwrap_or(0) / 1000, { let t = str(&i["text"]).trim(); if t.is_empty() { "[图片]".into() } else { t.to_owned() } })).collect(); self.news.push(News::Spoken(id, all)); }
+            (About::Stopped | About::Spoken(_), Err(e)) => self.news.push(News::Tell(e.text)),
             (About::Says, r) => { let t = match r { Ok(v) => str(&v["said"]).to_owned(), Err(e) => e.text }; if !t.is_empty() { self.news.push(News::Tell(t)); } }
             (About::Set(id, what, was), Err(e)) => { if let Some(s) = self.get_mut(&id) { (if what == "model" { &mut s.model } else { &mut s.effort }).now = was; } self.news.push(News::Tell(e.text)); }
             (About::Rename(_) | About::Preset(..) | About::Aid, Err(e)) => self.news.push(News::Tell(e.text)),
@@ -460,7 +501,10 @@ fn usage(s: &mut Session, u: &Value) {
     let v = &own(u)["session"];
     if !v.is_object() { if let Some(n) = u["used"].as_u64() { (s.usage.used, s.usage.size) = (n, u["size"].as_u64().unwrap_or(0)); } return; }
     let (c, n) = (&v["context"], |k: &str| v[k].as_u64().unwrap_or(0));
-    s.usage = Use { used: c["used"].as_u64().or(u["used"].as_u64()).unwrap_or(0), size: c["window"].as_u64().unwrap_or(0), line: c["compactionLine"].as_u64(), parts: v["parts"].as_array().into_iter().flatten().filter_map(Value::as_str).map(Into::into).collect(), cost: str(&v["cost"]).into(), total: n("total"), input: n("input"), output: n("output"), cached: n("cacheRead"), folds: n("compactions"), bad: matches!(str(&c["state"]), "failed" | "over") };
+    // Nothing is left for a moment when the first message is sent once more. The numbers don't go away for that.
+    let used = c["used"].as_u64().or(u["used"].as_u64()).unwrap_or(0);
+    let used = if used == 0 && s.busy.is_some() { s.usage.used } else { used };
+    s.usage = Use { used, size: c["window"].as_u64().unwrap_or(0), line: c["compactionLine"].as_u64(), parts: v["parts"].as_array().into_iter().flatten().filter_map(Value::as_str).map(Into::into).collect(), cost: str(&v["cost"]).into(), total: n("total"), input: n("input"), output: n("output"), cached: n("cacheRead"), folds: n("compactions"), bad: matches!(str(&c["state"]), "failed" | "over") };
 }
 
 #[cfg(test)]
@@ -553,11 +597,12 @@ mod tests {
         assert_eq!((s.turns.len(), s.busy.is_some(), s.draft.is_empty(), s.turns[0].from.clone()), (1, true, true, From::User { text: "二".into(), files: vec![crate::talk::File { name: "y".into(), picture: false, src: Some("/y".into()) }, new.file.clone()] }));
         let key = s.turns[0].key;
         d.answer(About::Say("n".into(), key), Ok(json!({"stopReason": "end_turn", "_meta": {"litemiyu": {"turn": 2}}})));
-        // It can't be taken back: what was written isn't lost, and the message stays.
+        // It can't be taken back: what was written isn't lost.
         d.edit("n", 2, Note { text: "三".into(), files: vec![file(0), new.clone()] });
         d.answer(About::Undo("n".into()), Err(Fault { code: -32600, text: "忙".into(), data: json!({"reason": "busy"}) }));
+        // What came after it is still there too, so all of it is read once more.
         let s = d.get("n").unwrap();
-        assert_eq!((s.turns.len(), s.draft.clone()), (1, Note { text: "三".into(), files: vec![new] }));
+        assert_eq!((s.turns.len(), s.stage.clone(), s.draft.clone()), (0, Stage::Opens, Note { text: "三".into(), files: vec![new] }));
     }
     #[test]
     fn what_is_done_later_is_known() {

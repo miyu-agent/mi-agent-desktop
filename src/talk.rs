@@ -30,15 +30,59 @@ pub struct Fail { pub class: String, pub title: String, pub about: String }
 pub struct End { pub cut: bool, pub line: String }
 
 #[derive(Clone, Debug)]
-pub struct Turn { /** Ours, which never changes. */ pub key: u32, /** LiteMiyu's, once it's known. */ pub id: Option<i64>, pub from: From, pub parts: Vec<Part>, pub end: Option<End>, pub fail: Option<Fail>, /** Changes with everything in it. */ pub age: u32 }
+pub struct Turn { /** Ours, which never changes. */ pub key: u32, /** LiteMiyu's, once it's known. */ pub id: Option<i64>, pub from: From, pub parts: Vec<Part>, pub end: Option<End>, pub fail: Option<Fail>, /** What came in from elsewhere and is shown whole: the part it is, and which of that. */ wide: Vec<(u32, u32)>, /** The files that were written in it, once somebody has looked. */ pub made: Option<crate::paths::Made>, /** Changes with everything in it. */ pub age: u32 }
 
+/// A conversation as a document: what was said, and a line for everything that was done.
+pub fn paper(title: &str, turns: &[Turn]) -> String {
+    use std::fmt::Write;
+    let mut o = format!("# {}\n", if title.trim().is_empty() { "未命名会话" } else { title.trim() });
+    let quote = |s: &str| s.trim().lines().map(|l| format!("> {l}\n")).collect::<String>();
+    for t in turns {
+        match &t.from {
+            From::User { text, files } => { let f: Vec<String> = files.iter().map(|f| format!("[{}]", f.name)).collect(); let s = [text.trim(), &f.join(" ")].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n"); write!(o, "\n## 你\n\n{s}\n").ok(); }
+            From::Woke(v) => { write!(o, "\n{}", quote(&v.join("\n"))).ok(); }
+            From::Nobody => {}
+        }
+        let mut said = false;
+        for p in &t.parts {
+            if !said && !matches!(p, Part::User(_) | Part::Note { .. }) { said = true; o += "\n## 回答\n"; }
+            match p {
+                Part::Say(s) => { write!(o, "\n{}\n", s.trim()).ok(); }
+                Part::User(s) => { write!(o, "\n## 你\n\n{}\n", s.trim()).ok(); said = false; }
+                Part::Note { text, .. } => { write!(o, "\n{}", quote(text)).ok(); }
+                Part::Steps { v, .. } => {
+                    o.push('\n');
+                    for s in v.iter().filter(|s| s.kind != Kind::Think) {
+                        let what = s.command.lines().next().unwrap_or(&s.about).trim();
+                        let end = match s.state { State::Failed => "（失败）", State::Cut => "（已中断）", _ => "" };
+                        writeln!(o, "- {}{}{end}", s.title.trim(), if what.is_empty() { String::new() } else { format!("：`{}`", what.replace('`', "'")) }).ok();
+                    }
+                }
+            }
+        }
+        if let Some(f) = &t.fail { write!(o, "\n{}", quote(&format!("{} {}", f.title, f.about))).ok(); }
+    }
+    o
+}
 /// Numbers for turns.
 fn key() -> u32 { static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1); NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) }
 
 impl Turn {
-    pub fn new(from: From) -> Self { Turn { key: key(), id: None, from, parts: vec![], end: None, fail: None, age: 0 } }
+    pub fn new(from: From) -> Self { Turn { key: key(), id: None, from, parts: vec![], end: None, fail: None, wide: vec![], made: None, age: 0 } }
+    #[cfg(test)]
     pub fn user(text: &str, files: Vec<File>) -> Self { Turn::new(From::User { text: text.into(), files }) }
     pub fn touch(&mut self) { self.age += 1; }
+    pub fn is_wide(&self, part: u32, sub: u32) -> bool { self.wide.contains(&(part, sub)) }
+    /// Shows all of what came in there, or only a line of it.
+    pub fn widen(&mut self, part: u32, sub: u32) { if let Some(i) = self.wide.iter().position(|w| *w == (part, sub)) { self.wide.remove(i); } else { self.wide.push((part, sub)); } self.touch(); }
+    /// Begins once more, as if nothing had come of it.
+    pub fn anew(&mut self) { (self.id, self.parts, self.end, self.fail, self.made) = (None, vec![], None, None, None); self.wide.clear(); self.touch(); }
+    /// What tells which files it wrote: what was said, what was done, and when that began.
+    pub fn work(&self) -> (String, Vec<String>, f64) {
+        let (mut done, mut since) = (vec![], 0.0f64);
+        for p in &self.parts { if let Part::Steps { v, span, .. } = p { done.extend(v.iter().filter(|s| !s.command.is_empty()).map(|s| s.command.clone())); if span.0 > 0.0 && (since == 0.0 || span.0 < since) { since = span.0; } } }
+        (self.said(), done, since)
+    }
     /// What was said in answer, as it was written.
     pub fn said(&self) -> String { self.parts.iter().filter_map(|p| if let Part::Say(s) = p { Some(s.trim()) } else { None }).collect::<Vec<_>>().join("\n\n") }
     fn steps(&mut self) -> &mut Vec<Step> {

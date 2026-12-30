@@ -22,8 +22,9 @@ keys! {
     column = "column-width", 480.0, 1600.0, 800.0, "对话最宽多少";
     narrow = "narrow-below", 400.0, 1600.0, 800.0, "窗口比它窄时，左栏平时收起，打开时浮在对话上面";
     turns = "turns-at-once", 1.0, 200.0, 12.0, "打开会话时载入最近几轮，往上翻时每次再载入几轮";
-    lines = "command-lines", 1.0, 100.0, 3.0, "时间线里每条命令最多显示几行，点开可以看全部";
-    think = "thinking-lines", 1.0, 100.0, 7.0, "正在思考时最多显示几行";
+    lines = "command-lines", -1.0, 60.0, -1.0, "时间线里每条命令显示前几行，点开可以看全部。-1 为照 LiteMiyu 的 tui.timeline_preview_rows，0 为不显示";
+    think = "thinking-lines", -1.0, 60.0, -1.0, "时间线里每段思考显示最后几行，点开可以看全部。-1 为照 LiteMiyu 的 tui.timeline_thought_rows，0 为不显示";
+    outs = "output-lines", -1.0, 60.0, -1.0, "时间线里每条命令的输出显示最后几行。-1 为照 LiteMiyu 的 tui.timeline_output_rows，0 为不显示";
     output = "output-height", 80.0, 4000.0, 280.0, "点开一步以后，输出最高多少，更长的可以在里面滚动";
     thumb = "thumbnail-height", 0.0, 1000.0, 120.0, "时间线里的图片，没有点开时最高多少，0 为不显示";
     sent = "sent-picture-height", 40.0, 2000.0, 200.0, "发送的图片最高多少";
@@ -45,14 +46,46 @@ impl Shade {
 
 /// What the user's file says.
 #[derive(Clone, PartialEq, Debug)]
-pub struct Set { pub nums: Nums, pub shade: Shade, /** An answer that's higher than the window stops at its beginning. */ pub stop: bool, /** Steps are folded up once the answer begins. */ pub tuck: bool, /** The program behind all this. */ pub agent: String, /** LiteMiyu's settings say so, and not this file. */ pub chinese: bool }
-impl Default for Set { fn default() -> Self { Set { nums: Nums::default(), shade: Shade::System, stop: true, tuck: true, agent: "litemiyu".into(), chinese: false } } }
+pub struct Set { pub nums: Nums, pub shade: Shade, /** An answer that's higher than the window stops at its beginning, unless LiteMiyu's own settings are to say. */ pub stop: Option<bool>, /** Steps are folded up once the answer begins, just as that. */ pub tuck: Option<bool>, /** What LiteMiyu's terminal does. */ pub own: Own, /** The program behind all this. */ pub agent: String, /** LiteMiyu's settings say so, and not this file. */ pub chinese: bool }
+impl Default for Set { fn default() -> Self { Set { nums: Nums::default(), shade: Shade::System, stop: None, tuck: None, own: Own::default(), agent: "litemiyu".into(), chinese: false } } }
+
+impl Set {
+    pub fn stops(&self) -> bool { self.stop.unwrap_or(self.own.stop) }
+    pub fn tucks(&self) -> bool { self.tuck.unwrap_or(self.own.fold) }
+    /// The numbers, with those of LiteMiyu's terminal where the user has said nothing else.
+    pub fn all(&self) -> Nums { let or = |v: f32, o: f32| if v < 0.0 { o } else { v.floor() }; Nums { lines: or(self.nums.lines, self.own.lines), think: or(self.nums.think, self.own.think), outs: or(self.nums.outs, self.own.outs), ..self.nums } }
+}
+/// What LiteMiyu's terminal does with its steps. The interface doesn't tell of it, so it's read from where the user has set it.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Own { pub lines: f32, pub think: f32, pub outs: f32, /** Thoughts are shown whole. */ pub whole: bool, pub fold: bool, pub stop: bool, /** What was typed anywhere can be found again, and not only what was in the same session. */ pub shared: bool, /** What opens links and files, if it isn't the desktop's. */ pub opener: String }
+impl Default for Own { fn default() -> Self { Own { lines: 0.0, think: 10.0, outs: 0.0, whole: false, fold: true, stop: true, shared: true, opener: String::new() } } }
+impl Own {
+    /// From its `config.toml`. Anything it couldn't read itself counts for nothing here either.
+    pub fn read(s: &str) -> Own {
+        let mut o = Own::default();
+        let mut of = String::new();
+        for l in s.lines().map(str::trim) {
+            if let Some(t) = l.strip_prefix('[') { of = t.split(']').next().unwrap_or_default().trim().to_owned(); continue; }
+            let Some((k, v)) = l.split_once('=') else { continue };
+            let k = if of.is_empty() { k.trim().to_owned() } else { format!("{of}.{}", k.trim()) };
+            let v = v.split('#').next().unwrap_or_default().trim();
+            let n = v.parse::<f32>().ok().filter(|n| (0.0..=60.0).contains(n));
+            let on = match v { "true" => Some(true), "false" => Some(false), _ => None };
+            match k.as_str() {
+                "tui.timeline_preview_rows" => o.lines = n.unwrap_or(o.lines), "tui.timeline_thought_rows" => o.think = n.unwrap_or(o.think), "tui.timeline_output_rows" => o.outs = n.unwrap_or(o.outs),
+                "tui.timeline_expand_thought" => o.whole = on.unwrap_or(o.whole), "tui.timeline_fold" => o.fold = on.unwrap_or(o.fold), "tui.stop_at_answer_top" => o.stop = on.unwrap_or(o.stop), "tui.history_shared" => o.shared = on.unwrap_or(o.shared), "tui.opener" => o.opener = v.trim_matches(|c| matches!(c, '"' | '\'')).trim().into(),
+                _ => {}
+            }
+        }
+        o
+    }
+}
 
 /// The settings that aren't numbers: the name, what can be written, and what it's for.
 const WORDS: [(&str, &str, &str); 4] = [
     ("colors", "system", "配色：system 使用桌面主题的颜色，dark 深色，light 浅色"),
-    ("stop-at-start", "yes", "回答超过一屏时停在它的开头，no 为一直跟到最后一行"),
-    ("fold-steps", "yes", "回答开始以后把步骤收成一行，no 为一直展开"),
+    ("stop-at-start", "litemiyu", "回答超过一屏时停在它的开头：yes 停下，no 一直跟到最后一行，litemiyu 照 LiteMiyu 的 tui.stop_at_answer_top"),
+    ("fold-steps", "litemiyu", "回答开始以后把步骤收成一行：yes 收起，no 一直展开，litemiyu 照 LiteMiyu 的 tui.timeline_fold"),
     ("agent", "litemiyu", "LiteMiyu 的程序，可以写完整的路径"),
 ];
 
@@ -61,11 +94,11 @@ pub fn read(s: &str) -> (Set, Vec<String>) {
     let (mut set, mut wrong) = (Set::default(), vec![]);
     for (n, l) in s.lines().enumerate().map(|(n, l)| (n + 1, l.trim())).filter(|(_, l)| !l.is_empty() && !l.starts_with('#')) {
         let Some((k, v)) = l.split_once('=').map(|(k, v)| (k.trim(), v.trim())) else { wrong.push(format!("第 {n} 行：应写成“名称 = 值”")); continue };
-        let on = match v { "yes" => Some(true), "no" => Some(false), _ => None };
+        let on = match v { "yes" => Some(Some(true)), "no" => Some(Some(false)), "litemiyu" => Some(None), _ => None };
         match k {
             "colors" => if let Some(s) = Shade::ALL.iter().find(|s| s.1 == v) { set.shade = s.0; } else { wrong.push(format!("第 {n} 行：{k} 可以写 system、dark 或 light")); },
-            "stop-at-start" => if let Some(b) = on { set.stop = b; } else { wrong.push(format!("第 {n} 行：{k} 可以写 yes 或 no")); },
-            "fold-steps" => if let Some(b) = on { set.tuck = b; } else { wrong.push(format!("第 {n} 行：{k} 可以写 yes 或 no")); },
+            "stop-at-start" => if let Some(b) = on { set.stop = b; } else { wrong.push(format!("第 {n} 行：{k} 可以写 yes、no 或 litemiyu")); },
+            "fold-steps" => if let Some(b) = on { set.tuck = b; } else { wrong.push(format!("第 {n} 行：{k} 可以写 yes、no 或 litemiyu")); },
             "agent" => if v.is_empty() { wrong.push(format!("第 {n} 行：{k} 不能为空")); } else { set.agent = v.into(); },
             _ => match (KEYS.iter().find(|x| x.name == k), v.parse::<f32>()) {
                 (None, _) => wrong.push(format!("第 {n} 行：没有 {k} 这一项")),
@@ -157,10 +190,17 @@ mod tests {
     #[test]
     fn the_file_is_read_and_what_is_wrong_is_said() {
         let (s, w) = read("# x\nradius = 20\ncolors=light\n\ntext-size = 99\nfoo = 1\nbar\nfold-steps = no\nagent = /opt/x y\nstop-at-start = maybe");
-        assert_eq!((s.nums.radius, s.shade, s.nums.text, s.tuck, s.agent.as_str(), s.stop), (20.0, Shade::Light, 14.0, false, "/opt/x y", true));
+        assert_eq!((s.nums.radius, s.shade, s.nums.text, s.tucks(), s.agent.as_str(), s.stops()), (20.0, Shade::Light, 14.0, false, "/opt/x y", true));
         assert_eq!(w.len(), 4, "{w:?}");
         // What a user wrote may be private, and isn't repeated.
         assert!(w.iter().all(|w| !w.contains("99") && !w.contains("maybe")));
+    }
+    #[test]
+    fn the_terminal_has_its_say() {
+        let own = Own::read("tui.timeline_fold = false\n[tui]\nkeys = \"vim\"\n\ntimeline_output_rows = 0\ntimeline_thought_rows = 12 # mine\ntimeline_preview_rows = 99\ntimeline_expand_thought=true\n[other]\ntimeline_thought_rows = 3");
+        assert_eq!(own, Own { think: 12.0, whole: true, fold: false, ..Own::default() });
+        let s = Set { own, ..read("command-lines = 4").0 };
+        assert_eq!((s.all().lines, s.all().think, s.all().outs, s.tucks(), Set { tuck: Some(true), ..s }.tucks()), (4.0, 12.0, 0.0, false, true));
     }
     #[test]
     fn the_reference_is_up_to_date() {

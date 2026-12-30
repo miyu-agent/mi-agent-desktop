@@ -1,6 +1,9 @@
 //! Menus: what's in them, how large they are, and how they look.
 
+use std::path::{Path, PathBuf};
+
 use qingqi::el::{self, Color, Cut, col, row, text};
+use qingqi::edit::TextEdit;
 use qingqi::font::Style;
 use qingqi::paint::Painter;
 use qingqi::scroll::Scroll;
@@ -16,7 +19,7 @@ use crate::say::{SEP, clock, count, part};
 type El = el::El<Do>;
 
 #[derive(Clone, PartialEq, Debug)]
-pub enum Cmd { Pin(String), Rename(String), CopyId(String), Delete(String), PinAll, DeleteAll, Model(String), Effort(String), Dir(String), OtherDir, Preset(String), /** It's written into the field. */ Slash(String), /** It's sent at once. */ Say(&'static str), Files, Pictures, Copy, All(/** Of the field, not of the conversation. */ bool), Paste, Show(String), CopyDir(String), NewIn(String), Project(String), StopTimer(String), /** What this program does itself, by its name. */ Own(&'static str) }
+pub enum Cmd { Pin(String), Rename(String), CopyId(String), Delete(String), PinAll, DeleteAll, Model(String), Effort(String), Dir(String), OtherDir, Preset(String), /** It's written into the field. */ Slash(String), /** It's sent at once. */ Say(&'static str), Files, Pictures, Copy, /** A picture itself. */ CopyPicture(PathBuf), SavePicture(PathBuf), Large(PathBuf), Outside(PathBuf), Link(String), All(/** Of the field, not of the conversation. */ bool), Paste, Show(String), CopyDir(String), NewIn(String), Project(String), StopTimer(String), /** What this program does itself, by its name. */ Own(&'static str) }
 #[derive(Clone, PartialEq, Debug)]
 pub struct Entry { pub label: String, pub sign: Option<Sign>, /** At the right: a key, or what there is to say about it. */ pub key: String, /** It's one of several, and whether it's the one. */ pub tick: Option<bool>, pub bad: bool, pub off: bool, pub cmd: Cmd }
 #[derive(Clone, PartialEq, Debug)]
@@ -25,7 +28,7 @@ pub enum Row { Do(Entry), Head(String), Line, Pair(String, String), Meter(f32, b
 #[derive(Clone, PartialEq, Debug)]
 pub enum From { /** The button with this key. */ Button(String), Place, /** What's being written. */ Words }
 
-pub struct Menu { /** Tells one from the next. */ pub id: u64, pub from: From, pub at: [f32; 4], pub side: Side, pub rows: Vec<Row>, /** What's chosen with the keys. */ pub at_row: Option<usize>, /** What's looked for, if that can be done in it. */ pub find: Option<String>, /** What's always in sight below the rest: what it is, and the choices. */ pub foot: Option<(&'static str, Vec<(String, bool, Cmd)>)>, /** No more of the rows than this are in sight at once, in points. */ pub most: f32, /** So many of those choices are beside each other, or 0 if that isn't known yet. */ cols: usize, /** What's chosen comes into sight step by step. */ rolls: bool, /** It has begun to. */ pub goes: bool, pub least: f32, pub size: Option<(f32, f32)>, pub scroll: Scroll, pub wanted: bool }
+pub struct Menu { /** Tells one from the next. */ pub id: u64, pub from: From, pub at: [f32; 4], pub side: Side, pub rows: Vec<Row>, /** What's chosen with the keys. */ pub at_row: Option<usize>, /** What's looked for, if that can be done in it. */ pub find: Option<TextEdit>, /** What's always in sight below the rest: what it is, and the choices. */ pub foot: Option<(&'static str, Vec<(String, bool, Cmd)>)>, /** No more of the rows than this are in sight at once, in points. */ pub most: f32, /** So many of those choices are beside each other, or 0 if that isn't known yet. */ cols: usize, /** What's chosen comes into sight step by step. */ rolls: bool, /** It has begun to. */ pub goes: bool, pub least: f32, pub size: Option<(f32, f32)>, pub scroll: Scroll, pub wanted: bool }
 
 fn entry(label: impl Into<String>, sign: Sign, cmd: Cmd) -> Row { Row::Do(Entry { label: label.into(), sign: Some(sign), key: String::new(), tick: None, bad: false, off: false, cmd }) }
 fn tick(label: impl Into<String>, on: bool, cmd: Cmd) -> Row { Row::Do(Entry { label: label.into(), sign: None, key: String::new(), tick: Some(on), bad: false, off: false, cmd }) }
@@ -55,7 +58,7 @@ pub fn models(m: &Choice, find: &str) -> Vec<Row> {
         of = Some(head);
         v.push(with(tick(name, *value == m.now, Cmd::Model(value.clone())), |e| if tier { e.key = about.rsplit('/').next().unwrap_or_default().into(); }));
     }
-    if v.is_empty() { v.push(Row::Head(if m.all.is_empty() { "没有可以选择的模型".into() } else { "没有找到".into() })); }
+    if v.is_empty() { v.push(Row::Head(if m.all.is_empty() { "没有可以选择的模型".into() } else { "无匹配的模型".into() })); }
     v
 }
 pub fn efforts(e: &Choice) -> Option<(&'static str, Vec<(String, bool, Cmd)>)> { (!e.all.is_empty()).then(|| ("思考强度", e.all.iter().map(|(v, n, _)| (n.clone(), *v == e.now, Cmd::Effort(v.clone()))).collect())) }
@@ -100,10 +103,57 @@ pub fn timer(id: &str, t: &Timer) -> Vec<Row> {
     v.extend([Row::Line, entry(if t.once { "停止定时触发" } else { "停止循环" }, Sign::Close, Cmd::StopTimer(id.into()))]);
     v
 }
-/// What LiteMiyu's terminal does itself, with the same words. Here this program does.
-pub const OWN: [(&str, &str); 3] = [("undo", "撤回最近发送的消息"), ("redo", "从最近发送的消息重新运行"), ("edit", "编辑最近发送的消息并重新发送")];
-pub fn own(begun: &str) -> Vec<Row> { OWN.iter().filter(|c| format!("/{}", c.0).starts_with(begun)).map(|(c, about)| Row::Do(Entry { label: format!("/{c}"), sign: None, key: (*about).into(), tick: None, bad: false, off: false, cmd: Cmd::Own(c) })).collect() }
-pub fn slash(commands: &[(String, String)], begun: &str) -> Vec<Row> { commands.iter().filter(|c| format!("/{}", c.0).starts_with(begun)).map(|(c, about)| Row::Do(Entry { label: format!("/{c}"), sign: None, key: about.clone(), tick: None, bad: false, off: false, cmd: Cmd::Slash(format!("/{c} ")) })).collect() }
+/// What's typed after a `/`, as in LiteMiyu's terminal, in its order and its words: other names for it, whether there has to be a session, and whether LiteMiyu itself does it.
+pub struct Own { pub name: &'static str, pub also: &'static [&'static str], pub about: &'static str, pub inside: bool, pub theirs: bool }
+const fn here(name: &'static str, also: &'static [&'static str], about: &'static str) -> Own { Own { name, also, about, inside: false, theirs: false } }
+const fn inside(name: &'static str, also: &'static [&'static str], about: &'static str) -> Own { Own { name, also, about, inside: true, theirs: false } }
+pub const OWN: [Own; 21] = [
+    here("new", &[], "新建会话"), here("sessions", &["resume"], "切换会话"), inside("rename", &[], "重命名会话"), inside("delete", &[], "删除当前会话"),
+    inside("undo", &["rewind"], "撤回最近发送的消息"), inside("redo", &[], "从最近发送的消息重新运行"), inside("edit", &[], "编辑最近发送的消息并重新发送"), inside("jump", &[], "跳转到发送过的消息"),
+    Own { theirs: true, ..inside("clear", &["reset"], "清空上下文") }, Own { theirs: true, ..inside("compact", &[], "压缩上下文") }, inside("context", &[], "查看上下文窗口"), Own { theirs: true, ..here("loop", &[], "循环执行") },
+    inside("stop", &[], "停止当前会话的所有任务"), here("model", &[], "切换模型"), here("effort", &[], "调整思考强度"), here("preset", &[], "切换预设"),
+    inside("status", &[], "查看会话状态"), inside("copy", &[], "复制最近的回答"), inside("export", &[], "导出当前会话"), here("help", &[], "查看按键和命令"), here("exit", &["quit"], "退出"),
+];
+pub fn known(name: &str) -> Option<&'static Own> { OWN.iter().find(|c| c.name == name || c.also.contains(&name)) }
+/// Those that begin like this. `theirs` is what LiteMiyu says it can do.
+pub fn slash(theirs: &[(String, String)], begun: &str, home: bool) -> Vec<Row> {
+    let begun = begun.trim_start_matches('/');
+    let one = |c: &str, about: &str, cmd: Cmd| Row::Do(Entry { label: format!("/{c}"), sign: None, key: about.into(), tick: None, bad: false, off: false, cmd });
+    let own = OWN.iter().filter(|c| (c.name.starts_with(begun) || c.also.iter().any(|a| !begun.is_empty() && a.starts_with(begun))) && !(home && c.inside) && (!c.theirs || theirs.iter().any(|t| t.0 == c.name)));
+    let more = theirs.iter().filter(|(c, _)| c.starts_with(begun) && known(c).is_none());
+    own.map(|c| one(c.name, c.about, if c.name == "loop" { Cmd::Slash("/loop ".into()) } else { Cmd::Own(c.name) })).chain(more.map(|(c, about)| one(c, about, Cmd::Slash(format!("/{c} "))))).collect()
+}
+/// What can be done with a picture.
+pub fn shot(p: &Path, large: bool) -> Vec<Row> {
+    let of = || p.to_path_buf();
+    let mut v = vec![];
+    if !large { v.push(entry("查看大图", Sign::Pic, Cmd::Large(of()))); }
+    v.extend([entry("复制图片", Sign::Copy, Cmd::CopyPicture(of())), entry("另存为…", Sign::File, Cmd::SavePicture(of())), entry("用其他程序打开", Sign::Pen, Cmd::Outside(of()))]);
+    // Where it is means nothing if it's only there because we needed it to be somewhere.
+    if !crate::pics::is_ours(p) && let Some(d) = p.parent() { v.extend([Row::Line, entry("打开所在目录", Sign::Dir, Cmd::Show(d.to_string_lossy().into_owned()))]); }
+    v
+}
+/// What can be done with a file that's named somewhere.
+pub fn file(p: &Path) -> Vec<Row> {
+    let mut v = vec![entry("打开", Sign::Pen, Cmd::Outside(p.into()))];
+    if let Some(d) = p.parent() { v.push(entry("打开所在目录", Sign::Dir, Cmd::Show(d.to_string_lossy().into_owned()))); }
+    v.push(entry("复制路径", Sign::Copy, Cmd::CopyDir(p.to_string_lossy().into_owned())));
+    v
+}
+pub fn link(u: &str) -> Vec<Row> {
+    let mut v = vec![];
+    if ["https://", "http://", "mailto:"].iter().any(|p| u.starts_with(p)) { v.push(entry("打开链接", Sign::Web, Cmd::Link(u.into()))); }
+    v.push(entry("复制链接", Sign::Copy, Cmd::CopyDir(u.into())));
+    v
+}
+/// What there is to know about a session, and what it has used.
+pub fn status(s: &Session) -> Vec<Row> {
+    let pair = |a: &str, b: String| Row::Pair(a.into(), b);
+    let name = |c: &Choice| c.all.iter().find(|o| o.0 == c.now).map_or_else(|| c.now.clone(), |o| o.1.clone());
+    let mut v = vec![pair("会话 ID", s.id.clone()), pair("当前工作目录", short(&s.dir)), pair("预设", s.preset.1.clone()), pair("模型", name(&s.model)), Row::Line];
+    v.extend(usage(s));
+    v
+}
 pub fn words(sel: bool, field: bool) -> Vec<Row> { let mut v = vec![with(entry("复制", Sign::Copy, Cmd::Copy), |e| { e.off = !sel; e.key = "Ctrl+C".into(); })]; if field { v.push(with(entry("粘贴", Sign::File, Cmd::Paste), |e| e.key = "Ctrl+V".into())); } v.push(with(entry("全选", Sign::Chats, Cmd::All(field)), |e| e.key = "Ctrl+A".into())); v }
 
 /// What's cut off at an end of the list fades away towards it. `r` is where the list is, in pixels, and `more` whether there's more above and below.
@@ -122,11 +172,13 @@ const MODELS: f32 = 316.0;
 const EDGE: f32 = 6.0;
 impl Menu {
     pub fn new(id: u64, from: From, at: [f32; 4], side: Side, rows: Vec<Row>) -> Menu { Menu { id, from, at, side, rows, at_row: None, find: None, foot: None, most: 508.0, cols: 0, rolls: false, goes: false, least: 0.0, size: None, scroll: Scroll::default(), wanted: false } }
+    /// What's looked for, if that can be done.
+    fn sought(&self) -> &str { self.find.as_ref().map_or("", |f| &f.text) }
     /// The next one in this direction that can be chosen, around the ends.
     pub fn step(&mut self, by: isize) {
         let n = self.rows.len() as isize;
         // From the one that's chosen already, if there is one.
-        let now = || self.rows.iter().position(|r| matches!(r, Row::Do(e) if e.tick == Some(true))).filter(|_| self.find.as_ref().is_none_or(String::is_empty));
+        let now = || self.rows.iter().position(|r| matches!(r, Row::Do(e) if e.tick == Some(true))).filter(|_| self.sought().is_empty());
         let from = self.at_row.or_else(now).map_or(if by > 0 { -1 } else { n }, |i| i as isize);
         if let Some(i) = (1..=n).map(|k| (from + by * k).rem_euclid(n) as usize).find(|i| matches!(&self.rows[*i], Row::Do(e) if !e.off)) { self.at_row = Some(i); (self.wanted, self.rolls) = (true, true); }
     }
@@ -197,7 +249,7 @@ impl Menu {
         let say = |s: &str, size: f32, c: Color| text(s, size, c).cut(Cut::End);
         let mut e = col().key("menu").radius(l.r16).fill(t.menu).border(t.edge).shadow(28.0).on_press(Do::Nothing);
         if let Some(f) = &self.find {
-            e = e.child(row().h(head).w_full().px(EDGE).pt(EDGE).child(row().w_full().h(l.h36).radius(l.r10).fill(t.soft).px(10.0).gap(8.0).center_y().child(pic(Sign::Find, 14.0, t.faint)).child(if f.is_empty() { say("查找模型", l.t3, t.faint) } else { say(f, l.t3, t.ink) })));
+            e = e.child(row().h(head).w_full().px(EDGE).pt(EDGE).child(row().w_full().h(l.h36).radius(l.r10).fill(t.used).px(10.0).gap(8.0).center_y().key("menu-seek").on_press(Do::Seek).child(pic(Sign::Find, 14.0, t.dim)).child(el::field(f, "搜索模型", l.t3, t.ink, t.faint, t.select).key("menu-find").w_full())));
         }
         let over = self.scroll.most() > 0.5;
         let mut e = e.child(col().key("menu-rows").w_full().h(h - head).px(EDGE).py(EDGE).scroll(if over { self.scroll.at } else { 0.0 }).child(crate::bend::mark("rows", self.at_row.map(|i| format!("entry-{i}-0")).as_deref(), l.r10, t.over)).children(self.rows.iter().enumerate().map(|(i, r)| match r {
@@ -257,7 +309,15 @@ mod tests {
         let m = Choice { now: "@lite".into(), all: [("@flagship", "@旗舰", "乙/claude-opus-5-5"), ("@lite", "@轻量", "甲/x"), ("a/x", "x", "甲"), ("b/y", "y", "乙"), ("b/claude-opus-5-5", "claude-opus-5-5", "乙")].map(|(a, b, c)| (a.into(), b.into(), c.into())).into() };
         let kind = |v: Vec<Row>| v.iter().map(|r| match r { Row::Do(e) => if e.key.is_empty() { e.label.clone() } else { format!("{}={}", e.label, e.key) }, Row::Head(s) => format!("[{s}]"), _ => "-".into() }).collect::<Vec<_>>().join(" ");
         assert_eq!(kind(models(&m, "")), "@旗舰=claude-opus-5-5 @轻量=x [甲] x [乙] y claude-opus-5-5");
-        assert_eq!((kind(models(&m, "Opus 5.5")), kind(models(&m, "旗舰")), kind(models(&m, "q"))), ("@旗舰=claude-opus-5-5 [乙] claude-opus-5-5".into(), "@旗舰=claude-opus-5-5".into(), "[没有找到]".into()));
+        assert_eq!((kind(models(&m, "Opus 5.5")), kind(models(&m, "旗舰")), kind(models(&m, "q"))), ("@旗舰=claude-opus-5-5 [乙] claude-opus-5-5".into(), "@旗舰=claude-opus-5-5".into(), "[无匹配的模型]".into()));
+    }
+    #[test]
+    fn commands_are_those_of_the_terminal() {
+        let theirs: Vec<(String, String)> = [("compact", "a"), ("clear", "b"), ("loop", "c"), ("review", "看看")].map(|(a, b)| (a.into(), b.into())).into();
+        let v = |b: &str, home: bool| slash(&theirs, b, home).iter().map(|r| match r { Row::Do(e) => e.label.clone(), _ => String::new() }).collect::<Vec<_>>().join(" ");
+        assert_eq!((v("/re", false), v("/c", false), v("/q", true), v("/x", false)), ("/sessions /rename /undo /redo /clear /review".into(), "/clear /compact /context /copy".into(), "/exit".into(), String::new()));
+        assert_eq!(v("/", true), "/new /sessions /loop /model /effort /preset /help /exit /review");
+        assert_eq!((v("/", false).split(' ').count(), known("quit").map(|c| c.name), known("review").is_none()), (22, Some("exit"), true));
     }
     #[test]
     fn what_is_below_is_turned_through() {

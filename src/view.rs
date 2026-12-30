@@ -8,8 +8,10 @@ use crate::app::{App, Dialog, Do, Focus, Page, Shape};
 use crate::bend::mark;
 use crate::desk::{Session, Stage, unix};
 use crate::flow::{behind, turning};
+use crate::head::Head;
 use crate::keep::{name, short};
 use crate::look::{a, mix, over};
+use crate::past::Picker;
 use crate::pics::{Seen, Shot};
 use crate::say::{SEP, context};
 use crate::signs::Sign;
@@ -21,6 +23,19 @@ pub const HEAD: f32 = 54.0;
 pub const FIELD: [f32; 4] = [14.0, 12.0, 14.0, 6.0];
 /// How high something in the list of all sessions is.
 pub const ROW: f32 = 48.0;
+
+/// How much of the room the folder and the branch get, by how much they want.
+fn share(room: f32, dir: f32, on: f32) -> (f32, f32) {
+    /// Less of one says nothing.
+    const LEAST: f32 = 96.0;
+    if on == 0.0 { return (dir.min(room), 0.0); }
+    if dir + on <= room { return (dir, on); }
+    let least = dir.min(136.0);
+    if room >= least + on { return (room - on, on); }
+    if room >= least + LEAST { return (least, room - least); }
+    // There isn't room for both. Where it is can be seen elsewhere as well, but not which branch.
+    (0.0, on.min(room))
+}
 
 impl App {
     fn t(&self, s: impl Into<String>, c: Color) -> El { text(s, self.look.t3, c).cut(Cut::End) }
@@ -54,7 +69,7 @@ impl App {
     fn session(&self, s: &Session, inside: f32) -> El {
         let (l, t) = (&self.look, &self.tone);
         let (key, more) = (format!("s-{}", s.id), format!("m-{}", s.id));
-        let on = self.page == Page::Talk && self.desk.now.as_ref() == Some(&s.id);
+        let on = match &self.desk.next { Some(n) => *n == s.id, None => self.page == Page::Talk && self.desk.now.as_ref() == Some(&s.id) };
         let open = self.menu.as_ref().is_some_and(|m| m.from == crate::menu::From::Button(more.clone()));
         let hot = self.hot == key || self.hot == more || open;
         let picked = self.picked.contains(&s.id);
@@ -119,7 +134,7 @@ impl App {
         if v.is_empty() && self.desk.listed { v.push(row().w_full().h(60.0).pl(10.0).center_y().child(self.t("还没有会话", t.faint))); }
         let dark = self.is_dark();
         let on = match self.page { Page::Talk if self.is_home() => Some("nav-new"), Page::Talk => None, Page::All => Some("nav-all"), Page::Projects => Some("nav-projects") };
-        let now = self.desk.now.as_ref().filter(|_| self.page == Page::Talk).map(|n| format!("s-{n}"));
+        let now = self.desk.next.as_ref().or(self.desk.now.as_ref().filter(|_| self.page == Page::Talk)).map(|n| format!("s-{n}"));
         col().w(w).h(h).key("side").on_press(Do::Nothing)
             .child(row().w_full().h(HEAD).pl(18.0).pr(8.0).center_y().child(text("LiteMiyu", l.t2, t.ink).bold().grow(1.0)).child(self.button(Sign::Side, l.h38, l.r12, 17.0, "fold", "收起左栏（Ctrl+B）", Do::Side)))
             .child(col().w_full().px(8.0).pt(2.0).pb(8.0).child(mark("nav", on, l.r10, t.pick))
@@ -186,7 +201,7 @@ impl App {
             None => room.child(self.t("这个文件已经不在了", t.dim)),
         })
     }
-    fn dock(&self, w: f32, high: f32, home: bool) -> El {
+    fn dock(&self, p: &mut Painter, w: f32, high: f32, home: bool) -> El {
         let (l, t) = (&self.look, &self.tone);
         let s = self.desk.current();
         let busy = s.is_some_and(|s| s.busy.is_some());
@@ -196,7 +211,13 @@ impl App {
             let of = self.at_home();
             let name = self.desk.presets.iter().find(|p| p.id == of.1 || of.1.is_empty() && p.id == self.desk.usual).map_or("预设", |p| &p.name);
             let b = |s: Sign, label: String, key: &str, hint: &str, act: Do| row().key(key).label(hint).hint(hint).h(l.h36).px(12.0).gap(7.0).radius(l.r10).center_y().fill(t.soft).hover(t.over).on_press(act).child(self.sign(s, 14.0, t.dim)).child(text(label, l.t3, t.ink).cut(Cut::Path));
-            e = e.child(row().w_full().px(2.0).pb(9.0).gap(7.0).children((self.desk.presets.len() > 1).then(|| b(Sign::Set, name.into(), "preset", "预设", Do::Preset))).child(b(Sign::Dir, short(&of.0), "where", "工作目录", Do::Where)));
+            let set = (self.desk.presets.len() > 1).then(|| b(Sign::Set, name.into(), "preset", "预设", Do::Preset));
+            let place = |cut: bool| b(Sign::Dir, short(&of.0), "where", if cut { &of.0 } else { "工作目录" }, Do::Where);
+            let on = self.head.1.as_ref().filter(|_| self.head.0 == of.0).map(|h| self.branch(h).h(l.h36));
+            let room = w - 4.0 - set.as_ref().map_or(0.0, |e| e.wide(p, self.k, w) + 7.0) - if on.is_some() { 7.0 } else { 0.0 };
+            let wants = place(false).wide(p, self.k, 1e5);
+            let (dir_w, on_w) = match share(room.max(0.0), wants, on.as_ref().map_or(0.0, |e| e.wide(p, self.k, 1e5))) { (0.0, _) => (wants.min(room + 7.0).max(0.0), 0.0), v => v };
+            e = e.child(row().w_full().px(2.0).pb(9.0).gap(7.0).children(set).child(place(dir_w + 0.5 < wants).w(dir_w.ceil())).children(on.filter(|_| on_w > 0.0).map(|e| e.w(on_w.ceil()))));
         }
         if let Some(s) = s.filter(|_| !home) {
             // What it says is written by hand, as light runs along it.
@@ -211,10 +232,17 @@ impl App {
                 }
                 e = e.child(o);
             }
+            let last = s.queue.len();
+            // One row for each that waits, under what's said while it works.
             for (i, n) in s.queue.iter().enumerate() {
                 let key = format!("q-{i}");
-                let label = if n.text.trim().is_empty() { n.files.first().map_or("", |f| &f.file.name) } else { n.text.trim() };
-                e = e.child(row().w_full().px(12.0).pb(6.0).child(row().key(&*key).label("点击撤回").hint("点击撤回").w_full().h(32.0).px(10.0).gap(8.0).radius(l.r10).center_y().hover(t.over).on_press(Do::Unsay(i)).child(self.sign(Sign::Right, 14.0, t.faint)).child(self.t(label.replace('\n', " "), t.dim).grow(1.0)).children((self.hot == key).then(|| self.small("点击撤回", t.dim)))));
+                let label = n.text.split_whitespace().collect::<Vec<_>>().join(" ");
+                let pics = n.files.iter().filter_map(|f| self.pics.of(f.file.src.as_ref()?)).take(4).map(|s| { let (w, h) = s.fit(28.0 * self.k, 18.0 * self.k); self.shot(&s, w, h, 3.0) }).collect::<Vec<_>>();
+                let names = n.files.iter().filter(|f| f.file.src.as_ref().is_none_or(|p| self.pics.of(p).is_none())).map(|f| format!("[{}]", f.file.name)).collect::<Vec<_>>().join(" ");
+                let label = [names, label].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
+                let on = self.hot == key;
+                e = e.child(row().key(&*key).label("点击撤回").w_full().h(self.look.t3 * 1.5 + 6.0).px(14.0).gap(8.0).radius(l.r6).center_y().hover(t.over).on_press(Do::Unsay(i)).child(self.t("↳", t.faint)).children(pics).child(self.t(label, if on { t.ink } else { t.dim }).grow(1.0)).children(on.then(|| self.small("点击撤回", t.dim))));
+                if i + 1 == last { e = e.child(el::el().h(6.0)); }
             }
         }
         if let Some(d) = self.edit.as_ref().filter(|_| !home) {
@@ -251,27 +279,44 @@ impl App {
         tools = tools.child(o);
         b = b.child(col().w_full().h(high + FIELD[1] + FIELD[3]).pl(FIELD[0]).pt(FIELD[1]).pr(FIELD[2]).pb(FIELD[3]).key("say").on_press(Do::Say).child(el::el().key("text").w_full().h(high))).child(tools);
         e = e.child(b);
-        e.child(self.under(s.filter(|_| !home), w))
+        e.child(self.under(p, s.filter(|_| !home), w))
     }
-    fn under(&self, s: Option<&Session>, w: f32) -> El {
+    /// The branch that a folder is on, as a button.
+    fn branch(&self, h: &Head) -> El {
+        let (l, t) = (&self.look, &self.tone);
+        row().key("branch").label("分支").hint(h.about()).on_press(Do::Nothing).h(28.0).px(10.0).gap(6.0).radius(l.r10).center_y().child(self.sign(Sign::Branch, 14.0, t.dim)).child(text(h.text(), l.t4, if h.doing.is_some() { t.warn } else { t.dim }).cut(Cut::Middle))
+    }
+    fn under(&self, p: &mut Painter, s: Option<&Session>, w: f32) -> El {
         let (l, t) = (&self.look, &self.tone);
         let e = row().w_full().h(36.0).px(4.0).pt(4.0).gap(2.0).center_y();
         let Some(s) = s else { return e };
         let b = |key: &str, hint: &str, act: Do| { let on = self.menu.as_ref().is_some_and(|m| m.from == crate::menu::From::Button(key.into())); row().key(key).label(hint).hint(hint).h(28.0).px(10.0).gap(6.0).radius(l.r10).center_y().fill(if on { t.over } else { [0; 4] }).hover(t.over).on_press(act) };
         let mut e = e;
         if self.desk.presets.len() > 1 && !s.preset.1.is_empty() { e = e.child(b("preset", "预设", Do::Preset).child(self.sign(Sign::Set, 13.0, t.dim)).child(self.small(s.preset.1.as_str(), t.dim))); }
-        // The folder is what gets shorter when there's no room for all of it.
-        e = e.child(row().grow(1.0).center_y().child(b("where", "工作目录", Do::Where).child(self.sign(Sign::Dir, 14.0, t.dim)).child(text(short(&s.dir), l.t4, t.dim).cut(Cut::Path))));
-        if s.jobs > 0 { e = e.child(row().h(28.0).px(10.0).gap(6.0).center_y().child(self.spin(14.0)).child(self.small(format!("{} 个后台命令", s.jobs), t.dim))); }
+        let mut end: Vec<El> = vec![];
+        if s.jobs > 0 { end.push(row().h(28.0).px(10.0).gap(6.0).center_y().child(self.spin(14.0)).child(self.small(format!("{} 个后台命令", s.jobs), t.dim))); }
         let u = &s.usage;
         if u.used > 0 {
             let near = u.size > 0 && u.used * 800 >= u.size * u.line.unwrap_or(80) * 7;
             // Both as they are in the terminal.
             let more = if u.parts.is_empty() || w < 560.0 { String::new() } else { format!("{SEP}{}", u.parts.join(SEP)) };
             let o = b("usage", "上下文和用量", Do::Usage).child(row().child(self.small(context(u.used, u.size), if near || u.bad { t.warn } else { t.dim })).child(self.small(more, t.dim)));
-            e = e.child(o);
+            end.push(o);
         }
-        e
+        // The folder gets shorter first when there's no room for everything, and then the branch. What it costs always stays.
+        let place = |hint: String| b("where", "工作目录", Do::Where).hint(hint).child(self.sign(Sign::Dir, 14.0, t.dim)).child(text(short(&s.dir), l.t4, t.dim).cut(Cut::Path));
+        let head = self.head.1.as_ref().filter(|_| self.head.0 == s.dir);
+        // Where even that doesn't have room, the preset goes.
+        if e.kids.iter().chain(&end).map(|e| e.wide(p, self.k, 1e5) + 2.0).sum::<f32>() + 40.0 > w { e.kids.clear(); }
+        let used: f32 = e.kids.iter().chain(&end).map(|e| e.wide(p, self.k, w) + 2.0).sum();
+        let room = (w - 8.0 - used - 2.0).max(0.0);
+        let (dir, on) = (place(String::new()).wide(p, self.k, 1e5), head.map_or(0.0, |h| self.branch(h).wide(p, self.k, 1e5)));
+        let (dir_w, on_w) = share(room, dir, on);
+        let cut = dir_w + 0.5 < dir;
+        let mut mid = row().grow(1.0).center_y().gap(2.0);
+        if dir_w > 0.0 { mid = mid.child(place(if cut { short(&s.dir) } else { "工作目录".into() }).w(dir_w.ceil())); }
+        if let Some(h) = head.filter(|_| on_w > 0.0) { mid = mid.child(self.branch(h).w(on_w.ceil())); }
+        e.child(mid).children(end)
     }
     // ---------- Pages ----------
 
@@ -292,7 +337,7 @@ impl App {
             .child(col().w_full().h(top).child(row().h(l.t1 * 1.5 + 18.0).pb(14.0).pt(4.0).pl(12.0).child(text("全部会话", l.t1, t.ink).bold()))
                 .child(row().w_full().h(l.h38).px(12.0).radius(l.r12).center_y().fill(if used { t.used } else { t.soft }).key("find").on_press(Do::Find).child(field(&self.find, "搜索会话", l.t3, t.ink, t.faint, t.select).key("find-text").w_full()))
                 .child(row().h(l.h32 + 28.0).pt(12.0).pb(12.0).child(row().h(l.h32 + 4.0).padding(2.0).radius(l.r10).fill(t.soft).child(mark("filter", Some(&format!("filter-{}", self.filter)), (l.r10 - 2.0).max(0.0), t.pick)).child(seg(0, "全部")).child(seg(1, "运行中")).child(seg(2, "未读")).child(seg(3, "定时")))));
-        if v.is_empty() { return col().w_full().grow(1.0).key("page").center_x().child(e.child(row().w_full().h(80.0).center().child(self.t(if self.desk.listed { "没有找到" } else { "正在读取" }, t.dim)))); }
+        if v.is_empty() { return col().w_full().grow(1.0).key("page").center_x().child(e.child(row().w_full().h(80.0).center().child(self.t(if self.desk.listed { "无匹配项" } else { "正在读取" }, t.dim)))); }
         // Only those in sight are there.
         let from = (((self.pages.at - top) / ROW).floor().max(0.0) as usize).min(v.len());
         let to = (from + (h / ROW) as usize + 2).min(v.len());
@@ -335,16 +380,16 @@ impl App {
         let w = s.stage;
         let mut o = col().w(w).h(s.h).child(self.head(s));
         o = match self.page {
-            Page::All => o.child(self.all(w, s.h - HEAD).shown(self.came.now())).children((!self.picked.is_empty()).then(|| row().w_full().center_x().px(24.0).pt(6.0).pb(14.0).child(row().w((w - 48.0).min(360.0)).child(self.several())))),
-            Page::Projects => o.child(self.projects(w).shown(self.came.now())),
+            Page::All => o.child(self.all(w, s.h - HEAD)).children((!self.picked.is_empty()).then(|| row().w_full().center_x().px(24.0).pt(6.0).pb(14.0).child(row().w((w - 48.0).min(360.0)).child(self.several())))),
+            Page::Projects => o.child(self.projects(w)),
             Page::Talk => match self.shows() {
                 Shows::Down(why) => o.child(self.middle(w, "LiteMiyu 没有在运行", why, vec![self.main("重新启动", "restart", Do::Restart)])),
                 Shows::Bare => o.child(self.middle(w, "还没有可以使用的模型", "在终端里运行 litemiyu config，添加供应商和它的密钥，然后再试一次。", vec![self.main("再试一次", "retry", Do::New(None))])),
                 Shows::Locked => o.child(self.middle(w, "会话已在其他窗口打开", "同一个会话只能在一个地方打开。在终端或者编辑器里关闭它以后再试。", vec![self.main("再试一次", "retry", Do::Again)])),
                 Shows::Bad(why) => o.child(self.middle(w, "会话没有打开", why, vec![self.main("再试一次", "retry", Do::Again)])),
                 Shows::Waits => o.child(col().w_full().grow(1.0).center().children(self.late().then(|| self.spin(18.0)))),
-                Shows::Home => o.child(col().w_full().grow(1.0).center().pb(HEAD * 0.6).child(self.dock(s.dock, s.field, true))),
-                Shows::Talk => o.child(el::el().key("talk").w_full().grow(1.0)).child(row().w_full().center_x().pb(8.0).child(self.dock(s.dock, s.field, false))),
+                Shows::Home => o.child(col().w_full().grow(1.0).center().pb(HEAD * 0.6).child(self.dock(p, s.dock, s.field, true))),
+                Shows::Talk => o.child(el::el().key("talk").w_full().grow(1.0)).child(row().w_full().center_x().pb(8.0).child(self.dock(p, s.dock, s.field, false))),
             },
         };
         e = e.child(o);
@@ -362,6 +407,7 @@ impl App {
             }
             if let Some(o) = self.rail(r) { e = e.child(o); }
         }
+        if let Some(p) = &self.picker && p.area[2] > 0.0 { e = e.child(el::el().key("picker-veil").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).on_press(Do::Unpick)).child(self.picker(p)); }
         let f = self.drawer.now();
         if s.slim && f > 0.0 {
             let w = l.n.side.max(290.0).min(s.w - 56.0);
@@ -370,6 +416,42 @@ impl App {
         if let Some(d) = &self.dialog { e = e.child(self.dialog(d, s).shown(self.dialog_in.now())); }
         if let Some((m, _)) = &self.toast { e = e.child(row().pin(Some(12.0), None, Some(12.0), Some(22.0)).center_x().child(row().px(16.0).py(10.0).radius(l.r16).fill(t.menu).border(t.edge).shadow(20.0).child(text(m.as_str(), l.t3, t.ink).cut(Cut::Wrap(4))))); }
         e
+    }
+    /// What was typed before, or said in this session, above the field.
+    fn picker(&self, p: &Picker) -> El {
+        let (l, t) = (&self.look, &self.tone);
+        let ([x, y, w, h], high) = (p.area, l.h32);
+        let from = ((p.scroll.at / high) as usize).min(p.rows.len());
+        let to = (from + (p.list / high) as usize + 2).min(p.rows.len());
+        let (day, year) = (midnight(), unix() - 300 * 86400);
+        let rows = (from..to).filter_map(|i| {
+            let s = p.row(i)?;
+            let more = s.text.trim().lines().count().saturating_sub(1);
+            Some(row().key(format!("said-{i}")).label(s.text.as_str()).w_full().h(high).px(10.0).gap(10.0).radius(l.r10).center_y().hover(t.over).on_press(Do::Said(i)).child(row().w(l.t4 * 6.4).child(self.small(when(s.at, day, year), t.faint))).child(self.t(s.text.trim().lines().next().unwrap_or_default(), if i == p.at { t.ink } else { t.dim }).grow(1.0)).children((more > 0).then(|| self.small(format!("+{more} 行"), t.faint))))
+        });
+        let on = (from..to).contains(&p.at).then(|| format!("said-{}", p.at));
+        let list = col().key("said").h(p.list).grow(1.0).scroll(p.scroll.at).child(mark("picker", on.as_deref(), l.r10, t.pick)).child(el::el().h(from as f32 * high).w_full()).children(rows).child(el::el().h((p.rows.len() - to) as f32 * high).w_full());
+        let list = if p.rows.is_empty() { col().h(p.list).grow(1.0).center().child(self.t("无匹配项", t.dim)) } else { list };
+        let whole = |h: f32| { let line = l.t3 * 1.5; let n = ((h - 12.0) / line).max(1.0) as usize; col().h(h).px(12.0).py(6.0).children(p.now().map(|s| text(s.text.trim(), l.t3, t.ink).cut(Cut::Wrap(n)).line(line).w_full())) };
+        let mut e = col().key("picker").pin(Some(x), Some(y), None, None).size(w, h).padding(6.0).radius(l.r16).fill(t.menu).border(t.edge).shadow(28.0).on_press(Do::Nothing);
+        e = if p.is_wide(w) { e.child(row().w_full().h(p.list).child(list).child(el::el().size(1.0, p.list).fill(t.line)).child(whole(p.list).w((w - 12.0) * 0.4))) } else { e.child(row().w_full().h(p.list).child(list)).child(el::el().h(1.0).w_full().fill(t.line)).child(whole(crate::past::BELOW - 1.0).w_full()) };
+        e.child(row().w_full().h(l.h38 + 6.0).pt(6.0).child(row().w_full().h(l.h38).px(12.0).gap(8.0).radius(l.r10).center_y().fill(t.used).key("said-field").on_press(Do::Find).child(self.sign(Sign::Find, 14.0, t.dim)).child(field(&p.find, if p.jump { "筛选你发过的消息…" } else { "筛选历史…" }, l.t3, t.ink, t.faint, t.select).key("said-find").w_full())))
+    }
+    /// All commands and keys, in the words of the terminal.
+    fn help(&self, s: &Shape) -> El {
+        let (l, t) = (&self.look, &self.tone);
+        let w = 720.0f32.min(s.w - 28.0);
+        let wide = w >= 600.0;
+        let one = |a: &str, b: &str, room: f32| row().w_full().py(4.0).gap(12.0).child(row().w(room).child(text(a, l.t3, t.ink).cut(Cut::End))).child(text(b, l.t3, t.dim).cut(Cut::Wrap(3)).line(l.t3 * 1.4).grow(1.0));
+        let part = |name: &str, v: Vec<El>| { let c = col().child(row().pb(4.0).child(self.small(name, t.faint))).children(v); if wide { c.w((w - 44.0 - 24.0) / 2.0) } else { c.w_full().pb(12.0) } };
+        let commands = part("命令", crate::menu::OWN.iter().map(|c| one(&format!("/{}", c.name), c.about, 86.0)).collect());
+        let keys = part("按键", KEYS.iter().map(|(a, b)| one(a, b, 128.0)).collect());
+        let both = if wide { row().w_full().gap(24.0).child(commands).child(keys) } else { col().w_full().child(commands).child(keys) };
+        let high = if wide { KEYS.len().max(crate::menu::OWN.len()) as f32 * (l.t3 * 1.4 + 8.0) + 60.0 } else { f32::MAX };
+        let e = col().key("dialog").w(w).padding(22.0).radius(l.r16).fill(t.menu).border(t.edge).shadow(40.0).on_press(Do::Nothing)
+            .child(row().w_full().pb(10.0).center_y().child(text("命令和按键", l.t2, t.ink).bold().grow(1.0)).child(self.button(Sign::Close, l.h32, l.r6, 14.0, "no", "关闭（Esc）", Do::No)))
+            .child(col().key("help").w_full().h(high.min(s.h - 140.0).max(120.0)).scroll(self.help.at).child(both));
+        col().key("shade").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).center().fill(t.shade).on_press(Do::No).child(e)
     }
     /// The user's messages at the right, to go to.
     fn rail(&self, r: [f32; 4]) -> Option<El> {
@@ -408,9 +490,10 @@ impl App {
             Dialog::DeleteAll(v) => (format!("删除这 {} 个会话？", v.len()), "这些会话和它们派出的子代理的会话会从硬盘上删除，不能恢复。项目里的文件不受影响。".into(), "删除", true),
             Dialog::Rename(_) => ("重命名".into(), String::new(), "改名", false),
             Dialog::Costs { text, .. } => ("切换预设".into(), text.clone(), "切换", false),
-            Dialog::Picture(_) => Default::default(),
+            Dialog::Picture(_) | Dialog::Help => Default::default(),
             Dialog::Quit(n) => ("现在退出？".into(), format!("还有 {n} 个会话在工作，退出以后它们会停止。已经完成的内容不会丢失。"), "退出", true),
         };
+        if let Dialog::Help = d { return self.help(s); }
         let mut e = col().key("dialog").w(w).padding(22.0).radius(l.r16).fill(t.menu).border(t.edge).shadow(40.0).on_press(Do::Nothing).child(text(title, l.t2, t.ink).bold().cut(Cut::Wrap(3)).w_full());
         if !about.is_empty() { e = e.child(text(about, l.t3, t.dim).cut(Cut::Wrap(12)).line(l.t3 * 1.5).w_full().pt(8.0)); }
         if let Dialog::Rename(_) = d { e = e.child(col().w_full().pt(12.0).child(row().w_full().h(l.h38).px(12.0).radius(l.r10).center_y().fill(t.used).key("name").on_press(Do::Name).child(field(&self.name, "标题", l.t3, t.ink, t.faint, t.select).key("name-text").w_full()))); }
@@ -419,6 +502,11 @@ impl App {
         col().key("shade").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).center().fill(t.shade).on_press(Do::No).child(e)
     }
 }
+const KEYS: [(&str, &str); 18] = [
+    ("Enter", "发送；列表打开时执行选中项"), ("Shift+Enter", "换行"), ("Tab", "补全命令"), ("↑ ↓", "在首行、末行时浏览输入历史"), ("Ctrl+R", "输入历史列表"), ("Esc Esc", "回答时中断，排队的消息退回输入框"),
+    ("Ctrl+N", "新建会话"), ("Ctrl+K", "全部会话"), ("Ctrl+B", "收起、展开左栏"), ("Ctrl+V", "粘贴；剪贴板中的图片作为附件"), ("Ctrl+Z Ctrl+Y", "撤销、恢复输入"), ("Ctrl+A Ctrl+C", "全选、复制"),
+    ("PgUp PgDn", "滚动正文"), ("Ctrl+Home", "跳转到开头"), ("Ctrl+End", "跳转到底部"), ("Ctrl 点选", "在左栏和全部会话里多选"), ("Shift 点选", "连着选一段"), ("Ctrl+Q", "退出"),
+];
 /// So far to the right is what's in a project.
 const INSIDE: f32 = 14.0;
 /// So many sessions of a kind are in the sidebar. All of them have a page.
@@ -481,5 +569,15 @@ mod tests {
         assert!(when(day - 3 * 86400, day, 0).starts_with('周') && when(0, day, 0).is_empty());
         assert_eq!((moment((day + 3600) * 1000, false), moment((day + 3600) * 1000, true)), ("01:00".into(), "今天 01:00".into()));
         assert!(moment((day + 90000) * 1000, true).ends_with(" 01:00") && moment((day + 90000) * 1000, true).contains('-'));
+    }
+    #[test]
+    fn the_folder_gets_shorter_before_the_branch() {
+        assert_eq!(share(500.0, 200.0, 100.0), (200.0, 100.0));
+        assert_eq!(share(500.0, 900.0, 0.0), (500.0, 0.0));
+        assert_eq!(share(500.0, 900.0, 100.0), (400.0, 100.0));
+        assert_eq!(share(250.0, 900.0, 300.0), (136.0, 114.0));
+        assert_eq!(share(150.0, 900.0, 300.0), (0.0, 150.0));
+        assert_eq!(share(50.0, 900.0, 300.0), (0.0, 50.0));
+        for w in 0..900 { for (d, b) in [(200.0, 100.0), (900.0, 300.0), (40.0, 30.0), (60.0, 0.0)] { let (x, y) = share(w as f32, d, b); assert!(x + y <= w as f32 + 0.01 && x <= d && y <= b && x >= 0.0 && y >= 0.0, "{w} {d} {b}"); } }
     }
 }

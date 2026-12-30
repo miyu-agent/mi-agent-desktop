@@ -23,7 +23,7 @@ pub struct Set { pub high: f32, pub pad: f32, pub round: f32 }
 pub struct Thing { pub fig: Rc<Fig>, pub w: f32, pub up: f32, pub down: f32, pub said: Box<str> }
 pub const THING: char = '\u{fffc}';
 
-pub struct Rich { pub text: Box<str>, spans: Vec<Span>, /** The first byte of each line, and the one after its last. */ rows: Vec<(u32, u32)>, set: Set, things: Vec<Thing>, /** Where each line begins, how high it is and where its letters stand, if there's one that's higher than the others. */ tall: Vec<(f32, f32, f32)>, /** Where things were painted. */ pub put: std::cell::RefCell<Vec<(usize, [f32; 4])>>, /** Of the widest line. */ pub wide: f32, /** Where links were painted, from its corner: a line, from where to where, and which. */ links: std::cell::RefCell<Vec<(usize, f32, f32, u16)>> }
+pub struct Rich { /** Where files are named in it, and where on a line one of them was painted. */ files: Vec<Range<usize>>, spots: std::cell::RefCell<Vec<(usize, f32, f32, usize)>>, pub text: Box<str>, spans: Vec<Span>, /** The first byte of each line, and the one after its last. */ rows: Vec<(u32, u32)>, set: Set, things: Vec<Thing>, /** Where each line begins, how high it is and where its letters stand, if there's one that's higher than the others. */ tall: Vec<(f32, f32, f32)>, /** Where things were painted. */ pub put: std::cell::RefCell<Vec<(usize, [f32; 4])>>, /** Of the widest line. */ pub wide: f32, /** Where links were painted, from its corner: a line, from where to where, and which. */ links: std::cell::RefCell<Vec<(usize, f32, f32, u16)>> }
 
 /// Text without what can't be seen: colours of a terminal, and other such signs. What a carriage return wrote over isn't there any more. Tabs are spaces.
 pub fn plain(s: &str) -> String {
@@ -52,7 +52,7 @@ impl Rich {
     /// Sets it into lines that are at most this wide.
     pub fn new(p: &mut Painter, text: String, spans: Vec<Span>, room: f32, set: Set) -> Self { Rich::with(p, text, spans, vec![], room, set) }
     pub fn with(p: &mut Painter, text: String, spans: Vec<Span>, things: Vec<Thing>, room: f32, set: Set) -> Self {
-        let mut r = Rich { text: text.into(), spans, rows: vec![], set, things, tall: vec![], put: Default::default(), wide: 0.0, links: Default::default() };
+        let mut r = Rich { files: crate::paths::spans(&text), spots: Default::default(), text: text.into(), spans, rows: vec![], set, things, tall: vec![], put: Default::default(), wide: 0.0, links: Default::default() };
         let (mut at, mut stops, mut g) = (0, vec![], vec![]);
         for line in r.text.split('\n') {
             stops.clear();
@@ -122,6 +122,7 @@ impl Rich {
         let high = self.set.high;
         let (a, z) = (self.line_at(p.clip[1] - y), self.line_at(p.clip[3] - y) + 1);
         self.links.borrow_mut().clear();
+        self.spots.borrow_mut().clear();
         self.put.borrow_mut().clear();
         for n in a..z.min(self.rows.len()) {
             let (from, to) = (self.rows[n].0 as usize, self.rows[n].1 as usize);
@@ -147,6 +148,10 @@ impl Rich {
                     lit = Some((lit.map_or(f(b), |l| l.0), f(e)));
                 }
                 let w = l.width;
+                for (i, f) in self.files.iter().enumerate().filter(|f| f.1.start < r.end && f.1.end > r.start) {
+                    let to = |b: usize| if b <= r.start { at } else if b >= r.end { at + w + pad * 2.0 } else { at + pad + across(&l, b - r.start) };
+                    self.spots.borrow_mut().push((n, to(f.start) - x, to(f.end) - x, i));
+                }
                 if s.link > 0 { self.links.borrow_mut().push((n, at - x, at - x + w + pad * 2.0, s.link)); }
                 later.push((l, s, at + pad));
                 at += w + pad * 2.0;
@@ -163,6 +168,26 @@ impl Rich {
         }
     }
 
+    /// The files that are named at a point from its corner.
+    pub fn files_at(&self, x: f32, y: f32) -> Vec<usize> {
+        if y < 0.0 || y >= self.high() { return vec![]; }
+        let n = self.line_at(y);
+        self.spots.borrow().iter().filter(|s| s.0 == n && x >= s.1 && x < s.2).map(|s| s.3).collect()
+    }
+    pub fn file(&self, i: usize) -> &str { &self.text[self.files[i].clone()] }
+    /// Those that were painted.
+    pub fn seen(&self) -> Vec<usize> { let mut v: Vec<usize> = self.spots.borrow().iter().map(|s| s.3).collect(); v.dedup(); v }
+    /// A line below one of them, from the corner.
+    pub fn below(&self, i: usize) -> Vec<[f32; 4]> {
+        let thin = (self.set.high / 22.0).round().max(1.0);
+        self.spots.borrow().iter().filter(|s| s.3 == i).map(|s| { let q = self.row(s.0); [s.1, (q.0 + q.1 / 2.0 + self.set.high * 0.31).round(), s.2 - s.1, thin] }).collect()
+    }
+    /// The link at a point from its corner, and where that is on its line.
+    pub fn link_at(&self, x: f32, y: f32) -> Option<(u16, [f32; 4])> {
+        if y < 0.0 || y >= self.high() { return None; }
+        let (n, q) = (self.line_at(y), self.row(self.line_at(y)));
+        self.links.borrow().iter().find(|l| l.0 == n && x >= l.1 && x < l.2).map(|l| (l.3, [l.1, q.0, l.2 - l.1, q.1]))
+    }
     /// Whether a point from its corner is on it, and on which link of those that were painted, or 0.
     pub fn on(&self, x: f32, y: f32) -> Option<u16> {
         if x < -2.0 || x > self.wide + 2.0 || y < 0.0 || y >= self.high() { return None; }

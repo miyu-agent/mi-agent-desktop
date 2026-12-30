@@ -45,11 +45,19 @@ qingqi-core = { path = "…/qingqi/crates/core" }
 | Shift+Enter | 换行 |
 | Esc 两次 | 中断回答，排队的消息放回输入框 |
 | `/` | 列出命令 |
+| Ctrl+R | 查找说过的话 |
+| ↑、↓ | 输入框里前一条、后一条说过的话 |
 | Ctrl+N | 新建会话 |
 | Ctrl+K | 全部会话，可以搜索 |
 | Ctrl+B | 收起或者展开左栏 |
 | Ctrl+Home、Ctrl+End | 对话的开头、结尾 |
 | Ctrl+Q、Ctrl+W | 退出 |
+
+## 打开文件
+
+回答和命令里写到的文件，存在就能点，用系统的默认程序打开，右键可以打开所在目录。LiteMiyu 的 `tui.opener` 写了别的程序就用它。能运行的文件不直接打开，只打开它所在的目录。一轮里做好的文件列在回答末尾。
+
+输入框下面的分支名在一轮结束、窗口得到焦点和切换会话时更新，`*` 表示有没提交的改动。
 
 ## 设置
 
@@ -61,6 +69,7 @@ qingqi-core = { path = "…/qingqi/crates/core" }
 |---|---|
 | `~/.config/litemiyu-desktop/settings.conf` | 设置 |
 | `~/.local/state/litemiyu-desktop/state` | 项目、置顶、未读、左栏是否展开 |
+| `~/.local/state/litemiyu-desktop/history.jsonl` | 在桌面版里说过的话，Ctrl+R 用。LiteMiyu 自己的那份只读 |
 | `~/.cache/litemiyu-desktop/litemiyu.log` | LiteMiyu 的错误输出 |
 
 对话由 LiteMiyu 保存，桌面版不另外保存一份。

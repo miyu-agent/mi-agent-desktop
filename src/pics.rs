@@ -102,10 +102,61 @@ pub enum Net { /** Nobody has asked for it. */ Off, Comes, Here(PathBuf), Bad }
 type Key = (u64, u32, u32);
 #[derive(Default)]
 struct News { got: Vec<Got>, net: Vec<(String, Option<PathBuf>)> }
-pub struct Pics { kept: RefCell<HashMap<Key, Kept>>, asked: RefCell<HashMap<u32, (Key, f32)>>, shots: RefCell<HashMap<PathBuf, (u64, Option<Rc<Shot>>)>>, nets: RefCell<HashMap<String, Net>>, frame: Cell<u64>, next: Cell<u32>, helper: RefCell<Option<Pictures>>, news: Arc<Mutex<News>>, waker: Option<Waker> }
+pub struct Pics { /** Files that are named in texts. */ pub paths: Rc<crate::paths::Paths>, kept: RefCell<HashMap<Key, Kept>>, asked: RefCell<HashMap<u32, (Key, f32)>>, shots: RefCell<HashMap<PathBuf, (u64, Option<Rc<Shot>>)>>, nets: RefCell<HashMap<String, Net>>, frame: Cell<u64>, next: Cell<u32>, helper: RefCell<Option<Pictures>>, news: Arc<Mutex<News>>, waker: Option<Waker> }
 
 /// Where what's fetched or pasted is, until it's no longer needed.
 pub fn folder() -> PathBuf { qingqi::cache_dir().join("litemiyu-desktop/pictures") }
+/// It's somewhere that means nothing to the user.
+pub fn is_ours(p: &Path) -> bool { p.starts_with(folder()) || p.starts_with(crate::keep::litemiyu()) }
+/// A picture as a PNG, whatever it is. What's drawn is made as large as it's sharp on a screen, and one with nothing behind it gets `ground`.
+/// A process of its own makes it, as the libraries for that need much and aren't to be trusted.
+pub fn png(p: &Path, ground: Option<[u8; 4]>) -> Option<Vec<u8>> {
+    let mut b = vec![];
+    std::fs::File::open(p).ok()?.take(FAR).read_to_end(&mut b).ok()?;
+    if ground.is_none() && matches!(picture(&b), Some(("image/png", ..))) { return Some(b); }
+    let mut c = Command::new("/proc/self/exe");
+    qingqi::process::die_with_us(&mut c);
+    let g = ground.map_or("-".into(), |g| format!("{:02x}{:02x}{:02x}", g[0], g[1], g[2]));
+    let o = c.arg("--png").arg(p).arg(g).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    (o.status.success() && o.stdout.starts_with(b"\x89PNG")).then_some(o.stdout)
+}
+/// That process: the picture goes to its output.
+pub fn serve_png(p: &str, ground: &str) -> bool { qingqi::pictures::confine(); encode(p, u32::from_str_radix(ground, 16).ok().filter(|_| ground.len() == 6)).is_some() }
+fn encode(p: &str, ground: Option<u32>) -> Option<()> {
+    use qingqi::pictures::{Lib, call};
+    use std::ffi::{CString, c_char, c_double, c_int, c_void};
+    use std::ptr::null_mut;
+    type P = *mut c_void;
+    /// Writes what cairo gives it to our output.
+    unsafe extern "C" fn put(_: P, d: *const u8, n: std::ffi::c_uint) -> c_int { use std::io::Write; let b = unsafe { std::slice::from_raw_parts(d, n as usize) }; if std::io::stdout().write_all(b).is_ok() { 0 } else { 11 } }
+    let path = CString::new(p).ok()?;
+    let end = Path::new(p).extension().map(|e| e.to_ascii_lowercase()).unwrap_or_default();
+    // SAFETY: the types are those in the headers of these libraries, and results are checked before use.
+    unsafe {
+        if end == "svg" || end == "svgz" {
+            let (r, c) = (Lib::open(c"librsvg-2.so.2")?, Lib::open(c"libcairo.so.2")?);
+            let svg = call!(r, c"rsvg_handle_new_from_file", (*const c_char, P) -> P, path.as_ptr(), null_mut());
+            if svg.is_null() { return None; }
+            let (mut a, mut b) = (0.0f64, 0.0f64);
+            if call!(r, c"rsvg_handle_get_intrinsic_size_in_pixels", (P, *mut f64, *mut f64) -> c_int, svg, &mut a, &mut b) == 0 || a <= 0.0 || b <= 0.0 { (a, b) = (512.0, 512.0); }
+            let k = (3.0f64).min(4096.0 / a.max(b));
+            let (w, h) = ((a * k).ceil().max(1.0), (b * k).ceil().max(1.0));
+            let s = call!(c, c"cairo_image_surface_create", (c_int, c_int, c_int) -> P, 0, w as c_int, h as c_int);
+            let cr = call!(c, c"cairo_create", (P) -> P, s);
+            if let Some(g) = ground { let v = |n: u32| (g >> n & 255) as f64 / 255.0; call!(c, c"cairo_set_source_rgb", (P, c_double, c_double, c_double), cr, v(16), v(8), v(0)); call!(c, c"cairo_paint", (P), cr); }
+            let area = [0.0f64, 0.0, w, h];
+            if call!(r, c"rsvg_handle_render_document", (P, P, *const f64, P) -> c_int, svg, cr, area.as_ptr(), null_mut()) == 0 { return None; }
+            return (call!(c, c"cairo_surface_write_to_png_stream", (P, unsafe extern "C" fn(P, *const u8, std::ffi::c_uint) -> c_int, P) -> c_int, s, put, null_mut()) == 0).then_some(());
+        }
+        let l = Lib::open(c"libgdk_pixbuf-2.0.so.0")?;
+        let b = call!(l, c"gdk_pixbuf_new_from_file", (*const c_char, P) -> P, path.as_ptr(), null_mut());
+        if b.is_null() { return None; }
+        let t = call!(l, c"gdk_pixbuf_apply_embedded_orientation", (P) -> P, b);
+        let (mut out, mut n) = (null_mut::<u8>(), 0usize);
+        if call!(l, c"gdk_pixbuf_save_to_bufferv", (P, *mut *mut u8, *mut usize, *const c_char, P, P, P) -> c_int, if t.is_null() { b } else { t }, &mut out, &mut n, c"png".as_ptr(), null_mut(), null_mut(), null_mut()) == 0 || out.is_null() { return None; }
+        (put(null_mut(), out, n as std::ffi::c_uint) == 0).then_some(())
+    }
+}
 /// Forgets what was put there days ago.
 pub fn tidy() {
     let old = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|t| t > Duration::from_secs(3 * 86400));
@@ -140,7 +191,7 @@ fn fetch(url: &str) -> Option<PathBuf> {
 }
 
 impl Pics {
-    pub fn new(waker: Option<Waker>) -> Self { Pics { kept: Default::default(), asked: Default::default(), shots: Default::default(), nets: Default::default(), frame: Cell::new(1), next: Cell::new(FIRST), helper: RefCell::new(None), news: Default::default(), waker } }
+    pub fn new(waker: Option<Waker>) -> Self { Pics { kept: Default::default(), asked: Default::default(), shots: Default::default(), nets: Default::default(), frame: Cell::new(1), next: Cell::new(FIRST), helper: RefCell::new(None), news: Default::default(), paths: Rc::new(crate::paths::Paths::new(waker.clone())), waker } }
     /// The picture in a file, if it's one.
     pub fn of(&self, p: &Path) -> Option<Rc<Shot>> {
         let id = stamp(p);

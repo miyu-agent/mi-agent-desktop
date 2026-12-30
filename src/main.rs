@@ -5,11 +5,14 @@ mod desk;
 mod figs;
 mod files;
 mod flow;
+mod head;
 mod keep;
 mod look;
 mod md;
 mod menu;
 mod page;
+mod past;
+mod paths;
 mod pics;
 mod portal;
 mod rich;
@@ -24,7 +27,8 @@ fn main() {
     match arg(1).as_str() {
         "" => {}
         "--pictures" => return qingqi::pictures::serve(false, |_| None),
-        "--choose" => return portal::serve(&arg(2), &arg(3)),
+        "--png" => std::process::exit(!pics::serve_png(&arg(2), &arg(3)) as i32),
+        "--choose" => return portal::serve(&arg(2), &arg(3), &arg(4)),
         "--settings" => return print!("{}", look::reference()),
         "--version" => return println!("litemiyu-desktop {}", env!("CARGO_PKG_VERSION")),
         _ => { println!("litemiyu-desktop              打开窗口\nlitemiyu-desktop --settings   输出全部设置和默认值\nlitemiyu-desktop --version    输出版本"); std::process::exit(if arg(1) == "--help" { 0 } else { 2 }) }

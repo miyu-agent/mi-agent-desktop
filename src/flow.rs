@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -14,6 +15,7 @@ use crate::bend::{Bend, STEP, ease};
 use crate::look::{Look, Set, Tone, a};
 use crate::page::{self, Act, Chunk, Fold, Put, Way};
 use crate::figs::Figs;
+use crate::paths::{self, Paths};
 use crate::pics::{Pics, Seen as Shows, Shot};
 use crate::rich::Rich;
 use crate::signs::{Sign, Signs, TURN, TURNS};
@@ -53,13 +55,14 @@ struct Of { w: f32, k: f32, look: Look, tone: Tone, set: Set }
 pub struct View<'a> { pub p: &'a mut Painter, pub k: f32, /** In points. */ pub rect: [f32; 4], pub look: &'a Look, pub tone: &'a Tone, pub set: &'a Set, pub signs: &'a Signs, pub pics: &'a Pics, pub figs: &'a Figs, /** Where the session is. */ pub dir: &'a std::path::Path, /** The last turn is still going on. */ pub busy: bool, /** It waits before it tries again. */ pub waits: bool, pub pointer: Option<(f32, f32)>, /** Something covers it from here on down, in points. */ pub floor: f32 }
 
 pub struct Flow {
+    /** Files that are named in what's seen, where they're looked for, and the one under the pointer. */ paths: Option<Rc<Paths>>, dir: PathBuf, named: Option<(u32, u64, usize)>,
     sheets: HashMap<u32, Sheet>, of: Option<Of>, epoch: u32, pub scroll: Scroll,
     /** It stays with the newest. */ stick: bool, /** But not past the beginning of the answer. */ hold: bool, /** There's something new below. */ pub fresh: bool,
     /** The turn at the top, how far it's scrolled out, in pixels, and where everything was then, in points. */ anchor: Option<(u32, f32, f32)>, /** Where to go next. */ goal: Option<u32>, trip: Option<Trip>, flight: Option<Flight>, /** What's higher than this isn't all seen to open, in pixels. */ most: f32, /** Steps that would have been folded up while they were read: the turn and the part of it. */ pub kept: Vec<(u32, usize)>, up: bool, last: Option<Instant>, /** How fast it follows. */ speed: f32,
     /** What's open how far: the turn, the part of it, and which of that one's. Then whether its end stays where it is, and not its beginning. */ folds: HashMap<(u32, u32, u32), (Bend, bool)>, /** What has only just come, by turn, part and what of that. */ born: HashMap<(u32, u32, u32), Instant>, /** How long it takes to. */ comes: f32, rolls: HashMap<u64, Roll>, panes: HashMap<u64, Scroll>, seen: Vec<Seen>, rect: [f32; 4], k: f32,
     sel: Option<(Spot, Spot)>, held: Option<Held>, at: (f32, f32), since: Instant, moving: bool, /** What's lit: which part, and which of what can be pressed in it. */ lit: Option<(usize, Option<usize>)>,
 }
-impl Default for Flow { fn default() -> Self { Flow { sheets: HashMap::new(), of: None, epoch: 0, scroll: Scroll::default(), stick: true, hold: false, fresh: false, anchor: None, goal: None, trip: None, flight: None, most: f32::MAX, kept: vec![], up: false, last: None, speed: 0.0, folds: HashMap::new(), born: HashMap::new(), comes: COMES, rolls: HashMap::new(), panes: HashMap::new(), seen: vec![], rect: [0.0; 4], k: 1.0, sel: None, held: None, at: (0.0, 0.0), since: Instant::now(), moving: false, lit: None } } }
+impl Default for Flow { fn default() -> Self { Flow { paths: None, dir: PathBuf::new(), named: None, sheets: HashMap::new(), of: None, epoch: 0, scroll: Scroll::default(), stick: true, hold: false, fresh: false, anchor: None, goal: None, trip: None, flight: None, most: f32::MAX, kept: vec![], up: false, last: None, speed: 0.0, folds: HashMap::new(), born: HashMap::new(), comes: COMES, rolls: HashMap::new(), panes: HashMap::new(), seen: vec![], rect: [0.0; 4], k: 1.0, sel: None, held: None, at: (0.0, 0.0), since: Instant::now(), moving: false, lit: None } } }
 
 /// The newest lines of something: how many there were, how far they still have to move up, and how fast they do.
 struct Roll { rows: usize, off: f32, speed: f32, last: Instant }
@@ -157,14 +160,20 @@ impl Flow {
         for (i, p) in t.parts.iter().enumerate() {
             let Part::Steps { v: steps, .. } = p else { continue };
             let mut open = page::is_open(t, i, live, v.set);
-            let now = page::goes_on(t, i, live);
             let part = i as u32 + 1;
             // They aren't folded up under someone who reads them.
             if !open && matches!(p, Part::Steps { open: None, .. }) && !self.stick && self.folds.get(&(t.key, i as u32, 0)).is_some_and(|f| f.0.end() > 0.0) && self.seen.iter().any(|s| s.turn == t.key && s.chunk.part == part && s.chunk.fold.is_steps()) { open = true; self.kept.push((t.key, i)); }
             let mut to = |f: Fold, open: bool, long: f32, new: bool| want.push(((t.key, i as u32, f.key()), open as u8 as f32, long, new));
             to(Fold::Steps, open, long, true);
             // While all of them are folded up, what's in them stays as it is.
-            for (j, s) in steps.iter().enumerate() { if open { to(Fold::Shut(j as u32), page::has_shut(s, now), long * 0.85, true); } to(Fold::Body(j as u32), s.open, long * 0.85, false); }
+            for (j, s) in steps.iter().enumerate() { if open { to(Fold::Shut(j as u32), page::has_shut(s, v.set, &v.look.n), long * 0.85, true); } to(Fold::Body(j as u32), page::is_wide(s, v.set), long * 0.85, s.kind == crate::talk::Kind::Think && v.set.own.whole); }
+        }
+        // What came in from elsewhere is a line until all of it is wanted.
+        let woke = if let From::Woke(w) = &t.from { w.len() as u32 } else { 0 };
+        for (part, sub) in (0..woke).map(|i| (0, i)).chain(t.parts.iter().enumerate().filter(|(_, p)| matches!(p, Part::Note { how: crate::talk::Tell::Woke, .. })).map(|(i, _)| (i as u32 + 1, 0))) {
+            let key = (t.key, part.wrapping_sub(1), Fold::Note(sub).key());
+            let open = t.is_wide(part, sub);
+            if open || self.folds.contains_key(&key) { want.push((key, open as u8 as f32, long * 0.85, false)); }
         }
         // What it was before, also when it has to be laid out anew.
         let was: Vec<(u32, u32)> = s.chunks.iter().map(|c| (c.part, c.sub)).collect();
@@ -182,12 +191,12 @@ impl Flow {
         // What comes while someone looks on comes gently.
         if qingqi::design::motion() && last && (live || known) && self.last.is_some() && (known && !was.is_empty() || !known && self.sheets.len() > 1) {
             let now = Instant::now();
-            for c in self.sheets[&t.key].chunks.iter().filter(|c| c.fold != Fold::Steps || live) { if !matches!(c.fold, Fold::Body(_) | Fold::Shut(_)) && !was.contains(&(c.part, c.sub)) { self.born.insert((t.key, c.part, c.sub), now); } }
+            for c in self.sheets[&t.key].chunks.iter().filter(|c| c.fold != Fold::Steps || live) { if !matches!(c.fold, Fold::Body(_) | Fold::Shut(_) | Fold::Note(_)) && !was.contains(&(c.part, c.sub)) { self.born.insert((t.key, c.part, c.sub), now); } }
         }
         true
     }
-    /// How far something new has come.
-    fn age(&self, key: u32, c: &Chunk) -> f32 { self.born.get(&(key, c.part, c.sub)).map_or(1.0, |b| ease(b.elapsed().as_secs_f32() / self.comes)) }
+    /// How far something new has come. What belongs to a step comes with it.
+    fn age(&self, key: u32, c: &Chunk) -> f32 { let sub = match c.fold { Fold::Body(j) | Fold::Shut(j) => j * 3 + 1, _ => c.sub }; self.born.get(&(key, c.part, sub)).map_or(1.0, |b| ease(b.elapsed().as_secs_f32() / self.comes)) }
     /// How high it is by now, with its steps as far open as they are.
     fn high(&self, key: u32, k: f32) -> f32 { self.runs(key).iter().map(|r| r.high).sum::<f32>() + BELOW * k }
     fn runs(&self, key: u32) -> Vec<Run> {
@@ -205,7 +214,7 @@ impl Flow {
     /// How far open the steps of its part are.
     fn open(&self, key: u32, c: &Chunk) -> f32 { if c.fold.is_steps() { self.fold((key, c.part - 1, 0)) } else { 1.0 } }
     /// How far open it is within that.
-    fn within(&self, key: u32, c: &Chunk) -> f32 { match c.fold { Fold::Body(_) | Fold::Shut(_) => self.fold((key, c.part - 1, c.fold.key())), Fold::Grows => self.age(key, c), _ => 1.0 } }
+    fn within(&self, key: u32, c: &Chunk) -> f32 { match c.fold { Fold::Body(_) | Fold::Shut(_) | Fold::Note(_) => self.fold((key, c.part.wrapping_sub(1), c.fold.key())), Fold::Grows => self.age(key, c), _ => 1.0 } }
     /// How high it is then.
     fn own(&self, key: u32, c: &Chunk) -> f32 { part(c.h, self.within(key, c), self.most) }
     /// Whether it's the end of it that stays where it is while it opens or closes.
@@ -228,6 +237,8 @@ impl Flow {
         if anew { self.epoch += 1; self.of = Some(of); }
         let w = self.of.as_ref().unwrap().w;
         (self.rect, self.k) = (r, k);
+        self.paths = Some(v.pics.paths.clone());
+        if self.dir != v.dir { self.dir = v.dir.to_path_buf(); }
         let left = ((r[0] + (r[2] - w / k) / 2.0) * k).round();
         let n = turns.len();
 
@@ -298,7 +309,7 @@ impl Flow {
         let most = self.scroll.most();
         if self.stick {
             let mut to = most;
-            if self.hold && v.set.stop && let Some(t) = turns.last() {
+            if self.hold && v.set.stops() && let Some(t) = turns.last() {
                 // The last answer in the last turn.
                 let mut y = place(&hs, n - 1);
                 let mut start = None;
@@ -387,6 +398,7 @@ impl Flow {
                 Put::Text { at, ord, rich, soft, .. } => {
                     let from = v.p.quads.len();
                     rich.paint(v.p, s.x + at[0], s.y + at[1], of(*ord, rich.text.len()), v.tone.select);
+                    names(v, &self.named, s.turn, *ord, rich, [s.x + at[0], s.y + at[1]]);
                     for (i, q) in rich.put.borrow().iter() { figure(v, &rich.things()[*i].fig.shot, *q, next); }
                     if *soft && up { let c = a(v.tone.ink, 0.9); for g in v.p.quads[from..].iter_mut().filter(|g| g.color[..3] == c[..3]) { g.color[3] = g.color[3].max(c[3]); } }
                 }
@@ -395,15 +407,6 @@ impl Flow {
                     let from = v.p.quads.len();
                     v.p.text(line, *style, s.x + at[0], s.y + at[1], v.tone.ink);
                     if qingqi::design::motion() { glow(&mut v.p.quads[from..], s.x + at[0], line.width, self.since, 1600.0, v.tone.ink, v.tone.link, 0.0); sooner(next, FRAME); }
-                }
-                Put::Tail { at, line, style, color } => {
-                    let q = on(*at);
-                    let (from, c) = (v.p.quads.len(), v.p.clip);
-                    v.p.clip = [c[0].max(q[0]), c[1], c[2].min(q[0] + q[2]), c[3]];
-                    let more = (line.width - q[2]).max(0.0);
-                    v.p.text(line, *style, q[0] - more, q[1], *color);
-                    v.p.clip = c;
-                    if more > 0.0 { for g in &mut v.p.quads[from..] { let t = ((g.rect[0] - q[0]) / (32.0 * k)).clamp(0.0, 1.0); g.color[3] = (g.color[3] as f32 * t) as u8; } }
                 }
                 Put::Breath { at, line, style, color } => {
                     let t = if qingqi::design::motion() { sooner(next, FRAME); (self.since.elapsed().as_secs_f32() / 1.6 * std::f32::consts::TAU).cos() * 0.5 + 0.5 } else { 1.0 };
@@ -454,6 +457,7 @@ impl Flow {
                     let c = v.p.clip;
                     v.p.clip = [c[0].max(q[0]), c[1].max(q[1]), c[2].min(q[0] + q[2] + 8.0 * k), c[3].min(q[1] + q[3])];
                     rich.paint(v.p, q[0], (q[1] - o.at * k).round(), of(*ord, rich.text.len()), v.tone.select);
+                    names(v, &self.named, s.turn, *ord, rich, [q[0], (q[1] - o.at * k).round()]);
                     let held = matches!(self.held, Some(Held::Pane(i, _)) if i == *id);
                     if let Some((top, h)) = o.handle() && (held || over.is_some()) { v.p.rect([(q[0] + q[2] + 3.0 * k).round(), (q[1] + top * k).round(), (5.0 * k).round(), (h * k).round()], 2.5 * k, if held { v.tone.dim } else { a(v.tone.ink, 0.28) }); }
                     v.p.clip = c;
@@ -503,8 +507,39 @@ impl Flow {
         Some(((s.turn, ord, b), on, s.chunk.link(ord, link).filter(|_| on).map(Into::into)))
     }
     fn hit(&self, x: f32, y: f32) -> Option<(&Seen, &page::Hit)> { self.seen.iter().find_map(|s| s.chunk.hits.iter().rev().find(|h| inside(s.on(h.at), s.clip, x, y)).map(|h| (s, h))) }
+    /// A file that's there and named at a point in points: which text that's in, and which of its files.
+    pub fn file(&self, x: f32, y: f32) -> Option<(PathBuf, (u32, u64, usize), [f32; 4])> {
+        let (x, y) = (x * self.k, y * self.k);
+        let known = self.paths.as_ref()?;
+        self.texts().filter(|t| inside(t.3, t.0.clip, x, y)).find_map(|(s, ord, rich, _, at)| rich.files_at(x - at[0], y - at[1]).into_iter().find_map(|i| { let p = paths::full(rich.file(i), &self.dir); if !known.is(&p) { return None; } let q = rich.below(i).into_iter().find(|q| x >= at[0] + q[0] - 1.0 && x <= at[0] + q[0] + q[2] + 1.0 && y <= at[1] + q[1] + 6.0 * self.k)?; let h = 18.0 * self.k; Some((p, (s.turn, ord, i), [at[0] + q[0], at[1] + q[1] - h, q[2], h])) }))
+    }
+    /// The link there: where it leads, and where it is in pixels.
+    pub fn link(&self, x: f32, y: f32) -> Option<(&str, [f32; 4])> {
+        let (x, y) = (x * self.k, y * self.k);
+        self.texts().filter(|t| inside(t.3, t.0.clip, x, y)).find_map(|(s, ord, rich, _, at)| { let (n, q) = rich.link_at(x - at[0], y - at[1])?; Some((s.chunk.link(ord, n)?, [q[0] + at[0], q[1] + at[1], q[2], q[3]])) })
+    }
+    /// All texts in sight: what they're in, their number, where they can be seen, and their corner.
+    fn texts(&self) -> impl Iterator<Item = (&Seen, u64, &Rich, [f32; 4], [f32; 2])> {
+        let (panes, k) = (&self.panes, self.k);
+        self.seen.iter().flat_map(move |s| s.chunk.puts.iter().filter_map(move |q| match q {
+            Put::Text { at, ord, rich, .. } => { let c = [s.x + at[0], s.y + at[1]]; Some((s, *ord, rich, [c[0], c[1], rich.wide + 1.0, rich.high()], c)) }
+            Put::Pane { at, id, ord, rich } => { let q = s.on(*at); Some((s, *ord, rich, q, [q[0], (q[1] - panes.get(id).map_or(0.0, |o| o.at * k)).round()])) }
+            _ => None,
+        }))
+    }
+    /// The picture there, also one that's drawn.
+    pub fn shot(&self, x: f32, y: f32) -> Option<std::path::PathBuf> {
+        let (x, y) = (x * self.k, y * self.k);
+        if let Some((_, h)) = self.hit(x, y) && let Act::Show(p) = &h.act { return Some(p.clone()); }
+        self.seen.iter().find_map(|s| s.chunk.puts.iter().find_map(|p| match p { Put::Shot { at, shot, .. } if inside(s.on(*at), s.clip, x, y) => Some(shot.file.clone()), _ => None }))
+    }
     /// What there is to say about what's there: a name for it, the words, and where it is in points.
-    pub fn hint(&self, x: f32, y: f32) -> Option<(String, &'static str, [f32; 4])> { let (s, h) = self.hit(x * self.k, y * self.k).filter(|h| !h.1.hint.is_empty())?; let r = s.on(h.at); Some((format!("flow-{}-{}-{:?}", s.turn, s.chunk.part, h.act), h.hint, r.map(|v| v / self.k))) }
+    pub fn hint(&self, x: f32, y: f32) -> Option<(String, String, [f32; 4])> {
+        if let Some((u, q)) = self.link(x, y) { return Some((format!("flow-link-{u}"), shown(u), q.map(|v| v / self.k))); }
+        if let Some((p, id, q)) = self.file(x, y) { return Some((format!("flow-file-{id:?}"), crate::keep::short(&p.to_string_lossy()), q.map(|v| v / self.k))); }
+        if let Some((s, h)) = self.hit(x * self.k, y * self.k).filter(|h| !h.1.hint.is_empty()) { let r = s.on(h.at); return Some((format!("flow-{}-{}-{:?}", s.turn, s.chunk.part, h.act), h.hint.into(), r.map(|v| v / self.k))); }
+        None
+    }
     /// Which part a point in points is on, and what of it can be pressed there.
     fn over(&self, x: f32, y: f32) -> Option<(usize, Option<usize>)> {
         let (x, y) = (x * self.k, y * self.k);
@@ -520,14 +555,17 @@ impl Flow {
         let changed = new != self.lit && (any(self, new) || any(self, self.lit)) || self.on_bar(x, y) != self.scroll.bar.held();
         self.at = (x, y);
         self.lit = new;
-        changed
+        let named = self.file(x, y).map(|f| f.1);
+        let other = named != self.named;
+        self.named = named;
+        changed || other
     }
     pub fn cursor(&self, x: f32, y: f32) -> Cursor {
         if self.on_bar(x, y) || matches!(self.held, Some(Held::Bar(_) | Held::Pane(..))) { return Cursor::Default; }
         let (px, py) = (x * self.k, y * self.k);
         // Right on what can be pressed, and not only on a step or its text.
         let Some((s, h)) = self.over(x, y).map(|(i, h)| (&self.seen[i], h)) else { return Cursor::Default };
-        if h.is_some_and(|h| !matches!(s.chunk.hits[h].act, Act::Step(..))) { return Cursor::Pointer; }
+        if h.is_some_and(|h| !matches!(s.chunk.hits[h].act, Act::Step(..))) || self.file(x, y).is_some() { return Cursor::Pointer; }
         for q in &s.chunk.puts {
             if let Put::Text { soft: true, .. } = q { continue; }
             let (rich, at) = match q { Put::Text { rich, at, .. } => (rich, [s.x + at[0], s.y + at[1]]), Put::Pane { rich, at, id, .. } if inside(s.on(*at), s.clip, px, py) => (rich, [s.x + at[0], s.y + at[1] - self.panes.get(id).map_or(0.0, |o| o.at * self.k)]), _ => continue };
@@ -543,7 +581,7 @@ impl Flow {
         if let Some((id, q)) = pane && let Some(o) = self.panes.get_mut(&id) && o.handle().is_some() { let y = (py - q[1]) / self.k; let g = o.grab(y); o.drag(y, g); self.held = Some(Held::Pane(id, g + q[1] / self.k)); return; }
         let act = self.hit(px, py).map(|(s, h)| (s.turn, h.act.clone()));
         let Some((spot, on, link)) = self.text_at(p, px, py) else { self.held = act.map(|a| Held::Press(a.0, a.1)); return };
-        let act = link.map(|l| (spot.0, Act::Link(l))).or(act);
+        let act = link.map(|l| (spot.0, Act::Link(l))).or_else(|| self.file(x, y).map(|f| (spot.0, Act::File(f.0)))).or(act);
         if !on && let Some(a) = act { self.held = Some(Held::Press(a.0, a.1)); return; }
         let old = self.sel;
         self.sel = Some(match (clicks, extend, old) {
@@ -643,6 +681,22 @@ fn figure(v: &mut View, s: &Shot, q: [f32; 4], next: &mut Option<Duration>) {
     }
 }
 
+/// Has the files looked for that are named in a text that was just painted, and shows which one the pointer is on.
+fn names(v: &mut View, on: &Option<(u32, u64, usize)>, turn: u32, ord: u64, rich: &Rich, at: [f32; 2]) {
+    for i in rich.seen() {
+        v.pics.paths.is(&paths::full(rich.file(i), v.dir));
+        if *on == Some((turn, ord, i)) { for q in rich.below(i) { v.p.rect([(at[0] + q[0]).round(), (at[1] + q[1]).round(), q[2].round(), q[3]], 0.0, v.tone.link); } }
+    }
+}
+/// Where a link leads, so that it can be seen before it's pressed. A name before the host only makes it look like another one.
+fn shown(u: &str) -> String {
+    let (how, rest) = u.split_once("://").unwrap_or(("", u));
+    let n = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let host = rest[..n].rsplit_once('@').map_or_else(|| rest[..n].to_owned(), |h| format!("…@{}", h.1));
+    let s = if how.is_empty() { u.to_owned() } else { format!("{how}://{host}{}", &rest[n..]) };
+    if s.chars().count() > 120 { s.chars().take(119).chain(['…']).collect() } else { s }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -651,7 +705,7 @@ mod tests {
 
     struct Place { p: Painter, look: Look, tone: Tone, set: Set, signs: Signs, pics: Pics, figs: Figs, dir: std::path::PathBuf, flow: Flow, w: f32, h: f32, busy: bool }
     impl Place {
-        fn new() -> Self { qingqi::design::set_motion(false); let set = Set::default(); Place { p: Painter::new("sans-serif"), look: look(set.nums, 1.0), tone: tone(&qingqi::theme::load(), Shade::Dark), set, signs: Signs::default(), pics: Pics::new(None), figs: Figs::new(None), dir: "/".into(), flow: Flow::default(), w: 700.0, h: 400.0, busy: false } }
+        fn new() -> Self { qingqi::design::set_motion(false); let mut set = Set::default(); set.nums.lines = 3.0; Place { p: Painter::new("sans-serif"), look: look(set.nums, 1.0), tone: tone(&qingqi::theme::load(), Shade::Dark), set, signs: Signs::default(), pics: Pics::new(None), figs: Figs::new(None), dir: "/".into(), flow: Flow::default(), w: 700.0, h: 400.0, busy: false } }
         fn view(&mut self) -> (View<'_>, &mut Flow) { (View { p: &mut self.p, k: 1.0, rect: [0.0, 0.0, self.w, self.h], look: &self.look, tone: &self.tone, set: &self.set, signs: &self.signs, pics: &self.pics, figs: &self.figs, dir: &self.dir, busy: self.busy, waits: false, pointer: None, floor: f32::MAX }, &mut self.flow) }
         fn draw(&mut self, t: &[Turn]) -> Option<Duration> { self.p.begin(self.w, self.h); let (mut v, f) = self.view(); f.draw(&mut v, t) }
         fn calm(&mut self, t: &[Turn]) { for _ in 0..200 { if self.draw(t).is_none_or(|d| d > Duration::ZERO) { return; } } panic!("never calm") }

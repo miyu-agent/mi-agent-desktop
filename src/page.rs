@@ -11,7 +11,7 @@ use qingqi::font::Style;
 use qingqi::paint::{Line, Painter};
 
 use crate::figs::{Figs, Ink, Kind as Draws, Now};
-use crate::look::{Look, Set, Tone, a, mix, over};
+use crate::look::{Look, Nums, Set, Tone, a, mix, over};
 use crate::md::{self, Block, Tint};
 use crate::pics::{Net, Pics, Shot, is_far};
 use crate::rich::{self, THING, Thing, Rich, Span, plain};
@@ -21,7 +21,7 @@ use crate::talk::{File, From, Kind, Part, State, Step, Tell, Turn, span};
 
 /// What a press on something in the conversation does.
 #[derive(Clone, PartialEq, Debug)]
-pub enum Act { /** The steps of a part are shown or not. */ Group(u32), /** So is everything about one of them. */ Step(u32, u32), Link(Box<str>), Copy(Rc<str>), /** A picture, as large as there's room for. */ Show(std::path::PathBuf), /** One from the net. */ Fetch(Box<str>), /** Something that's folded, or the source of a diagram. */ Turn(u64), CopyAsk, CopyTurn, Undo, /** Has the message answered once more. */ Redo, Edit, Again, Model }
+pub enum Act { /** The steps of a part are shown or not. */ Group(u32), /** So is everything about one of them. */ Step(u32, u32), Link(Box<str>), Copy(Rc<str>), /** A picture, as large as there's room for. */ Show(std::path::PathBuf), /** One from the net. */ Fetch(Box<str>), /** Something that's folded, or the source of a diagram. */ Turn(u64), /** A file that's opened with the program for it. */ File(std::path::PathBuf), /** The folder one is in. */ Place(std::path::PathBuf), /** All of what came in from elsewhere: the part, and which of that. */ Note(u32, u32), CopyAsk, CopyTurn, Undo, /** Has the message answered once more. */ Redo, Edit, Again, Model }
 /// Something that can be pressed.
 pub struct Hit { pub at: [f32; 4], pub act: Act, pub hint: &'static str, /** Which sign it has, how large, where, and its colour otherwise and under the pointer. Without the first it's only there under the pointer. */ pub sign: Option<(Sign, [f32; 4], Option<Color>, Color)>, /** Behind it under the pointer. */ pub over: Color, pub round: f32, /** Only there while the pointer is on the part it's in. */ pub shy: bool }
 pub enum Put {
@@ -31,8 +31,6 @@ pub enum Put {
     Label { at: [f32; 2], line: Rc<Line>, style: Style, color: Color, soft: bool },
     /// One that a light runs along.
     Glow { at: [f32; 2], line: Rc<Line>, style: Style },
-    /// The end of one that's longer than its place, which fades out at its beginning.
-    Tail { at: [f32; 4], line: Rc<Line>, style: Style, color: Color },
     Fill { at: [f32; 4], round: f32, color: Color },
     Sign { at: [f32; 4], sign: Sign, color: Color },
     Shot { at: [f32; 4], shot: Rc<Shot>, round: f32 },
@@ -49,14 +47,20 @@ pub enum Put {
 }
 /// What a chunk is only shown as far as. All steps of a part open together, and what there is to one of them opens within that.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Fold { No, /** It takes its place slowly when it's new. */ Grows, Steps, Body(u32), /** What's there while that isn't: the newest of a thought, or that a command goes on. */ Shut(u32) }
+pub enum Fold { No, /** It takes its place slowly when it's new. */ Grows, Steps, Body(u32), /** What's there while that isn't: the end of a thought, or that a command goes on. */ Shut(u32), /** All of what came in from elsewhere, of which only a line is there otherwise. */ Note(u32) }
 impl Fold {
     /// Which of a part's folds it is.
-    pub fn key(self) -> u32 { match self { Fold::Body(j) => j * 2 + 1, Fold::Shut(j) => j * 2 + 2, _ => 0 } }
+    pub fn key(self) -> u32 { match self { Fold::Body(j) => j * 2 + 1, Fold::Shut(j) => j * 2 + 2, Fold::Note(j) => 1 << 20 | j * 2 + 1, _ => 0 } }
     pub fn is_steps(self) -> bool { matches!(self, Fold::Steps | Fold::Body(_) | Fold::Shut(_)) }
 }
-/// Whether something is there while a step isn't open. `now` when others may still follow it.
-pub fn has_shut(s: &Step, now: bool) -> bool { !s.open && if s.kind == Kind::Think { now && !s.text.trim().is_empty() } else { shows(s) || !s.command.is_empty() && s.state != State::Prepares && s.kind != Kind::Agent } }
+/// Whether all there is to a step is to be seen. Thoughts may be from the beginning, and then a press closes one.
+pub fn is_wide(s: &Step, set: &Set) -> bool { s.open != (s.kind == Kind::Think && set.own.whole) }
+/// Whether something is there while a step isn't open.
+pub fn has_shut(s: &Step, set: &Set, n: &Nums) -> bool { !is_wide(s, set) && if s.kind == Kind::Think { n.think >= 1.0 && !s.text.trim().is_empty() } else { shows(s) || has_command(s) && n.lines >= 1.0 || has_out(s, n) } }
+/// There's a command that isn't its title.
+fn has_command(s: &Step) -> bool { !s.command.is_empty() && s.state != State::Prepares && s.kind != Kind::Agent }
+/// The end of what it wrote is there as well.
+fn has_out(s: &Step, n: &Nums) -> bool { n.outs >= 1.0 && s.kind == Kind::Command && !s.text.trim().is_empty() && s.state != State::Cut }
 /// There are pictures that belong to it, once it's over.
 fn shows(s: &Step) -> bool { !s.pics.is_empty() && s.state == State::Done }
 /// Others may still follow these steps.
@@ -99,8 +103,16 @@ struct Pen<'a, 'b> { w: &'a mut Way<'b>, c: Chunk, ord: u64 }
 fn hash(v: &impl Hash) -> u64 { let mut h = DefaultHasher::new(); v.hash(&mut h); h.finish() }
 
 /// Whether the steps of a part are shown: as the user wants, or until the answer begins.
-pub fn is_open(t: &Turn, part: usize, live: bool, set: &Set) -> bool { let Part::Steps { open, .. } = &t.parts[part] else { return true }; open.unwrap_or(!set.tuck || live && part + 1 == t.parts.len()) }
+pub fn is_open(t: &Turn, part: usize, live: bool, set: &Set) -> bool { let Part::Steps { open, .. } = &t.parts[part] else { return true }; open.unwrap_or(!set.tucks() || live && part + 1 == t.parts.len()) }
 
+/// Where a part of a turn goes: the part, which of that, what it depends on, what it's shown as far as, and how it's laid out.
+type Puts<'p, 'w> = dyn FnMut(&mut Way<'w>, u32, u32, u64, Fold, &mut dyn FnMut(&mut Pen)) + 'p;
+/// Something that came in from elsewhere: a line of it, and the rest once that's wanted.
+fn came<'w>(w: &mut Way<'w>, put: &mut Puts<'_, 'w>, t: &Turn, part: u32, sub: u32, s: &str, shown: bool) {
+    let open = t.is_wide(part, sub);
+    put(w, part, sub * 2, hash(&(1, s, open)), Fold::No, &mut |p| p.line(part, sub, s, open));
+    if shown { put(w, part, sub * 2 + 1, hash(&(8, s)), Fold::Note(sub), &mut |p| p.rest(s)); }
+}
 /// Lays out a turn. What hasn't changed is taken from `old`. `shown` says whether anything is to be seen of a part's steps, or of what there is to one of them, and `live` whether the turn is still going on.
 pub fn turn(w: &mut Way, t: &Turn, last: bool, live: bool, waits: bool, shown: impl Fn(usize, Fold) -> bool, old: &[Rc<Chunk>]) -> Vec<Rc<Chunk>> {
     let mut out: Vec<Rc<Chunk>> = vec![];
@@ -116,7 +128,7 @@ pub fn turn(w: &mut Way, t: &Turn, last: bool, live: bool, waits: bool, shown: i
     };
     match &t.from {
         From::User { text, files } => put(w, 0, 0, hash(&(text, files.iter().map(|f| (&f.name, f.picture, f.src.as_ref().and_then(|p| w.pics.of(p)).map(|s| s.id))).collect::<Vec<_>>(), t.id.is_some())), Fold::No, &mut |p| p.asked(text, files, t.id.is_some())),
-        From::Woke(v) => for (i, s) in v.iter().enumerate() { put(w, 0, i as u32, hash(&(1, s)), Fold::No, &mut |p| p.note(Tell::Woke, s)); },
+        From::Woke(v) => for (i, s) in v.iter().enumerate() { came(w, &mut put, t, 0, i as u32, s, shown(usize::MAX, Fold::Note(i as u32))); },
         From::Nobody => {}
     }
     for (i, part) in t.parts.iter().enumerate() {
@@ -124,6 +136,7 @@ pub fn turn(w: &mut Way, t: &Turn, last: bool, live: bool, waits: bool, shown: i
         match part {
             Part::Say(s) => { let v = md::read(s); let last = v.len(); for (j, b) in v.iter().enumerate() { put(w, n, j as u32, hash(&(b, j == 0, j + 1 == last, w.state(b))), Fold::No, &mut |p| p.answer(b, j == 0, j + 1 == last)); } }
             Part::User(s) => put(w, n, 0, hash(&(2, s)), Fold::No, &mut |p| p.asked(s, &[], false)),
+            Part::Note { how: Tell::Woke, text, .. } => came(w, &mut put, t, n, 0, text, shown(i, Fold::Note(0))),
             Part::Note { how, text, .. } => put(w, n, 0, hash(&(how, text)), Fold::No, &mut |p| p.note(*how, text)),
             Part::Steps { v, span: s, .. } => {
                 let (now, open) = (goes_on(t, i, live), is_open(t, i, live, w.set));
@@ -133,12 +146,12 @@ pub fn turn(w: &mut Way, t: &Turn, last: bool, live: bool, waits: bool, shown: i
                 }
                 if shown(i, Fold::Steps) { for (j, s) in v.iter().enumerate() {
                     let (j, first, end) = (j as u32, j == 0, j + 1 == v.len());
-                    let of = hash(&(4, s.kind, &s.title, &s.about, &s.command, s.state, s.took.map(f32::to_bits), s.open, first, end, now));
+                    let of = hash(&(4, s.kind, &s.title, &s.about, &s.command, s.state, s.took.map(f32::to_bits), is_wide(s, w.set), first, end, now));
                     // Only a thought says something about itself before it's opened.
                     let of = if s.kind == Kind::Think { hash(&(of, &s.text)) } else { of } ^ hash(&s.since.map(|t| format!("{t:?}")));
-                    put(w, n, j * 3 + 1, of, Fold::Steps, &mut |p| p.step(i as u32, j, s, first, end, now));
+                    put(w, n, j * 3 + 1, of, Fold::Steps, &mut |p| p.step(i as u32, j, s, first, end));
                     // What isn't to be there any more stays as it was until it's folded up.
-                    if shown(i, Fold::Shut(j)) { put(w, n, j * 3 + 2, hash(&(7, &s.command, if s.kind == Kind::Think { &s.text } else { "" }, w.ids(s))), Fold::Shut(j), &mut |p| p.shut(t.key, i as u32, j, s)); }
+                    if shown(i, Fold::Shut(j)) { put(w, n, j * 3 + 2, hash(&(7, &s.command, if s.kind == Kind::Think || has_out(s, &w.look.n) { &s.text } else { "" }, w.ids(s))), Fold::Shut(j), &mut |p| p.shut(t.key, i as u32, j, s)); }
                     if shown(i, Fold::Body(j)) { put(w, n, j * 3 + 3, hash(&(5, s.kind, &s.command, &s.text, s.state, w.ids(s))), Fold::Body(j), &mut |p| p.body(t.key, i as u32, j, s)); }
                 } }
                 put(w, n, 1 << 19, 5, Fold::No, &mut |p| p.c.h = p.px(10.0));
@@ -153,9 +166,15 @@ pub fn turn(w: &mut Way, t: &Turn, last: bool, live: bool, waits: bool, shown: i
         let again = last && matches!(t.from, From::User { .. });
         put(w, n, 1, hash(&(&f.class, &f.title, &f.about, again)), Fold::No, &mut |p| p.fail(&f.title, &f.about, again));
     }
+    if let Some(m) = t.made.as_ref().filter(|m| !m.is_empty()) { let open = w.figs.is_open(rest_of(t.key)); put(w, n, 3, hash(&(m, open)), Fold::No, &mut |p| p.made(m, t.key, open)); }
     if let Some(e) = t.end.as_ref().filter(|e| e.cut || !e.line.is_empty()) { let said = t.parts.iter().any(|p| matches!(p, Part::Say(_))); let again = t.id.is_some() && matches!(t.from, From::User { .. }); put(w, n, 2, hash(&(e.cut, &e.line, said, again)), Fold::No, &mut |p| p.end(&e.line, said, again)); }
     out
 }
+
+/// By which the files that aren't shown at once are unfolded.
+fn rest_of(turn: u32) -> u64 { hash(&(turn, "made")) }
+/// So many cards are there at once.
+const CARDS: usize = 6;
 
 impl Pen<'_, '_> {
     fn px(&self, v: f32) -> f32 { v * self.w.k }
@@ -294,10 +313,34 @@ impl Pen<'_, '_> {
         let line = r.line();
         match how {
             Tell::Busy => self.c.puts.push(Put::Spin { at: [self.px(1.0), top + (line - i) / 2.0, i, i], color: t.link }),
-            _ => { let (s, c) = match (how, say::ended(s)) { (Tell::Warn, _) => (say::sign(Kind::Other, true), t.warn), (Tell::Woke, Some(false)) => (say::sign(Kind::Other, true), t.bad), (Tell::Woke, Some(true)) => (say::DONE, t.ok), _ => (say::DONE, t.dim) }; let (at, line, style) = self.glyph(s, top, line); self.c.puts.push(Put::Label { at, line, style, color: c, soft: false }); }
+            _ => { let (s, c) = if how == Tell::Warn { (say::sign(Kind::Other, true), t.warn) } else { (say::DONE, t.dim) }; let (at, line, style) = self.glyph(s, top, line); self.c.puts.push(Put::Label { at, line, style, color: c, soft: false }); }
         }
         self.text([x, top], r, String::new(), "\n");
         self.c.h = high + self.px(8.0);
+    }
+
+    /// Something from elsewhere in one line, with what comes after it cut off. Once it's open only who it's from is there, and the rest is below.
+    fn line(&mut self, part: u32, sub: u32, s: &str, open: bool) {
+        let (t, l, w) = (self.w.tone, *self.w.look, self.w.w);
+        let (x, high, st) = (self.px(LEFT), self.px(row(&l)), self.style(l.t4, false, false));
+        let (sign, color) = match say::ended(s) { Some(false) => (say::sign(Kind::Other, true), t.bad), Some(true) => (say::DONE, t.ok), None => (say::DONE, t.dim) };
+        let (at, line, style) = self.glyph(sign, 0.0, high);
+        self.c.puts.push(Put::Label { at, line, style, color, soft: false });
+        let one = plain(s.trim()).split_whitespace().collect::<Vec<_>>().join(" ");
+        let more = s.trim().contains('\n') || self.wide(&one, st) > w - x - self.px(20.0);
+        let (who, _) = split(s);
+        let shown = if open && more { who.to_owned() } else { self.cut(&one, st, w - x - self.px(if more { 20.0 } else { 0.0 }), Cut::End) };
+        let end = x + self.parts(&[(shown, st, t.dim)], x, high, more, "\n");
+        if more { let i = self.px(12.0); self.c.hits.push(Hit { at: [0.0, 0.0, end + i + self.px(8.0), high], act: Act::Note(part, sub), hint: "", sign: Some((if open { Sign::Below } else { Sign::Right }, [end + self.px(6.0), (high - i) / 2.0, i, i], Some(t.faint), t.ink)), over: [0; 4], round: 0.0, shy: false }); }
+        self.c.h = high + if open { 0.0 } else { self.px(4.0) };
+    }
+    /// All of it.
+    fn rest(&mut self, s: &str) {
+        let (t, l, x) = (self.w.tone, *self.w.look, self.px(LEFT));
+        let r = Rich::one(self.w.p, plain(clip(split(s).1.trim_end()).0), self.style(l.t4, false, false), t.dim, self.w.w - x, self.px(l.t4 * 1.6));
+        let h = r.high();
+        self.text([x, 0.0], r, String::new(), "\n");
+        self.c.h = (h + self.px(10.0)).ceil();
     }
 
     /// The steps in one line. It has no sign of its own, and an arrow only under the pointer.
@@ -325,7 +368,7 @@ impl Pen<'_, '_> {
 
     /// A step: its sign, what it is, and what can be seen of it without opening it. `now` when others may still follow.
     #[allow(clippy::too_many_arguments)]
-    fn step(&mut self, part: u32, n: u32, s: &Step, first: bool, last: bool, now: bool) {
+    fn step(&mut self, part: u32, n: u32, s: &Step, first: bool, last: bool) {
         let (t, l, w) = (self.w.tone, *self.w.look, self.w.w);
         let (left, row, st, name, mono) = (self.px(LEFT), self.px(row(&l)), self.style(l.t4, false, false), self.style(l.t4, true, false), self.style(l.t4, false, true));
         let (think, on, bad) = (s.kind == Kind::Think, s.is_on(), s.state == State::Failed);
@@ -371,17 +414,9 @@ impl Pen<'_, '_> {
             if !after.is_empty() { v.push((after, st, t.faint)); }
             x += self.parts(&v, x, row, true, "\n");
         }
-        // The end of what was thought, as far as there's room.
-        if think && !on && !now && !s.open && w - x - arrow > self.px(80.0) && let Some(end) = tail(&s.text) {
-            x += self.label(SEP, st, t.faint, x, 0.0, row, f32::MAX);
-            let line = self.w.p.line(&end, st);
-            let (room, (up, tall)) = (w - x - arrow, self.w.p.fonts.line(st));
-            let wide = line.width.min(room);
-            self.c.puts.push(Put::Tail { at: [x, (row - tall) / 2.0 + up, wide, tall], line, style: st, color: t.dim });
-            x += wide;
-        }
         let mut y = row;
-        if !s.command.is_empty() && s.state != State::Prepares && s.kind != Kind::Agent {
+        let wide = is_wide(s, self.w.set);
+        if has_command(s) && l.n.lines >= 1.0 {
             let (r, _) = self.command(s);
             let h = r.high();
             self.text([left, y - self.px(3.0)], r, String::new(), "\n");
@@ -392,10 +427,10 @@ impl Pen<'_, '_> {
         // The sign stands in a gap of that line.
         let gap = self.px(4.0);
         if !first { self.rail(0.0, at[1] - gap); }
-        if !last || y > row || s.open || has_shut(s, now) { self.rail(at[1] + i + gap, y); }
+        if !last || y > row || wide || has_shut(s, self.w.set, &l.n) { self.rail(at[1] + i + gap, y); }
         if can {
             let i = self.px(12.0);
-            self.c.hits.push(Hit { at: [0.0, 0.0, w, y], act: Act::Step(part, n), hint: "", sign: (!on || think).then_some((if s.open { Sign::Below } else { Sign::Right }, [x + self.px(6.0), (row - i) / 2.0, i, i], s.open.then_some(t.faint), t.ink)), over: [0; 4], round: 0.0, shy: false });
+            self.c.hits.push(Hit { at: [0.0, 0.0, w, y], act: Act::Step(part, n), hint: "", sign: (!on || think).then_some((if wide { Sign::Below } else { Sign::Right }, [x + self.px(6.0), (row - i) / 2.0, i, i], wide.then_some(t.faint), t.ink)), over: [0; 4], round: 0.0, shy: false });
         }
         self.c.h = y;
     }
@@ -404,6 +439,8 @@ impl Pen<'_, '_> {
     fn command<'s>(&mut self, s: &'s Step) -> (Rich, &'s str) {
         let l = *self.w.look;
         let (all, st, most) = (clip(&s.command).0, self.style(l.t4, false, true), l.n.lines as usize);
+        // Only the title is there, and all of it once it's open.
+        if most == 0 { return (Rich::one(self.w.p, String::new(), st, self.w.tone.dim, self.px(100.0), 0.0), all); }
         let (w, high, dim) = (self.w.w - self.px(LEFT), self.px(l.t4 * 1.6), self.w.tone.dim);
         let r = Rich::one(self.w.p, plain(all), st, dim, w, high);
         if r.rows() <= most { return (r, ""); }
@@ -417,7 +454,8 @@ impl Pen<'_, '_> {
         let mut y = 0.0;
         if s.kind == Kind::Think {
             // No more than could be seen of it is laid out. Where that begins changes seldom.
-            let from = (s.text.len() / 3000).saturating_sub(1) * 3000;
+            let one = 3000.max(l.n.think as usize * 300);
+            let from = (s.text.len() / one).saturating_sub(1) * one;
             let from = (from..s.text.len()).find(|i| s.text.is_char_boundary(*i)).unwrap_or(0);
             let r = Rich::one(self.w.p, plain(s.text[from..].trim_end()), st, t.dim, w - left - self.px(10.0), self.px(l.t4 * 1.7));
             let high = r.high().min(r.line() * l.n.think.floor());
@@ -427,11 +465,25 @@ impl Pen<'_, '_> {
             let shots = self.of(s);
             if !shots.is_empty() && l.n.thumb >= 1.0 { y += self.shots(&shots, left, 0.0, w - left, (self.px(l.n.thumb * 2.0), self.px(l.n.thumb)), false) + self.px(4.0); }
             let rest = self.command(s).1;
-            if !rest.is_empty() {
+            if !rest.is_empty() && l.n.lines >= 1.0 {
                 let (high, mono) = (self.px(l.t4 * 1.6), self.style(l.t4, false, true));
                 let more = Rich::one(self.w.p, plain(rest), mono, t.dim, w - left, high).rows();
                 self.label(&format!("⋮ 已省略 {more} 行"), st, t.faint, left, y, high, w - left);
                 y += high;
+            }
+            if has_out(s, &l.n) {
+                let (high, mono) = (self.px(l.t4 * 1.6), self.style(l.t4, false, true));
+                let used = if l.n.lines >= 1.0 { self.command(s).0.rows() } else { 0 };
+                let most = (l.n.outs as usize).saturating_sub(used).max((l.n.outs as usize).div_ceil(2));
+                let end = s.text.trim_end();
+                let from = (end.len().saturating_sub(4096)..end.len()).find(|i| end.is_char_boundary(*i)).unwrap_or(0);
+                let r = Rich::one(self.w.p, plain(&end[from..]), mono, t.dim, w - left, high);
+                let rows = r.rows();
+                let r = if rows > most { let at = r.begins(rows - most); let s = r.text[at..].to_owned(); Rich::one(self.w.p, s, mono, t.dim, w - left, high) } else { r };
+                if used > 0 { y += high * 0.5; }
+                let h = r.high();
+                self.text([left, y], r, String::new(), "\n");
+                y += h;
             }
             y += self.px(5.0);
         }
@@ -521,6 +573,52 @@ impl Pen<'_, '_> {
             at += w + self.px(8.0);
         }
         self.c.h = y + high + self.px(6.0);
+    }
+    /// The files that were written: a card for each that's to be looked at, and a line for the others.
+    fn made(&mut self, m: &crate::paths::Made, turn: u32, open: bool) {
+        let (t, l) = (self.w.tone, *self.w.look);
+        let (high, pad, i, st, small) = (self.px(l.h36 + 8.0), self.px(12.0), self.px(16.0), self.base(), self.style(l.t4, false, false));
+        let wide = self.w.w.min(self.px(520.0));
+        let dir = self.w.dir.to_path_buf();
+        // Where it is, unless that's where the session is.
+        let place = |p: &std::path::Path| p.parent().filter(|d| *d != dir).map(|d| d.strip_prefix(&dir).map_or_else(|_| crate::keep::short(&d.to_string_lossy()), |d| d.to_string_lossy().into_owned()));
+        let name = |p: &std::path::Path| p.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+        let mut y = self.px(2.0);
+        for (p, size) in m.shown.iter().take(CARDS) {
+            let end = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+            let sign = match &*end { "png" | "jpg" | "jpeg" | "webp" | "gif" | "svg" | "bmp" | "avif" | "ico" | "tiff" => Sign::Pic, "html" | "htm" | "xhtml" => Sign::Web, _ => Sign::File };
+            self.c.puts.push(Put::Fill { at: [0.0, y, wide, high], round: self.px(l.r12), color: t.code });
+            self.sign(sign, 16.0, pad, y, high, t.link);
+            let b = self.px(28.0);
+            let (x, stop) = (pad + i + self.px(10.0), wide - pad - b);
+            let about = [Some(crate::paths::size(*size)), place(p)].into_iter().flatten().collect::<Vec<_>>().join(SEP);
+            let about_w = self.wide(&about, small).min((stop - x) * 0.45);
+            let n = self.cut(&name(p), st, (stop - x - about_w - self.px(12.0)).max(self.px(40.0)), Cut::Middle);
+            let x = x + self.label(&n, st, t.ink, x, y, high, f32::MAX) + self.px(10.0);
+            let about = self.cut(&about, small, (stop - x - self.px(6.0)).max(0.0), Cut::End);
+            self.label(&about, small, t.dim, x, y, high, f32::MAX);
+            self.c.hits.push(Hit { at: [0.0, y, wide, high], act: Act::File(p.clone()), hint: "打开", sign: None, over: t.over, round: self.px(l.r12), shy: false });
+            self.button(Sign::Dir, wide - pad - b + self.px(6.0), y + (high - b) / 2.0, Act::Place(p.clone()), "打开所在目录", false);
+            y += high + self.px(6.0);
+        }
+        let more: Vec<&(std::path::PathBuf, u64)> = m.shown.iter().skip(CARDS).chain(&m.rest).collect();
+        if !more.is_empty() {
+            let row = self.px(l.t4 * 1.5 + 8.0);
+            let said = format!("{}写了 {} 个文件", if m.shown.is_empty() { "" } else { "另外" }, more.len());
+            let x = self.label(&said, small, t.dim, 0.0, y, row, f32::MAX);
+            let s = self.px(12.0);
+            self.c.hits.push(Hit { at: [0.0, y, x + self.px(22.0), row], act: Act::Turn(rest_of(turn)), hint: "", sign: Some((if open { Sign::Below } else { Sign::Right }, [x + self.px(6.0), y + (row - s) / 2.0, s, s], Some(t.faint), t.ink)), over: [0; 4], round: 0.0, shy: false });
+            y += row;
+            if open { for (p, _) in more.iter().take(200) {
+                let s = p.strip_prefix(&dir).map_or_else(|_| crate::keep::short(&p.to_string_lossy()), |p| p.to_string_lossy().into_owned());
+                let s = self.cut(&s, small, self.w.w - self.px(24.0), Cut::Path);
+                let w = self.label(&s, small, t.ink, self.px(8.0), y, row, f32::MAX);
+                self.c.hits.push(Hit { at: [0.0, y, w + self.px(16.0), row], act: Act::File(p.clone()), hint: "打开", sign: None, over: t.over, round: self.px(l.r6), shy: false });
+                y += row;
+            } }
+            y += self.px(4.0);
+        }
+        self.c.h = y + self.px(4.0);
     }
     fn end(&mut self, line: &str, said: bool, again: bool) {
         let (t, st, high) = (self.w.tone, self.style(self.w.look.t4, false, false), self.px(28.0));
@@ -832,16 +930,12 @@ impl Pen<'_, '_> {
 /// Where what's said of a step begins, beside the signs.
 const LEFT: f32 = 24.0;
 fn row(l: &Look) -> f32 { (l.t4 * 1.5 + 12.0).max(28.0) }
-/// The last of what was thought, in one line and without the marks of Markdown.
-fn tail(s: &str) -> Option<String> {
-    let s = s.trim_end();
-    let from = s.char_indices().rev().nth(159).map_or(0, |c| c.0);
-    // Half a word at the beginning is none.
-    let cut = &s[from..];
-    let cut = if from > 0 && cut.starts_with(|c: char| c.is_ascii_alphanumeric()) { cut.trim_start_matches(|c: char| c.is_ascii_alphanumeric()) } else { cut };
-    let v: Vec<String> = cut.lines().map(|l| l.trim().trim_start_matches(['#', '>', '-', '*']).replace(['*', '`'], "")).collect();
-    let one = v.iter().flat_map(|l| l.split_whitespace()).collect::<Vec<_>>().join(" ");
-    (!one.is_empty()).then(|| if from > 0 { format!("…{one}") } else { one })
+/// Who something is from, and what it says: LiteMiyu writes `会话 a1b2c3d4 发来：…`. Without that all of it is both.
+fn split(s: &str) -> (&str, &str) {
+    let s = s.trim();
+    let of = |c: &str| s.find(c).filter(|i| s[..*i].chars().count() <= 60 && !s[..*i].contains('\n')).map(|i| (s[..i].trim(), s[i + c.len()..].trim()));
+    let head = of("：").or_else(|| of(": ")).filter(|v| !v.0.is_empty() && !v.1.is_empty());
+    head.unwrap_or_else(|| (s.lines().next().unwrap_or_default(), s))
 }
 fn snap(s: &str, mut n: usize) -> usize { n = n.min(s.len()); while !s.is_char_boundary(n) { n -= 1; } n }
 /// As much of a text as is laid out, and how much is left.
