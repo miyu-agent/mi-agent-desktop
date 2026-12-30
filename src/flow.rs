@@ -10,6 +10,7 @@ use qingqi::paint::Painter;
 use qingqi::scroll::Scroll;
 use qingqi::window::Cursor;
 
+use crate::bend::{Bend, STEP, ease};
 use crate::look::{Look, Set, Tone, a};
 use crate::page::{self, Act, Chunk, Fold, Put, Way};
 use crate::rich::Rich;
@@ -23,24 +24,40 @@ struct Sheet { of: Option<(u32, bool, bool, u32, bool)>, chunks: Vec<Rc<Chunk>>,
 /// A place in the text: which turn, which text in it, and which byte.
 type Spot = (u32, u64, usize);
 /// A part that's in sight, where, and what's to be seen of it. In pixels.
-struct Seen { turn: u32, chunk: Rc<Chunk>, x: f32, y: f32, clip: [f32; 4], shown: f32 }
+struct Seen { turn: u32, chunk: Rc<Chunk>, x: f32, y: f32, clip: [f32; 4], shown: f32, /** How much of what's behind it. */ back: f32 }
 /// What the pointer has hold of.
 enum Held { Bar(f32), Pane(u64, f32), /** Text, from here on, and what a press alone does. */ Text(Option<(u32, Act)>), Press(u32, Act) }
+
+/// Steps that open together, or one other thing: which ones, how high they are, how high as far as they're open, and how far that is.
+struct Run { from: usize, len: usize, all: f32, high: f32, open: f32 }
+/// How much of something is there while it opens. Of what's higher than the window only as much as can be in sight takes part, so that it's as quick in either direction, however long it is.
+fn part(all: f32, open: f32, most: f32) -> f32 { if open >= 1.0 { all } else { all.min(most) * open } }
+/// It's on its way to a turn. How far it had to go, in points, and how much of that is done.
+struct Trip { key: u32, off: f32, t: f32 }
+/// Goes to the first one there is.
+const FIRST: u32 = u32::MAX;
+/// No more than so many windows of what's in between are gone through.
+const FAR: f32 = 1.5;
+/// How long that takes, in seconds.
+const TRIP: f32 = 0.42;
+/// A message on its way from where it was written, in points, to its place.
+struct Flight { key: u32, from: [f32; 2], t: f32 }
+const FLIGHT: f32 = 0.34;
 
 /// What the conversation looks like now. Whenever that changes all is laid out again.
 #[derive(Clone, PartialEq)]
 struct Of { w: f32, k: f32, look: Look, tone: Tone, set: Set }
 
-pub struct View<'a> { pub p: &'a mut Painter, pub k: f32, /** In points. */ pub rect: [f32; 4], pub look: &'a Look, pub tone: &'a Tone, pub set: &'a Set, pub signs: &'a Signs, /** The last turn is still going on. */ pub busy: bool, /** It waits before it tries again. */ pub waits: bool, pub pointer: Option<(f32, f32)> }
+pub struct View<'a> { pub p: &'a mut Painter, pub k: f32, /** In points. */ pub rect: [f32; 4], pub look: &'a Look, pub tone: &'a Tone, pub set: &'a Set, pub signs: &'a Signs, /** The last turn is still going on. */ pub busy: bool, /** It waits before it tries again. */ pub waits: bool, pub pointer: Option<(f32, f32)>, /** Something covers it from here on down, in points. */ pub floor: f32 }
 
 pub struct Flow {
     sheets: HashMap<u32, Sheet>, of: Option<Of>, epoch: u32, pub scroll: Scroll,
     /** It stays with the newest. */ stick: bool, /** But not past the beginning of the answer. */ hold: bool, /** There's something new below. */ pub fresh: bool,
-    /** The turn at the top, how far it's scrolled out, in pixels, and where everything was then, in points. */ anchor: Option<(u32, f32, f32)>, /** Where to go next. */ goal: Option<u32>, /** Steps that would have been folded up while they were read: the turn and the part of it. */ pub kept: Vec<(u32, usize)>, up: bool, last: Option<Instant>, /** How fast it follows. */ speed: f32,
-    /** What's open how far: the turn, the part of it, and which of that one's. */ folds: HashMap<(u32, u32, u32), qingqi::way::Way>, /** What has only just come, by turn, part and what of that. */ born: HashMap<(u32, u32, u32), Instant>, /** How long it takes to. */ comes: f32, rolls: HashMap<u64, Roll>, panes: HashMap<u64, Scroll>, seen: Vec<Seen>, rect: [f32; 4], k: f32,
+    /** The turn at the top, how far it's scrolled out, in pixels, and where everything was then, in points. */ anchor: Option<(u32, f32, f32)>, /** Where to go next. */ goal: Option<u32>, trip: Option<Trip>, flight: Option<Flight>, /** What's higher than this isn't all seen to open, in pixels. */ most: f32, /** Steps that would have been folded up while they were read: the turn and the part of it. */ pub kept: Vec<(u32, usize)>, up: bool, last: Option<Instant>, /** How fast it follows. */ speed: f32,
+    /** What's open how far: the turn, the part of it, and which of that one's. Then whether its end stays where it is, and not its beginning. */ folds: HashMap<(u32, u32, u32), (Bend, bool)>, /** What has only just come, by turn, part and what of that. */ born: HashMap<(u32, u32, u32), Instant>, /** How long it takes to. */ comes: f32, rolls: HashMap<u64, Roll>, panes: HashMap<u64, Scroll>, seen: Vec<Seen>, rect: [f32; 4], k: f32,
     sel: Option<(Spot, Spot)>, held: Option<Held>, at: (f32, f32), since: Instant, moving: bool, /** What's lit: which part, and which of what can be pressed in it. */ lit: Option<(usize, Option<usize>)>,
 }
-impl Default for Flow { fn default() -> Self { Flow { sheets: HashMap::new(), of: None, epoch: 0, scroll: Scroll::default(), stick: true, hold: false, fresh: false, anchor: None, goal: None, kept: vec![], up: false, last: None, speed: 0.0, folds: HashMap::new(), born: HashMap::new(), comes: COMES, rolls: HashMap::new(), panes: HashMap::new(), seen: vec![], rect: [0.0; 4], k: 1.0, sel: None, held: None, at: (0.0, 0.0), since: Instant::now(), moving: false, lit: None } } }
+impl Default for Flow { fn default() -> Self { Flow { sheets: HashMap::new(), of: None, epoch: 0, scroll: Scroll::default(), stick: true, hold: false, fresh: false, anchor: None, goal: None, trip: None, flight: None, most: f32::MAX, kept: vec![], up: false, last: None, speed: 0.0, folds: HashMap::new(), born: HashMap::new(), comes: COMES, rolls: HashMap::new(), panes: HashMap::new(), seen: vec![], rect: [0.0; 4], k: 1.0, sel: None, held: None, at: (0.0, 0.0), since: Instant::now(), moving: false, lit: None } } }
 
 /// The newest lines of something: how many there were, how far they still have to move up, and how fast they do.
 struct Roll { rows: usize, off: f32, speed: f32, last: Instant }
@@ -51,10 +68,13 @@ fn spring(off: &mut f32, speed: &mut f32, dt: f32) {
     let n = (dt / 0.004).ceil().max(1.0);
     for _ in 0..n as u32 { let h = dt / n; *speed += (PULL * PULL * *off - 2.0 * PULL * *speed) * h; *off -= *speed * h; }
 }
+/// Slow at both ends, for what's looked at all the way.
+fn glide(t: f32) -> f32 { let t = t.clamp(0.0, 1.0); if t < 0.4 { t * t * 2.5 } else { 1.0 - (1.0 - t).powi(2) / 0.6 } }
+/// Goes on by so many windows of it, less what stays in sight.
+pub fn roll(s: &mut Scroll, by: f32) { let d = by * (s.view - 60.0); if qingqi::design::motion() { s.wheel(d / 6.0, true, false); } else { let to = s.at + d; s.to(to); } }
 /// So long something new takes to show, and how far below its place it begins, in points.
 const COMES: f32 = 0.38;
 const BELOW_IT: f32 = 4.0;
-fn ease(t: f32) -> f32 { 1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3) }
 
 /// Which of its pictures a sign that turns shows, and how long until the next one.
 pub fn turning(since: Instant) -> (u32, Duration) { let (ms, one) = (since.elapsed().as_millis() as u32, TURN / TURNS); (ms / one % TURNS, Duration::from_millis((one - ms % one) as u64)) }
@@ -82,13 +102,17 @@ impl Flow {
     // ---------- Where it is ----------
 
     /// Follows the newest from now on: up to where the answer begins, or all the way.
-    pub fn follow(&mut self, all: bool) { (self.stick, self.hold, self.fresh, self.up) = (true, !all, false, false); }
+    pub fn follow(&mut self, all: bool) { (self.stick, self.hold, self.fresh, self.up, self.trip) = (true, !all, false, false, None); }
     /// Goes to a turn.
     pub fn go(&mut self, key: u32) { (self.goal, self.stick, self.hold) = (Some(key), false, false); }
     /// What was pressed stays where it is.
     pub fn stay(&mut self) { (self.stick, self.hold) = (false, false); }
-    /// It's on its way somewhere, and not only a part of it looks different.
-    pub fn moves(&self) -> bool { self.moving }
+    /// A message comes from there, in points, where its text began.
+    pub fn fly(&mut self, key: u32, from: [f32; 2]) { if qingqi::design::motion() { self.flight = Some(Flight { key, from, t: 0.0 }); } }
+    /// How far that one has come.
+    pub fn flown(&self) -> f32 { self.flight.as_ref().map_or(1.0, |f| glide(f.t)) }
+    /// Much of it looks different from one frame to the next.
+    pub fn moves(&self) -> bool { self.moving || self.flight.is_some() || self.folds.values().any(|f| f.0.moving()) }
     /// It's on its way to the newest.
     pub fn follows(&self) -> bool { self.stick && self.moving }
     /// How far it is to the end, in points.
@@ -96,7 +120,7 @@ impl Flow {
     /// What's before it may be wanted soon.
     pub fn is_near_top(&self) -> bool { self.scroll.at < 200.0 && !self.stick }
     pub fn has(&self, x: f32, y: f32) -> bool { let r = self.rect; x >= r[0] && y >= r[1] && x < r[0] + r[2] && y < r[1] + r[3] }
-    fn moved(&mut self, by: f32) { if by < 0.0 { (self.stick, self.hold) = (false, false); } else if by > 0.0 && !self.stick { self.up = true; } }
+    fn moved(&mut self, by: f32) { self.trip = None; if by < 0.0 { (self.stick, self.hold) = (false, false); } else if by > 0.0 && !self.stick { self.up = true; } }
     pub fn wheel(&mut self, dy: f32, wheel: bool, end: bool) {
         // A place that scrolls by itself comes first, as long as there's more in it.
         let (x, y) = (self.at.0 * self.k, self.at.1 * self.k);
@@ -106,8 +130,8 @@ impl Flow {
         self.moved(dy);
     }
     /// By so many points, or by pages.
-    pub fn page(&mut self, by: f32) { let to = self.scroll.at + by * (self.scroll.view - 60.0); self.scroll.to(to); self.moved(by); }
-    pub fn top(&mut self) { self.scroll.to(0.0); self.moved(-1.0); }
+    pub fn page(&mut self, by: f32) { roll(&mut self.scroll, by); self.moved(by); }
+    pub fn top(&mut self) { self.go(FIRST); }
 
     // ---------- Laying it out ----------
 
@@ -117,14 +141,16 @@ impl Flow {
         if s.of == of { return false; }
         let live = v.busy && last;
         let long = v.look.n.fold * v.look.n.motion / 1000.0;
+        // What's to be open how far, once all of it is laid out: that may take a while.
+        let mut want: Vec<((u32, u32, u32), f32, f32, bool)> = vec![];
         for (i, p) in t.parts.iter().enumerate() {
             let Part::Steps { v: steps, .. } = p else { continue };
             let mut open = page::is_open(t, i, live, v.set);
             let now = page::goes_on(t, i, live);
             let part = i as u32 + 1;
             // They aren't folded up under someone who reads them.
-            if !open && matches!(p, Part::Steps { open: None, .. }) && !self.stick && self.folds.get(&(t.key, i as u32, 0)).is_some_and(|f| f.end() > 0.0) && self.seen.iter().any(|s| s.turn == t.key && s.chunk.part == part && s.chunk.fold.is_steps()) { open = true; self.kept.push((t.key, i)); }
-            let mut to = |f: Fold, open: bool, long: f32, new: bool| { let to = open as u8 as f32; self.folds.entry((t.key, i as u32, f.key())).or_insert_with(|| qingqi::way::Way::new(if new { to } else { 0.0 }, long)).go(to); };
+            if !open && matches!(p, Part::Steps { open: None, .. }) && !self.stick && self.folds.get(&(t.key, i as u32, 0)).is_some_and(|f| f.0.end() > 0.0) && self.seen.iter().any(|s| s.turn == t.key && s.chunk.part == part && s.chunk.fold.is_steps()) { open = true; self.kept.push((t.key, i)); }
+            let mut to = |f: Fold, open: bool, long: f32, new: bool| want.push(((t.key, i as u32, f.key()), open as u8 as f32, long, new));
             to(Fold::Steps, open, long, true);
             // While all of them are folded up, what's in them stays as it is.
             for (j, s) in steps.iter().enumerate() { if open { to(Fold::Shut(j as u32), page::has_shut(s, now), long * 0.85, true); } to(Fold::Body(j as u32), s.open, long * 0.85, false); }
@@ -134,9 +160,14 @@ impl Flow {
         let known = s.of.is_some();
         let old = if s.of.is_some_and(|o| o.3 == self.epoch) { std::mem::take(&mut s.chunks) } else { vec![] };
         let folds = &self.folds;
-        let shown = |i: usize, f: Fold| folds.get(&(t.key, i as u32, f.key())).is_some_and(|f| f.end() > 0.0 || f.moving());
+        let shown = |i: usize, f: Fold| {
+            let key = (t.key, i as u32, f.key());
+            let (new, old) = (want.iter().find(|w| w.0 == key).map(|w| w.1), folds.get(&key).map(|f| &f.0));
+            new.or(old.map(|f| f.end())).is_some_and(|f| f > 0.0) || qingqi::design::motion() && old.is_some_and(|f| f.now() > 0.0)
+        };
         s.chunks = page::turn(&mut Way { p: v.p, k: v.k, w: self.of.as_ref().unwrap().w, look: v.look, tone: v.tone, set: v.set }, t, last, live, v.waits && last, shown, &old);
         s.of = of;
+        for (key, to, long, new) in want { let f = self.folds.entry(key).or_insert_with(|| (Bend::new(if new { to } else { 0.0 }, long), false)); if f.0.end() != to { f.0.lasts(long); f.0.go(to); f.1 = self.stick; } }
         // What comes while someone looks on comes gently.
         if qingqi::design::motion() && last && (live || known) && self.last.is_some() && (known && !was.is_empty() || !known && self.sheets.len() > 1) {
             let now = Instant::now();
@@ -147,15 +178,27 @@ impl Flow {
     /// How far something new has come.
     fn age(&self, key: u32, c: &Chunk) -> f32 { self.born.get(&(key, c.part, c.sub)).map_or(1.0, |b| ease(b.elapsed().as_secs_f32() / self.comes)) }
     /// How high it is by now, with its steps as far open as they are.
-    fn high(&self, key: u32, k: f32) -> f32 {
-        let s = &self.sheets[&key];
-        s.chunks.iter().map(|c| c.h * self.open(key, c) * self.within(key, c)).sum::<f32>() + BELOW * k
+    fn high(&self, key: u32, k: f32) -> f32 { self.runs(key).iter().map(|r| r.high).sum::<f32>() + BELOW * k }
+    fn runs(&self, key: u32) -> Vec<Run> {
+        let v = &self.sheets[&key].chunks;
+        let (mut out, mut i) = (vec![], 0);
+        while let Some(c) = v.get(i) {
+            let len = if c.fold.is_steps() { v[i..].iter().take_while(|d| d.fold.is_steps() && d.part == c.part).count() } else { 1 };
+            let (open, all) = (self.open(key, c), v[i..i + len].iter().map(|c| self.own(key, c)).sum());
+            out.push(Run { from: i, len, all, high: part(all, open, self.most), open });
+            i += len;
+        }
+        out
     }
-    fn fold(&self, key: (u32, u32, u32)) -> f32 { self.folds.get(&key).map_or(1.0, |f| f.now()) }
+    fn fold(&self, key: (u32, u32, u32)) -> f32 { self.folds.get(&key).map_or(1.0, |f| f.0.now()) }
     /// How far open the steps of its part are.
     fn open(&self, key: u32, c: &Chunk) -> f32 { if c.fold.is_steps() { self.fold((key, c.part - 1, 0)) } else { 1.0 } }
-    /// How much of its height it has within that.
+    /// How far open it is within that.
     fn within(&self, key: u32, c: &Chunk) -> f32 { match c.fold { Fold::Body(_) | Fold::Shut(_) => self.fold((key, c.part - 1, c.fold.key())), Fold::Grows => self.age(key, c), _ => 1.0 } }
+    /// How high it is then.
+    fn own(&self, key: u32, c: &Chunk) -> f32 { part(c.h, self.within(key, c), self.most) }
+    /// Whether it's the end of it that stays where it is while it opens or closes.
+    fn ends(&self, key: u32, part: u32, fold: u32) -> bool { self.folds.get(&(key, part, fold)).is_some_and(|f| f.1) }
     /// About how high it will be.
     fn guess(t: &Turn, w: f32, k: f32) -> f32 {
         let n: usize = t.parts.iter().map(|p| match p { Part::Say(s) => s.len() / 2 + s.matches('\n').count() * 30, _ => 60 }).sum::<usize>() + if let From::User { text, .. } = &t.from { text.len() / 2 } else { 0 };
@@ -170,18 +213,22 @@ impl Flow {
         let mut next = None;
         let wide = r[2].min(v.look.n.column);
         let of = Of { w: ((wide - side(wide) * 2.0).max(60.0) * k).round(), k, look: *v.look, tone: *v.tone, set: v.set.clone() };
-        if self.of.as_ref() != Some(&of) { self.epoch += 1; self.of = Some(of); }
+        let anew = self.of.as_ref() != Some(&of);
+        if anew { self.epoch += 1; self.of = Some(of); }
         let w = self.of.as_ref().unwrap().w;
         (self.rect, self.k) = (r, k);
         let left = ((r[0] + (r[2] - w / k) / 2.0) * k).round();
         let n = turns.len();
 
         self.comes = (COMES * v.look.n.motion).max(0.001);
+        self.most = r[3] * k * 1.1;
+        let step = dt.min(STEP);
+        for f in self.folds.values_mut() { f.0.step(step); }
         // What has been folded up is laid out no more.
         let folds = &self.folds;
-        for (key, s) in &mut self.sheets { if s.chunks.iter().any(|c| c.fold.is_steps() && [0, c.fold.key()].iter().any(|f| folds.get(&(*key, c.part - 1, *f)).is_some_and(|f| f.end() == 0.0 && !f.moving()))) && let Some(o) = &mut s.of { o.0 = u32::MAX; } }
+        for (key, s) in &mut self.sheets { if s.chunks.iter().any(|c| c.fold.is_steps() && [0, c.fold.key()].iter().any(|f| folds.get(&(*key, c.part - 1, *f)).is_some_and(|f| f.0.end() == 0.0 && !f.0.moving()))) && let Some(o) = &mut s.of { o.0 = u32::MAX; } }
 
-        let gone: Vec<(u32, u32)> = self.folds.iter().filter(|(k, f)| k.2 == 0 && f.end() == 0.0 && !f.moving()).map(|(k, _)| (k.0, k.1)).collect();
+        let gone: Vec<(u32, u32)> = self.folds.iter().filter(|(k, f)| k.2 == 0 && f.0.end() == 0.0 && !f.0.moving()).map(|(k, _)| (k.0, k.1)).collect();
         self.folds.retain(|k, _| k.2 == 0 || k.2 % 2 == 1 || !gone.contains(&(k.0, k.1)));
 
         // What was at the top stays there, whatever happens above it. Then it goes where it's told to.
@@ -192,10 +239,18 @@ impl Flow {
         let (top, end, view) = (TOP * k, END * k, r[3] * k);
         let place = |hs: &[f32], i: usize| top + hs[..i].iter().sum::<f32>();
         let mut at = self.scroll.at * k;
+        // Whatever is far away isn't gone all the way through.
+        let find = |g: u32| if g == FIRST { (n > 0).then_some(0) } else { turns.iter().position(|t| t.key == g) };
+        if let Some(i) = self.goal.and_then(find) && qingqi::design::motion() && self.anchor.is_some() {
+            let to = (place(&hs, i) - top).clamp(0.0, (place(&hs, n) + end - view).max(0.0)) / k;
+            (self.trip, self.goal) = (Some(Trip { key: turns[i].key, off: (self.scroll.at - to).clamp(-r[3] * FAR, r[3] * FAR), t: 0.0 }), None);
+        }
+        if let Some(t) = &mut self.trip { t.t += step / (TRIP * v.look.n.motion).max(0.001); if t.t >= 1.0 { self.goal = Some(t.key); self.trip = None; } self.moving = true; sooner(&mut next, Duration::ZERO); }
         for _ in 0..6 {
-            at = if self.stick || self.anchor.is_none() { f32::MAX } else if let Some(i) = self.goal.and_then(|g| turns.iter().position(|t| t.key == g)) { place(&hs, i) - top }
-                else { let a = self.anchor.unwrap(); turns.iter().position(|t| t.key == a.0).map_or(self.scroll.at * k, |i| place(&hs, i) + a.1 + by * k) };
             let most = (place(&hs, n) + end - view).max(0.0);
+            at = if self.stick || self.anchor.is_none() { f32::MAX } else if let Some(i) = self.goal.and_then(find) { place(&hs, i) - top }
+                else if let Some((i, t)) = self.trip.as_ref().and_then(|t| Some((find(t.key)?, t))) { (place(&hs, i) - top).clamp(0.0, most) + t.off * k * (1.0 - glide(t.t)) }
+                else { let a = self.anchor.unwrap(); turns.iter().position(|t| t.key == a.0).map_or(self.scroll.at * k, |i| place(&hs, i) + a.1 + by * k) };
             let from = at.clamp(0.0, most);
             // Where it's going to be, and where it still is while it gets there.
             let from = if self.stick { from.min(self.scroll.at * k) } else { from };
@@ -236,57 +291,59 @@ impl Flow {
                 // The last answer in the last turn.
                 let mut y = place(&hs, n - 1);
                 let mut start = None;
-                for c in &self.sheets[&t.key].chunks { if c.answer { start = Some(y); } y += c.h * self.open(t.key, c) * self.within(t.key, c); }
+                for q in self.runs(t.key) { if self.sheets[&t.key].chunks[q.from].answer { start = Some(y); } y += q.high; }
                 if let Some(s) = start { to = to.min((s / k - 36.0).max(0.0)); }
             }
+            // What it was past the end of isn't there any more, and only the last of a long way is gone through.
+            let was = was.min(most).clamp(to - r[3] * FAR, to + r[3] * FAR);
             let d = to - was;
-            if self.anchor.is_none() || !qingqi::design::motion() || d.abs() < 0.3 && self.speed.abs() < 8.0 || d.abs() > r[3] * 2.0 { self.scroll.at = to.clamp(0.0, most); self.speed = 0.0; }
+            if self.anchor.is_none() || anew || !qingqi::design::motion() || d.abs() < 0.3 && self.speed.abs() < 8.0 { self.scroll.at = to.clamp(0.0, most); self.speed = 0.0; }
             else { let mut off = d; spring(&mut off, &mut self.speed, dt); self.scroll.at = (to - off).clamp(0.0, most); self.moving = true; sooner(&mut next, Duration::ZERO); }
         } else {
             self.speed = 0.0;
             let to = (at / k).clamp(0.0, most);
             // What was given up by that is only momentum.
-            if (to - was).abs() > 0.5 { self.scroll.to(to); }
+            if self.trip.is_some() || (to - was).abs() > 0.5 { self.scroll.to(to); }
         }
         if self.up { self.up = false; if self.away() < 24.0 { self.stick = true; } else if next.is_some() { self.up = true; } }
         if self.away() < 40.0 { self.fresh = false; }
         self.born.retain(|_, b| b.elapsed().as_secs_f32() < self.comes);
-        if !self.born.is_empty() || self.folds.values().any(|f| f.moving()) { sooner(&mut next, Duration::ZERO); }
+        if let Some(f) = &mut self.flight { f.t += step / (FLIGHT * v.look.n.motion).max(0.001); if f.t >= 1.0 || !turns.iter().any(|t| t.key == f.key) { self.flight = None; } sooner(&mut next, Duration::ZERO); }
+        if !self.born.is_empty() || self.folds.values().any(|f| f.0.moving()) { sooner(&mut next, Duration::ZERO); }
 
         // What's in sight.
         let at = (self.scroll.at * k).round();
         let y0 = (r[1] * k).round();
-        let clip = [(r[0] * k).round(), y0, ((r[0] + r[2]) * k).round(), ((r[1] + r[3]) * k).round()];
+        let clip = [(r[0] * k).round(), y0, ((r[0] + r[2]) * k).round(), ((r[1] + r[3]).min(v.floor) * k).round()];
         self.seen.clear();
         self.anchor = None;
         let mut y = y0 + top - at;
         for (i, t) in turns.iter().enumerate() {
             if self.anchor.is_none() && y + hs[i] > y0 { self.anchor = Some((t.key, y0 - y, self.scroll.at)); }
-            if y + hs[i] >= clip[1] && y <= clip[3] {
+            let flies = self.flight.as_ref().filter(|f| f.key == t.key).map(|f| (f.from.map(|v| v * k), glide(f.t)));
+            if y + hs[i] >= clip[1] && y <= clip[3] || flies.is_some() {
                 let mut cy = y;
-                let chunks = &self.sheets[&t.key].chunks;
-                let mut j = 0;
-                while j < chunks.len() {
-                    let c = &chunks[j];
-                    let f = self.open(t.key, c);
+                for run in self.runs(t.key) {
+                    let f = run.open;
+                    let chunks = &self.sheets[&t.key].chunks[run.from..run.from + run.len];
                     // Steps that go together are uncovered together.
-                    let folds = |c: &Chunk| c.fold.is_steps();
-                    let len = if folds(c) { chunks[j..].iter().take_while(|d| folds(d) && d.part == c.part).count() } else { 1 };
-                    let all: f32 = chunks[j..j + len].iter().map(|c| c.h * self.within(t.key, c)).sum();
-                    let part = [clip[0], clip[1].max(if f < 1.0 { cy } else { f32::MIN }), clip[2], clip[3].min(if f < 1.0 { cy + all * f } else { f32::MAX })];
-                    let mut dy = cy;
-                    for c in &chunks[j..j + len] {
-                        let (g, age) = (self.within(t.key, c), self.age(t.key, c));
-                        let high = c.h * g;
-                        if f * g > 0.0 && dy + high + BELOW * k >= part[1] && dy <= part[3] {
+                    let part = [clip[0], clip[1].max(if f < 1.0 { cy } else { f32::MIN }), clip[2], clip[3].min(if f < 1.0 { cy + run.high } else { f32::MAX })];
+                    let mut dy = if f < 1.0 && self.ends(t.key, chunks[0].part.wrapping_sub(1), 0) { cy + run.high - run.all } else { cy };
+                    for c in chunks {
+                        let (g, age, high) = (self.within(t.key, c), self.age(t.key, c), self.own(t.key, c));
+                        if let Some((from, e)) = flies.filter(|_| c.part == 0 && c.sub == 0) {
+                            // Its text goes from where it was written to where it's read, over all there is.
+                            let own = c.puts.iter().find_map(|p| if let Put::Text { at, .. } = p { Some(*at) } else { None }).unwrap_or_default();
+                            let (x, y) = (from[0] + (left + own[0] - from[0]) * e, from[1] + (dy + own[1] - from[1]) * e);
+                            self.seen.push(Seen { turn: t.key, chunk: c.clone(), x: x - own[0], y: y - own[1], clip: [f32::MIN, f32::MIN, f32::MAX, f32::MAX], shown: 1.0, back: e });
+                        } else if f * g > 0.0 && dy + high + BELOW * k >= part[1] && dy <= part[3] {
                             let own = if g < 1.0 { [part[0], part[1].max(dy), part[2], part[3].min(dy + high)] } else { part };
-                            let off = if age < 1.0 && c.fold != Fold::Grows { BELOW_IT * k * (1.0 - age) } else { 0.0 };
-                            self.seen.push(Seen { turn: t.key, chunk: c.clone(), x: left, y: if age < 1.0 || self.moving { dy + off } else { dy.round() }, clip: own, shown: f * g.max(if c.fold == Fold::Grows { 0.0 } else { g }) * age });
+                            let off = if age < 1.0 && c.fold != Fold::Grows { BELOW_IT * k * (1.0 - age) } else if g < 1.0 && c.fold != Fold::Grows && self.ends(t.key, c.part.wrapping_sub(1), c.fold.key()) { high - c.h } else { 0.0 };
+                            self.seen.push(Seen { turn: t.key, chunk: c.clone(), x: left, y: if age < 1.0 || self.moving { dy + off } else { (dy + off).round() }, clip: own, shown: f * g.max(if c.fold == Fold::Grows { 0.0 } else { g }) * age, back: 1.0 });
                         }
                         dy += high;
                     }
-                    cy += all * f;
-                    j += len;
+                    cy += run.high;
                 }
             }
             y += hs[i];
@@ -316,7 +373,11 @@ impl Flow {
             let bright = |c: crate::look::Tone, soft: bool, own: qingqi::el::Color| if soft && up { a(c.ink, 0.9) } else { own };
             for (j, h) in s.chunk.hits.iter().enumerate() { if lit == Some(j) && h.over[3] > 0 && h.sign.is_some() { v.p.rect(on(h.at), h.round, h.over); } }
             for q in &s.chunk.puts { match q {
-                Put::Text { at, ord, rich, .. } => rich.paint(v.p, s.x + at[0], s.y + at[1], of(*ord, rich.text.len()), v.tone.select),
+                Put::Text { at, ord, rich, soft, .. } => {
+                    let from = v.p.quads.len();
+                    rich.paint(v.p, s.x + at[0], s.y + at[1], of(*ord, rich.text.len()), v.tone.select);
+                    if *soft && up { let c = a(v.tone.ink, 0.9); for g in v.p.quads[from..].iter_mut().filter(|g| g.color[..3] == c[..3]) { g.color[3] = g.color[3].max(c[3]); } }
+                }
                 Put::Label { at, line, style, color, soft } => v.p.text(line, *style, s.x + at[0], s.y + at[1], bright(*v.tone, *soft, *color)),
                 Put::Glow { at, line, style } => {
                     let from = v.p.quads.len();
@@ -351,7 +412,7 @@ impl Flow {
                     v.p.clip = c;
                     if rich.high() > q[3] + 0.5 { for g in &mut v.p.quads[from..] { let t = ((g.rect[1] + g.rect[3] - q[1]) / (line * 1.6)).clamp(0.0, 1.0); g.color[3] = (g.color[3] as f32 * t) as u8; } }
                 }
-                Put::Fill { at, round, color } => { let q = on(*at); v.p.rect([q[0].round(), q[1].round(), q[2].round().max(1.0), q[3].round().max(1.0)], *round, *color); }
+                Put::Fill { at, round, color } => { let q = on(*at); v.p.rect([q[0].round(), q[1].round(), q[2].round().max(1.0), q[3].round().max(1.0)], *round, a(*color, color[3] as f32 / 255.0 * s.back)); }
                 Put::Sign { at, sign, color } => { let i = v.signs.get(*sign, at[2].round() as u32); v.p.picture(&i, on(*at), *color); }
                 Put::Spin { at, color } => { let (n, d) = turning(self.since); let i = v.signs.spin(n, at[2].round() as u32); v.p.picture(&i, on(*at), *color); if qingqi::design::motion() { sooner(next, d); } }
                 Put::Clock { at, since, tail, style, color } => { let l = v.p.line(&(say::clock(since.elapsed().as_secs()) + tail), *style); v.p.text(&l, *style, s.x + at[0], s.y + at[1], *color); sooner(next, Duration::from_millis(1000 - since.elapsed().as_millis() as u64 % 1000)); }
@@ -378,7 +439,7 @@ impl Flow {
         }
         v.p.clip = old;
         // It goes on below, unless that's the end.
-        if self.away() > 1.0 {
+        if self.away() > 1.0 && self.flight.is_none() {
             let (h, n) = (22.0 * k, 11);
             let y = (r[1] + r[3]) * k - h;
             for i in 0..n { let (a0, a1) = ((y + h * i as f32 / n as f32).round(), (y + h * (i + 1) as f32 / n as f32).round()); v.p.rect([r[0] * k, a0, r[2] * k, a1 - a0], 0.0, a(v.tone.view, (i as f32 + 0.5) / n as f32)); }
@@ -436,6 +497,7 @@ impl Flow {
         let Some((s, h)) = self.over(x, y).map(|(i, h)| (&self.seen[i], h)) else { return Cursor::Default };
         if h.is_some_and(|h| !matches!(s.chunk.hits[h].act, Act::Step(..))) { return Cursor::Pointer; }
         for q in &s.chunk.puts {
+            if let Put::Text { soft: true, .. } = q { continue; }
             let (rich, at) = match q { Put::Text { rich, at, .. } => (rich, [s.x + at[0], s.y + at[1]]), Put::Pane { rich, at, id, .. } if inside(s.on(*at), s.clip, px, py) => (rich, [s.x + at[0], s.y + at[1] - self.panes.get(id).map_or(0.0, |o| o.at * self.k)]), _ => continue };
             if let Some(l) = rich.on(px - at[0], py - at[1]) { return if l > 0 { Cursor::Pointer } else { Cursor::Text }; }
         }
@@ -547,7 +609,7 @@ mod tests {
     struct Place { p: Painter, look: Look, tone: Tone, set: Set, signs: Signs, flow: Flow, w: f32, h: f32, busy: bool }
     impl Place {
         fn new() -> Self { qingqi::design::set_motion(false); let set = Set::default(); Place { p: Painter::new("sans-serif"), look: look(set.nums, 1.0), tone: tone(&qingqi::theme::load(), Shade::Dark), set, signs: Signs::default(), flow: Flow::default(), w: 700.0, h: 400.0, busy: false } }
-        fn view(&mut self) -> (View<'_>, &mut Flow) { (View { p: &mut self.p, k: 1.0, rect: [0.0, 0.0, self.w, self.h], look: &self.look, tone: &self.tone, set: &self.set, signs: &self.signs, busy: self.busy, waits: false, pointer: None }, &mut self.flow) }
+        fn view(&mut self) -> (View<'_>, &mut Flow) { (View { p: &mut self.p, k: 1.0, rect: [0.0, 0.0, self.w, self.h], look: &self.look, tone: &self.tone, set: &self.set, signs: &self.signs, busy: self.busy, waits: false, pointer: None, floor: f32::MAX }, &mut self.flow) }
         fn draw(&mut self, t: &[Turn]) -> Option<Duration> { self.p.begin(self.w, self.h); let (mut v, f) = self.view(); f.draw(&mut v, t) }
         fn calm(&mut self, t: &[Turn]) { for _ in 0..200 { if self.draw(t).is_none_or(|d| d > Duration::ZERO) { return; } } panic!("never calm") }
         fn copy(&mut self, t: &[Turn]) -> String { let (mut v, f) = self.view(); f.copy(&mut v, t) }
@@ -613,10 +675,10 @@ mod tests {
         let t = vec![turn(0, SAID), turn(1, "完")];
         p.calm(&t);
         p.flow.all(&t);
-        assert_eq!(p.copy(&t), "问题 0\n\n# 一\n\n第一段，很 重 要。\n\n- 甲\n- 乙\n\nfn a() {}\n\na\tb\n1\t2\n\n问题 1\n\n完");
+        assert_eq!(p.copy(&t), "问题 0\n\n看看 · 1 tool · 1 err · 2s\n\n# 一\n\n第一段，很 重 要。\n\n- 甲\n- 乙\n\nfn a() {}\n\na\tb\n1\t2\n\n12:00\n\n问题 1\n\n看看 · 1 tool · 1 err · 2s\n\n完\n\n12:00");
         // A part of it, in either direction.
         p.flow.sel = Some(((t[1].key, 2u64 << 40, 3), (t[0].key, 2 << 40 | 1 << 20, 9)));
-        assert_eq!(p.copy(&t), "，很 重 要。\n\n- 甲\n- 乙\n\nfn a() {}\n\na\tb\n1\t2\n\n问题 1\n\n完");
+        assert_eq!(p.copy(&t), "，很 重 要。\n\n- 甲\n- 乙\n\nfn a() {}\n\na\tb\n1\t2\n\n12:00\n\n问题 1\n\n看看 · 1 tool · 1 err · 2s\n\n完");
     }
     #[test]
     fn steps_open_and_text_is_taken() {
@@ -673,7 +735,7 @@ mod tests {
             for _ in 0..150 { p.draw(t); jump = jump.max((h(p) - was).abs()); was = h(p); std::thread::sleep(Duration::from_millis(5)); }
             println!("{what}: {from} -> {was}, at most {jump} in a frame");
             assert!(jump < (from - was).abs().max(60.0) * 0.5, "{what}: {jump}");
-            assert!(!p.flow.folds.values().any(|f| f.moving()) && p.flow.born.is_empty());
+            assert!(!p.flow.folds.values().any(|f| f.0.moving()) && p.flow.born.is_empty());
         };
         for _ in 0..200 { p.draw(&t); std::thread::sleep(Duration::from_millis(3)); }
         for on in [true, false] {

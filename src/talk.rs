@@ -79,6 +79,8 @@ fn named(s: &mut Step, u: &Value) {
     s.told = !about.is_empty();
     (s.title, s.about) = if !about.is_empty() { (about.into(), String::new()) } else if !s.command.is_empty() { ("执行命令".into(), String::new()) }
         else if s.kind == Kind::View && u["status"] != "pending" { let (a, b) = title.split_once(' ').unwrap_or((title, "")); (a.into(), b.into()) } else { (title.into(), String::new()) };
+    // LiteMiyu only gives the tool's own name for this one, and calls it so in the terminal.
+    if s.kind == Kind::Wait { (s.title, s.about) = (if u["status"] == "pending" { "准备定时触发" } else { "定时触发" }.into(), clean(str(&raw["reason"])).trim().into()); }
     if s.title.is_empty() { s.title = str(&u["name"]).into(); }
 }
 fn kind(u: &Value) -> Kind {
@@ -267,6 +269,13 @@ mod tests {
         assert_eq!(v[0].from, From::User { text: "在后台运行一个短任务".into(), files: vec![File { name: "a.png".into(), picture: true }] });
         assert_eq!((steps(&v[0], 0)[0].took, steps(&v[0], 0)[0].state, steps(&v[0], 0)[1].took, steps(&v[0], 0)[1].title.as_str()), (Some(1.5), State::Done, Some(0.018), "执行命令"));
         assert_eq!((v[1].from.clone(), v[1].said().as_str(), v[1].end.clone()), (From::Woke(vec!["后台命令完成 · 编译 · 0s".into()]), "已经完成。", None));
+    }
+    #[test]
+    fn a_time_for_something_has_a_name() {
+        let t = all(r#"{"sessionUpdate":"tool_call","toolCallId":"1/a","title":"schedule_wakeup","name":"schedule_wakeup","kind":"other","status":"pending"}"#, true);
+        assert_eq!(steps(&t[0], 0)[0].title, "准备定时触发");
+        let t = all(r#"{"sessionUpdate":"tool_call","toolCallId":"1/a","title":"schedule_wakeup","name":"schedule_wakeup","kind":"other","status":"in_progress","rawInput":{"delay_seconds":60,"reason":"等编译"}}"#, true);
+        assert_eq!((steps(&t[0], 0)[0].title.as_str(), steps(&t[0], 0)[0].about.as_str()), ("定时触发", "等编译"));
     }
     #[test]
     fn packing_has_one_note() {

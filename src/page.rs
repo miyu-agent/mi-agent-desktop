@@ -19,12 +19,12 @@ use crate::talk::{File, From, Kind, Part, State, Step, Tell, Turn, span};
 
 /// What a press on something in the conversation does.
 #[derive(Clone, PartialEq, Debug)]
-pub enum Act { /** The steps of a part are shown or not. */ Group(u32), /** So is everything about one of them. */ Step(u32, u32), Link(Box<str>), Copy(Rc<str>), CopyAsk, CopyTurn, Undo, Again, Model }
+pub enum Act { /** The steps of a part are shown or not. */ Group(u32), /** So is everything about one of them. */ Step(u32, u32), Link(Box<str>), Copy(Rc<str>), CopyAsk, CopyTurn, Undo, /** Has the message answered once more. */ Redo, Edit, Again, Model }
 /// Something that can be pressed.
 pub struct Hit { pub at: [f32; 4], pub act: Act, pub hint: &'static str, /** Which sign it has, how large, where, and its colour otherwise and under the pointer. Without the first it's only there under the pointer. */ pub sign: Option<(Sign, [f32; 4], Option<Color>, Color)>, /** Behind it under the pointer. */ pub over: Color, pub round: f32, /** Only there while the pointer is on the part it's in. */ pub shy: bool }
 pub enum Put {
     /// Text that can be selected. `lead` is what's before it when it's copied from its start, and `next` what's between it and what follows.
-    Text { at: [f32; 2], ord: u64, rich: Rich, lead: String, next: &'static str },
+    Text { at: [f32; 2], ord: u64, rich: Rich, lead: String, next: &'static str, /** It says what a press beside it does as well, and is brighter while the pointer is there. */ soft: bool },
     /// A line that can't. `soft` is brighter while the pointer is on its step.
     Label { at: [f32; 2], line: Rc<Line>, style: Style, color: Color, soft: bool },
     /// One that a light runs along.
@@ -131,7 +131,20 @@ impl Pen<'_, '_> {
     fn px(&self, v: f32) -> f32 { v * self.w.k }
     fn style(&self, size: f32, bold: bool, mono: bool) -> Style { Style { size: (crate::look::whole(size, self.w.k) * self.w.k * 64.0) as i32, bold, mono } }
     fn base(&self) -> Style { self.style(self.w.look.t3, false, false) }
-    fn text(&mut self, at: [f32; 2], rich: Rich, lead: String, next: &'static str) { let ord = self.ord; self.ord += 1; self.c.puts.push(Put::Text { at, ord, rich, lead, next }); }
+    fn text(&mut self, at: [f32; 2], rich: Rich, lead: String, next: &'static str) { let ord = self.ord; self.ord += 1; self.c.puts.push(Put::Text { at, ord, rich, lead, next, soft: false }); }
+    /// Parts of one line, one after the other, that can be selected. Says how wide all of it is.
+    fn parts(&mut self, v: &[(String, Style, Color)], x: f32, high: f32, soft: bool, next: &'static str) -> f32 {
+        let mut n = 0;
+        let spans = v.iter().map(|(s, st, c)| { n += s.len(); Span::new(n, *st, *c) }).collect();
+        let r = Rich::new(self.w.p, v.iter().map(|v| v.0.as_str()).collect(), spans, f32::MAX, rich::Set { high, pad: 0.0, round: 0.0 });
+        let wide = r.wide;
+        self.text([x, 0.0], r, String::new(), next);
+        if let Some(Put::Text { soft: s, .. }) = self.c.puts.last_mut() { *s = soft; }
+        wide
+    }
+    fn wide(&mut self, s: &str, st: Style) -> f32 { self.w.p.line(s, st).width }
+    /// As much of it as there's room for, in one line.
+    fn cut(&mut self, s: &str, st: Style, room: f32, how: Cut) -> String { fit(self.w.p, &s.replace('\n', " "), st, room, how).pop().unwrap_or_default() }
     /// A line that's cut to its room. Says how wide it is.
     fn label(&mut self, s: &str, st: Style, color: Color, x: f32, y: f32, high: f32, room: f32) -> f32 {
         let s = fit(self.w.p, &s.replace('\n', " "), st, room, Cut::End).pop().unwrap_or_default();
@@ -200,8 +213,9 @@ impl Pen<'_, '_> {
             y += bh;
         }
         let s = self.px(28.0);
-        if known { self.button(Sign::Undo, w - s, y, Act::Undo, "撤回到这里", true); }
-        if !text.is_empty() { self.button(Sign::Copy, w - s * (1 + known as u8) as f32, y, Act::CopyAsk, "复制", true); }
+        let mut x = w;
+        if known { for (sign, act, hint) in [(Sign::Undo, Act::Undo, "撤回到这里"), (Sign::Again, Act::Redo, "重新运行"), (Sign::Pen, Act::Edit, "编辑后重新发送")] { x -= s; self.button(sign, x, y, act, hint, true); } }
+        if !text.is_empty() { self.button(Sign::Copy, x - s, y, Act::CopyAsk, "复制", true); }
         self.c.h = y + self.px(28.0);
     }
 
@@ -228,14 +242,16 @@ impl Pen<'_, '_> {
         let (st, high) = (self.style(l.t4, true, false), self.px(row(&l)));
         let (mut x, i) = (0.0, self.px(12.0));
         let room = self.w.w - i - self.px(8.0);
+        let mut v = vec![];
         for (n, (s, bad)) in line.iter().enumerate() {
-            let s = if n > 0 { format!("{SEP}{s}") } else { s.clone() };
             if room - x < self.px(20.0) { break; }
             // What it was for may be long, and the numbers after it are wanted.
             let rest: f32 = if n == 0 { line[1..].iter().map(|s| self.w.p.line(&format!("{SEP}{}", s.0), st).width).sum() } else { 0.0 };
-            x += self.label(&s, st, if *bad { t.bad } else { t.dim }, x, 0.0, high, (room - x - rest).max(self.px(60.0)));
-            if !bad { self.soft(); }
+            let s = self.cut(&if n > 0 { format!("{SEP}{s}") } else { s.clone() }, st, (room - x - rest).max(self.px(60.0)), Cut::End);
+            x += self.wide(&s, st);
+            v.push((s, st, if *bad { t.bad } else { t.dim }));
         }
+        let x = self.parts(&v, 0.0, high, true, if open { "\n" } else { "\n\n" });
         self.c.hits.push(Hit { at: [0.0, 0.0, x + i + self.px(8.0), high], act: Act::Group(part), hint: "", sign: Some((if open { Sign::Below } else { Sign::Right }, [x + self.px(6.0), (high - i) / 2.0, i, i], None, t.ink)), over: [0; 4], round: 0.0, shy: false });
         self.c.h = high;
     }
@@ -265,15 +281,17 @@ impl Pen<'_, '_> {
         let arrow = self.px(20.0);
         let rest = self.w.p.line(&after, st).width + if on { self.px(60.0) } else { 0.0 } + arrow;
         let mut x = left;
-        if on { let g = self.c.puts.len(); x += self.label(title, name, t.ink, x, 0.0, row, w - x - rest); if let Some(Put::Label { at, line, style, .. }) = self.c.puts.pop() { self.c.puts.insert(g, Put::Glow { at, line, style }); } }
-        else { x += self.label(title, name, if bad { t.bad } else { t.ink }, x, 0.0, row, w - x - rest); }
-        if !s.about.is_empty() && w - x - rest > self.px(40.0) {
-            x += self.label(SEP, st, t.faint, x, 0.0, row, f32::MAX);
-            let about = fit(self.w.p, &s.about, mono, w - x - rest, Cut::Path).pop().unwrap_or_default();
-            x += self.label(&about, mono, if bad { t.bad } else { t.dim }, x, 0.0, row, f32::MAX);
-            if !bad { self.soft(); }
-        }
+        // A time for something, unlike a file, is said in words.
+        let (about_st, how) = if s.kind == Kind::Wait { (st, Cut::End) } else { (mono, Cut::Path) };
+        let title = self.cut(title, name, w - x - rest, Cut::End);
+        let wide = self.wide(&title, name);
+        let about = if s.about.is_empty() || w - x - wide - rest <= self.px(40.0) { String::new() } else { let room = w - x - wide - rest - self.wide(SEP, st); self.cut(&s.about, about_st, room, how) };
+        let dim = if bad { t.bad } else { t.dim };
         if on {
+            let g = self.c.puts.len();
+            x += self.label(&title, name, t.ink, x, 0.0, row, f32::MAX);
+            if let Some(Put::Label { at, line, style, .. }) = self.c.puts.pop() { self.c.puts.insert(g, Put::Glow { at, line, style }); }
+            if !about.is_empty() { x += self.label(SEP, st, t.faint, x, 0.0, row, f32::MAX); x += self.label(&about, about_st, dim, x, 0.0, row, f32::MAX); if !bad { self.soft(); } }
             let tail = if many.is_empty() { many } else { format!("{SEP}{many}") };
             if let Some(since) = s.since {
                 x += self.label(SEP, st, t.faint, x, 0.0, row, f32::MAX);
@@ -283,7 +301,12 @@ impl Pen<'_, '_> {
                 self.c.puts.push(Put::Clock { at: [x, (row - tall) / 2.0 + up], since, tail, style: st, color: t.faint });
                 x += wide;
             }
-        } else if !after.is_empty() { x += self.label(&after, st, t.faint, x, 0.0, row, f32::MAX); self.soft(); }
+        } else {
+            let mut v = vec![(title, name, if bad { t.bad } else { t.ink })];
+            if !about.is_empty() { v.extend([(SEP.into(), st, t.faint), (about, about_st, dim)]); }
+            if !after.is_empty() { v.push((after, st, t.faint)); }
+            x += self.parts(&v, x, row, true, "\n");
+        }
         // The end of what was thought, as far as there's room.
         if think && !on && !now && !s.open && w - x - arrow > self.px(80.0) && let Some(end) = tail(&s.text) {
             x += self.label(SEP, st, t.faint, x, 0.0, row, f32::MAX);
@@ -387,7 +410,7 @@ impl Pen<'_, '_> {
                 let (h, most) = (r.high(), self.px(l.n.output));
                 let ord = self.ord;
                 self.ord += 1;
-                if h <= most { self.c.puts.push(Put::Text { at: [left + px, y + py], ord, rich: r, lead: String::new(), next: "\n" }); h }
+                if h <= most { self.c.puts.push(Put::Text { at: [left + px, y + py], ord, rich: r, lead: String::new(), next: "\n", soft: false }); h }
                 else { self.c.puts.push(Put::Pane { at: [left + px, y + py, w - left - px * 2.0, most], id: hash(&(turn, part, n)), ord, rich: r }); most }
             };
             let mut h = h + py * 2.0;
@@ -432,7 +455,8 @@ impl Pen<'_, '_> {
     fn end(&mut self, line: &str, said: bool) {
         let (t, st, high) = (self.w.tone, self.style(self.w.look.t4, false, false), self.px(28.0));
         let room = self.w.w - self.px(36.0);
-        let x = self.label(if line.is_empty() { "已中断" } else { line }, st, t.faint, 0.0, 0.0, high, room);
+        let line = self.cut(if line.is_empty() { "已中断" } else { line }, st, room, Cut::End);
+        let x = self.parts(&[(line, st, t.faint)], 0.0, high, false, "\n\n");
         if said { self.button(Sign::Copy, x + self.px(4.0), 0.0, Act::CopyTurn, "复制回答", false); }
         self.c.h = high;
     }

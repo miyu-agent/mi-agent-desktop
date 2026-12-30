@@ -1,6 +1,6 @@
 # Maintainer: shorin
 pkgname=litemiyu-desktop
-pkgver=0.4.0.r0.g0000000
+pkgver=0.4.0.r20.gee43c64
 pkgrel=1
 pkgdesc='A window for LiteMiyu: conversations, steps and models'
 arch=('x86_64')

@@ -1,5 +1,6 @@
 mod acp;
 mod app;
+mod bend;
 mod desk;
 mod files;
 mod flow;

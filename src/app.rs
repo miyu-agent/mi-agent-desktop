@@ -17,7 +17,8 @@ use qingqi::theme::Theme;
 use qingqi::way::Way;
 use qingqi::window::{AROUND, Button, Cursor, Event, Popup, Program, Side, Waker, Window};
 
-use crate::desk::{Desk, News, Note, Stage};
+use crate::bend::{self, Bend, Marks, STEP};
+use crate::desk::{Desk, News, Note, Stage, kept};
 use crate::files::{self, Added};
 use crate::flow::{Flow, View, turning};
 use crate::keep::{self, Keep};
@@ -36,9 +37,13 @@ pub enum Page { Talk, All, Projects }
 pub enum Focus { Say, Find }
 /// What a press does.
 #[derive(Clone, PartialEq, Debug)]
-pub enum Do { Nothing, Side, Veil, Look, New(Option<String>), Page(Page), Open(String), More(String), Project(String), AddProject, Say, Attach, Model, Send, Stop, Unsay(usize), Unfile(usize), Where, Preset, Usage, Bottom, Jump(u32), Filter(u8), Find, Name, No, Yes, Entry(usize, usize), Restart, Again }
+pub enum Do { Nothing, Side, Veil, Look, New(Option<String>), Page(Page), Open(String), More(String), Project(String), AddProject, Say, Attach, Model, Send, Stop, Unsay(usize), Unfile(usize), Where, Preset, Usage, Bottom, Jump(u32), Filter(u8), Find, Name, No, Yes, Entry(usize, usize), Restart, Again, Timer, Unedit }
 #[derive(Clone, PartialEq, Debug)]
-pub enum Dialog { Undo { id: String, turn: i64, turns: usize }, Delete(String), Rename(String), Costs { id: String, preset: String, text: String }, /** So many sessions are at work. */ Quit(usize) }
+pub enum Dialog { Undo { id: String, turn: i64, turns: usize }, Redo { id: String, key: u32, turns: usize }, Delete(String), Rename(String), Costs { id: String, preset: String, text: String }, /** So many sessions are at work. */ Quit(usize) }
+/// A message that's written anew: whose it is, and what was in the field before.
+pub struct Edit { id: String, turn: i64, pub key: u32, before: Note }
+/// What left the field, and where its text began, in points. The turn that comes of it is newer than `key`.
+struct Leaves { from: [f32; 2], key: u32, at: Instant }
 enum Msg { Agent, Interface, /** For this session, or the one that isn't there yet. */ Files(Option<String>, Vec<Result<Added, String>>), Chosen(Pick, Result<Vec<PathBuf>, String>) }
 /// What has to wait until text can be measured.
 enum In { Down { x: f32, y: f32, clicks: u32, extend: bool }, Drag(f32, f32), Up(f32, f32), Key(Key, Mods) }
@@ -56,6 +61,8 @@ pub struct App {
     pub flow: Flow, pub list: Scroll, pub pages: Scroll, pub hot: String, pub menu: Option<Menu>, menus: u64, pub dialog: Option<Dialog>, pub toast: Option<(String, Instant)>, pub dropping: bool,
     /** The first message, which has no session yet. */ first: Option<Note>, preset: String, since: Instant, /** When LiteMiyu was started. */ begun: Instant, escape: Option<Instant>,
     base: El, over: El, shown: Option<(u64, [f32; 4], El)>, /** Which menu the window knows of. */ popped: Option<u64>, /** What's in it has changed since. */ repop: bool, hint: Hint, mouse: Option<(f32, f32)>, held: Option<Held>, queue: Vec<In>, drawn: Instant, size: (f32, f32), focused: bool, reads: HashMap<u64, Kind>, /** Files that are still being read, by whose they are. */ adds: Vec<Option<String>>, /** It's to be sent once they have been. */ sends: bool, listed: Instant,
+    /** Projects in the sidebar, and how far they're open. */ pub opens: HashMap<String, Bend>, /** The sidebar over the rest, a dialog, the user's messages at the right, and what has just been gone to: how far they're there. */ pub drawer: Bend, pub dialog_in: Bend, pub rail_in: Bend, pub came: Bend, /** What was shown last. */ place: (Page, Option<String>, bool), /** The button in the field stops something, and it sends something. */ pub stops: Bend, pub sends_now: Bend,
+    marks: (Marks, Marks, Marks), /** The field's box comes down from there. */ lands: Option<(f32, Bend)>, leaves: Option<Leaves>, pub edit: Option<Edit>, /** When the menu was last drawn. */ menu_at: Instant,
     /** Something in the frame turns. */ pub turns: Cell<bool>,
     /** What was last saved. */ saved: Keep, /** How long drawing it took. */ cost: Duration, waker: Waker, to: mpsc::Sender<Msg>, from: mpsc::Receiver<Msg>, saves: bool, /** Where LiteMiyu goes when the window does. */ left: Left,
 }
@@ -95,6 +102,7 @@ impl App {
             page: Page::Talk, focus: Focus::Say, over_side: false, slide: Way::new(keep.side as u8 as f32, SLIDE), area: Area::default(), files: vec![], home: Note::default(), find: TextEdit::default(), name: TextEdit::default(), filter: 0,
             flow: Flow::default(), list: Scroll::default(), pages: Scroll::default(), hot: String::new(), menu: None, menus: 0, dialog: None, toast: None, dropping: false,
             first: None, preset: String::new(), since: Instant::now(), begun: Instant::now(), escape: None, base: qingqi::el::el(), over: qingqi::el::el(), shown: None, popped: None, repop: false, hint: Hint::default(), mouse: None, held: None, queue: vec![], drawn: Instant::now(), size: (0.0, 0.0), focused: true, reads: HashMap::new(), adds: vec![], sends: false, listed: Instant::now(),
+            opens: HashMap::new(), drawer: Bend::new(0.0, 0.26), dialog_in: Bend::new(0.0, 0.14), rail_in: Bend::new(0.0, 0.16), came: Bend::new(1.0, 0.18), place: (Page::Talk, None, false), stops: Bend::new(0.0, 0.18), sends_now: Bend::new(0.0, 0.14), marks: Default::default(), lands: None, leaves: None, edit: None, menu_at: Instant::now(),
             turns: Cell::new(false), saved: keep.clone(), cost: Duration::ZERO, waker, to, from, saves: start, left,
         };
         s.motion_set(); s.measured(1.0);
@@ -136,6 +144,7 @@ impl App {
     /// What's in the field belongs to what's shown.
     fn stow(&mut self) {
         self.sends = false;
+        self.unedit();
         let n = Note { text: self.area.edit.text.clone(), files: std::mem::take(&mut self.files) };
         match self.desk.current_mut() { Some(s) if !s.fresh => s.draft = n, _ => self.home = n }
         self.area.set("");
@@ -181,11 +190,25 @@ impl App {
         let n = Note { text: self.area.edit.text.clone(), files: self.files.clone() };
         if n.is_empty() || !matches!(self.shows(), Shows::Home | Shows::Talk) { return; }
         if self.reads_files() { self.sends = true; return self.tell("附件还在读取，好了就发送"); }
+        if n.files.is_empty() && self.edit.is_none() && let Some(c) = n.text.trim().strip_prefix('/').and_then(|t| menu::OWN.iter().find(|c| c.0 == t)) { self.area.set(""); return self.own(c.0); }
+        if self.edit.is_some() && self.desk.current().is_some_and(|s| s.busy.is_some()) { return self.tell("AI 正在回答，请先中断"); }
+        let shown = !self.area.edit.text.trim().is_empty() || !self.files.is_empty();
+        if shown && let Some(r) = self.rect("text") {
+            self.leaves = Some(Leaves { from: [r[0], r[1] - self.area.scroll.at], key: self.desk.sessions.iter().flat_map(|s| &s.turns).map(|t| t.key).max().unwrap_or(0), at: Instant::now() });
+            if self.is_home() { self.lands = self.rect("box").map(|r| (r[1], Bend::new(0.0, 0.34 * self.set.nums.motion))); }
+        }
         self.area.set("");
         self.files.clear();
         self.revive();
         if self.is_home() { self.first = Some(n); self.begin(); return; }
         let id = self.desk.now.clone().unwrap();
+        if let Some(e) = self.edit.take() {
+            // What was in the field before is still wanted.
+            self.area.set(&e.before.text);
+            self.files = e.before.files;
+            self.desk.edit(&id, e.turn, n);
+            return self.flow.follow(false);
+        }
         self.desk.say(&id, n);
         self.flow.follow(false);
     }
@@ -201,6 +224,42 @@ impl App {
         self.keep.used(&dir);
         self.save();
     }
+    /// The field is as it was before something in it was written anew.
+    fn unedit(&mut self) { if let Some(e) = self.edit.take() { self.area.set(&e.before.text); self.files = e.before.files; } }
+    /// What LiteMiyu's terminal does with the last message.
+    fn own(&mut self, what: &str) {
+        let last = self.desk.current().and_then(|s| s.turns.iter().rev().find(|t| t.id.is_some() && matches!(t.from, From::User { .. }))).map(|t| (t.key, t.id));
+        let (Some((key, Some(turn))), Some(id)) = (last, self.desk.now.clone()) else { return self.tell("没有可以撤回的内容") };
+        match what {
+            "undo" => if self.is_free(&id) { self.desk.undo(&id, turn); },
+            "redo" => self.anew(key, Act::Redo),
+            _ => self.anew(key, Act::Edit),
+        }
+    }
+    fn is_free(&mut self, id: &str) -> bool { let busy = self.desk.get(id).is_some_and(|s| s.busy.is_some()); if busy { self.tell("AI 正在回答，请先中断"); } !busy }
+    /// Takes a message back, has it answered once more, or has it written anew.
+    fn anew(&mut self, key: u32, a: Act) {
+        let Some(id) = self.desk.now.clone() else { return };
+        if self.desk.down.is_some() { return self.revive(); }
+        let Some((i, n)) = self.desk.get(&id).and_then(|s| Some((s.turns.iter().position(|t| t.key == key)?, s.turns.len()))) else { return };
+        if !self.is_free(&id) { return; }
+        let t = &self.desk.get(&id).unwrap().turns[i];
+        let Some(turn) = t.id else { return };
+        match a {
+            Act::Undo => self.dialog = Some(Dialog::Undo { id, turn, turns: n - i }),
+            Act::Redo if n - i > 1 => self.dialog = Some(Dialog::Redo { id, key, turns: n - i }),
+            Act::Redo => { self.desk.again(&id, key); self.flow.follow(false); }
+            _ => {
+                let From::User { text, files } = &t.from else { return };
+                let (text, files) = (text.clone(), files.iter().enumerate().map(|(i, f)| Added { file: f.clone(), block: kept(i) }).collect());
+                self.unedit();
+                let before = Note { text: self.area.edit.text.clone(), files: std::mem::replace(&mut self.files, files) };
+                self.area.set(&text);
+                self.edit = Some(Edit { id, turn, key, before });
+                self.focus = Focus::Say;
+            }
+        }
+    }
     fn news(&mut self) {
         let mut none = false;
         for n in std::mem::take(&mut self.desk.news) {
@@ -208,7 +267,7 @@ impl App {
             match n {
                 News::Tell(t) => self.tell(t),
                 News::Ended(id) => if !(now(self, &id) && self.page == Page::Talk && self.focused) && !self.keep.unread.contains(&id) && !now(self, &id) { self.keep.unread.push(id); self.save(); },
-                News::Opened(id) => if now(self, &id) { self.flow = Flow::default(); } else if self.desk.fresh.as_ref() == Some(&id) && self.first.is_some() { self.begin(); },
+                News::Opened(id) => if now(self, &id) { self.flow = Flow::default(); if self.edit.as_ref().is_some_and(|e| e.id == id) { self.unedit(); } } else if self.desk.fresh.as_ref() == Some(&id) && self.first.is_some() { self.begin(); },
                 News::Gone(id, shown) => { if shown { self.desk.now = None; self.flow = Flow::default(); self.fetch(); let (d, p) = self.at_home(); self.desk.begin(&d, &p); } self.keep.known(|k| k != id); self.save(); }
                 News::Unbegun => none = true,
                 News::Draft(id) => if now(self, &id) { let n = self.desk.current_mut().map(|s| std::mem::take(&mut s.draft)).unwrap_or_default(); self.unite(n); self.focus = Focus::Say; self.flow.follow(true); },
@@ -275,6 +334,8 @@ impl App {
             Do::Unfile(i) => if i < self.files.len() { self.files.remove(i); },
             Do::Where => { let (side, v) = match self.desk.current() { Some(s) => (Side::Above, menu::dir(&s.dir, &self.keep)), None => (Side::Below, menu::dirs(&self.at_home().0, &self.keep)) }; self.drop("where", side, v); }
             Do::Preset => { let (side, now) = match self.desk.current() { Some(s) => (Side::Above, s.preset.0.clone()), None => (Side::Below, if self.preset.is_empty() { self.desk.usual.clone() } else { self.preset.clone() }) }; let v = menu::presets(&self.desk.presets, &now); self.drop("preset", side, v); }
+            Do::Timer => if let Some((id, t)) = self.desk.current().and_then(|s| Some((s.id.clone(), s.timer.clone()?))) { self.drop("timer", Side::Above, menu::timer(&id, &t)); },
+            Do::Unedit => { self.unedit(); self.focus = Focus::Say; }
             Do::Usage => if let Some(v) = self.desk.current().map(menu::usage) { self.drop("usage", Side::Above, v); },
             Do::Bottom => self.flow.follow(true),
             Do::Jump(k) => self.flow.go(k),
@@ -292,6 +353,7 @@ impl App {
         if !matches!(self.dialog, Some(Dialog::Quit(_))) { self.revive(); }
         match self.dialog.take() {
             Some(Dialog::Undo { id, turn, .. }) => self.desk.undo(&id, turn),
+            Some(Dialog::Redo { id, key, .. }) => { self.desk.again(&id, key); self.flow.follow(false); }
             Some(Dialog::Delete(id)) => self.desk.delete(&id),
             Some(Dialog::Rename(id)) => { let t = self.name.text.trim().to_owned(); self.desk.rename(&id, &t); }
             Some(Dialog::Costs { id, preset, .. }) => self.desk.preset(&id, &preset, true),
@@ -311,6 +373,8 @@ impl App {
             Cmd::OtherDir => self.pick(Pick::Dir, w),
             Cmd::Preset(p) => match self.desk.now.clone() { Some(id) => self.desk.preset(&id, &p, false), None => { self.preset = p; let (d, p) = self.at_home(); self.desk.begin(&d, &p); } },
             Cmd::Slash(s) => { self.area.set(&s); self.focus = Focus::Say; }
+            Cmd::StopTimer(id) => self.desk.stop_timer(&id),
+            Cmd::Own(c) => { self.area.set(""); self.own(c); }
             Cmd::Say(s) => if let Some(id) = self.desk.now.clone() { self.desk.say(&id, Note { text: s.into(), files: vec![] }); self.flow.follow(true); },
             Cmd::Files => self.pick(Pick::Files, w),
             Cmd::Pictures => self.pick(Pick::Pictures, w),
@@ -368,7 +432,7 @@ impl App {
         let t = &self.area.edit.text;
         let begun = t.starts_with('/') && !t[1..].contains(|c: char| !(c.is_alphanumeric() || matches!(c, '-' | '_'))) && self.has_field();
         let of = self.written();
-        let rows = if begun { of.and_then(|id| self.desk.get(&id)).map(|s| menu::slash(&s.commands, t)).unwrap_or_default() } else { vec![] };
+        let rows = if begun { of.and_then(|id| self.desk.get(&id)).map(|s| { let mut v = menu::slash(&s.commands, t); if s.turns.iter().any(|t| t.id.is_some()) && self.edit.is_none() { v.extend(menu::own(t)); } v }).unwrap_or_default() } else { vec![] };
         if self.menu.as_ref().is_some_and(|m| m.from == menu::From::Words) || !rows.is_empty() { self.menu = None; }
         if !rows.is_empty() && let Some(r) = self.rect("box") {
             self.pop(menu::From::Words, [r[0], r[1] - 6.0, r[2], r[3] + 12.0], if self.is_home() { Side::Below } else { Side::Above }, rows);
@@ -414,7 +478,7 @@ impl App {
                 (Key::Command('q' | 'w'), _) => return self.close(w),
                 (Key::End, true) if self.page == Page::Talk => return self.flow.follow(true),
                 (Key::Home, true) if self.page == Page::Talk => return self.flow.top(),
-                (Key::PageUp | Key::PageDown, _) => { let by = if k == Key::PageUp { -1.0 } else { 1.0 }; if self.page == Page::Talk { self.flow.page(by); } else { let to = self.pages.at + by * (self.pages.view - 60.0); self.pages.to(to); } return; }
+                (Key::PageUp | Key::PageDown, _) => { let by = if k == Key::PageUp { -1.0 } else { 1.0 }; if self.page == Page::Talk { self.flow.page(by); } else { crate::flow::roll(&mut self.pages, by); } return; }
                 (Key::Escape, _) => return self.escape(),
                 _ => {}
             }
@@ -435,6 +499,7 @@ impl App {
         if self.over_side { self.over_side = false; return; }
         if self.page != Page::Talk { self.page = Page::Talk; self.focus = Focus::Say; return; }
         if self.flow.clear() { return; }
+        if self.edit.is_some() { return self.unedit(); }
         let Some(id) = self.desk.current().filter(|s| s.busy.is_some()).map(|s| s.id.clone()) else { return };
         if self.escape.is_some_and(|e| e.elapsed().as_secs_f32() * 1000.0 < self.set.nums.escape) { self.escape = None; self.toast = None; self.desk.stop(&id); } else { self.escape = Some(Instant::now()); self.tell("再按一次 Esc 中断"); }
     }
@@ -442,7 +507,7 @@ impl App {
     fn copy(&mut self, p: &mut Painter, w: &mut Window) {
         let Some(s) = self.desk.now.as_ref().and_then(|n| self.desk.sessions.iter().find(|s| s.id == *n)) else { return };
         let r = self.base.find(&|e| e.key == "talk").map_or([0.0; 4], |e| e.rect);
-        let mut v = View { p, k: self.k, rect: r, look: &self.look, tone: &self.tone, set: &self.set, signs: &self.signs, busy: s.busy.is_some(), waits: s.retry.is_some(), pointer: None };
+        let mut v = View { p, k: self.k, rect: r, look: &self.look, tone: &self.tone, set: &self.set, signs: &self.signs, busy: s.busy.is_some(), waits: s.retry.is_some(), pointer: None, floor: f32::MAX };
         let t = self.flow.copy(&mut v, &s.turns);
         if !t.is_empty() { w.copy_text(&t); }
     }
@@ -450,7 +515,7 @@ impl App {
     /// What was pressed in the conversation.
     fn pressed(&mut self, turn: u32, a: Act, w: &mut Window) {
         let Some(id) = self.desk.now.clone() else { return };
-        let (n, busy) = (self.desk.get(&id).map_or(0, |s| s.turns.len()), self.desk.get(&id).is_some_and(|s| s.busy.is_some()));
+        let n = self.desk.get(&id).map_or(0, |s| s.turns.len());
         let set = self.set.clone();
         let Some(s) = self.desk.get_mut(&id) else { return };
         let Some(i) = s.turns.iter().position(|t| t.key == turn) else { return };
@@ -462,7 +527,7 @@ impl App {
             Act::Copy(s) => Some(s.to_string()),
             Act::CopyAsk => if let From::User { text, .. } = &t.from { Some(text.clone()) } else { None },
             Act::CopyTurn => Some(t.said()),
-            Act::Undo => { let turn = t.id; if busy { self.tell("AI 正在回答，请先中断"); } else if let Some(turn) = turn { self.dialog = Some(Dialog::Undo { id, turn, turns: n - i }); } None }
+            Act::Undo | Act::Redo | Act::Edit => { self.anew(turn, a); None }
             Act::Again if self.desk.down.is_some() => { self.revive(); None }
             Act::Again => { self.desk.again(&id, turn); self.flow.follow(false); None }
             Act::Model => { self.models(); None }
@@ -701,6 +766,8 @@ impl Program for App {
         self.catch_up(p, w);
         if !self.is_slim() { self.over_side = false; }
         self.slides();
+        let dt = self.drawn.elapsed().as_secs_f32().clamp(0.003, STEP);
+        let mut moves = self.bends(dt);
         self.turns.take();
         self.toast = self.toast.take().filter(|t| t.1 > Instant::now());
 
@@ -717,11 +784,10 @@ impl Program for App {
 
         let mut glides = self.list.glide() | self.pages.glide() | self.area.scroll.glide();
         p.begin(size.0, size.1);
-        let mut base = self.base(p, &shape);
-        base.layout(p, k, [0.0, 0.0, self.size.0, self.size.1]);
+        self.base = self.frame(p, &shape);
         // What's under the pointer may be something else by now.
-        self.base = base;
-        if self.menu.is_none() && self.held.is_none() && self.point(w) { let mut b = self.base(p, &shape); b.layout(p, k, [0.0, 0.0, self.size.0, self.size.1]); self.base = b; }
+        if self.menu.is_none() && self.held.is_none() && self.point(w) { self.base = self.frame(p, &shape); }
+        moves |= self.marks.0.place(&mut self.base, dt, 0.2 * self.set.nums.motion);
         for (key, page) in [("list", false), ("page", true)] {
             let Some((h, all)) = self.base.find(&|e| e.key == key && e.scroll.is_some()).map(|e| (e.rect[3], e.content)) else { continue };
             let s = if page { &mut self.pages } else { &mut self.list };
@@ -729,15 +795,27 @@ impl Program for App {
             s.fit(h, all);
             glides |= s.at != was;
         }
+        let first = p.quads.len();
         self.base.paint(p, k, if self.menu.is_some() { "" } else { &self.hot }, self.held.is_some());
+        // What's cut off at the end of a list fades away towards it.
+        for (key, s) in [("list", &self.list), ("page", &self.pages)] { if let Some(r) = self.rect(key) { menu::fade(&mut p.quads[first..], r.map(|v| v * k), (s.at > 0.5, s.at < s.most() - 0.5), k); } }
         let mut next: Option<Duration> = None;
         let mut sooner = |d: Duration| next = Some(next.map_or(d, |n| n.min(d)));
 
         let talk = self.rect("talk").filter(|_| self.page == Page::Talk);
         if let Some(r) = talk && let Some(s) = self.desk.now.as_ref().and_then(|n| self.desk.sessions.iter().find(|s| s.id == *n)) {
+            let floor = if self.lands.is_some() { self.rect("dock").map_or(f32::MAX, |r| r[1]) } else { f32::MAX };
             let clear = self.dialog.is_none() && self.menu.is_none() && !(shape.slim && self.over_side);
-            let mut v = View { p, k, rect: r, look: &self.look, tone: &self.tone, set: &self.set, signs: &self.signs, busy: s.busy.is_some(), waits: s.retry.is_some(), pointer: self.mouse.filter(|_| clear) };
+            let mut v = View { p, k, rect: r, look: &self.look, tone: &self.tone, set: &self.set, signs: &self.signs, busy: s.busy.is_some(), waits: s.retry.is_some(), pointer: self.mouse.filter(|_| clear), floor };
+            if let Some(l) = &self.leaves {
+                let new = s.turns.last().filter(|t| t.key > l.key && matches!(t.from, From::User { .. }));
+                if let Some(t) = new { self.flow.fly(t.key, l.from); }
+                if new.is_some() || l.at.elapsed() > Duration::from_secs(3) { self.leaves = None; }
+            }
+            let from = v.p.quads.len();
             if let Some(d) = self.flow.draw(&mut v, &s.turns) { sooner(d); }
+            let f = self.came.now();
+            if f < 1.0 { for q in &mut p.quads[from..] { q.color[3] = (q.color[3] as f32 * f) as u8; } }
         }
         // From now on they're open because that's wanted.
         for (key, part) in std::mem::take(&mut self.flow.kept) { if let Some(t) = self.desk.current_mut().and_then(|s| s.turns.iter_mut().find(|t| t.key == key)) { if let Some(Part::Steps { open, .. }) = t.parts.get_mut(part) { *open = Some(true); } t.touch(); sooner(Duration::ZERO); } }
@@ -748,7 +826,9 @@ impl Program for App {
         // The text that's being written.
         let mut caret = None;
         if let Some(r) = self.rect("text") {
-            let ink = Ink { text: self.tone.ink, hint: self.tone.faint, select: self.tone.select };
+            let hint = self.tone.faint;
+            // What was written there is still on its way out.
+            let ink = Ink { text: self.tone.ink, hint: look::a(hint, hint[3] as f32 / 255.0 * ((self.flow.flown() - 0.4) / 0.6).max(0.0)), select: self.tone.select };
             let c = self.area.paint(p, r, &ink, if home { "想做什么？输入 / 看所有命令" } else { "输入 / 看所有命令" });
             if self.area.edit.focused { caret = Some(c); }
         }
@@ -756,6 +836,7 @@ impl Program for App {
 
         let mut over = self.over(&shape, talk);
         over.layout(p, k, [0.0, 0.0, self.size.0, self.size.1]);
+        moves |= self.marks.1.place(&mut over, dt, 0.14 * self.set.nums.motion);
         over.paint(p, k, if self.menu.is_some() { "" } else { &self.hot }, self.held.is_some());
         self.over = over;
         if caret.is_none() { for of in ["name-text", "find-text"] { if let Some(f) = self.over.find(&|e| e.key == of).or_else(|| self.base.find(&|e| e.key == of)).and_then(|e| e.field.as_ref()).filter(|f| f.focused) { caret = Some(f.caret); break; } } }
@@ -776,11 +857,11 @@ impl Program for App {
         if let Some((_, end)) = &self.toast { sooner(end.saturating_duration_since(Instant::now())); }
         if matches!(self.shows(), Shows::Waits) && !self.late() { sooner(LATE.saturating_sub(self.since.elapsed())); }
         if self.flow.is_pulling() && let Some((x, y)) = self.mouse { self.queue.push(In::Drag(x, y)); sooner(Duration::from_millis(16)); }
-        if !self.queue.is_empty() || self.slide.moving() { sooner(Duration::ZERO); }
+        if !self.queue.is_empty() || self.slide.moving() || moves { sooner(Duration::ZERO); }
         self.drawn = Instant::now();
         self.cost = self.drawn - from;
         w.set_title(&match self.desk.current().filter(|s| !s.title.is_empty() && self.page == Page::Talk) { Some(s) => format!("{} · LiteMiyu", s.title), None => "LiteMiyu".into() });
-        if glides { w.redraw(); } else { match next { Some(Duration::ZERO) => if self.flow.moves() || self.slide.moving() { w.redraw() } else { w.redraw_briefly() }, Some(d) => w.redraw_briefly_in(d), None => {} } }
+        if glides { w.redraw(); } else { match next { Some(Duration::ZERO) => if self.flow.moves() || self.slide.moving() || self.lands.is_some() || self.drawer.moving() { w.redraw() } else { w.redraw_briefly() }, Some(d) => w.redraw_briefly_in(d), None => {} } }
     }
 
     fn popups(&mut self) -> Vec<Popup> {
@@ -789,10 +870,14 @@ impl Program for App {
         if v.is_empty() { self.shown = None; }
         v
     }
-    fn draw_popup(&mut self, id: u64, p: &mut Painter, _: &mut Window, place: [f32; 4], k: f32) {
+    fn draw_popup(&mut self, id: u64, p: &mut Painter, w: &mut Window, place: [f32; 4], k: f32) {
         let Some(m) = self.menu.as_mut().filter(|m| m.id == id) else { return };
         let mut e = m.view(k, &self.look, &self.tone, &self.signs, place[3]);
         e.layout(p, k, [AROUND, AROUND, place[2], place[3]]);
+        if self.shown.as_ref().is_none_or(|s| s.0 != id) { self.marks.2 = Marks::default(); }
+        let dt = std::mem::replace(&mut self.menu_at, Instant::now()).elapsed().as_secs_f32().clamp(0.003, STEP);
+        if self.marks.2.place(&mut e, dt, 0.16 * self.set.nums.motion) { w.redraw_popups(); }
+        if std::mem::take(&mut m.goes) { w.redraw_briefly(); }
         let from = p.quads.len();
         e.paint(p, k, &self.hot, false);
         if let Some(l) = e.find(&|e| e.key == "menu-rows") { crate::menu::fade(&mut p.quads[from..], l.rect.map(|v| v * k), m.more(), k); }
@@ -801,6 +886,39 @@ impl Program for App {
     fn idle(&mut self) { if let Some(s) = self.desk.current() { self.flow.forget(&s.turns); } self.flow.rest(); self.signs.forget(); qingqi::memory::release(); }
 }
 impl App {
+    /// Has everything that's on its way go on. True while something still is.
+    fn bends(&mut self, dt: f32) -> bool {
+        let m = self.set.nums.motion;
+        for d in &self.keep.projects { let to = self.keep.open.contains(d) as u8 as f32; self.opens.entry(d.clone()).or_insert_with(|| Bend::new(to, 0.22)).go(to); }
+        let empty = self.area.edit.text.trim().is_empty() && self.files.is_empty();
+        let stops = empty && self.desk.current().is_some_and(|s| s.busy.is_some());
+        let b = |v: bool| v as u8 as f32;
+        self.drawer.go(b(self.over_side));
+        self.stops.go(b(stops));
+        self.sends_now.go(b(!empty));
+        // These are only shown on their way in.
+        if self.dialog.is_some() { self.dialog_in.go(1.0); } else { self.dialog_in.put(0.0); }
+        if self.hot.starts_with("rail") { self.rail_in.go(1.0); } else { self.rail_in.put(0.0); }
+        let place = (self.page, self.desk.now.clone(), matches!(self.shows(), Shows::Talk));
+        if place != self.place {
+            // What was just sent is there from the beginning.
+            if self.leaves.is_none() && self.lands.is_none() && (place.2 || place.0 != Page::Talk) { self.came.put(0.0); self.came.go(1.0); }
+            self.place = place;
+        }
+        if self.lands.is_some() && matches!(self.shows(), Shows::Talk) && let Some((_, l)) = &mut self.lands { if l.end() == 0.0 { l.go(1.0); } else if !l.moving() { self.lands = None; } }
+        if self.lands.is_some() && self.leaves.as_ref().is_none_or(|l| l.at.elapsed() > Duration::from_secs(2)) && self.lands.as_ref().is_some_and(|l| l.1.end() == 0.0) { self.lands = None; }
+        let mut any = self.lands.is_some();
+        for b in self.opens.values_mut().chain([&mut self.drawer, &mut self.stops, &mut self.sends_now, &mut self.dialog_in, &mut self.rail_in, &mut self.came]).chain(self.lands.as_mut().map(|l| &mut l.1)) { b.step(if m > 0.0 { dt / m } else { 1.0 }); any |= b.moving(); }
+        any
+    }
+    /// All that isn't on top or in the conversation, in its place.
+    fn frame(&self, p: &mut Painter, shape: &Shape) -> El {
+        let mut e = self.base(p, shape);
+        e.layout(p, self.k, [0.0, 0.0, self.size.0, self.size.1]);
+        // The field comes down from the middle once something has been said.
+        if let Some((from, b)) = &self.lands && matches!(self.shows(), Shows::Talk) && let Some(y) = e.find(&|e| e.key == "box").map(|e| e.rect[1]) && let Some(d) = bend::find(&mut e, "dock") { bend::shift(d, 0.0, ((from - y) * (1.0 - b.now()) * self.k).round() / self.k); }
+        e
+    }
     /// What stands above the field while it works, as LiteMiyu has it: a light runs along the words. After that comes what keeps it.
     fn pulse(&self, p: &mut Painter, r: [f32; 4]) -> Option<Duration> {
         let s = self.desk.current()?;

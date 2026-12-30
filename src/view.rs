@@ -5,10 +5,11 @@ use qingqi::el::{self, Color, Cut, col, field, picture, row, text};
 use qingqi::paint::Painter;
 
 use crate::app::{App, Dialog, Do, Focus, Page, Shape};
+use crate::bend::mark;
 use crate::desk::{Session, Stage, unix};
 use crate::flow::turning;
 use crate::keep::{name, short};
-use crate::look::a;
+use crate::look::{a, mix};
 use crate::say::{SEP, context};
 use crate::signs::Sign;
 
@@ -38,40 +39,43 @@ impl App {
 
     // ---------- The sidebar ----------
 
+    fn has_mark(&self, s: &Session) -> bool { s.busy.is_some() || s.jobs > 0 || s.mark || self.keep.unread.contains(&s.id) }
     fn mark(&self, s: &Session) -> El {
         let e = row().size(16.0, 16.0).center();
         if s.busy.is_some() || s.jobs > 0 { e.child(self.spin(15.0)) } else if s.mark { e.child(self.sign(Sign::Bad, 15.0, self.tone.bad)) } else if self.keep.unread.contains(&s.id) { e.child(el::el().size(7.0, 7.0).radius(3.5).fill(self.tone.accent)) } else { e }
     }
-    fn session(&self, s: &Session) -> El {
+    /// One in the sidebar, which is `inside` something by so much.
+    fn session(&self, s: &Session, inside: f32) -> El {
         let (l, t) = (&self.look, &self.tone);
         let (key, more) = (format!("s-{}", s.id), format!("m-{}", s.id));
         let on = self.page == Page::Talk && self.desk.now.as_ref() == Some(&s.id);
         let open = self.menu.as_ref().is_some_and(|m| m.from == crate::menu::From::Button(more.clone()));
         let hot = self.hot == key || self.hot == more || open;
-        let title = if s.title.is_empty() { "新会话" } else { &s.title };
-        let mut e = row().key(&*key).label(title).w_full().h(l.h34).pl(10.0).pr(if hot { 4.0 } else { 10.0 }).gap(10.0).radius(l.r10).center_y().fill(if on { t.pick } else if hot && self.hot != key { t.over } else { [0; 4] }).hover(if on { [0; 4] } else { t.over }).on_press(Do::Open(s.id.clone())).child(self.mark(s)).child(self.t(title, t.ink).grow(1.0));
+        let title = named(&s.title);
+        let mut e = row().key(&*key).label(&*title).w_full().h(l.h34).pl(10.0 + inside).pr(if hot { 4.0 } else { 10.0 }).gap(10.0).radius(l.r10).center_y().fill(if hot && !on && self.hot != key { t.over } else { [0; 4] }).hover(if on { [0; 4] } else { t.over }).on_press(Do::Open(s.id.clone())).child(self.mark(s)).child(self.t(title, t.ink).grow(1.0));
         if hot { e = e.child(self.button(Sign::More, 26.0, l.r6, 15.0, &more, "更多", Do::More(s.id.clone()))); }
         col().w_full().pb(1.0).child(e)
     }
     fn group(&self, s: &str) -> El { row().w_full().h(38.0).pt(8.0).pl(10.0).center_y().child(self.small(s, self.tone.faint)) }
     fn side(&self, w: f32, h: f32) -> El {
         let (l, t, k) = (&self.look, &self.tone, &self.keep);
-        let nav = |s: Sign, label: &str, keys: &str, key: &str, on: bool, act: Do| row().key(key).label(label).w_full().h(l.h34).px(10.0).gap(10.0).radius(l.r10).center_y().fill(if on { t.pick } else { [0; 4] }).hover(t.over).on_press(act).child(self.sign(s, 17.0, t.dim)).child(self.t(label, t.ink).grow(1.0)).children((self.hot == key && !keys.is_empty()).then(|| self.small(keys, t.faint)));
+        let nav = |s: Sign, label: &str, keys: &str, key: &str, on: bool, act: Do| row().key(key).label(label).w_full().h(l.h34).px(10.0).gap(10.0).radius(l.r10).center_y().hover(if on { [0; 4] } else { t.over }).on_press(act).child(self.sign(s, 17.0, t.dim)).child(self.t(label, t.ink).grow(1.0)).children((self.hot == key && !keys.is_empty()).then(|| self.small(keys, t.faint)));
         let is_in = |s: &Session| k.projects.contains(&s.dir);
         let mut v: Vec<El> = vec![];
         let pins: Vec<&Session> = k.pins.iter().filter_map(|p| self.desk.listed().find(|s| s.id == *p)).collect();
-        if !pins.is_empty() { v.push(self.group("置顶")); v.extend(pins.iter().map(|s| self.session(s))); }
+        if !pins.is_empty() { v.push(self.group("置顶")); v.extend(pins.iter().map(|s| self.session(s, 0.0))); }
         if !k.projects.is_empty() {
             v.push(self.group("项目"));
             for d in &k.projects {
                 let (key, new, open) = (format!("p-{d}"), format!("pn-{d}"), k.open.contains(d));
                 let hot = self.hot == key || self.hot == new;
                 v.push(col().w_full().pb(1.0).child(row().key(&*key).label(name(d)).w_full().h(l.h34).pl(10.0).pr(4.0).gap(10.0).radius(l.r10).center_y().fill(if hot && self.hot != key { t.over } else { [0; 4] }).hover(t.over).on_press(Do::Project(d.clone())).child(self.sign(if open { Sign::Dirs } else { Sign::Dir }, 16.0, t.link)).child(self.t(name(d), t.ink).grow(1.0)).children(hot.then(|| self.button(Sign::Plus, 26.0, l.r6, 14.0, &new, "在这个项目里新建会话", Do::New(Some(d.clone())))))));
-                if open {
-                    let mut n = 0;
-                    v.extend(self.desk.listed().filter(|s| s.dir == *d && !k.pins.contains(&s.id)).take(MOST).map(|s| { n += 1; self.session(s) }));
-                    if n == 0 { v.push(row().w_full().h(l.h34).pl(36.0).center_y().child(self.t("还没有会话", t.faint))); }
-                }
+                // They come out from below it.
+                let f = self.opens.get(d).map_or(open as u8 as f32, |b| b.now());
+                if f <= 0.0 { continue; }
+                let mut c: Vec<El> = self.desk.listed().filter(|s| s.dir == *d && !k.pins.contains(&s.id)).take(MOST).map(|s| self.session(s, INSIDE)).collect();
+                if c.is_empty() { c.push(row().w_full().h(28.0).pl(36.0 + INSIDE).center_y().child(self.small("还没有会话", t.faint))); }
+                if f >= 1.0 { v.extend(c); } else { let all = if c.len() == 1 && self.desk.listed().all(|s| s.dir != *d || k.pins.contains(&s.id)) { 28.0 } else { c.len() as f32 * (l.h34 + 1.0) }; v.push(col().w_full().h((all * f).round()).scroll(0.0).children(c).shown(f)); }
             }
         }
         let (day, now) = (midnight(), unix());
@@ -80,17 +84,19 @@ impl App {
         for s in self.desk.listed().filter(|s| !is_in(s) && !k.pins.contains(&s.id)).take(MOST) {
             let g = if s.at >= day { 0 } else if s.at >= day - 6 * 86400 { 1 } else { 2 };
             if of != Some(g) { of = Some(g); v.push(self.group(["今天", "近 7 天", "更早"][g])); }
-            v.push(self.session(s));
+            v.push(self.session(s, 0.0));
         }
         if v.is_empty() && self.desk.listed { v.push(row().w_full().h(60.0).pl(10.0).center_y().child(self.t("还没有会话", t.faint))); }
         let dark = self.is_dark();
+        let on = match self.page { Page::Talk if self.is_home() => Some("nav-new"), Page::Talk => None, Page::All => Some("nav-all"), Page::Projects => Some("nav-projects") };
+        let now = self.desk.now.as_ref().filter(|_| self.page == Page::Talk).map(|n| format!("s-{n}"));
         col().w(w).h(h).key("side").on_press(Do::Nothing)
             .child(row().w_full().h(HEAD).pl(18.0).pr(8.0).center_y().child(text("LiteMiyu", l.t2, t.ink).bold().grow(1.0)).child(self.button(Sign::Side, l.h38, l.r12, 17.0, "fold", "收起左栏（Ctrl+B）", Do::Side)))
-            .child(col().w_full().px(8.0).pt(2.0).pb(8.0)
+            .child(col().w_full().px(8.0).pt(2.0).pb(8.0).child(mark("nav", on, l.r10, t.pick))
                 .child(nav(Sign::Plus, "新建会话", "Ctrl+N", "nav-new", self.page == Page::Talk && self.is_home(), Do::New(None)))
                 .child(nav(Sign::Chats, "全部会话", "Ctrl+K", "nav-all", self.page == Page::All, Do::Page(Page::All)))
                 .child(nav(Sign::Dir, "项目", "", "nav-projects", self.page == Page::Projects, Do::Page(Page::Projects))))
-            .child(col().w_full().grow(1.0).key("list").px(8.0).pb(14.0).scroll(self.list.at).children(v))
+            .child(col().w_full().grow(1.0).key("list").px(8.0).pb(14.0).scroll(self.list.at).child(mark("list", now.as_deref(), l.r10, t.pick)).children(v))
             .child(row().w_full().h(l.h38 + 16.0).px(8.0).center_y().child(el::el().grow(1.0)).child(self.button(if dark { Sign::Sun } else { Sign::Moon }, l.h38, l.r12, 17.0, "look", if dark { "换成浅色" } else { "换成深色" }, Do::Look)))
     }
 
@@ -104,7 +110,7 @@ impl App {
             let project = self.keep.projects.contains(&n.dir) && !s.slim;
             let mut b = row().key("title").label("会话").h(l.h38).px(10.0).gap(7.0).radius(l.r12).center_y().hover(t.over).on_press(Do::More(n.id.clone()));
             if project { b = b.child(self.sign(Sign::Dir, 15.0, t.link)).child(self.t(format!("{} /", name(&n.dir)), t.dim)); }
-            e = e.child(b.child(self.t(if n.title.is_empty() { "新会话" } else { &n.title }, t.ink)));
+            e = e.child(b.child(self.t(named(&n.title), t.ink)));
         }
         e
     }
@@ -131,12 +137,27 @@ impl App {
         }
         if let Some(s) = s.filter(|_| !home) {
             // What it says is written by hand, as light runs along it.
-            if s.busy.is_some() { e = e.child(row().key("pulse").w_full().h(self.look.t3 * 1.5 + 12.0)); }
+            if s.busy.is_some() || s.timer.is_some() {
+                let mut o = row().key("pulse").w_full().h(self.look.t3 * 1.5 + 12.0).pb(8.0).center_y().child(el::el().grow(1.0));
+                // When something is done next, as in the terminal: nothing counts down, so nothing has to be drawn for it.
+                if let Some(n) = &s.timer {
+                    let on = self.hot == "timer" || self.menu.as_ref().is_some_and(|m| m.from == crate::menu::From::Button("timer".into()));
+                    let c = if on { t.ink } else { t.dim };
+                    let said = if n.once { "定时触发" } else { "循环" };
+                    o = o.child(row().key("timer").label(said).hint(said).h(24.0).px(8.0).gap(6.0).radius(l.r6).center_y().fill(if on && self.hot != "timer" { t.over } else { [0; 4] }).hover(t.over).on_press(Do::Timer).child(self.sign(Sign::Clock, 14.0, c)).children(n.next.map(|n| self.small(moment(n, false), c))));
+                }
+                e = e.child(o);
+            }
             for (i, n) in s.queue.iter().enumerate() {
                 let key = format!("q-{i}");
                 let label = if n.text.trim().is_empty() { n.files.first().map_or("", |f| &f.file.name) } else { n.text.trim() };
                 e = e.child(row().w_full().px(12.0).pb(6.0).child(row().key(&*key).label("点击撤回").hint("点击撤回").w_full().h(32.0).px(10.0).gap(8.0).radius(l.r10).center_y().hover(t.over).on_press(Do::Unsay(i)).child(self.sign(Sign::Right, 14.0, t.faint)).child(self.t(label.replace('\n', " "), t.dim).grow(1.0)).children((self.hot == key).then(|| self.small("点击撤回", t.dim)))));
             }
+        }
+        if let Some(d) = self.edit.as_ref().filter(|_| !home) {
+            let later = s.map_or(0, |s| s.turns.iter().rev().take_while(|t| t.key != d.key).count());
+            let more = if later > 0 { format!("后面的 {later} 轮会移除") } else { String::new() };
+            e = e.child(row().w_full().h(34.0).pl(12.0).pr(4.0).pb(4.0).gap(8.0).center_y().child(self.sign(Sign::Pen, 14.0, t.link)).child(self.small("正在编辑", t.ink)).child(self.small(if later > 0 { format!("发送后重新回答，{more}") } else { "发送后重新回答".into() }, t.dim).grow(1.0)).child(self.button(Sign::Close, 26.0, l.r6, 13.0, "unedit", "取消编辑（Esc）", Do::Unedit)));
         }
         let used = self.focus == Focus::Say && self.dialog.is_none();
         let mut b = col().w_full().key("box").radius(l.r12).fill(if self.dropping { t.pick } else if used { t.used } else { t.soft }).on_press(Do::Say);
@@ -155,14 +176,16 @@ impl App {
             tools = tools.child(row().key("model").label("模型和思考强度").hint("模型和思考强度").h(l.h32).px(10.0).gap(7.0).radius(l.r6).center_y().fill(if on && self.hot != "model" { t.over } else { [0; 4] }).hover(t.over).on_press(Do::Model).child(text(name, l.t3, c).cut(Cut::Middle)).children(e.all.iter().find(|o| o.0 == e.now && o.0 != "default").filter(|_| w > 420.0).map(|o| self.t(o.1.as_str(), t.faint))).child(self.sign(Sign::Down, 13.0, t.faint)));
         }
         tools = tools.child(el::el().grow(1.0));
-        // Both are the same round button. Only what can be pressed has a colour of its own.
-        let d = l.h32 - 4.0;
-        let round = |s: El| row().size(d, d).radius(d / 2.0).center().child(s);
-        if busy { tools = tools.child(round(el::el().size(10.0, 10.0).radius(3.0).fill(t.ink)).key("stop").label("中断").hint("中断（按两次 Esc）").fill(t.soft).hover(t.over).press(t.press).on_press(Do::Stop)); }
-        if !busy || !empty {
-            let send = round(self.sign(Sign::Send, 16.0, if empty { t.faint } else { t.on })).label("发送");
-            tools = tools.child(row().pl(4.0).child(if empty { send.fill(t.soft) } else { send.key("send").hint(if busy { "排队发送" } else { "发送（Enter）" }).fill(t.accent).hover(a(t.on, 0.1)).press(a(t.on, 0.18)).on_press(Do::Send) }));
-        }
+        // It's one button. What it does and shows depends on whether there's something to send, and whether something can be stopped.
+        let (d, stops) = (l.h32 - 4.0, busy && empty);
+        let (f, g) = (self.stops.now(), self.sends_now.now());
+        let mut o = row().size(d, d).radius(d / 2.0).fill(mix(mix(t.soft, t.accent, g), a(t.bad, 0.2), f));
+        if stops { o = o.key("send").label("中断").hint("中断（按两次 Esc）").hover(a(t.bad, 0.1)).press(a(t.bad, 0.18)).on_press(Do::Stop); }
+        else if !empty { o = o.key("send").label("发送").hint(if busy { "排队发送" } else { "发送（Enter）" }).hover(a(t.on, 0.1)).press(a(t.on, 0.18)).on_press(Do::Send); }
+        let (i, q) = ((d - 16.0) / 2.0, 10.0 * (0.5 + 0.5 * f));
+        if f < 1.0 { o = o.child(self.sign(Sign::Send, 16.0, mix(t.faint, t.on, g)).pin(Some(i), Some(i), None, None).shown(1.0 - f)); }
+        if f > 0.0 { o = o.child(el::el().size(q, q).radius(q * 0.28).fill(t.bad).pin(Some((d - q) / 2.0), Some((d - q) / 2.0), None, None).shown(f)); }
+        tools = tools.child(o);
         b = b.child(col().w_full().h(high + FIELD[1] + FIELD[3]).pl(FIELD[0]).pt(FIELD[1]).pr(FIELD[2]).pb(FIELD[3]).key("say").on_press(Do::Say).child(el::el().key("text").w_full().h(high))).child(tools);
         e = e.child(b);
         e.child(self.under(s.filter(|_| !home), w))
@@ -200,13 +223,13 @@ impl App {
         let w = w.min(740.0);
         let f = self.find.text.trim().to_lowercase();
         let v: Vec<&Session> = self.desk.listed().filter(|s| match self.filter { 1 => s.busy.is_some() || s.jobs > 0, 2 => self.keep.unread.contains(&s.id) || s.mark, _ => true } && (f.is_empty() || s.title.to_lowercase().contains(&f) || s.dir.to_lowercase().contains(&f))).collect();
-        let seg = |i: u8, s: &str| row().key(format!("filter-{i}")).label(s).h(l.h32).px(12.0).center_y().radius((l.r10 - 2.0).max(0.0)).fill(if self.filter == i { t.pick } else { [0; 4] }).hover(t.over).on_press(Do::Filter(i)).child(self.t(s, if self.filter == i { t.ink } else { t.dim }));
+        let seg = |i: u8, s: &str| row().key(format!("filter-{i}")).label(s).h(l.h32).px(12.0).center_y().radius((l.r10 - 2.0).max(0.0)).hover(t.over).on_press(Do::Filter(i)).child(self.t(s, if self.filter == i { t.ink } else { t.dim }));
         let used = self.focus == Focus::Find && self.dialog.is_none();
         let top = l.t1 * 1.5 + 18.0 + l.h38 + 12.0 + l.h32 + 4.0 + 12.0;
         let e = col().w(w).px(24.0)
-            .child(col().w_full().h(top).child(row().h(l.t1 * 1.5 + 18.0).pb(14.0).pt(4.0).child(text("全部会话", l.t1, t.ink).bold()))
+            .child(col().w_full().h(top).child(row().h(l.t1 * 1.5 + 18.0).pb(14.0).pt(4.0).pl(12.0).child(text("全部会话", l.t1, t.ink).bold()))
                 .child(row().w_full().h(l.h38).px(12.0).radius(l.r12).center_y().fill(if used { t.used } else { t.soft }).key("find").on_press(Do::Find).child(field(&self.find, "搜索会话", l.t3, t.ink, t.faint, t.select).key("find-text").w_full()))
-                .child(row().h(l.h32 + 28.0).pt(12.0).pb(12.0).child(row().h(l.h32 + 4.0).padding(2.0).radius(l.r10).fill(t.soft).child(seg(0, "全部")).child(seg(1, "运行中")).child(seg(2, "未读")))));
+                .child(row().h(l.h32 + 28.0).pt(12.0).pb(12.0).child(row().h(l.h32 + 4.0).padding(2.0).radius(l.r10).fill(t.soft).child(mark("filter", Some(&format!("filter-{}", self.filter)), (l.r10 - 2.0).max(0.0), t.pick)).child(seg(0, "全部")).child(seg(1, "运行中")).child(seg(2, "未读")))));
         if v.is_empty() { return col().w_full().grow(1.0).key("page").center_x().child(e.child(row().w_full().h(80.0).center().child(self.t(if self.desk.listed { "没有找到" } else { "正在读取" }, t.dim)))); }
         // Only those in sight are there.
         let from = (((self.pages.at - top) / ROW).floor().max(0.0) as usize).min(v.len());
@@ -214,7 +237,7 @@ impl App {
         let (day, year) = (midnight(), unix() - 300 * 86400);
         let rows = v[from..to].iter().map(|s| {
             let when = when(s.at, day, year);
-            row().key(format!("s-{}", s.id)).label(s.title.as_str()).w_full().h(ROW).px(12.0).gap(12.0).radius(l.r10).center_y().hover(t.over).on_press(Do::Open(s.id.clone())).child(self.mark(s)).child(col().grow(1.0).child(self.t(if s.title.is_empty() { "新会话" } else { &s.title }, t.ink)).child(text(if self.keep.projects.contains(&s.dir) { name(&s.dir) } else { short(&s.dir) }, l.t4, t.dim).cut(Cut::Path))).child(self.small(when, t.dim))
+            row().key(format!("s-{}", s.id)).label(named(&s.title)).w_full().h(ROW).px(12.0).gap(8.0).radius(l.r10).center_y().hover(t.over).on_press(Do::Open(s.id.clone())).child(col().grow(1.0).child(self.t(named(&s.title), t.ink)).child(text(if self.keep.projects.contains(&s.dir) { name(&s.dir) } else { short(&s.dir) }, l.t4, t.dim).cut(Cut::Path))).children(self.has_mark(s).then(|| self.mark(s))).child(self.small(when, t.dim))
         });
         col().w_full().grow(1.0).key("page").center_x().scroll(self.pages.at).child(e.child(el::el().h(from as f32 * ROW).w_full()).children(rows).child(el::el().h((v.len() - to) as f32 * ROW + 32.0).w_full()))
     }
@@ -249,8 +272,8 @@ impl App {
         let w = s.stage;
         let mut o = col().w(w).h(s.h).child(self.head(s));
         o = match self.page {
-            Page::All => o.child(self.all(w, s.h - HEAD)),
-            Page::Projects => o.child(self.projects(w)),
+            Page::All => o.child(self.all(w, s.h - HEAD).shown(self.came.now())),
+            Page::Projects => o.child(self.projects(w).shown(self.came.now())),
             Page::Talk => match self.shows() {
                 Shows::Down(why) => o.child(self.middle(w, "LiteMiyu 没有在运行", why, vec![self.main("重新启动", "restart", Do::Restart)])),
                 Shows::Bare => o.child(self.middle(w, "还没有可以使用的模型", "在终端里运行 litemiyu config，添加供应商和它的密钥，然后再试一次。", vec![self.main("再试一次", "retry", Do::New(None))])),
@@ -276,11 +299,12 @@ impl App {
             }
             if let Some(o) = self.rail(r) { e = e.child(o); }
         }
-        if s.slim && self.over_side {
+        let f = self.drawer.now();
+        if s.slim && f > 0.0 {
             let w = l.n.side.max(290.0).min(s.w - 56.0);
-            e = e.child(el::el().key("veil").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(t.shade).on_press(Do::Veil)).child(self.side(w, s.h - 16.0).pin(Some(8.0), Some(8.0), None, None).radius(l.r16).fill(t.menu).border(t.edge).shadow(28.0));
+            e = e.child(el::el().key("veil").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(t.shade).shown(f).on_press(Do::Veil)).child(self.side(w, s.h - 16.0).pin(Some((8.0 - (w + 40.0) * (1.0 - f)).round()), Some(8.0), None, None).radius(l.r16).fill(t.menu).border(t.edge).shadow(28.0));
         }
-        if let Some(d) = &self.dialog { e = e.child(self.dialog(d, s)); }
+        if let Some(d) = &self.dialog { e = e.child(self.dialog(d, s).shown(self.dialog_in.now())); }
         if let Some((m, _)) = &self.toast { e = e.child(row().pin(Some(12.0), None, Some(12.0), Some(22.0)).center_x().child(row().px(16.0).py(10.0).radius(l.r16).fill(t.menu).border(t.edge).shadow(20.0).child(text(m.as_str(), l.t3, t.ink).cut(Cut::Wrap(4))))); }
         e
     }
@@ -300,13 +324,14 @@ impl App {
         let from = all.iter().position(|v| now == Some(v.0)).map_or(last, |i| if i < last { i.saturating_sub(most / 2) } else { last });
         let v = &all[from..(from + most).min(all.len())];
         let h = v.len() as f32 * high + if wide { 12.0 } else { 16.0 };
+        let of = |k: &str| v.iter().map(|v| v.0).find(|n| k == format!("rail-{n}"));
         let mut e = col().key("rail").on_press(Do::Nothing).pin(None, Some(r[1] + ((r[3] - h) / 2.0).max(0.0)), Some(12.0), None);
-        e = if wide { e.padding(6.0).radius(l.r16).fill(t.menu).border(t.edge).shadow(28.0) } else { e.px(4.0).py(8.0) };
+        e = if wide { e.padding(6.0).radius(l.r16).fill(t.menu).border(t.edge).shadow(28.0).shown(self.rail_in.now()).child(mark("rail", of(&self.hot).map(|k| format!("rail-{k}")).as_deref(), l.r10, t.over)) } else { e.px(4.0).py(8.0).child(mark("line", now.map(|k| format!("line-{k}")).as_deref(), 1.0, a(t.ink, 0.9))) };
         Some(e.children(v.iter().map(|(k, s)| {
             let on = now == Some(*k);
             let b = row().key(format!("rail-{k}")).label(*s).h(high).on_press(Do::Jump(*k)).center_y();
-            if wide { b.w(250.0).px(10.0).radius(l.r10).hover(t.over).child(self.t(*s, if on || self.hot == format!("rail-{k}") { t.ink } else { t.dim }).grow(1.0)) }
-            else { let w = if on { 20.0 } else { 12.0 }; b.w(26.0).pl(26.0 - w).child(el::el().size(w, 2.0).radius(1.0).fill(a(t.ink, if on { 0.9 } else { 0.28 }))) }
+            if wide { b.w(250.0).px(10.0).radius(l.r10).child(self.t(named(s), if on || self.hot == format!("rail-{k}") { t.ink } else { t.dim }).grow(1.0)) }
+            else { let w = if on { 20.0 } else { 12.0 }; b.w(26.0).pl(26.0 - w).child(el::el().key(format!("line-{k}")).size(w, 2.0).radius(1.0).fill(a(t.ink, if on { 0.0 } else { 0.28 }))) }
         })))
     }
     fn dialog(&self, d: &Dialog, s: &Shape) -> El {
@@ -314,7 +339,8 @@ impl App {
         let w = 420.0f32.min(s.w - 28.0);
         let (title, about, yes, bad): (String, String, &str, bool) = match d {
             Dialog::Undo { turns, .. } => ("撤回这条消息？".into(), format!("{}消息放回输入框。AI 已经改过的文件不会恢复。", if *turns > 1 { format!("它和后面的 {} 轮会从对话里移除，", turns - 1) } else { "这一轮会从对话里移除，".into() }), "撤回", false),
-            Dialog::Delete(i) => (format!("删除“{}”？", self.desk.get(i).map_or("", |s| &s.title).chars().take(40).collect::<String>()), "会话和它派出的子代理的会话会从硬盘上删除，不能恢复。项目里的文件不受影响。".into(), "删除", true),
+            Dialog::Redo { turns, .. } => ("重新运行这条消息？".into(), format!("它后面的 {} 轮会从对话里移除，然后重新回答。AI 已经改过的文件不会恢复。", turns - 1), "重新运行", false),
+            Dialog::Delete(i) => (format!("删除“{}”？", named(self.desk.get(i).map_or("", |s| &s.title)).chars().take(40).collect::<String>()), "会话和它派出的子代理的会话会从硬盘上删除，不能恢复。项目里的文件不受影响。".into(), "删除", true),
             Dialog::Rename(_) => ("重命名".into(), String::new(), "改名", false),
             Dialog::Costs { text, .. } => ("切换预设".into(), text.clone(), "切换", false),
             Dialog::Quit(n) => ("现在退出？".into(), format!("还有 {n} 个会话在工作，退出以后它们会停止。已经完成的内容不会丢失。"), "退出", true),
@@ -327,6 +353,8 @@ impl App {
         col().key("shade").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).center().fill(t.shade).on_press(Do::No).child(e)
     }
 }
+/// So far to the right is what's in a project.
+const INSIDE: f32 = 12.0;
 /// So many sessions of a kind are in the sidebar. All of them have a page.
 const MOST: usize = 60;
 
@@ -344,7 +372,48 @@ impl App {
 fn parts(s: i64) -> libc::tm { let t = s as libc::time_t; unsafe { let mut m = std::mem::zeroed(); libc::localtime_r(&t, &mut m); m } }
 /// When today began.
 pub fn midnight() -> i64 { let mut m = parts(unix()); (m.tm_hour, m.tm_min, m.tm_sec, m.tm_isdst) = (0, 0, 0, -1); unsafe { libc::mktime(&mut m) as i64 } }
+/// When something is done next: at what time, and on which day unless that's today.
+pub fn moment(ms: i64, long: bool) -> String {
+    let (m, day) = (parts(ms / 1000), midnight());
+    let time = format!("{:02}:{:02}", m.tm_hour, m.tm_min);
+    if (day..day + 86400).contains(&(ms / 1000)) { if long { format!("今天 {time}") } else { time } } else { format!("{:02}-{:02} {time}", m.tm_mon + 1, m.tm_mday) }
+}
+/// Sessions that are called the same are told apart by it.
 fn when(at: i64, day: i64, year: i64) -> String {
     let m = parts(at);
-    if at <= 0 { String::new() } else if at >= day { format!("{:02}:{:02}", m.tm_hour, m.tm_min) } else if at >= day - 86400 { "昨天".into() } else if at >= day - 6 * 86400 { ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][m.tm_wday.rem_euclid(7) as usize].into() } else if at > year { format!("{} 月 {} 日", m.tm_mon + 1, m.tm_mday) } else { format!("{}-{:02}-{:02}", m.tm_year + 1900, m.tm_mon + 1, m.tm_mday) }
+    let time = format!("{:02}:{:02}", m.tm_hour, m.tm_min);
+    if at <= 0 { String::new() } else if at >= day { time } else if at >= day - 86400 { format!("昨天 {time}") } else if at >= day - 6 * 86400 { format!("{} {time}", ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][m.tm_wday.rem_euclid(7) as usize]) } else if at > year { format!("{} 月 {} 日", m.tm_mon + 1, m.tm_mday) } else { format!("{}-{:02}-{:02}", m.tm_year + 1900, m.tm_mon + 1, m.tm_mday) }
+}
+/// What a session is called in a list: its title without the marks of Markdown before it and what stands for a picture.
+pub fn named(title: &str) -> String {
+    let mut t = title.trim();
+    let mut out = String::new();
+    while let Some(i) = t.find("[图片") {
+        let Some(n) = t[i..].find(']').filter(|n| t[i + "[图片".len()..i + n].chars().all(|c| c == ' ' || c.is_ascii_digit())) else { break };
+        out += &t[..i];
+        t = &t[i + n + 1..];
+    }
+    out += t;
+    let s = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    // Only a title begins like that. `#12` is a number.
+    let hashes = s.len() - s.trim_start_matches('#').len();
+    let s = if s[hashes..].starts_with(' ') { s[hashes..].trim_start() } else { &s };
+    if !s.is_empty() { s.into() } else if title.contains("[图片") { "图片".into() } else { "新会话".into() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn titles_are_what_is_said() {
+        assert_eq!(["", "# 看看 目录", "[图片 1] 这是什么", "[图片 1]", "#12 的问题", "说明 [图片 a] 二", "## ", "  a\n b "].map(named), ["新会话", "看看 目录", "这是什么", "图片", "#12 的问题", "说明 [图片 a] 二", "##", "a b"]);
+    }
+    #[test]
+    fn times_say_as_much_as_is_needed() {
+        let day = midnight();
+        assert_eq!((when(day + 60, day, 0), when(day - 60, day, 0)), ("00:01".into(), "昨天 23:59".into()));
+        assert!(when(day - 3 * 86400, day, 0).starts_with('周') && when(0, day, 0).is_empty());
+        assert_eq!((moment((day + 3600) * 1000, false), moment((day + 3600) * 1000, true)), ("01:00".into(), "今天 01:00".into()));
+        assert!(moment((day + 90000) * 1000, true).ends_with(" 01:00") && moment((day + 90000) * 1000, true).contains('-'));
+    }
 }
