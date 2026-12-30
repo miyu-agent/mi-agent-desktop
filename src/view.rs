@@ -548,7 +548,7 @@ impl App {
             Dialog::Picture(_) | Dialog::Help | Dialog::Raw => Default::default(),
             Dialog::Switch(op, n) => (if matches!(op, Op::Branch(_)) { "新建并切换分支？" } else { "切换分支？" }.into(), format!("有 {n} 个会话正在这个仓库里工作，切换以后它们用到的文件会跟着变。"), "切换", false),
             Dialog::Push { to, n, new } => (format!("推送到 {to}？"), if *n == 0 { "会在远程仓库里新建这个分支，其他人可以看到。".into() } else { format!("会把 {n} 个提交上传到远程仓库{}，其他人可以看到。", if *new { "的新分支" } else { "" }) }, "推送", false),
-            Dialog::DropFile(f) => ("放弃这个文件的改动？".into(), format!("{} 会{}。", f.path, if f.how == How::New { "移到回收站" } else { "恢复成上一次提交的内容，不能撤销" }), "放弃改动", true),
+            Dialog::DropFile(f) => ("放弃这个文件的改动？".into(), format!("{} 会{}。", f.path, if f.how == How::New { "移到回收站" } else { "恢复成暂存的或者上一次提交的内容，不能撤销" }), "放弃改动", true),
             Dialog::Said(s) => ("git 没有完成".into(), s.clone(), "好", false),
             Dialog::Quit(n) => ("现在退出？".into(), format!("还有 {n} 个会话在工作，退出以后它们会停止。已经完成的内容不会丢失。"), "退出", true),
         };

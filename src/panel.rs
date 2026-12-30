@@ -97,7 +97,7 @@ impl App {
         let runs = self.desk.root().map_or(0, |s| s.jobs);
         let tab = |of: Tab, key: &str, s: String, act: Do| row().key(key).label(&*s).h(l.h32).px(9.0).center_y().radius((l.r10 - 2.0).max(0.0)).hover(t.over).on_press(act).child(self.t(s.as_str(), if n.tab == of { t.ink } else { t.dim }));
         let on = match n.tab { Tab::Git => "tab-git", Tab::Log => "tab-log", Tab::Tasks => "tab-tasks", Tab::Context => "tab-ctx", Tab::File => "tab-file" };
-        let tabs = row().child(mark("tabs", Some(on), (l.r10 - 2.0).max(0.0), t.pick)).child(tab(Tab::Git, "tab-git", match self.git.repo().map_or(0, |r| r.files.len()) { 0 => "改动".into(), n => format!("改动 {n}") }, Do::Tab(Tab::Git))).child(tab(Tab::Log, "tab-log", "提交".into(), Do::Tab(Tab::Log)).hint("提交记录"))
+        let tabs = row().child(mark("tabs", Some(on), (l.r10 - 2.0).max(0.0), t.pick)).child(tab(Tab::Git, "tab-git", match self.git.repo().map_or(0, |r| r.staged.len() + r.torn.len() + r.files.len()) { 0 => "改动".into(), n => format!("改动 {n}") }, Do::Tab(Tab::Git))).child(tab(Tab::Log, "tab-log", "提交".into(), Do::Tab(Tab::Log)).hint("提交记录"))
             .child(tab(Tab::Tasks, "tab-tasks", if runs > 0 { format!("后台 {runs}") } else { "后台".into() }, Do::Tab(Tab::Tasks))).child(tab(Tab::Context, "tab-ctx", "上下文".into(), Do::Tab(Tab::Context)))
             .children(n.leaf.as_ref().map(|_| tab(Tab::File, "tab-file", "文件".into(), Do::Tab(Tab::File))));
         let head = row().w_full().h(HEAD).pl(12.0).pr(8.0).center_y().child(tabs).child(el::el().grow(1.0)).child(self.button(Sign::Aside, l.h38, l.r12, 17.0, "panel-shut", "收起右栏（Ctrl+Shift+B）", Do::Panel));

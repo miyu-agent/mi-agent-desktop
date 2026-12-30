@@ -8,6 +8,7 @@ mod figs;
 mod files;
 mod flow;
 mod git;
+mod graph;
 mod head;
 mod keep;
 mod look;
