@@ -5,6 +5,7 @@ use qingqi::scroll::Scroll;
 
 use crate::app::{App, Do, LEAST};
 use crate::bend::{Bend, mark};
+use crate::changes::Bench;
 use crate::desk::{Goes, Job, Session};
 use crate::flow::Flow;
 use crate::leaf::{Go, Leaf, Past, TURNS};
@@ -13,17 +14,28 @@ use crate::talk::clean;
 use crate::view::{El, HEAD};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Tab { /** What isn't committed. */ Git, /** What was. */ Log, Tasks, /** What's in the context. */ Context, /** A file, or how some have changed. */ File }
+pub enum Tab { Tasks, /** The repository: what isn't committed, and what was. */ Git, File, /** What's in the context. */ Context }
+/// All there are, in their order, with a key, a sign, what they're called and what's said about them.
+const TABS: [(Tab, &str, Sign, &str, &str); 4] = [
+    (Tab::Tasks, "tab-tasks", Sign::Shell, "后台", "后台命令和子代理"),
+    (Tab::Git, "tab-git", Sign::Branch, "git", "git：更改和历史"),
+    (Tab::File, "tab-file", Sign::Eye, "查看", "查看打开的文件和差异"),
+    (Tab::Context, "tab-ctx", Sign::Stack, "上下文", "上下文里有什么"),
+];
 
 pub struct Panel {
     pub tab: Tab, /** The command whose output is shown, and whether all those that are over are. */ pub open: Option<String>, pub all: bool,
     pub scroll: Scroll, /** It lies over the rest. */ pub over: bool, /** How far it's out, beside the conversation and over it. */ pub slide: Bend, pub drawer: Bend,
     /** What's looked at, what was before it and after it, with how far that was scrolled, and the page one came from to all that. */ pub leaf: Option<Leaf>, pub was: Vec<(Go, f32)>, pub next: Vec<(Go, f32)>, pub from: Option<Tab>, pub flow: Flow,
     /** The turns that changed files while nothing is looked at, what they were read for, and what isn't there. So many of them are shown. */ pub past: Option<((String, usize), Vec<Past>, String)>, pub shown: usize,
+    /** What the page about the repository has of its own. */ pub bench: Bench,
 }
 impl Panel {
-    pub fn new(out: bool) -> Self { Panel { tab: Tab::Git, open: None, all: false, scroll: Scroll::default(), over: false, slide: Bend::new(out as u8 as f32, 0.24), drawer: Bend::new(0.0, 0.26), leaf: None, was: vec![], next: vec![], from: None, flow: Flow::default(), past: None, shown: TURNS } }
+    pub fn new(out: bool) -> Self { Panel { tab: Tab::Tasks, open: None, all: false, scroll: Scroll::default(), over: false, slide: Bend::new(out as u8 as f32, 0.24), drawer: Bend::new(0.0, 0.26), leaf: None, was: vec![], next: vec![], from: None, flow: Flow::default(), past: None, shown: TURNS, bench: Bench::default() } }
 }
+
+/// How wide a short text is, about: letters that fill a square, and others.
+pub fn about(s: &str, size: f32) -> f32 { s.chars().map(|c| if c.is_ascii() { size * 0.58 } else { size }).sum() }
 
 /// In which order they stand, and how far each is in: those that run come first, and what one of them has begun comes right after it. Of the commands that are over only the last is there unless `all` are wanted; how many aren't is said as well.
 fn order(v: &[Job], all: bool) -> (Vec<(usize, &Job)>, usize) {
@@ -47,21 +59,27 @@ impl App {
     pub fn panel_wide(&self) -> f32 { self.keep.wide.1.map_or(self.look.n.panel, f32::from).max(LEAST.1).min(if self.fits() { self.spare() } else { (self.size().0 - 48.0).max(200.0) }).round() }
     pub fn panel(&self, w: f32, h: f32) -> El {
         let (l, t, n) = (&self.look, &self.tone, &self.panel);
-        let runs = self.desk.root().map_or(0, |s| s.jobs);
-        let tab = |of: Tab, key: &str, s: String, act: Do| row().key(key).label(&*s).h(l.h32).px(if w < 340.0 { 5.0 } else { 9.0 }).center_y().radius((l.r10 - 2.0).max(0.0)).hover(t.over).on_press(act).child(self.t(s.as_str(), if n.tab == of { t.ink } else { t.dim }));
-        let on = match n.tab { Tab::Git => "tab-git", Tab::Log => "tab-log", Tab::Tasks => "tab-tasks", Tab::Context => "tab-ctx", Tab::File => "tab-file" };
-        let tabs = row().child(mark("tabs", Some(on), (l.r10 - 2.0).max(0.0), t.pick)).child(tab(Tab::Git, "tab-git", match self.git.repo().map_or(0, |r| r.staged.len() + r.torn.len() + r.files.len()) { 0 => "改动".into(), n => format!("改动 {n}") }, Do::Tab(Tab::Git))).child(tab(Tab::Log, "tab-log", "提交".into(), Do::Tab(Tab::Log)).hint("提交记录"))
-            .child(tab(Tab::Tasks, "tab-tasks", if runs > 0 { format!("后台 {runs}") } else { "后台".into() }, Do::Tab(Tab::Tasks))).child(tab(Tab::Context, "tab-ctx", "上下文".into(), Do::Tab(Tab::Context)))
-            .child(tab(Tab::File, "tab-file", "查看".into(), Do::Tab(Tab::File)).hint("文件和差异"));
+        // How many there are is said where that's of use.
+        let many = |of: Tab| match of { Tab::Tasks => self.desk.root().map_or(0, |s| s.jobs as usize), Tab::Git => self.git.repo().map_or(0, |r| r.staged.len() + r.torn.len() + r.files.len()), _ => 0 };
+        let count = |of: Tab| Some(many(of)).filter(|n| *n > 0).map(|n| if n > 999 { "999+".into() } else { n.to_string() });
+        let one = |word: &str, n: &Option<String>| 14.0 + 16.0 + if word.is_empty() { 0.0 } else { 6.0 + about(word, l.t3) } + n.as_ref().map_or(0.0, |n| 5.0 + about(n, l.t4));
+        // Where there isn't room for all of the words, only the one that's shown keeps its own.
+        let all = TABS.iter().map(|t| one(t.3, &count(t.0))).sum::<f32>() <= w - 12.0 - 8.0 - l.h38;
+        let round = (l.r10 - 2.0).max(0.0);
+        let tabs = row().child(mark("tabs", TABS.iter().find(|t| t.0 == n.tab).map(|t| t.1), round, t.pick)).children(TABS.iter().map(|(of, key, sign, word, hint)| {
+            let (on, n) = (n.tab == *of, count(*of));
+            let ink = if on { t.ink } else { t.dim };
+            row().key(*key).label(*word).hint(*hint).h(l.h32).px(7.0).center_y().radius(round).hover(t.over).on_press(Do::Tab(*of)).child(self.sign(*sign, 16.0, ink)).children((all || on).then(|| row().pl(6.0).child(self.t(*word, ink)))).children(n.map(|n| row().pl(5.0).child(self.small(n, if on { t.dim } else { t.faint }))))
+        }));
         let head = row().w_full().h(HEAD).pl(12.0).pr(8.0).center_y().child(tabs).child(el::el().grow(1.0)).child(self.button(Sign::Aside, l.h38, l.r12, 17.0, "panel-shut", "收起右栏（Ctrl+Shift+B）", Do::Panel));
         let e = col().w(w).h(h).key("panel").on_press(Do::Nothing).child(head);
-        match n.tab { Tab::Git => e.children(self.changes(h - HEAD)), Tab::Log => e.child(self.commits()), Tab::Tasks => e.child(self.tasks(w)), Tab::Context => e.child(self.context(w)), Tab::File => self.leaf(e, w, h) }
+        match n.tab { Tab::Git => e.child(self.changes(w, h - HEAD)), Tab::Tasks => e.child(self.tasks(w)), Tab::Context => e.child(self.context(w)), Tab::File => self.leaf(e, w, h) }
     }
     fn tasks(&self, w: f32) -> El {
         let (l, t) = (&self.look, &self.tone);
         let Some(s) = self.desk.root() else { return col() };
         let (v, left) = order(&s.tasks, self.panel.all);
-        if v.is_empty() { return col().w_full().h(90.0).center().child(self.t("没有后台命令和子代理", t.faint)); }
+        if v.is_empty() { return self.nothing("没有后台任务\n后台命令和子代理会显示在这里", None); }
         let mut e = col().w_full().grow(1.0).key("tasks").px(8.0).pb(14.0).scroll(self.panel.scroll.at);
         // Whose they are, once there's more than one to talk to.
         let now = self.desk.now.as_deref();

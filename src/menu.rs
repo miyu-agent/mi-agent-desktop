@@ -20,7 +20,7 @@ use crate::say::{SEP, clock, count, part};
 type El = el::El<Do>;
 
 #[derive(Clone, PartialEq, Debug)]
-pub enum Cmd { /** Goes to a line of a file in the user's editor. */ Edit(std::path::PathBuf, u32), /** Goes where a link leads. */ Follow(String), Pin(String), Rename(String), CopyId(String), Delete(String), PinAll, DeleteAll, Model(String), Effort(String), Dir(String), OtherDir, Preset(String), /** It's written into the field. */ Slash(String), /** It's sent at once. */ Say(&'static str), Files, Copy, /** A picture itself. */ CopyPicture(PathBuf), SavePicture(PathBuf), Large(PathBuf), Outside(PathBuf), Link(String), All(/** Of the field, not of the conversation. */ bool), Paste, Show(String), CopyDir(String), NewIn(String), Project(String), StopTimer(String), /** What this program does itself, by its name. */ Own(&'static str), /** Goes to another branch, or begins one. */ Switch(String), NewBranch(String), /** All that isn't committed. */ Changes, Export }
+pub enum Cmd { /** Goes to a line of a file in the user's editor. */ Edit(std::path::PathBuf, u32), /** Goes where a link leads. */ Follow(String), Pin(String), Rename(String), CopyId(String), Delete(String), PinAll, DeleteAll, Model(String), Effort(String), Dir(String), OtherDir, Preset(String), /** It's written into the field. */ Slash(String), /** It's sent at once. */ Say(&'static str), Files, Copy, /** A picture itself. */ CopyPicture(PathBuf), SavePicture(PathBuf), Large(PathBuf), Outside(PathBuf), Link(String), All(/** Of the field, not of the conversation. */ bool), Paste, Show(String), CopyDir(String), NewIn(String), Project(String), StopTimer(String), /** What this program does itself, by its name. */ Own(&'static str), /** Goes to another branch, or begins one. */ Switch(String), NewBranch(String), /** All that isn't committed. */ Changes, Export, /** The same as a press on something. */ Do(Do) }
 #[derive(Clone, PartialEq, Debug)]
 pub struct Entry { pub label: String, pub sign: Option<Sign>, /** At the right: a key, or what there is to say about it. */ pub key: String, /** It's one of several, and whether it's the one. */ pub tick: Option<bool>, pub bad: bool, pub off: bool, pub cmd: Cmd }
 #[derive(Clone, PartialEq, Debug)]
@@ -31,9 +31,9 @@ pub enum From { /** The button with this key. */ Button(String), Place, /** What
 
 pub struct Menu { /** Tells one from the next. */ pub id: u64, pub from: From, pub at: [f32; 4], pub side: Side, pub rows: Vec<Row>, /** What's chosen with the keys. */ pub at_row: Option<usize>, /** What's looked for, if that can be done in it. */ pub find: Option<TextEdit>, /** What's always in sight below the rest: what it is, and the choices. */ pub foot: Option<(&'static str, Vec<(String, bool, Cmd)>)>, /** No more of the rows than this are in sight at once, in points. */ pub most: f32, /** So many of those choices are beside each other, or 0 if that isn't known yet. */ cols: usize, /** What's chosen comes into sight step by step. */ rolls: bool, /** It has begun to. */ pub goes: bool, pub least: f32, pub size: Option<(f32, f32)>, pub scroll: Scroll, pub wanted: bool }
 
-fn entry(label: impl Into<String>, sign: Sign, cmd: Cmd) -> Row { Row::Do(Entry { label: label.into(), sign: Some(sign), key: String::new(), tick: None, bad: false, off: false, cmd }) }
+pub fn entry(label: impl Into<String>, sign: Sign, cmd: Cmd) -> Row { Row::Do(Entry { label: label.into(), sign: Some(sign), key: String::new(), tick: None, bad: false, off: false, cmd }) }
 fn tick(label: impl Into<String>, on: bool, cmd: Cmd) -> Row { Row::Do(Entry { label: label.into(), sign: None, key: String::new(), tick: Some(on), bad: false, off: false, cmd }) }
-fn with(r: Row, f: impl FnOnce(&mut Entry)) -> Row { let Row::Do(mut e) = r else { return r }; f(&mut e); Row::Do(e) }
+pub fn with(r: Row, f: impl FnOnce(&mut Entry)) -> Row { let Row::Do(mut e) = r else { return r }; f(&mut e); Row::Do(e) }
 
 pub fn session(s: &Session, k: &Keep) -> Vec<Row> {
     let id = s.id.clone();
@@ -176,7 +176,8 @@ pub fn words(sel: bool, field: bool) -> Vec<Row> { let mut v = vec![with(entry("
 /// What's cut off at an end of the list fades away towards it. `r` is where the list is, in pixels, and `more` whether there's more above and below.
 pub fn fade(v: &mut [qingqi::paint::Quad], r: [f32; 4], more: (bool, bool), k: f32) {
     let long = 26.0 * k;
-    for q in v.iter_mut().filter(|q| q.clip[1] >= r[1] - 0.5 && q.clip[3] <= r[1] + r[3] + 0.5) {
+    // What's behind several rows stays: it would go as a whole, by where its middle is.
+    for q in v.iter_mut().filter(|q| q.rect[3] < 3.0 * long && q.clip[1] >= r[1] - 0.5 && q.clip[3] <= r[1] + r[3] + 0.5) {
         let y = q.rect[1] + q.rect[3] / 2.0;
         let near = |d: f32| ((d - 5.0 * k) / long).clamp(0.0, 1.0);
         let shown = if more.0 { near(y - r[1]) } else { 1.0 } * if more.1 { near(r[1] + r[3] - y) } else { 1.0 };

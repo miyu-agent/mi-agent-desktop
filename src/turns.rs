@@ -77,7 +77,8 @@ impl Store {
         let index = self.at.join(format!("index-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
         // With what's known of files already, only those that have changed are read.
         let from = self.own.as_ref().map_or(&kept, |o| &o.1);
-        if from.exists() { std::fs::copy(from, &index).ok()?; }
+        // It's as old as the one it's from: git looks again at what was written in the same second, and would trust it otherwise.
+        if from.exists() { std::fs::copy(from, &index).ok()?; if let Ok(t) = from.metadata().and_then(|m| m.modified()) { std::fs::File::options().write(true).open(&index).and_then(|f| f.set_modified(t)).ok()?; } }
         let r = (|| {
             let v = self.git(Some(&index), &["ls-files", "-z", "--modified", "--deleted", "--others", "--exclude-standard"], None).ok()?;
             let mut names = vec![];

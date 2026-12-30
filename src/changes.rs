@@ -1,141 +1,803 @@
-//! What's at the right about the repository that's worked in: what isn't committed, with a message for it, and what was committed.
+//! The page about the repository at the right: what isn't committed, in groups, with a message for it, and below that what was committed, with the lines between.
 
-use qingqi::el::{self, Cut, col, row, text};
+use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::time::{Duration, Instant};
 
-use crate::app::{App, Do, Focus};
-use crate::git::{Commit, File, Found, How, Of, Repo};
+use qingqi::area::Set as Letters;
+use qingqi::el::{self, Color, Cut, col, row, text};
+use qingqi::font::Style;
+use qingqi::keys::{Key, Mods};
+use qingqi::paint::Painter;
+use qingqi::scroll::Scroll;
+use qingqi::window::Window;
+
+use crate::app::{App, Dialog, Do, Focus};
+use crate::git::{Commit, File, Found, Git, How, Of, Op, Ref, RefKind, Repo, Then};
+use crate::graph;
+use crate::lanes::{self, Dot, LANE};
 use crate::look::{a, mix};
+use crate::menu::{Cmd, Row, entry, with};
+use crate::panel::Tab;
 use crate::signs::Sign;
 use crate::view::El;
 
-/// How high a file is in a list, and a commit.
-const FILE: f32 = 34.0;
-const COMMIT: f32 = 54.0;
-/// So many lines of the message are in sight.
-pub const LINES: f32 = 3.0;
+/// How high a file is in a list, a commit, and a file in a commit.
+const FILE: f32 = 28.0;
+const COMMIT: f32 = 44.0;
+const LEAF: f32 = 26.0;
+/// How high the line with the branch is, the one above the history, and all that's left of the changes when they're folded.
+const TOP: f32 = 36.0;
+const PAST: f32 = 36.0;
+const SHUT: f32 = 32.0;
+/// The least that each of the two parts gets when both are open.
+const LEAST: (f32, f32) = (200.0, 150.0);
+/// So many lines of the message are in sight at most.
+const LINES: f32 = 6.0;
+/// What's beside the message: at the left, and at the right with the button in it.
+const BESIDE: (f32, f32) = (11.0, 34.0);
+/// Something that takes longer than this is said.
+const LONG: Duration = Duration::from_millis(250);
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Group { Torn, Staged, Files }
+impl Group { fn name(self) -> &'static str { match self { Group::Torn => "合并更改", Group::Staged => "暂存的更改", Group::Files => "更改" } } }
+/// What can be done with files.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Deed { Stage, Unstage, Drop }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Way { Commit, Amend, Push, Sync }
+/// What a press on this page does.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Go {
+    Fold(Group), All(Group, Deed), /** This one, or all that are chosen if it's one of them. */ One(Of, Deed), Open(Of),
+    /** The large button, whatever it does now, and the menu beside it. */ Next, Ways, Way(Way), /** The last commit isn't changed after all. */ Unamend, /** From now on without asking. */ Always,
+    More, Push, Pull, Sync, Fetch, Undo,
+    /** Every branch, or only the one that's checked out. */ Every(bool), /** Folds the history, or has it take all of the page. */ Low, Tall, Split,
+    Unfold(String), /** Goes to a commit. */ To(String), Copy(String), /** A new branch from there. */ From(String), /** All that it changed. */ Whole(String),
+}
+/// What the large button does now.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Next { /** So many files are prepared. */ Commit(usize), Amend, /** So many are torn, which comes first. */ Settle(usize), Push(u32), Publish, Sync(u32, u32), Pull(u32), Nothing }
+fn next(r: &Repo, amend: bool) -> Next {
+    if !r.torn.is_empty() { return Next::Settle(r.torn.len()); }
+    if amend { return Next::Amend; }
+    if !r.staged.is_empty() || !r.files.is_empty() || r.midst == Some("合并") { return Next::Commit(r.staged.len()); }
+    match (r.pushes(), r.behind) { (Some((_, _, true)), _) => Next::Publish, (Some((n, ..)), 0) => Next::Push(n), (Some((n, ..)), b) => Next::Sync(b, n), (None, b) if b > 0 => Next::Pull(b), _ => Next::Nothing }
+}
+
+/// What this page has of its own.
+#[derive(Default)]
+pub struct Bench {
+    pub files: Scroll, pub log: Scroll, /** Groups that are folded. */ shut: Vec<Group>,
+    /** Files that are chosen, where a range begins, the one the keys are at, and which one of its group that is. */ pub picked: Vec<Of>, from: Option<Of>, at: Option<Of>, near: (Option<Group>, usize),
+    /** The last commit is to be replaced. */ pub amend: bool, /** The message that a commit was asked for with, and whether one that comes back is to leave alone what's written. */ sent: String, keeps: bool,
+    /** What all of this is of, see `Git::age`, and which log. */ age: u32, of: u64, rows: Vec<graph::Row>, lanes: usize, /** Commits that are open, by where they are. */ opens: Vec<(usize, String)>,
+    /** How high what's said about them is, and whether that has the title in it. It depends on how wide it is. */ tall: HashMap<String, (f32, bool)>, tall_of: (u32, u32),
+    /** How high the message is. */ words: f32, /** What it was before the history was folded or took everything. */ was: Option<u16>, /** Since when git is at work. */ since: Option<Instant>,
+}
+impl Bench { /** What can be known again goes. */ pub fn rest(&mut self) { (self.rows, self.opens, self.tall, self.of) = (vec![], vec![], HashMap::new(), 0); self.age = u32::MAX; }
+    /** Something of another folder is shown now. */ pub fn anew(&mut self) { *self = Bench { shut: std::mem::take(&mut self.shut), was: self.was, ..Bench::default() }; } }
+
+/// How much of `room` the changes and the history get. `share` is by the thousand, and at its ends one of the two is folded.
+fn split(room: f32, share: Option<u16>) -> (f32, f32) {
+    let s = share.unwrap_or(480).min(1000);
+    if s >= 1000 { return (SHUT, room - SHUT); }
+    if s == 0 || room < LEAST.0 + LEAST.1 && s <= 600 { return (room - PAST, PAST); }
+    if room < LEAST.0 + LEAST.1 { return (SHUT, room - SHUT); }
+    let low = (room * s as f32 / 1000.0).clamp(LEAST.1, room - LEAST.0).round();
+    (room - low, low)
+}
+/// What share that is when the edge between them is dragged so far from the bottom. Near an end it folds.
+fn shared(room: f32, low: f32) -> u16 { if low < LEAST.1 * 0.6 { 0 } else if room - low < LEAST.0 * 0.55 { 1000 } else { ((low / room.max(1.0) * 1000.0) as u16).clamp(1, 999) } }
+
+#[derive(Clone, Copy)]
+enum Line<'a> { Head(Group, usize), File(Group, &'a File) }
+impl Line<'_> { fn of(&self) -> Option<Of> { match self { Line::Head(..) => None, Line::File(g, f) => Some(Of { commit: None, staged: *g == Group::Staged, path: f.path.clone() }) } } }
+fn group(r: &Repo, g: Group) -> &[File] { match g { Group::Torn => &r.torn, Group::Staged => &r.staged, Group::Files => &r.files } }
+/// The groups that have something in them, one below the other.
+fn lines<'a>(r: &'a Repo, shut: &[Group]) -> Vec<Line<'a>> {
+    let mut v = vec![];
+    for g in [Group::Torn, Group::Staged, Group::Files] {
+        let f = group(r, g);
+        if f.is_empty() { continue; }
+        v.push(Line::Head(g, f.len()));
+        if !shut.contains(&g) { v.extend(f.iter().map(|f| Line::File(g, f))); }
+    }
+    v
+}
+
+/// Which group a file is in, and how far down.
+fn place_of(r: &Repo, of: &Of) -> (Option<Group>, usize) { [Group::Torn, Group::Staged, Group::Files].into_iter().filter(|g| (*g == Group::Staged) == of.staged).find_map(|g| Some((Some(g), group(r, g).iter().position(|f| f.path == of.path)?))).unwrap_or_default() }
 /// How long ago something was, for people.
 fn ago(at: i64) -> String {
-    match crate::desk::unix() - at { s if s < 60 => "刚刚".into(), s if s < 3600 => format!("{} 分钟前", s / 60), s if s < 86400 => format!("{} 小时前", s / 3600), s if s < 86400 * 30 => format!("{} 天前", s / 86400), _ => crate::view::day(at) }
+    match crate::desk::unix() - at { s if s < 60 => "刚刚".into(), s if s < 3600 => format!("{} 分钟前", s / 60), s if s < 86400 => format!("{} 小时前", s / 3600), s if s < 86400 * 30 => format!("{} 天前", s / 86400), _ => { let (d, now) = (crate::view::day(at), crate::view::day(crate::desk::unix())); if d[..4] == now[..4] { d[5..].into() } else { d[..7].into() } } }
 }
 /// The name of a file and the folder it's in.
-fn apart(p: &str) -> (&str, &str) { p.rsplit_once('/').map_or((p, ""), |(d, n)| (n, d)) }
+fn apart(p: &str) -> (&str, &str) { p.trim_end_matches('/').rsplit_once('/').map_or((p, ""), |(d, n)| (n, d)) }
+/// Not more letters than this, with the end of it still there.
+fn cropped(s: &str, most: usize) -> String {
+    let n = s.chars().count();
+    if n <= most { return s.into(); }
+    let end = most / 3;
+    format!("{}…{}", s.chars().take(most - end - 1).collect::<String>(), s.chars().skip(n - end).collect::<String>())
+}
+/// The first few of them, for people.
+fn some(v: &[String]) -> String { let n: Vec<&str> = v.iter().map(|p| apart(p).0).take(3).collect(); n.join("、") + &if v.len() > 3 { format!(" 等 {} 个文件", v.len()) } else { String::new() } }
+/// All of what a commit says.
+fn said(c: &Commit) -> String { if c.body.is_empty() { c.title.clone() } else { format!("{}\n\n{}", c.title, c.body) } }
+/// What's in sight of it when there isn't room for all.
+fn brief(c: &Commit) -> String { let s = said(c); let v: Vec<&str> = s.lines().take(14).collect(); let mut t = v.join("\n"); if v.len() < s.lines().count() || t.chars().count() > 500 { t = t.chars().take(500).collect::<String>() + "\n…"; } t }
+/// A branch that's in the same place here and at a remote is said once, and that it's there too.
+fn marks(v: &[Ref]) -> Vec<(&Ref, bool)> {
+    let own: Vec<&str> = v.iter().filter(|r| matches!(r.kind, RefKind::Now | RefKind::Branch)).map(|r| &*r.name).collect();
+    let far = |n: &str| v.iter().any(|r| r.kind == RefKind::Far && r.name.split_once('/').is_some_and(|f| f.1 == n));
+    v.iter().filter(|r| r.kind != RefKind::Far || r.name.split_once('/').is_none_or(|f| !own.contains(&f.1))).map(|r| (r, r.kind != RefKind::Far && r.kind != RefKind::Tag && far(&r.name))).collect()
+}
+/// One letter for what has become of a file, as editors have it.
+fn letter(f: &File) -> &'static str { if f.fresh { "U" } else if f.how == How::Torn { "C" } else { f.how.letter() } }
 
 impl App {
-    /// Something in the middle of the right, with a button if there's something to be done about it.
-    pub fn nothing(&self, s: &str, b: Option<El>) -> El { col().w_full().py(28.0).gap(12.0).center_x().child(text(s, self.look.t3, self.tone.faint).cut(Cut::Wrap(4)).text_center()).children(b) }
+    /// Something near the top of a page, with a button if there's something to be done about it.
+    pub fn nothing(&self, s: &str, b: Option<El>) -> El { col().w_full().px(18.0).py(28.0).gap(12.0).center_x().child(text(s, self.look.t3, self.tone.faint).cut(Cut::Wrap(6)).text_center().line(self.look.t3 * 1.5)).children(b) }
     /// The repository, or what's there instead of it.
     fn repo_or(&self) -> Result<&Repo, El> {
         match &self.git.found {
             Some(Found::Repo(r)) => Ok(r),
-            Some(Found::None) => Err(self.nothing("这个目录还没有用 git 管理", Some(self.plain("建立 git 仓库", None, "git-init", Do::Init)))),
+            Some(Found::None) => Err(self.nothing("这个目录还没有用 git 管理\n建立仓库以后可以提交和看历史", Some(self.plain("建立 git 仓库", None, "git-init", Do::Init)))),
             Some(Found::Bad(e)) => Err(self.nothing(e, None)),
             None => Err(self.nothing("正在读取", None)),
         }
     }
+    /// How much was changed, in colours that don't call for anyone.
     fn count_of(&self, l: Option<(u32, u32)>) -> Vec<El> {
         let t = &self.tone;
-        l.map_or(vec![], |(p, m)| vec![self.small(format!("+{p}"), if p > 0 { t.ok } else { t.faint }), self.small(format!("−{m}"), if m > 0 { t.bad } else { t.faint })])
+        let c = |c: Color| mix(c, t.dim, 0.35);
+        l.map_or(vec![], |(p, m)| [(p, format!("+{p}"), t.ok), (m, format!("−{m}"), t.bad)].into_iter().filter(|v| v.0 > 0).map(|(_, s, i)| self.small(s, c(i))).collect())
     }
-    fn letter(&self, h: How) -> El {
+    /// The folder, if there's room for some of it after the name.
+    fn folder<'a>(&self, name: &str, dir: &'a str, room: f32) -> &'a str { if crate::panel::about(name, self.look.t3) + 30.0 < room { dir } else { "" } }
+    fn letter(&self, f: &File) -> El {
         let t = &self.tone;
-        row().size(16.0, 20.0).center().child(text(h.letter(), self.look.t4, match h { How::New => t.ok, How::Gone | How::Torn => t.bad, _ => t.link }).mono())
+        row().size(14.0, 20.0).center().child(text(letter(f), self.look.t4, if f.fresh { mix(t.ok, t.dim, 0.35) } else { match f.how { How::New => mix(t.ok, t.dim, 0.35), How::Gone => mix(t.bad, t.dim, 0.35), How::Torn => t.bad, _ => t.dim } }).mono())
     }
     /// A small button with a sign and a word.
     pub fn act_on(&self, s: Option<Sign>, word: impl Into<String>, key: &str, act: Do) -> El {
         let (l, t) = (&self.look, &self.tone);
         let word = word.into();
-        row().key(key).label(&*word).h(28.0).px(9.0).gap(6.0).radius(l.r6 + 2.0).center_y().hover(t.over).press(t.press).on_press(act).children(s.map(|s| self.sign(s, 13.0, t.link))).child(self.small(word, t.link))
+        row().key(key).label(&*word).h(28.0).px(9.0).gap(6.0).radius(l.r6 + 2.0).center_y().hover(t.over).press(t.press).on_press(act).children(s.map(|s| self.sign(s, 13.0, t.dim))).child(self.small(word, t.dim))
     }
-    pub fn changes(&self, h: f32) -> Vec<El> {
-        let (l, t) = (&self.look, &self.tone);
-        let r = match self.repo_or() { Ok(r) => r, Err(e) => return vec![e] };
-        let busy = self.git.busy;
-        let mut out = vec![];
-        // Where it is, and what others don't have yet.
-        let name = if r.branch.is_empty() { "不在分支上".to_owned() } else { r.branch.clone() };
-        let mut top = row().w_full().h(36.0).pl(10.0).pr(8.0).gap(4.0).center_y()
-            .child(row().key("git-branch").label("分支").hint(format!("分支 {name}，点击切换")).h(28.0).px(8.0).gap(6.0).radius(l.r6 + 2.0).center_y().hover(t.over).on_press(Do::Branch).child(self.sign(Sign::Branch, 14.0, t.dim)).child(text(name, l.t3, t.ink).cut(Cut::Middle)).child(self.sign(Sign::Down, 12.0, t.faint)))
-            .child(el::el().grow(1.0));
-        if r.behind > 0 { top = top.child(self.small(format!("落后 {} 个提交", r.behind), t.dim)); }
-        if let Some((n, _, new)) = r.pushes().filter(|p| p.0 > 0 || p.2) { top = top.child(self.act_on(Some(Sign::Send), if n > 0 { format!("推送 {n} 个提交") } else if new { "推送这个分支".into() } else { String::new() }, "git-push", Do::Push)); }
-        out.push(top);
-        // One file can be there twice: what's prepared of it, with a tick, and what isn't.
-        let files: Vec<(&File, bool)> = r.staged.iter().map(|f| (f, true)).chain(r.torn.iter().chain(&r.files).map(|f| (f, false))).collect();
-        if files.is_empty() { out.push(self.nothing("没有还没提交的改动", None)); return out; }
-        let on = r.staged.len();
-        let sum = files.iter().filter_map(|f| f.0.lines).reduce(|a, b| (a.0 + b.0, a.1 + b.1));
-        let state = if on == 0 { 0 } else if on == files.len() { 2 } else { 1 };
-        out.push(row().w_full().h(32.0).pl(14.0).pr(8.0).gap(8.0).center_y().child(self.tick(state, "git-all", "全部", Do::CheckAll)).child(self.small(format!("{} 个文件", files.len()), t.dim)).children(self.count_of(sum)).child(el::el().grow(1.0)).child(self.act_on(Some(Sign::Diff), "全部差异", "git-diff", Do::AllChanges)));
-        // Only those in sight are there.
-        let foot = self.look.t3 * 1.55 * LINES + 18.0 + 9.0 + l.h36 + 26.0;
-        let room = (h - 36.0 - 32.0 - foot).max(FILE * 2.0);
-        let at = self.panel.scroll.at;
-        let from = ((at / FILE).floor().max(0.0) as usize).min(files.len());
-        let to = (from + (room / FILE) as usize + 2).min(files.len());
-        out.push(col().w_full().grow(1.0).key("shelf").px(8.0).scroll(at).child(el::el().h(from as f32 * FILE).w_full()).children(files[from..to].iter().map(|f| self.changed(f.0, f.1))).child(el::el().h((files.len() - to) as f32 * FILE + 8.0).w_full()));
-        // What it's to say.
-        let ready = on > 0 && !self.words.edit.text.trim().is_empty() && busy.is_none();
-        let word = format!("提交 {on} 个文件");
-        let go = if ready { self.main(&word, "git-commit", Do::Commit) } else { row().h(l.h36).px(14.0).radius(l.r10).center_y().key("git-commit").label(&*word).fill(t.soft).child(self.t(word.as_str(), t.faint)) };
-        let used = self.focus == Focus::Words && self.dialog.is_none();
-        out.push(col().w_full().px(14.0).pt(10.0).pb(14.0).gap(9.0)
-            .child(col().w_full().h(self.look.t3 * 1.55 * LINES + 18.0).px(11.0).py(9.0).radius(l.r12).fill(if used { t.used } else { t.soft }).key("words").label("提交说明").on_press(Do::Words).child(el::el().key("words-text").w_full().grow(1.0)))
-            .child(row().w_full().center_y().child(match busy { Some(b) => row().h(28.0).px(9.0).gap(8.0).center_y().child(self.spin(13.0)).child(self.small(b, t.dim)), None if on > 0 => self.act_on(Some(Sign::Pen), "让 AI 写", "git-words", Do::WriteWords).hint("用这个会话的模型写，会用模型额度"), None => el::el() }).child(el::el().grow(1.0)).child(go)));
-        out
-    }
-    /// Whether something is chosen: not, some of it, or all.
-    fn tick(&self, state: u8, key: &str, label: &str, act: Do) -> El {
-        let t = &self.tone;
-        let e = row().size(16.0, 16.0).radius(4.0).center();
-        let e = match state { 0 => e.border(a(t.ink, 0.35)), 1 => e.fill(t.accent).child(el::el().size(8.0, 2.0).radius(1.0).fill(t.on)), _ => e.fill(t.accent).child(self.sign(Sign::Tick, 12.0, t.on)) };
-        row().size(24.0, 28.0).center().key(key).label(label).on_press(act).child(e)
-    }
-    fn changed(&self, f: &File, on: bool) -> El {
-        let (l, t) = (&self.look, &self.tone);
-        let side = if on { "s" } else { "" };
-        let (key, drop, tick) = (format!("f{side}-{}", f.path), format!("fd-{}", f.path), format!("fc{side}-{}", f.path));
-        let of = Of { commit: None, staged: on, path: f.path.clone() };
-        let hot = self.hot == key || self.hot == drop || self.hot == tick;
-        let (n, d) = apart(&f.path);
-        let end = if hot && !on && f.how != How::Torn && self.git.busy.is_none() { vec![self.button(Sign::Undo, 26.0, l.r6, 13.0, &drop, "放弃这个文件的改动", Do::Drop(f.path.clone()))] } else { self.count_of(f.lines) };
-        row().key(key).label(n).w_full().h(FILE).pl(6.0).pr(6.0).gap(6.0).radius(l.r10).center_y().hover(t.over).on_press(Do::See(of.clone()))
-            .child(self.tick(if on { 2 } else { 0 }, &tick, n, Do::Check(of))).child(self.letter(f.how))
-            .child(row().grow(1.0).gap(7.0).center_y().child(text(n, l.t3, if on { t.ink } else { t.dim }).cut(Cut::Middle)).children((!d.is_empty()).then(|| text(d, l.t4, t.faint).cut(Cut::Path)))).children(end)
-    }
-    pub fn commits(&self) -> El {
+    fn go(&self, s: Sign, key: &str, hint: &str, g: Go) -> El { self.button(s, 24.0, self.look.r6, 14.0, key, hint, Do::Git(g)) }
+    fn whole(&self, v: f32) -> f32 { (v * self.k).round() / self.k }
+    fn is_open(&self, key: &str) -> bool { self.menu.as_ref().is_some_and(|m| m.from == crate::menu::From::Button(key.into())) }
+
+    // ---------- How it looks ----------
+
+    pub fn changes(&self, w: f32, h: f32) -> El {
         let r = match self.repo_or() { Ok(r) => r, Err(e) => return e };
+        let (up, low) = split(h - TOP, self.keep.log);
+        let work = if up > SHUT { self.work(r, w, up) } else {
+            let n = r.torn.len() + r.staged.len() + r.files.len();
+            row().w_full().h(SHUT).px(8.0).child(row().key("git-work").label("更改").hint("展开更改").w_full().h(FILE).pl(6.0).pr(8.0).gap(4.0).radius(self.look.r6 + 2.0).center_y().hover(self.tone.over).on_press(Do::Git(Go::Tall)).child(self.sign(Sign::Right, 12.0, self.tone.faint)).child(self.t("更改", self.tone.ink).grow(1.0)).child(self.small(n.to_string(), self.tone.faint)))
+        };
+        col().w_full().h(h).child(self.crown(r)).child(col().key("git-rest").w_full().h(h - TOP).child(work).child(self.past(r, w, low)))
+    }
+    /// Where it is, and what there is to get and to send.
+    fn crown(&self, r: &Repo) -> El {
         let (l, t) = (&self.look, &self.tone);
-        if r.log.is_empty() { return self.nothing("还没有提交", None); }
-        let head = |s: &str| row().w_full().h(28.0).px(10.0).center_y().child(self.small(s, t.faint));
-        let mut e = col().w_full().grow(1.0).key("shelf").px(8.0).pb(14.0).scroll(self.panel.scroll.at);
-        let mut last = None;
-        for c in &r.log {
-            if last != Some(c.here) && (c.here || last.is_some()) { e = e.child(head(if c.here { "还没有推送" } else { "已经推送" })); }
-            last = Some(c.here);
-            e = e.child(self.commit(c));
-            match self.git.inside.get(&c.id) {
-                Some(None) => e = e.child(row().h(FILE).pl(30.0).center_y().child(self.small("正在读取", t.faint))),
-                Some(Some(v)) => {
-                    if v.is_empty() { e = e.child(row().h(FILE).pl(30.0).center_y().child(self.small("没有改动文件", t.faint))); }
-                    for f in v.iter().take(300) {
-                        let (n, d) = apart(&f.path);
-                        e = e.child(row().key(format!("cf-{}-{}", c.id, f.path)).label(n).w_full().h(FILE).pl(26.0).pr(10.0).gap(6.0).radius(l.r10).center_y().hover(t.over).on_press(Do::See(Of { commit: Some(c.id.clone()), staged: false, path: f.path.clone() }))
-                            .child(self.letter(f.how)).child(row().grow(1.0).gap(7.0).center_y().child(text(n, l.t3, t.ink).cut(Cut::Middle)).children((!d.is_empty()).then(|| text(d, l.t4, t.faint).cut(Cut::Path)))).children(self.count_of(f.lines)));
-                    }
-                    if v.len() > 300 { e = e.child(row().h(FILE).pl(30.0).center_y().child(self.small(format!("另外 {} 个文件没有列出", v.len() - 300), t.faint))); }
-                }
-                None => {}
+        let name = if r.branch.is_empty() { format!("不在分支上 {}", &r.head[..r.head.len().min(7)]) } else { r.branch.clone() };
+        let b = |s: Sign, word: String, key: &str, hint: String, g: Go| row().key(key).label(&*hint).hint(hint).h(28.0).px(if word.is_empty() { 7.0 } else { 8.0 }).gap(5.0).radius(l.r6 + 2.0).center_y().fill(if self.is_open(key) { t.over } else { [0; 4] }).hover(t.over).press(t.press).on_press(Do::Git(g)).child(self.sign(s, 14.0, t.dim)).children((!word.is_empty()).then(|| self.small(word, t.dim)));
+        let mut e = row().w_full().h(TOP).pl(8.0).pr(8.0).gap(1.0).center_y()
+            .child(row().grow(1.0).child(row().key("git-branch").label("分支").hint(format!("{name}，点击切换分支")).h(28.0).px(7.0).gap(6.0).radius(l.r6 + 2.0).center_y().hover(t.over).on_press(Do::Branch).child(self.sign(Sign::Branch, 14.0, t.dim)).child(text(name, l.t3, t.ink).cut(Cut::Middle)).child(self.sign(Sign::Down, 12.0, t.faint))));
+        if !r.remotes.is_empty() { e = e.child(b(Sign::Again, String::new(), "git-fetch", "获取远程的提交，不改动这里的文件".into(), Go::Fetch)); }
+        match (r.pushes(), r.behind) {
+            (Some((n, to, false)), b0) if b0 > 0 => e = e.child(b(Sign::Sync, format!("{b0}↓ {n}↑"), "git-sync", format!("同步：拉取 {b0} 个提交，再把 {n} 个推送到 {to}"), Go::Sync)),
+            (Some((n, to, new)), _) => e = e.child(b(Sign::Send, if n > 0 { n.to_string() } else { String::new() }, "git-push", if new { format!("发布分支到 {to}") } else { format!("推送 {n} 个提交到 {to}") }, Go::Push)),
+            (None, n) if n > 0 => e = e.child(b(Sign::End, n.to_string(), "git-pull", format!("拉取 {n} 个提交"), Go::Pull)),
+            _ => {}
+        }
+        e.child(b(Sign::More, String::new(), "git-more", "更多".into(), Go::More))
+    }
+    /// The message, the button, and the files.
+    fn work(&self, r: &Repo, w: f32, h: f32) -> El {
+        let (l, t, b) = (&self.look, &self.tone, &self.panel.bench);
+        let busy = self.git.busy.filter(|_| b.since.is_some_and(|s| s.elapsed() >= LONG));
+        let writes = busy == Some("正在写提交说明");
+        let used = self.focus == Focus::Words && self.dialog.is_none();
+        let box_h = self.whole(b.words + 16.0);
+        let say = row().w_full().h(box_h).pl(BESIDE.0).pt(8.0).radius(l.r10).fill(if used { t.used } else { t.soft }).key("words").label("提交说明").on_press(Do::Words).child(el::el().key("words-text").w((w - 24.0 - BESIDE.0 - BESIDE.1).max(20.0)).h(b.words))
+            .child(if writes { row().size(24.0, 24.0).center().child(self.spin(14.0)) } else { self.button(Sign::Spark, 24.0, l.r6, 15.0, "git-words", "让 AI 写提交说明。用这个会话的模型，会用模型额度", Do::WriteWords) }.pin(None, Some(5.0), Some(5.0), None));
+        let mut e = col().w_full().h(h).child(col().w_full().px(12.0).pt(2.0).pb(8.0).gap(8.0).child(say).child(self.big(r, busy)));
+        let mut used = 2.0 + box_h + 8.0 + l.h34 + 8.0;
+        if let Some(m) = r.midst {
+            let s = if m == "合并" { "正在合并。解决冲突并暂存以后提交，就完成了。".to_owned() } else { format!("正在{m}。解决冲突并暂存以后，在终端里继续或者放弃。") };
+            e = e.child(row().w_full().h(24.0).px(14.0).gap(7.0).child(row().h(20.0).center_y().child(self.sign(Sign::Info, 14.0, t.warn))).child(self.small(s, t.dim)));
+            used += 24.0;
+        }
+        let v = lines(r, &b.shut);
+        if v.is_empty() { return e.child(col().w_full().grow(1.0).px(16.0).pt(4.0).child(self.small("没有更改", t.faint))); }
+        // Only those in sight are there.
+        let at = b.files.at;
+        let from = ((at / FILE).max(0.0) as usize).min(v.len());
+        let to = (from + ((h - used).max(0.0) / FILE) as usize + 2).min(v.len());
+        e.child(col().w_full().grow(1.0).key("files").px(8.0).scroll(at).child(el::el().h(from as f32 * FILE)).children(v[from..to].iter().map(|n| match n { Line::Head(g, n) => self.head_of(*g, *n), Line::File(g, f) => self.changed(*g, f, w) })).child(el::el().h((v.len() - to) as f32 * FILE + 6.0)))
+    }
+    /// The large button, with what else it could be beside it.
+    fn big(&self, r: &Repo, busy: Option<&'static str>) -> El {
+        let (l, t, b) = (&self.look, &self.tone, &self.panel.bench);
+        let n = next(r, b.amend);
+        let written = !self.words.edit.text.trim().is_empty() || r.midst == Some("合并");
+        let (word, sign, on) = match n {
+            Next::Commit(0) => ("提交".into(), Sign::Tick, written), Next::Commit(n) => (format!("提交 {n} 个文件"), Sign::Tick, written), Next::Amend => ("修补上次提交".into(), Sign::Tick, true),
+            Next::Settle(n) => (format!("先解决 {n} 个冲突"), Sign::Bad, false), Next::Push(n) => (format!("推送 {n} 个提交"), Sign::Send, true), Next::Publish => ("发布分支".into(), Sign::Send, true),
+            Next::Sync(..) => ("同步更改".into(), Sign::Sync, true), Next::Pull(n) => (format!("拉取 {n} 个提交"), Sign::End, true), Next::Nothing => ("提交".into(), Sign::Tick, false),
+        };
+        let on = on && busy.is_none();
+        let off = matches!(n, Next::Settle(_) | Next::Nothing) || busy.is_some();
+        let (ink, over) = if on { (t.on, a(t.on, 0.1)) } else { (if off { t.faint } else { t.ink }, t.over) };
+        let hot = !off && self.hot == "git-commit" && self.menu.is_none();
+        let e = row().w_full().h(l.h34).radius(l.r10).fill(match (on, hot) { (true, false) => t.accent, (true, true) => mix(t.accent, t.on, 0.1), (_, true) => t.press, _ => t.soft });
+        let go = row().key("git-commit").label(&*word).grow(1.0).h_full().gap(7.0).center().radius(l.r10);
+        let go = if let Some(b) = busy { go.child(self.spin(14.0)).child(self.t(b, t.dim)) } else { go.child(self.sign(sign, 15.0, ink)).child(self.t(word, ink)) };
+        let go = if off { go } else { go.on_press(Do::Git(Go::Next)) };
+        let e = e.child(go);
+        if b.amend { return e.child(row().key("git-unamend").label("不修补了").hint("不修补了，写新的提交").size(34.0, l.h34).center().radius(l.r10).hover(over).on_press(Do::Git(Go::Unamend)).child(self.sign(Sign::Close, 13.0, ink))); }
+        e.child(row().h_full().center_y().child(el::el().size(1.0, 18.0).fill(a(ink, 0.2)))).child(row().key("git-ways").label("其他提交方式").hint("其他提交方式").size(33.0, l.h34).center().radius(l.r10).fill(if self.is_open("git-ways") { over } else { [0; 4] }).hover(over).on_press(Do::Git(Go::Ways)).child(self.sign(Sign::Down, 13.0, ink)))
+    }
+    fn head_of(&self, g: Group, n: usize) -> El {
+        let (l, t) = (&self.look, &self.tone);
+        let k = g as u8;
+        let (key, add, take, drop) = (format!("g-{k}"), format!("ga-{k}"), format!("gt-{k}"), format!("gd-{k}"));
+        let hot = self.git.busy.is_none() && [&key, &add, &take, &drop].iter().any(|k| **k == self.hot);
+        let mut e = row().key(&*key).label(g.name()).w_full().h(FILE).pl(6.0).pr(8.0).gap(4.0).radius(l.r6 + 2.0).center_y().fill(if hot && self.hot != key { t.over } else { [0; 4] }).hover(t.over).on_press(Do::Git(Go::Fold(g)))
+            .child(self.sign(if self.panel.bench.shut.contains(&g) { Sign::Right } else { Sign::Below }, 12.0, t.faint)).child(self.small(g.name(), t.dim).bold().grow(1.0));
+        if hot {
+            if g == Group::Files { e = e.child(self.go(Sign::Undo, &drop, "放弃全部更改…", Go::All(g, Deed::Drop))); }
+            e = e.child(if g == Group::Staged { self.go(Sign::Minus, &take, "全部取消暂存", Go::All(g, Deed::Unstage)) } else { self.go(Sign::Plus, &add, "全部暂存", Go::All(g, Deed::Stage)) });
+        }
+        e.child(self.small(n.to_string(), t.faint))
+    }
+    fn changed(&self, g: Group, f: &File, w: f32) -> El {
+        let (l, t, b) = (&self.look, &self.tone, &self.panel.bench);
+        let k = g as u8;
+        let (key, open, drop, put) = (format!("f{k}-{}", f.path), format!("fo{k}-{}", f.path), format!("fd{k}-{}", f.path), format!("fp{k}-{}", f.path));
+        let of = Of { commit: None, staged: g == Group::Staged, path: f.path.clone() };
+        let hot = [&key, &open, &drop, &put].iter().any(|k| **k == self.hot);
+        let (n, d) = apart(&f.path);
+        let lit = b.picked.contains(&of);
+        let (full, d) = (d, self.folder(n, d, w - 140.0));
+        let at = b.at.as_ref() == Some(&of) && self.focus == Focus::Git;
+        let mut e = row().key(&*key).label(n).w_full().h(FILE).pl(20.0).pr(8.0).gap(7.0).radius(l.r6 + 2.0).center_y().fill(if lit { a(t.ink, 0.13) } else if hot && self.hot != key { t.over } else { [0; 4] }).hover(if lit { [0; 4] } else { t.over }).on_press(Do::See(of.clone()))
+            .child(self.logo(&f.path, 16.0)).child(row().grow(1.0).gap(7.0).center_y().child(text(n, l.t3, if f.how == How::Gone { t.dim } else { t.ink }).cut(Cut::Middle)).children((!d.is_empty()).then(|| text(d, l.t4, t.faint).cut(Cut::Path))));
+        // Where it is can still be found out then.
+        if d.len() < full.len() { e = e.hint(f.path.clone()); }
+        if at && !lit { e = e.border(a(t.ink, 0.3)); }
+        if hot && self.git.busy.is_none() {
+            let mut v = vec![];
+            if f.how != How::Gone && !f.path.ends_with('/') { v.push(self.go(Sign::Out, &open, "打开文件", Go::Open(of.clone()))); }
+            if g == Group::Files { v.push(self.go(Sign::Undo, &drop, "放弃更改…", Go::One(of.clone(), Deed::Drop))); }
+            v.push(if g == Group::Staged { self.go(Sign::Minus, &put, "取消暂存", Go::One(of, Deed::Unstage)) } else { self.go(Sign::Plus, &put, if g == Group::Torn { "暂存，表示冲突已经解决" } else { "暂存" }, Go::One(of, Deed::Stage)) });
+            e = e.child(row().center_y().children(v));
+        } else { e = e.children(self.count_of(f.lines)); }
+        e.child(self.letter(f))
+    }
+
+    // ---------- The history ----------
+
+    /// How many lanes there's room for, and whether there are others.
+    fn lanes(&self, w: f32) -> (usize, bool) { let (n, most) = (self.panel.bench.lanes, if w < 340.0 { 4 } else if w < 460.0 { 5 } else { 7 }); (n.min(most), n > most) }
+    /// How far from the edge what's written begins.
+    fn inset(&self, w: f32) -> f32 { 4.0 + self.lanes(w).0 as f32 * LANE + 6.0 }
+    /// How much of an open commit is below it.
+    fn below(&self, id: &str) -> f32 {
+        let n = match self.git.inside.get(id) { Some(Some(v)) => v.len().max(1), _ => 1 };
+        self.whole(self.panel.bench.tall.get(id).map_or(0.0, |t| t.0) + n as f32 * LEAF + 24.0)
+    }
+    /// How high up in the list a commit is.
+    fn top_of(&self, i: usize) -> f32 { i as f32 * self.whole(COMMIT) + self.panel.bench.opens.iter().filter(|o| o.0 < i).map(|o| self.below(&o.1)).sum::<f32>() }
+    /// The commit that's this far down.
+    fn commit_at(&self, y: f32) -> usize {
+        let one = self.whole(COMMIT);
+        let mut off = 0.0;
+        for (i, id) in &self.panel.bench.opens {
+            let more = self.below(id);
+            if y < (*i + 1) as f32 * one + off + more { return (((y - off) / one).max(0.0) as usize).min(*i); }
+            off += more;
+        }
+        ((y - off) / one).max(0.0) as usize
+    }
+    fn past(&self, r: &Repo, w: f32, h: f32) -> El {
+        let (l, t, b) = (&self.look, &self.tone, &self.panel.bench);
+        let (low, tall) = (h <= PAST, self.keep.log == Some(1000));
+        let seg = |on: bool, s: &str, hint: &str| row().key(if on { "log-every" } else { "log-own" }).label(s).hint(hint).h(22.0).px(8.0).center_y().radius(l.r6).fill(if self.git.wide == on { a(t.ink, 0.1) } else { [0; 4] }).hover(if self.git.wide == on { [0; 4] } else { t.over }).on_press(Do::Git(Go::Every(on))).child(self.small(s, if self.git.wide == on { t.ink } else { t.dim }));
+        let mut head = row().w_full().h(PAST - 1.0).pl(8.0).pr(8.0).gap(4.0).center_y()
+            .child(row().grow(1.0).child(row().key("log-fold").label("历史").hint(if low { "展开历史" } else { "收起历史" }).h(26.0).pl(6.0).pr(8.0).gap(4.0).radius(l.r6 + 2.0).center_y().hover(t.over).on_press(Do::Git(Go::Low)).child(self.sign(if low { Sign::Right } else { Sign::Below }, 12.0, t.faint)).child(self.t("历史", t.ink)).children((!r.log.is_empty()).then(|| self.small(format!(" {}{}", r.log.len(), if r.more { "+" } else { "" }), t.faint)))));
+        if !low { head = head.child(row().padding(2.0).radius(l.r6 + 2.0).fill(t.soft).child(seg(true, "全部分支", "所有分支和标签的提交")).child(seg(false, "当前分支", "当前分支和它在远程的提交"))).child(self.button(if tall { Sign::Below } else { Sign::Up }, 26.0, l.r6, 13.0, "log-tall", if tall { "还原" } else { "历史占满整页" }, Do::Git(Go::Tall))); }
+        let on = self.hot == "git-split" || self.splits();
+        let grip = row().key("git-split").pin(Some(0.0), Some(-5.0), Some(0.0), None).h(10.0).center_y().on_press(Do::Git(Go::Split)).child(el::el().w_full().h(if on { 2.0 } else { 0.0 }).fill(a(t.ink, 0.28)));
+        let e = col().w_full().h(h).child(el::el().w_full().h(1.0).fill(t.line)).child(head);
+        if low { return e.child(grip); }
+        let h = h - PAST;
+        if r.log.is_empty() { return e.child(self.nothing("还没有提交", None)).child(grip); }
+        let (one, n) = (self.whole(COMMIT), r.log.len());
+        let (at, all) = (b.log.at, self.top_of(n));
+        let from = self.commit_at(at).min(n - 1);
+        let mut y = self.top_of(from);
+        let mut v = vec![el::el().h(y)];
+        let mut i = from;
+        while i < n && y < at + h {
+            let c = &r.log[i];
+            v.push(self.commit(c, w, one));
+            y += one;
+            if b.opens.iter().any(|o| o.0 == i) { v.push(self.opened(c, w, (at - y).max(0.0), h)); y += self.below(&c.id); }
+            i += 1;
+        }
+        v.push(el::el().h((all - y).max(0.0)));
+        if r.more { v.push(row().w_full().h(FILE).pl(self.inset(w)).center_y().child(self.small("正在读取更早的提交", t.faint))); }
+        e.child(col().w_full().h(h).key("log").px(8.0).pb(6.0).scroll(at).children(v)).child(grip)
+    }
+    /// What points to a commit: two at most, or one where there's little room, and how many more there are.
+    fn chips(&self, c: &Commit, w: f32) -> Vec<El> {
+        let (l, t) = (&self.look, &self.tone);
+        let (all, most, long) = (marks(&c.refs), if w < 420.0 { 1 } else { 2 }, if w < 420.0 { 12 } else { 20 });
+        let chip = |fill: Color| row().h(18.0).px(6.0).gap(4.0).radius(l.r6 * 0.8).center_y().fill(fill);
+        let mut v: Vec<El> = all.iter().take(most).map(|(r, far)| {
+            let (ink, fill) = if r.kind == RefKind::Now { (t.link, a(t.accent, 0.2)) } else { (t.dim, t.soft) };
+            let s = match r.kind { RefKind::Tag => Sign::Tag, RefKind::Far => Sign::Web, _ => Sign::Branch };
+            chip(fill).child(self.sign(s, 11.0, ink)).child(self.small(cropped(&r.name, long), ink)).children(far.then(|| self.sign(Sign::Web, 11.0, a(ink, ink[3] as f32 / 255.0 * 0.8))))
+        }).collect();
+        if all.len() > most { v.push(chip(t.soft).child(self.small(format!("+{}", all.len() - most), t.dim))); }
+        v
+    }
+    fn commit(&self, c: &Commit, w: f32, h: f32) -> El {
+        let (l, t) = (&self.look, &self.tone);
+        let sum = self.git.sums.get(&c.id);
+        let mut about = row().w_full().h(18.0).gap(5.0).center_y().child(self.small(cropped(&c.who, if w < 420.0 { 8 } else { 18 }), t.faint)).child(self.small(format!("· {}", ago(c.at)), t.faint));
+        if let Some((n, p, m)) = sum { about = about.child(self.small(format!("· {n} 个文件"), t.faint)).children(self.count_of(Some((*p, *m)))); }
+        row().key(format!("c-{}", c.id)).label(&*c.title).hint(if c.body.is_empty() && crate::panel::about(&c.title, l.t3) * 0.9 < w - self.inset(w) - 24.0 - if c.refs.is_empty() { 0.0 } else { 110.0 } { String::new() } else { brief(c) }).w_full().h(h).pl(self.inset(w)).pr(8.0).radius(l.r6 + 2.0).center_y().hover(t.over).on_press(Do::Git(Go::Unfold(c.id.clone())))
+            .child(col().grow(1.0).child(row().w_full().h(21.0).gap(5.0).center_y().child(text(if c.title.is_empty() { "（没有说明）" } else { &c.title }, l.t3, if c.parents.len() > 1 { t.dim } else { t.ink }).cut(Cut::End).grow(1.0)).children(self.chips(c, w))).child(about))
+    }
+    /// All there is to know about a commit but for its files. `title` is whether that has to be said again, as it had no room.
+    fn about(&self, c: &Commit, w: f32, title: bool) -> El {
+        let (l, t) = (&self.look, &self.tone);
+        let id = &c.id[..c.id.len().min(12)];
+        let line = |name: &str, e: Vec<El>| row().w_full().h(22.0).gap(8.0).center_y().child(row().w(l.t4 * 3.2).child(self.small(name, t.faint))).children(e);
+        let mut e = col().w_full();
+        let words = |s: &str, size: f32, c: Color| text(s, size, c).cut(Cut::Wrap(400)).line(size * 1.5).w_full();
+        if title { e = e.child(words(&c.title, l.t3, t.ink).pb(if c.body.is_empty() { 6.0 } else { 0.0 })); }
+        if !c.body.is_empty() { e = e.child(words(&c.body, l.t4, t.dim).pt(if title { 6.0 } else { 0.0 }).pb(8.0)); }
+        e = e.child(line("提交", vec![text(id, l.t4, t.dim).mono(), self.go(Sign::Copy, &format!("ch-{}", c.id), "复制提交号", Go::Copy(c.id.clone()))]))
+            .child(line("作者", vec![self.small(if c.mail.is_empty() { c.who.clone() } else { format!("{} <{}>", c.who, c.mail) }, t.dim)]))
+            .child(line("时间", vec![self.small(crate::view::exact(c.at), t.dim)]));
+        if !c.parents.is_empty() { e = e.child(line("上一个", c.parents.iter().take(3).map(|p| row().key(format!("cp-{}-{p}", c.id)).label("上一个提交").hint("转到这个提交").h(20.0).radius(4.0).center_y().hover(t.over).on_press(Do::Git(Go::To(p.clone()))).child(text(&p[..p.len().min(7)], l.t4, t.dim).mono())).collect())); }
+        let all = marks(&c.refs);
+        if all.len() > if w < 420.0 { 1 } else { 2 } || all.iter().any(|r| r.0.name.chars().count() > 12) { e = e.child(row().w_full().py(2.0).gap(8.0).child(row().w(l.t4 * 3.2).child(self.small("指向它", t.faint))).child(text(c.refs.iter().map(|r| &*r.name).collect::<Vec<_>>().join("\n"), l.t4, t.dim).cut(Cut::Wrap(12)).line(l.t4 * 1.5).grow(1.0))); }
+        let n = match self.git.inside.get(&c.id) { Some(Some(v)) => Some(v.len()), _ => None };
+        e.child(row().w_full().h(30.0).pt(4.0).center_y().child(self.small(n.map_or("正在读取文件".into(), |n| format!("{n} 个文件")), t.faint).grow(1.0)).children(n.filter(|n| *n > 0).map(|_| self.act_on(None, "全部差异", &format!("cw-{}", c.id), Do::Git(Go::Whole(c.id.clone()))).h(24.0).pr(6.0).pl(6.0))))
+    }
+    /// What's below an open commit, where `past` of it is above what's in sight.
+    fn opened(&self, c: &Commit, w: f32, past: f32, h: f32) -> El {
+        let (l, t) = (&self.look, &self.tone);
+        let (high, title) = self.panel.bench.tall.get(&c.id).copied().unwrap_or((0.0, true));
+        let mut e = col().w_full().px(10.0).py(8.0).radius(l.r10).fill(a(t.ink, 0.045)).child(col().w_full().h(high).child(self.about(c, w, title)));
+        if let Some(Some(v)) = self.git.inside.get(&c.id) {
+            if v.is_empty() { e = e.child(row().h(LEAF).center_y().child(self.small("没有改动文件", t.faint))); }
+            let from = (((past - high - 12.0) / LEAF).max(0.0) as usize).min(v.len());
+            let to = (from + (h / LEAF) as usize + 2).min(v.len());
+            e = e.child(el::el().h(from as f32 * LEAF)).children(v[from..to].iter().map(|f| {
+                let (n, d) = apart(&f.path);
+                let d = self.folder(n, d, w - self.inset(w) - 145.0);
+                row().key(format!("cf-{}-{}", c.id, f.path)).label(n).w_full().h(LEAF).px(4.0).gap(7.0).radius(l.r6).center_y().hover(t.over).on_press(Do::See(Of { commit: Some(c.id.clone()), staged: false, path: f.path.clone() }))
+                    .child(self.logo(&f.path, 15.0)).child(row().grow(1.0).gap(7.0).center_y().child(text(n, l.t3, t.ink).cut(Cut::Middle)).children((!d.is_empty()).then(|| text(d, l.t4, t.faint).cut(Cut::Path)))).children(self.count_of(f.lines)).child(self.letter(f))
+            })).child(el::el().h((v.len() - to) as f32 * LEAF));
+        }
+        let all = self.below(&c.id);
+        col().w_full().h(all).pl(self.inset(w)).pb(8.0).child(e.h(all - 8.0))
+    }
+
+    // ---------- Before and after it's drawn ----------
+
+    /// Has everything that depends on what was found, on text or on how wide it is known before the page is made.
+    pub fn bench_ready(&mut self, p: &mut Painter, letters: Letters) {
+        if !self.has_git() { return; }
+        if self.panel.bench.age != self.git.age { self.renewed(); }
+        let (w, k) = (self.panel_wide(), self.k);
+        let b = &mut self.panel.bench;
+        if self.git.busy.is_none() { b.since = None; } else if b.since.is_none() { b.since = Some(Instant::now()); }
+        b.words = self.words.fit(p, k, (w - 24.0 - BESIDE.0 - BESIDE.1).max(20.0), letters).clamp(letters.line, letters.line * LINES);
+        let of = (w.to_bits(), k.to_bits());
+        if b.tall_of != of { (b.tall_of, b.tall) = (of, HashMap::new()); }
+        let missing: Vec<usize> = b.opens.iter().filter(|o| !b.tall.contains_key(&o.1)).map(|o| o.0).collect();
+        for i in missing {
+            let Some(c) = self.git.repo().and_then(|r| r.log.get(i)) else { continue };
+            let chips: f32 = self.chips(c, w).iter().map(|e| e.wide(p, k, 1e4) + 5.0).sum();
+            let st = Style { size: (self.look.t3 * k * 64.0) as i32, bold: false, mono: false };
+            let title = p.line(&c.title, st).width / k > w - 24.0 - self.inset(w) - chips;
+            let high = self.about(c, w, title).high(p, k, w - 16.0 - self.inset(w) - 20.0).ceil();
+            let id = c.id.clone();
+            self.panel.bench.tall.insert(id, (high, title));
+        }
+        // It may have become less, and what's made is what's in sight.
+        let (files, log) = self.git.repo().map_or((0.0, 0.0), |r| (lines(r, &self.panel.bench.shut).len() as f32 * FILE + 6.0, self.top_of(r.log.len()) + if r.more { FILE } else { 0.0 } + 6.0));
+        let b = &mut self.panel.bench;
+        for (s, all) in [(&mut b.files, files), (&mut b.log, log)] { s.fit(s.view, all); }
+    }
+    /// Something else was found: what was known of the old one goes, and the rest finds its place in it.
+    fn renewed(&mut self) {
+        let b = &mut self.panel.bench;
+        b.age = self.git.age;
+        let Some(r) = self.git.repo() else { (b.rows, b.opens, b.lanes, b.of) = (vec![], vec![], 0, 0); b.picked.clear(); return };
+        let mut h = DefaultHasher::new();
+        for c in &r.log { (&c.id, c.refs.first().is_some_and(|f| f.kind == RefKind::Now)).hash(&mut h); }
+        if b.of != h.finish() || b.rows.len() != r.log.len() { b.of = h.finish(); b.rows = graph::rows(&r.log); b.lanes = lanes::wide(&b.rows); }
+        b.tall.clear();
+        let there: HashSet<Of> = lines(r, &[]).iter().filter_map(Line::of).collect();
+        b.picked.retain(|o| there.contains(o));
+        if b.at.as_ref().is_some_and(|o| !there.contains(o)) {
+            // Once it's gone from where it was, the keys go on with the next one there.
+            b.at = b.near.0.filter(|g| !b.shut.contains(g)).and_then(|g| { let v = group(r, g); let f = v.get(b.near.1).or(v.last())?; Line::File(g, f).of() }).or_else(|| lines(r, &b.shut).iter().find_map(Line::of));
+            if b.picked.is_empty() { b.picked.extend(b.at.clone()); b.from.clone_from(&b.at); }
+        }
+        if b.amend && r.log.iter().find(|c| c.id == r.head).is_none_or(|c| !c.here) { b.amend = false; }
+        self.open_ones();
+    }
+    /// Where the commits are that are open.
+    fn open_ones(&mut self) {
+        let v = &self.git.inside;
+        let mut o: Vec<(usize, String)> = if v.is_empty() { vec![] } else { self.git.repo().map_or(vec![], |r| r.log.iter().enumerate().filter(|(_, c)| v.contains_key(&c.id)).map(|(i, c)| (i, c.id.clone())).collect()) };
+        o.sort();
+        self.panel.bench.opens = o;
+    }
+    /// The files of a commit have come.
+    pub fn files_came(&mut self) { self.panel.bench.tall.clear(); }
+    /// Draws the lines over the rows, and has what's missing in sight found out. Says when something has to be looked at again.
+    pub fn bench_drawn(&mut self, p: &mut Painter) -> Option<Duration> {
+        if !self.has_git() { return None; }
+        let mut again = None;
+        for log in [false, true] {
+            let Some((h, all)) = self.seen(if log { "log" } else { "files" }).map(|e| (e.rect[3], e.content)) else { continue };
+            let s = if log { &mut self.panel.bench.log } else { &mut self.panel.bench.files };
+            let was = s.at;
+            s.fit(h, all);
+            if s.at != was { again = Some(Duration::ZERO); }
+        }
+        if let Some(s) = self.panel.bench.since { let e = s.elapsed(); if e < LONG { again = Some(again.unwrap_or(LONG).min(LONG - e)); } }
+        let (r, at) = self.seen("log").map(|e| (e.rect, e.scroll.unwrap_or(0.0)))?;
+        let Some(repo) = self.git.repo() else { return again };
+        let (k, w, b) = (self.k, self.panel_wide(), &self.panel.bench);
+        let (n, first) = (self.lanes(w), self.commit_at(at));
+        let one = (COMMIT * k).round() as i32;
+        let (x, mut y) = (((r[0] + 8.0 + 4.0) * k).round() as i32, ((r[1] - at + self.top_of(first)) * k).round() as i32);
+        let clip = p.clip;
+        p.clip = [r[0] * k, r[1] * k, (r[0] + r[2]) * k, (r[1] + r[3]) * k].map(f32::round);
+        let (quads, colors) = (p.quads.len(), lanes::colors(&self.tone));
+        let (mut i, mut ids) = (first, vec![]);
+        while let (Some(c), Some(l)) = (repo.log.get(i), b.rows.get(i)) {
+            if y as f32 >= p.clip[3] { break; }
+            let more = if b.opens.iter().any(|o| o.0 == i) { (self.below(&c.id) * k).round() as i32 } else { 0 };
+            lanes::draw(p, &self.signs, k, l, [x, y, one, more], n, &colors, Dot { now: c.id == repo.head, here: c.here && !repo.remotes.is_empty() });
+            ids.push(c.id.clone());
+            y += one + more;
+            i += 1;
+        }
+        // A long line fades bit by bit, as what's written beside it does.
+        let v = p.quads.split_off(quads);
+        for q in v {
+            let near = |y: f32| y < p.clip[1] + 34.0 * k || y > p.clip[3] - 34.0 * k;
+            let [x, mut y, w, h] = q.rect;
+            let end = (y + h).min(p.clip[3] + 1.0);
+            if h < 8.0 || q.radius > 0.0 || !(near(y) || near(end)) || q.uv != [0.0; 4] { p.quads.push(q); continue; }
+            y = y.max(p.clip[1] - 1.0);
+            while y < end { let part = (if near(y) { 3.0 } else { (p.clip[3] - 34.0 * k - y).ceil().max(3.0) }).min(end - y); p.quads.push(qingqi::paint::Quad { rect: [x, y, w, part], ..q }); y += part; }
+        }
+        crate::menu::fade(&mut p.quads[quads..], r.map(|v| v * k), (b.log.at > 0.5, b.log.at < b.log.most() - 0.5), k);
+        p.clip = clip;
+        let near = i + 40 >= repo.log.len();
+        self.git.sum(&ids.iter().map(|s| &**s).collect::<Vec<_>>());
+        if near { self.git.more(); }
+        again
+    }
+    /// Moves the edge between the changes and the history to here.
+    pub fn split_to(&mut self, y: f32) { if let Some(r) = self.rect("git-rest") { self.keep.log = Some(shared(r[3], r[1] + r[3] - y)); } }
+    pub fn split_at(&self) -> f32 { self.rect("git-rest").map_or(0.0, |r| r[1] + split(r[3], self.keep.log).0) }
+
+    // ---------- What's done ----------
+
+    /// The keys are for the list of files, or for how one of them has changed.
+    pub fn in_git(&self) -> bool { self.focus == Focus::Git && self.dialog.is_none() && self.picker.is_none() && self.has_out() && (self.panel.tab == Tab::Git || self.panel.tab == Tab::File && self.panel.leaf.is_some() && self.panel.from == Some(Tab::Git)) }
+    /// Has this file chosen too, or no more, or all from the one before to this.
+    pub fn pick_file(&mut self, of: Of, range: bool) {
+        self.focus = Focus::Git;
+        let Some(r) = self.git.repo() else { return };
+        let b = &mut self.panel.bench;
+        b.near = place_of(r, &of);
+        let v: Vec<Option<Of>> = lines(r, &b.shut).iter().map(Line::of).collect();
+        let place = |o: &Of| v.iter().position(|l| l.as_ref() == Some(o));
+        let Some(i) = place(&of) else { return };
+        if range && let Some(j) = b.from.as_ref().and_then(place) { b.picked = v[i.min(j)..=i.max(j)].iter().flatten().cloned().collect(); }
+        else if let Some(j) = b.picked.iter().position(|o| *o == of) { b.picked.remove(j); b.from = Some(of.clone()); }
+        else { b.picked.push(of.clone()); b.from = Some(of.clone()); }
+        b.at = Some(of);
+    }
+    /// Only this one is chosen.
+    pub fn only_file(&mut self, of: &Of) { self.panel.bench.picked.clear(); self.panel.bench.from = None; self.pick_file(of.clone(), false); }
+    /// The files that something done with this one is done with.
+    fn those(&self, of: &Of) -> Vec<File> {
+        let Some(r) = self.git.repo() else { return vec![] };
+        let b = &self.panel.bench;
+        let many: HashSet<&str> = if b.picked.contains(of) { b.picked.iter().filter(|o| o.staged == of.staged).map(|o| &*o.path).collect() } else { [&*of.path].into() };
+        let v: &[&[File]] = if of.staged { &[&r.staged] } else { &[&r.torn, &r.files] };
+        v.iter().flat_map(|v| v.iter()).filter(|f| many.contains(&*f.path)).cloned().collect()
+    }
+    fn ask(&mut self, title: impl Into<String>, about: impl Into<String>, yes: &'static str, bad: bool, always: bool, then: Op) { self.dialog = Some(Dialog::Git { title: title.into(), about: about.into(), yes, bad, always, then }); }
+    /// Has git do something, as the user has said so.
+    pub fn git_do(&mut self, op: Op) {
+        if let Op::Commit { text, .. } = &op { self.panel.bench.sent = text.clone(); }
+        if op == Op::Undo { self.panel.bench.keeps = !self.words.edit.text.trim().is_empty(); }
+        self.git.act(op);
+    }
+    fn deed(&mut self, v: Vec<File>, d: Deed) {
+        if v.is_empty() { return; }
+        match d {
+            Deed::Stage => self.git_do(Op::Stage(v)),
+            Deed::Unstage => self.git_do(Op::Unstage(v)),
+            Deed::Drop => {
+                if v.iter().any(|f| f.how == How::Torn) { return self.tell("先解决冲突，再放弃更改"); }
+                let new = v.iter().filter(|f| f.how == How::New).count();
+                let (title, about) = match &v[..] {
+                    [f] => ("放弃这个文件的更改？".into(), format!("{} 会{}。", f.path, if new > 0 { "移到回收站" } else { "恢复成暂存的或者上一次提交的内容，不能撤销" })),
+                    v if new == v.len() => (format!("放弃 {} 个新文件？", v.len()), "它们会移到回收站。".into()),
+                    v => (format!("放弃 {} 个文件的更改？", v.len()), format!("它们会恢复成暂存的或者上一次提交的内容，不能撤销。{}", if new > 0 { format!("其中 {new} 个新文件会移到回收站。") } else { String::new() })),
+                };
+                self.ask(title, about, "放弃更改", true, false, Op::Drop(v));
             }
         }
-        e
     }
-    fn commit(&self, c: &Commit) -> El {
-        let (l, t) = (&self.look, &self.tone);
-        let open = self.git.inside.contains_key(&c.id);
-        row().key(format!("c-{}", c.id)).label(&*c.title).w_full().h(COMMIT).px(10.0).gap(8.0).radius(l.r10).center_y().hover(t.over).on_press(Do::Unfold(c.id.clone()))
-            .child(col().grow(1.0).child(text(c.title.as_str(), l.t3, t.ink).cut(Cut::End))
-                .child(row().pt(2.0).gap(8.0).center_y().child(text(&c.id[..c.id.len().min(7)], l.t4, mix(t.link, t.dim, 0.3)).mono()).child(self.small(ago(c.at), t.dim)).child(self.small(c.who.as_str(), t.faint))))
-            .child(self.sign(if open { Sign::Below } else { Sign::Right }, 12.0, t.faint))
+    /// Everything in a group, but for what looks like it holds a secret: that has to be prepared by itself.
+    fn all_of(&mut self, g: Group, d: Deed) {
+        let Some(r) = self.git.repo() else { return };
+        let mut v = group(r, g).to_vec();
+        if d == Deed::Stage {
+            let shut = Git::risky(&v);
+            v.retain(|f| !shut.contains(&f.path));
+            if !shut.is_empty() { self.tell(format!("没有暂存 {}：名字像密钥，要暂存就单独暂存它", some(&shut))); }
+        }
+        self.deed(v, d);
+    }
+    fn commit_by(&mut self, way: Way) {
+        let Some(r) = self.git.repo() else { return };
+        if self.git.busy.is_some() { return; }
+        let text = self.words.edit.text.trim().to_owned();
+        let last = r.log.iter().find(|c| c.id == r.head);
+        if !r.torn.is_empty() { let n = r.torn.len(); return self.tell(format!("先解决 {n} 个冲突，再提交")); }
+        let amend = way == Way::Amend || self.panel.bench.amend;
+        if amend {
+            let Some(c) = last else { return self.tell("还没有提交") };
+            if !c.here { return self.tell("上一个提交已经推送，不能修改"); }
+            if text.is_empty() {
+                // What was read of it may not be all.
+                if c.body.len() > 8000 { return self.tell("上次的说明太长，请在终端里修改"); }
+                let s = said(c);
+                self.words.set(&s);
+                (self.panel.bench.amend, self.focus) = (true, Focus::Words);
+                return;
+            }
+        }
+        let merges = r.midst == Some("合并");
+        if text.is_empty() && !merges { self.focus = Focus::Words; return self.tell("先写提交说明"); }
+        let (mut all, mut shut) = (None, vec![]);
+        if r.staged.is_empty() && !amend && !merges {
+            if r.files.is_empty() { return self.tell("没有要提交的更改"); }
+            shut = Git::risky(&r.files);
+            let v: Vec<File> = r.files.iter().filter(|f| !shut.contains(&f.path)).cloned().collect();
+            if v.is_empty() { return self.tell(format!("{} 的名字像密钥，要提交就先单独暂存它", some(&shut))); }
+            all = Some(v);
+        }
+        let then = match way { Way::Push => Then::Push, Way::Sync => Then::Sync, _ => Then::Nothing };
+        let to = if then == Then::Nothing { None } else { let Some(t) = r.goes() else { return self.tell("还没有添加远程仓库") }; Some(t) };
+        let asks = all.is_some() && !self.keep.takes;
+        let mut about = if asks { String::from("没有暂存的更改。要暂存全部更改并直接提交吗？") } else { String::new() };
+        if asks && !shut.is_empty() { about += &format!("\n{} 的名字像密钥，不会放进去。", some(&shut)); }
+        if let Some(to) = &to { about += &format!("{}提交以后{}推送到 {to}，其他人可以看到。", if about.is_empty() { "" } else { "\n" }, if then == Then::Sync { "先拉取远程的提交，再" } else { "" }); }
+        let op = Op::Commit { text, all, amend, then };
+        match then { Then::Nothing if !asks => self.git_do(op), Then::Nothing => self.ask("暂存全部更改？", about, "暂存并提交", false, true, op), Then::Push => self.ask("提交并推送？", about, "提交并推送", false, asks, op), Then::Sync => self.ask("提交并同步？", about, "提交并同步", false, asks, op) }
+    }
+    pub fn commit_now(&mut self) { self.commit_by(Way::Commit); }
+    /// A message has come: from the AI, or from a commit that was taken back.
+    pub fn worded(&mut self, s: &str) {
+        if std::mem::take(&mut self.panel.bench.keeps) { return; }
+        // What was there can be had back.
+        self.words.edit.set_selection(0, usize::MAX);
+        self.words.insert(s);
+    }
+    /// It's in a commit now, unless something else was written since.
+    pub fn committed(&mut self) { if self.words.edit.text.trim() == self.panel.bench.sent { self.words.set(""); } self.panel.bench.amend = false; }
+
+    pub fn git_go(&mut self, g: Go, w: &mut Window) {
+        match g {
+            Go::Fold(g) => { let v = &mut self.panel.bench.shut; if let Some(i) = v.iter().position(|o| *o == g) { v.remove(i); } else { v.push(g); } }
+            Go::All(g, d) => self.all_of(g, d),
+            Go::One(of, d) => { let v = self.those(&of); self.near_to(&of); self.deed(v, d); }
+            Go::Open(of) => if let Some(r) = self.git.repo() { let path = r.root.join(&of.path); self.visit(crate::leaf::Go::File { path, spot: None, of: None }, crate::leaf::Step::New(Some(Tab::Git))); },
+            Go::Next => match self.git.repo().map(|r| next(r, self.panel.bench.amend)) {
+                Some(Next::Commit(_)) => self.commit_by(Way::Commit), Some(Next::Amend) => self.commit_by(Way::Amend),
+                Some(Next::Push(_) | Next::Publish) => self.git_go(Go::Push, w), Some(Next::Sync(..)) => self.git_go(Go::Sync, w), Some(Next::Pull(_)) => self.git_go(Go::Pull, w),
+                Some(Next::Settle(_) | Next::Nothing) | None => {}
+            },
+            Go::Way(y) => self.commit_by(y),
+            Go::Unamend => { self.panel.bench.amend = false; self.words.set(""); }
+            Go::Always => { self.keep.takes = true; self.save(); if let Some(Dialog::Git { then, .. }) = self.dialog.take() { self.git_do(then); } }
+            Go::Ways => if let Some(r) = self.git.repo() { let v = ways(r); self.drop("git-ways", qingqi::window::Side::Below, v); },
+            Go::More => if let Some(r) = self.git.repo() { let v = more(r); self.drop("git-more", qingqi::window::Side::Below, v); },
+            Go::Push => if let Some((n, to, new)) = self.git.repo().and_then(|r| r.pushes()) {
+                let about = if n == 0 { "会在远程仓库里新建这个分支，其他人可以看到。".into() } else { format!("会把 {n} 个提交上传到远程仓库{}，其他人可以看到。", if new { "的新分支" } else { "" }) };
+                self.ask(if new { format!("发布分支到 {to}？") } else { format!("推送到 {to}？") }, about, if new { "发布" } else { "推送" }, false, false, Op::Push);
+            } else { self.tell("没有可以推送的提交"); },
+            Go::Pull => if let Some((n, up)) = self.git.repo().map(|r| (r.ahead, r.upstream.clone())) {
+                match up { Some(u) if n > 0 => self.ask(format!("从 {u} 拉取？"), format!("这里还有 {n} 个没推送的提交。远程也有新提交时，两边会合并成一个新的提交，或者照你的 git 设置变基。"), "拉取", false, false, Op::Pull), _ => self.git_do(Op::Pull) }
+            },
+            Go::Sync => if let Some(r) = self.git.repo() {
+                match r.pushes() { Some((n, to, _)) => { let about = format!("{}再把这里的 {n} 个提交推送到 {to}，其他人可以看到。", if r.upstream.is_some() { "先拉取远程的提交，两边都有新提交时会合并，" } else { "" }); self.ask("同步更改？", about, "同步", false, false, Op::Sync) } None => self.git_do(Op::Sync) }
+            },
+            Go::Fetch => self.git_do(Op::Fetch),
+            Go::Undo => if let Some(c) = self.git.repo().and_then(|r| r.log.iter().find(|c| c.id == r.head)) { let about = format!("“{}”里的改动会回到暂存里，文件不变。{}", cropped(&c.title, 60), if self.words.edit.text.trim().is_empty() { "说明会放回输入框。" } else { "" }); self.ask("撤销上次提交？", about, "撤销提交", false, false, Op::Undo); },
+            Go::Every(on) => if self.git.wide != on { self.keep.every = on; self.git.widen(on); self.panel.bench.log.to(0.0); self.save(); },
+            Go::Low => { let low = self.split_at() + PAST + 1.0 >= self.rect("git-rest").map_or(0.0, |r| r[1] + r[3]); self.fold_log(low, 0); }
+            Go::Tall => self.fold_log(self.keep.log == Some(1000), 1000),
+            Go::Split => {}
+            Go::Unfold(id) => { self.git.unfold(&id); self.panel.bench.tall.remove(&id); self.open_ones(); }
+            Go::To(id) => match self.git.repo().and_then(|r| r.log.iter().position(|c| c.id.starts_with(&id))) {
+                Some(i) => { if !self.git.inside.contains_key(&id) { self.git.unfold(&id); self.open_ones(); } let y = self.top_of(i); self.panel.bench.log.to((y - 24.0).max(0.0)); }
+                None => self.tell("那个提交还没有载入，往下滚动会继续载入"),
+            },
+            Go::Copy(s) => { w.copy_text(&s); self.tell("已复制"); }
+            Go::From(id) => { self.name = qingqi::edit::TextEdit::default(); self.dialog = Some(Dialog::BranchAt(id)); }
+            Go::Whole(id) => self.act(Do::See(Of { commit: Some(id), ..Of::default() }), w),
+        }
+    }
+    /// Brings both parts back, or folds one of them.
+    fn fold_log(&mut self, back: bool, to: u16) {
+        if back { self.keep.log = self.panel.bench.was.take().filter(|w| (1..1000).contains(w)); } else { if self.keep.log.is_none_or(|l| (1..1000).contains(&l)) { self.panel.bench.was = self.keep.log; } self.keep.log = Some(to); }
+        self.save();
+    }
+    /// The keys go on from here once it's gone.
+    fn near_to(&mut self, of: &Of) { if let Some(r) = self.git.repo() { let b = &mut self.panel.bench; if b.at.is_some() { (b.at, b.near) = (Some(of.clone()), place_of(r, of)); } } }
+    /// Goes on by so many files, and brings that one into sight.
+    fn step_file(&mut self, by: isize, range: bool) -> Option<Of> {
+        let r = self.git.repo()?;
+        let v: Vec<Option<Of>> = lines(r, &self.panel.bench.shut).iter().map(Line::of).collect();
+        let files: Vec<usize> = v.iter().enumerate().filter(|l| l.1.is_some()).map(|l| l.0).collect();
+        let now = self.panel.bench.at.as_ref().and_then(|a| files.iter().position(|i| v[*i].as_ref() == Some(a)));
+        let to = now.map_or(if by == isize::MAX { files.len().checked_sub(1)? } else { 0 }, |n| (n as isize).saturating_add(by).clamp(0, files.len() as isize - 1) as usize);
+        let i = *files.get(to)?;
+        let of = v[i].clone()?;
+        if range { if self.panel.bench.from.is_none() { self.panel.bench.from = self.panel.bench.at.clone(); } self.pick_file(of.clone(), true); } else { self.only_file(&of); }
+        // The name of its group is above the first one.
+        self.panel.bench.files.show(i as f32 * FILE, FILE, FILE);
+        Some(of)
+    }
+    /// What the keys do in the list of files. False if that's for others.
+    pub fn git_key(&mut self, k: &Key, m: Mods, w: &mut Window) -> bool {
+        let list = self.panel.tab == Tab::Git;
+        let at = self.panel.bench.at.clone();
+        let screen = ((self.panel.bench.files.view / FILE) as isize - 1).max(1);
+        match k {
+            Key::Up | Key::Down if !m.alt && !m.ctrl => { let to = self.step_file(if *k == Key::Up { -1 } else { 1 }, m.shift && list); if !list && let Some(of) = to { self.act(Do::See(of), w); } }
+            Key::PageUp | Key::PageDown if list => { self.step_file(if *k == Key::PageUp { -screen } else { screen }, m.shift); }
+            Key::Home if list => { self.step_file(isize::MIN, m.shift); }
+            Key::End if list => { self.step_file(isize::MAX, m.shift); }
+            Key::Enter if list && m.ctrl => self.commit_now(),
+            Key::Enter if list => if let Some(of) = at { self.act(Do::See(of), w); },
+            Key::Text(s) if s == " " && list => if let Some(of) = at { let d = if of.staged { Deed::Unstage } else { Deed::Stage }; self.git_go(Go::One(of, d), w); },
+            Key::Delete if list => if let Some(of) = at.filter(|o| !o.staged) { self.git_go(Go::One(of, Deed::Drop), w); },
+            Key::Command('a') if list => if let Some(r) = self.git.repo() { let v = lines(r, &self.panel.bench.shut).iter().filter_map(Line::of).filter(|o| at.as_ref().is_none_or(|a| a.staged == o.staged)).collect(); self.panel.bench.picked = v; },
+            Key::Escape if !list => self.act(Do::Shut, w),
+            Key::Escape if !self.panel.bench.picked.is_empty() => self.panel.bench.picked.clear(),
+            Key::Escape if !self.panel.over => self.focus = Focus::Say,
+            _ => return false,
+        }
+        true
+    }
+    /// What can be done with the file that was pressed, and all those chosen with it.
+    pub fn file_menu(&mut self, of: &Of) -> Vec<Row> {
+        if of.commit.is_none() && !self.panel.bench.picked.contains(of) { self.only_file(of); }
+        let Some(root) = self.git.repo().map(|r| r.root.clone()) else { return vec![] };
+        let v = if of.commit.is_some() { self.git.file(of).cloned().into_iter().collect() } else { self.those(of) };
+        let Some(f) = v.iter().find(|f| f.path == of.path) else { return vec![] };
+        let (p, many) = (root.join(&f.path), if v.len() > 1 { format!(" {} 个文件", v.len()) } else { String::new() });
+        let go = |s: String, sign: Sign, g: Go| entry(s, sign, Cmd::Do(Do::Git(g)));
+        let mut o = vec![entry("打开更改", Sign::Diff, Cmd::Do(Do::See(of.clone())))];
+        o.push(with(go("打开文件".into(), Sign::Out, Go::Open(of.clone())), |e| e.off = !p.is_file()));
+        if let Some(d) = p.ancestors().skip(1).find(|d| d.is_dir()) { o.push(entry("打开所在目录", Sign::Dir, Cmd::Show(d.to_string_lossy().into_owned()))); }
+        if of.commit.is_none() {
+            o.push(Row::Line);
+            o.push(if of.staged { go(format!("取消暂存{many}"), Sign::Minus, Go::One(of.clone(), Deed::Unstage)) } else { go(format!("暂存{many}"), Sign::Plus, Go::One(of.clone(), Deed::Stage)) });
+            if !of.staged && f.how != How::Torn { o.push(with(go(if many.is_empty() { "放弃更改…".into() } else { format!("放弃{many}的更改…") }, Sign::Undo, Go::One(of.clone(), Deed::Drop)), |e| e.bad = true)); }
+        }
+        let copy = |f: &dyn Fn(&File) -> String| Cmd::CopyDir(v.iter().map(f).collect::<Vec<_>>().join("\n"));
+        o.extend([Row::Line, entry("复制路径", Sign::Copy, copy(&|f| root.join(&f.path).to_string_lossy().into_owned())), entry("复制相对路径", Sign::Copy, copy(&|f| f.path.clone()))]);
+        o
+    }
+    pub fn commit_menu(&self, id: &str) -> Vec<Row> {
+        let Some(c) = self.git.repo().and_then(|r| r.log.iter().find(|c| c.id == id)) else { return vec![] };
+        let go = |s: &str, sign: Sign, g: Go| entry(s, sign, Cmd::Do(Do::Git(g)));
+        vec![go("查看全部改动", Sign::Diff, Go::Whole(c.id.clone())), Row::Line, go("从这里新建分支…", Sign::Branch, Go::From(c.id.clone())), Row::Line, go("复制提交号", Sign::Copy, Go::Copy(c.id.clone())), go("复制说明", Sign::Copy, Go::Copy(said(c)))]
+    }
+}
+/// The other ways to commit.
+fn ways(r: &Repo) -> Vec<Row> {
+    let last = r.log.iter().find(|c| c.id == r.head);
+    let go = |s: &str, sign: Sign, y: Way, off: bool, why: &str| with(entry(s, sign, Cmd::Do(Do::Git(Go::Way(y)))), |e| { e.off = off; e.key = if off { why.into() } else { String::new() }; });
+    let far = r.goes().is_none();
+    let why = if r.remotes.is_empty() { "没有远程仓库" } else { "不在分支上" };
+    vec![with(go("提交", Sign::Tick, Way::Commit, false, ""), |e| e.key = "Ctrl+Enter".into()), go("修补上次提交", Sign::Pen, Way::Amend, last.is_none_or(|c| !c.here), if last.is_none() { "还没有提交" } else { "已经推送" }), Row::Line, go("提交并推送…", Sign::Send, Way::Push, far, why), go("提交并同步…", Sign::Sync, Way::Sync, far, why)]
+}
+fn more(r: &Repo) -> Vec<Row> {
+    let go = |s: &str, sign: Sign, g: Go, off: bool, key: String| with(entry(s, sign, Cmd::Do(Do::Git(g))), |e| { e.off = off; e.key = key; });
+    let n = |n: u32| if n > 0 { n.to_string() } else { String::new() };
+    let (send, last) = (r.pushes(), r.log.iter().find(|c| c.id == r.head));
+    vec![
+        go("拉取", Sign::End, Go::Pull, r.upstream.is_none(), n(r.behind)), go(if send.as_ref().is_some_and(|p| p.2) { "发布分支…" } else { "推送…" }, Sign::Send, Go::Push, send.is_none(), n(r.ahead)), go("同步", Sign::Sync, Go::Sync, r.goes().is_none(), String::new()), go("获取", Sign::Again, Go::Fetch, r.remotes.is_empty(), String::new()), Row::Line,
+        go("撤销上次提交…", Sign::Undo, Go::Undo, last.is_none_or(|c| !c.here || c.parents.len() != 1), if last.is_some_and(|c| !c.here) { "已经推送".into() } else { String::new() }), Row::Line,
+        with(entry("查看全部更改", Sign::Diff, Cmd::Do(Do::AllChanges)), |e| e.off = r.staged.is_empty() && r.files.is_empty() && r.torn.is_empty()),
+        go("全部暂存", Sign::Plus, Go::All(Group::Files, Deed::Stage), r.files.is_empty(), String::new()), go("全部取消暂存", Sign::Minus, Go::All(Group::Staged, Deed::Unstage), r.staged.is_empty(), String::new()),
+        with(go("放弃全部更改…", Sign::Undo, Go::All(Group::Files, Deed::Drop), r.files.is_empty(), String::new()), |e| e.bad = true),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn file(path: &str, how: How) -> File { File { path: path.into(), was: None, how, fresh: false, lines: None } }
+    #[test]
+    fn the_page_is_shared() {
+        assert_eq!(split(800.0, None), (416.0, 384.0));
+        assert_eq!((split(800.0, Some(0)), split(800.0, Some(1000))), ((764.0, 36.0), (32.0, 768.0)));
+        // Neither gets less than it needs, and where there isn't room for both one of them is folded.
+        assert_eq!((split(800.0, Some(1)).1, split(800.0, Some(999)).0), (150.0, 200.0));
+        assert_eq!((split(300.0, None), split(300.0, Some(700))), ((264.0, 36.0), (32.0, 268.0)));
+        for room in 100..1500 { for s in 0..=1000 { let (a, b) = split(room as f32, Some(s)); assert!(a + b == room as f32 && a > 0.0 && b > 0.0); } }
+        // The edge stays under the pointer, and near an end it folds.
+        for low in 150..=600 { assert!((split(800.0, Some(shared(800.0, low as f32))).1 - low as f32).abs() <= 1.0, "{low}"); }
+        assert_eq!((shared(800.0, 40.0), shared(800.0, 760.0), shared(800.0, -9.0), shared(0.0, 0.0)), (0, 1000, 0, 0));
+    }
+    #[test]
+    fn the_large_button_does_what_is_next() {
+        let r = |f: &dyn Fn(&mut Repo)| { let mut r = Repo { branch: "x".into(), remotes: vec!["origin".into()], upstream: Some("origin/x".into()), ..Repo::default() }; f(&mut r); next(&r, false) };
+        assert_eq!(r(&|_| {}), Next::Nothing);
+        assert_eq!(r(&|r| r.ahead = 2), Next::Push(2));
+        assert_eq!(r(&|r| r.behind = 3), Next::Pull(3));
+        assert_eq!(r(&|r| (r.ahead, r.behind) = (2, 3)), Next::Sync(3, 2));
+        assert_eq!(r(&|r| r.upstream = None), Next::Publish);
+        assert_eq!(r(&|r| (r.upstream, r.remotes) = (None, vec![])), Next::Nothing);
+        // What isn't committed comes first, and what's torn before that.
+        assert_eq!(r(&|r| (r.ahead, r.files) = (2, vec![file("a", How::New)])), Next::Commit(0));
+        assert_eq!(r(&|r| (r.staged, r.files) = (vec![file("b", How::Gone)], vec![file("a", How::New)])), Next::Commit(1));
+        assert_eq!(r(&|r| (r.staged, r.torn) = (vec![file("b", How::Gone)], vec![file("a", How::Torn)])), Next::Settle(1));
+        assert_eq!(r(&|r| r.midst = Some("合并")), Next::Commit(0));
+        assert_eq!(next(&Repo::default(), true), Next::Amend);
+    }
+    #[test]
+    fn groups_fold_and_files_are_found_in_them() {
+        let r = Repo { staged: vec![file("a", How::New), file("d/b", How::Changed)], files: vec![file("d/b", How::Changed), file("c", How::Gone)], ..Repo::default() };
+        let of = |staged, path: &str| Of { commit: None, staged, path: path.into() };
+        let v = lines(&r, &[]);
+        assert_eq!(v.iter().map(Line::of).collect::<Vec<_>>(), [None, Some(of(true, "a")), Some(of(true, "d/b")), None, Some(of(false, "d/b")), Some(of(false, "c"))]);
+        assert_eq!(lines(&r, &[Group::Staged]).len(), 4);
+        assert_eq!((place_of(&r, &of(true, "d/b")), place_of(&r, &of(false, "c")), place_of(&r, &of(true, "c"))), ((Some(Group::Staged), 1), (Some(Group::Files), 1), (None, 0)));
+        assert!(lines(&Repo::default(), &[]).is_empty());
+        assert_eq!((apart("a/b/c.x"), apart("c"), apart("a/b/")), (("c.x", "a/b"), ("c", ""), ("b", "a")));
+    }
+    #[test]
+    fn names_say_what_they_can() {
+        let r = |kind, name: &str| Ref { kind, name: name.into() };
+        let v = [r(RefKind::Now, "main"), r(RefKind::Branch, "a/b"), r(RefKind::Far, "origin/main"), r(RefKind::Far, "origin/c"), r(RefKind::Tag, "v1")];
+        assert_eq!(marks(&v).iter().map(|m| (&*m.0.name, m.1)).collect::<Vec<_>>(), [("main", true), ("a/b", false), ("origin/c", false), ("v1", false)]);
+        assert_eq!((cropped("abc", 3), cropped("feature/long-name", 10)), ("abc".into(), "featur…ame".into()));
+        assert_eq!(cropped("一二三四五六七八九十", 6), "一二三…九十");
+        assert_eq!(some(&["x/a".into(), "b".into(), "c".into(), "d".into()]), "a、b、c 等 4 个文件");
+        let c = Commit { title: "t".into(), body: "b\n".repeat(40), ..Commit::default() };
+        assert!(said(&c).starts_with("t\n\nb") && brief(&c).lines().count() == 15 && brief(&Commit { title: "t".into(), ..Commit::default() }) == "t");
+        assert_eq!((letter(&File { fresh: true, ..file("a", How::New) }), letter(&file("a", How::Torn)), letter(&file("a", How::Moved))), ("U", "C", "R"));
     }
 }

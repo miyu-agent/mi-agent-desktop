@@ -12,6 +12,7 @@ mod git;
 mod graph;
 mod head;
 mod keep;
+mod lanes;
 mod leaf;
 mod logo;
 mod look;
