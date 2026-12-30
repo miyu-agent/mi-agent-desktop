@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use crate::look::Shade;
 
 #[derive(Clone, PartialEq, Debug)]
-pub struct Keep { pub side: bool, /** Another look than the settings say, chosen with the button. */ pub shade: Option<Shade>, /** Where the last new session was. */ pub dir: String, pub projects: Vec<String>, /** Those of them whose sessions are shown. */ pub open: Vec<String>, pub pins: Vec<String>, pub unread: Vec<String>, /** Directories that sessions were begun in, the last one first. */ pub dirs: Vec<String> }
-impl Default for Keep { fn default() -> Self { Keep { side: true, shade: None, dir: String::new(), projects: vec![], open: vec![], pins: vec![], unread: vec![], dirs: vec![] } } }
+pub struct Keep { pub side: bool, /** So is what's at the right. */ pub panel: bool, /** Another look than the settings say, chosen with the button. */ pub shade: Option<Shade>, /** Where the last new session was. */ pub dir: String, pub projects: Vec<String>, /** Those of them whose sessions are shown. */ pub open: Vec<String>, pub pins: Vec<String>, pub unread: Vec<String>, /** Directories that sessions were begun in, the last one first. */ pub dirs: Vec<String> }
+impl Default for Keep { fn default() -> Self { Keep { side: true, panel: false, shade: None, dir: String::new(), projects: vec![], open: vec![], pins: vec![], unread: vec![], dirs: vec![] } } }
 
 /// One value per line. Paths can hold anything but a line break, and one with that isn't remembered.
 impl Keep {
@@ -14,13 +14,14 @@ impl Keep {
         let mut k = Keep::default();
         for l in s.lines() {
             let Some((a, b)) = l.split_once(' ') else { continue };
-            let list = match a { "project" => &mut k.projects, "open" => &mut k.open, "pin" => &mut k.pins, "unread" => &mut k.unread, "recent" => &mut k.dirs, "side" => { k.side = b != "no"; continue } "dir" => { k.dir = b.into(); continue } "colors" => { k.shade = Shade::ALL.iter().find(|s| s.1 == b).map(|s| s.0); continue } _ => continue };
+            let list = match a { "project" => &mut k.projects, "open" => &mut k.open, "pin" => &mut k.pins, "unread" => &mut k.unread, "recent" => &mut k.dirs, "side" => { k.side = b != "no"; continue } "panel" => { k.panel = b == "yes"; continue } "dir" => { k.dir = b.into(); continue } "colors" => { k.shade = Shade::ALL.iter().find(|s| s.1 == b).map(|s| s.0); continue } _ => continue };
             if !b.is_empty() && !list.iter().any(|o| o == b) { list.push(b.into()); }
         }
         k
     }
     pub fn text(&self) -> String {
-        let mut s = format!("side {}\n", if self.side { "yes" } else { "no" });
+        let yes = |b: bool| if b { "yes" } else { "no" };
+        let mut s = format!("side {}\npanel {}\n", yes(self.side), yes(self.panel));
         let mut put = |k: &str, v: &str| if !v.is_empty() && !v.contains('\n') { s += &format!("{k} {v}\n"); };
         put("dir", &self.dir);
         if let Some(c) = self.shade { put("colors", c.name()); }
@@ -48,6 +49,7 @@ impl Keep {
     fn join(&mut self, was: &Keep, o: Keep) {
         if o == *was { return; }
         if self.side == was.side { self.side = o.side; }
+        if self.panel == was.panel { self.panel = o.panel; }
         if self.shade == was.shade { self.shade = o.shade; }
         if self.dir == was.dir { self.dir = o.dir; }
         for (v, was, o) in [(&mut self.projects, &was.projects, o.projects), (&mut self.open, &was.open, o.open), (&mut self.pins, &was.pins, o.pins), (&mut self.unread, &was.unread, o.unread), (&mut self.dirs, &was.dirs, o.dirs)] {

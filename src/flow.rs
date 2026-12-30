@@ -52,17 +52,17 @@ const FLIGHT: f32 = 0.34;
 #[derive(Clone, PartialEq)]
 struct Of { w: f32, k: f32, look: Look, tone: Tone, set: Set }
 
-pub struct View<'a> { pub p: &'a mut Painter, pub k: f32, /** In points. */ pub rect: [f32; 4], pub look: &'a Look, pub tone: &'a Tone, pub set: &'a Set, pub signs: &'a Signs, pub pics: &'a Pics, pub figs: &'a Figs, /** Where the session is. */ pub dir: &'a std::path::Path, /** The last turn is still going on. */ pub busy: bool, /** It waits before it tries again. */ pub waits: bool, pub pointer: Option<(f32, f32)>, /** Something covers it from here on down, in points. */ pub floor: f32 }
+pub struct View<'a> { pub plain: bool, pub p: &'a mut Painter, pub k: f32, /** In points. */ pub rect: [f32; 4], pub look: &'a Look, pub tone: &'a Tone, pub set: &'a Set, pub signs: &'a Signs, pub pics: &'a Pics, pub figs: &'a Figs, /** Where the session is. */ pub dir: &'a std::path::Path, /** The last turn is still going on. */ pub busy: bool, /** It waits before it tries again. */ pub waits: bool, pub pointer: Option<(f32, f32)>, /** Something covers it from here on down, in points. */ pub floor: f32 }
 
 pub struct Flow {
     /** Files that are named in what's seen, where they're looked for, and the one under the pointer. */ paths: Option<Rc<Paths>>, dir: PathBuf, named: Option<(u32, u64, usize)>,
     sheets: HashMap<u32, Sheet>, of: Option<Of>, epoch: u32, pub scroll: Scroll,
-    /** It stays with the newest. */ stick: bool, /** But not past the beginning of the answer. */ hold: bool, /** There's something new below. */ pub fresh: bool,
+    /** It stays with the newest. */ stick: bool, /** It begins with its beginning, and not with its end. */ first: bool, /** But not past the beginning of the answer. */ hold: bool, /** There's something new below. */ pub fresh: bool,
     /** The turn at the top, how far it's scrolled out, in pixels, and where everything was then, in points. */ anchor: Option<(u32, f32, f32)>, /** Where to go next. */ goal: Option<u32>, trip: Option<Trip>, flight: Option<Flight>, /** What's higher than this isn't all seen to open, in pixels. */ most: f32, /** Steps that would have been folded up while they were read: the turn and the part of it. */ pub kept: Vec<(u32, usize)>, up: bool, last: Option<Instant>, /** How fast it follows. */ speed: f32,
     /** What's open how far: the turn, the part of it, and which of that one's. Then whether its end stays where it is, and not its beginning. */ folds: HashMap<(u32, u32, u32), (Bend, bool)>, /** What has only just come, by turn, part and what of that. */ born: HashMap<(u32, u32, u32), Instant>, /** How long it takes to. */ comes: f32, rolls: HashMap<u64, Roll>, panes: HashMap<u64, Scroll>, seen: Vec<Seen>, rect: [f32; 4], k: f32,
     sel: Option<(Spot, Spot)>, held: Option<Held>, at: (f32, f32), since: Instant, moving: bool, /** What's lit: which part, and which of what can be pressed in it. */ lit: Option<(usize, Option<usize>)>,
 }
-impl Default for Flow { fn default() -> Self { Flow { paths: None, dir: PathBuf::new(), named: None, sheets: HashMap::new(), of: None, epoch: 0, scroll: Scroll::default(), stick: true, hold: false, fresh: false, anchor: None, goal: None, trip: None, flight: None, most: f32::MAX, kept: vec![], up: false, last: None, speed: 0.0, folds: HashMap::new(), born: HashMap::new(), comes: COMES, rolls: HashMap::new(), panes: HashMap::new(), seen: vec![], rect: [0.0; 4], k: 1.0, sel: None, held: None, at: (0.0, 0.0), since: Instant::now(), moving: false, lit: None } } }
+impl Default for Flow { fn default() -> Self { Flow { paths: None, dir: PathBuf::new(), named: None, sheets: HashMap::new(), of: None, epoch: 0, scroll: Scroll::default(), stick: true, first: false, hold: false, fresh: false, anchor: None, goal: None, trip: None, flight: None, most: f32::MAX, kept: vec![], up: false, last: None, speed: 0.0, folds: HashMap::new(), born: HashMap::new(), comes: COMES, rolls: HashMap::new(), panes: HashMap::new(), seen: vec![], rect: [0.0; 4], k: 1.0, sel: None, held: None, at: (0.0, 0.0), since: Instant::now(), moving: false, lit: None } } }
 
 /// The newest lines of something: how many there were, how far they still have to move up, and how fast they do.
 struct Roll { rows: usize, off: f32, speed: f32, last: Instant }
@@ -110,6 +110,9 @@ pub fn glow(v: &mut [qingqi::paint::Quad], x: f32, wide: f32, since: Instant, lo
 
 impl Flow {
     // ---------- Where it is ----------
+
+    /// One that's read from its beginning.
+    pub fn read() -> Flow { Flow { stick: false, first: true, ..Flow::default() } }
 
     /// All of it is laid out again, as something it depends on has changed.
     pub fn renew(&mut self) { self.epoch += 1; }
@@ -185,7 +188,7 @@ impl Flow {
             let (new, old) = (want.iter().find(|w| w.0 == key).map(|w| w.1), folds.get(&key).map(|f| &f.0));
             new.or(old.map(|f| f.end())).is_some_and(|f| f > 0.0) || qingqi::design::motion() && old.is_some_and(|f| f.now() > 0.0)
         };
-        s.chunks = page::turn(&mut Way { p: v.p, k: v.k, w: self.of.as_ref().unwrap().w, look: v.look, tone: v.tone, set: v.set, pics: v.pics, figs: v.figs, dir: v.dir }, t, last, live, v.waits && last, shown, &old);
+        s.chunks = page::turn(&mut Way { plain: v.plain, p: v.p, k: v.k, w: self.of.as_ref().unwrap().w, look: v.look, tone: v.tone, set: v.set, pics: v.pics, figs: v.figs, dir: v.dir }, t, last, live, v.waits && last, shown, &old);
         s.of = of;
         for (key, to, long, new) in want { let f = self.folds.entry(key).or_insert_with(|| (Bend::new(if new { to } else { 0.0 }, long), false)); if f.0.end() != to { f.0.lasts(long); f.0.go(to); f.1 = self.stick; } }
         // What comes while someone looks on comes gently.
@@ -268,9 +271,10 @@ impl Flow {
             (self.trip, self.goal) = (Some(Trip { key: turns[i].key, off: (self.scroll.at - to).clamp(-r[3] * FAR, r[3] * FAR), t: 0.0 }), None);
         }
         if let Some(t) = &mut self.trip { t.t += step / (TRIP * v.look.n.motion).max(0.001); if t.t >= 1.0 { self.goal = Some(t.key); self.trip = None; } self.moving = true; sooner(&mut next, Duration::ZERO); }
+        let first = std::mem::take(&mut self.first);
         for _ in 0..6 {
             let most = (place(&hs, n) + end - view).max(0.0);
-            at = if self.stick || self.anchor.is_none() { f32::MAX } else if let Some(i) = self.goal.and_then(find) { place(&hs, i) - top }
+            at = if first { 0.0 } else if self.stick || self.anchor.is_none() { f32::MAX } else if let Some(i) = self.goal.and_then(find) { place(&hs, i) - top }
                 else if let Some((i, t)) = self.trip.as_ref().and_then(|t| Some((find(t.key)?, t))) { (place(&hs, i) - top).clamp(0.0, most) + t.off * k * (1.0 - glide(t.t)) }
                 else { let a = self.anchor.unwrap(); turns.iter().position(|t| t.key == a.0).map_or(self.scroll.at * k, |i| place(&hs, i) + a.1 + by * k) };
             let from = at.clamp(0.0, most);
@@ -706,7 +710,7 @@ mod tests {
     struct Place { p: Painter, look: Look, tone: Tone, set: Set, signs: Signs, pics: Pics, figs: Figs, dir: std::path::PathBuf, flow: Flow, w: f32, h: f32, busy: bool }
     impl Place {
         fn new() -> Self { qingqi::design::set_motion(false); let mut set = Set::default(); set.nums.lines = 3.0; Place { p: Painter::new("sans-serif"), look: look(set.nums, 1.0), tone: tone(&qingqi::theme::load(), Shade::Dark), set, signs: Signs::default(), pics: Pics::new(None), figs: Figs::new(None), dir: "/".into(), flow: Flow::default(), w: 700.0, h: 400.0, busy: false } }
-        fn view(&mut self) -> (View<'_>, &mut Flow) { (View { p: &mut self.p, k: 1.0, rect: [0.0, 0.0, self.w, self.h], look: &self.look, tone: &self.tone, set: &self.set, signs: &self.signs, pics: &self.pics, figs: &self.figs, dir: &self.dir, busy: self.busy, waits: false, pointer: None, floor: f32::MAX }, &mut self.flow) }
+        fn view(&mut self) -> (View<'_>, &mut Flow) { (View { plain: false, p: &mut self.p, k: 1.0, rect: [0.0, 0.0, self.w, self.h], look: &self.look, tone: &self.tone, set: &self.set, signs: &self.signs, pics: &self.pics, figs: &self.figs, dir: &self.dir, busy: self.busy, waits: false, pointer: None, floor: f32::MAX }, &mut self.flow) }
         fn draw(&mut self, t: &[Turn]) -> Option<Duration> { self.p.begin(self.w, self.h); let (mut v, f) = self.view(); f.draw(&mut v, t) }
         fn calm(&mut self, t: &[Turn]) { for _ in 0..200 { if self.draw(t).is_none_or(|d| d > Duration::ZERO) { return; } } panic!("never calm") }
         fn copy(&mut self, t: &[Turn]) -> String { let (mut v, f) = self.view(); f.copy(&mut v, t) }

@@ -8,6 +8,7 @@ use crate::app::{App, Dialog, Do, Focus, Page, Shape};
 use crate::bend::mark;
 use crate::desk::{Session, Stage, unix};
 use crate::flow::{behind, turning};
+use crate::git::Op;
 use crate::head::Head;
 use crate::keep::{name, short};
 use crate::look::{a, mix, over};
@@ -24,6 +25,8 @@ pub const FIELD: [f32; 4] = [14.0, 12.0, 14.0, 6.0];
 /// How high something in the list of all sessions is.
 pub const ROW: f32 = 48.0;
 
+/// The conversation is at least this wide where something is beside it.
+pub const BESIDE: f32 = 480.0;
 /// How much of the room the folder and the branch get, by how much they want.
 fn share(room: f32, dir: f32, on: f32) -> (f32, f32) {
     /// Less of one says nothing.
@@ -38,12 +41,12 @@ fn share(room: f32, dir: f32, on: f32) -> (f32, f32) {
 }
 
 impl App {
-    fn t(&self, s: impl Into<String>, c: Color) -> El { text(s, self.look.t3, c).cut(Cut::End) }
-    fn small(&self, s: impl Into<String>, c: Color) -> El { text(s, self.look.t4, c).cut(Cut::End) }
-    fn sign(&self, s: Sign, size: f32, c: Color) -> El { picture(Some(self.signs.get(s, (size * self.k).round() as u32)), size, c) }
-    fn spin(&self, size: f32) -> El { self.turns.set(true); picture(Some(self.signs.spin(turning(self.born).0, (size * self.k).round() as u32)), size, self.tone.link) }
+    pub fn t(&self, s: impl Into<String>, c: Color) -> El { text(s, self.look.t3, c).cut(Cut::End) }
+    pub fn small(&self, s: impl Into<String>, c: Color) -> El { text(s, self.look.t4, c).cut(Cut::End) }
+    pub fn sign(&self, s: Sign, size: f32, c: Color) -> El { picture(Some(self.signs.get(s, (size * self.k).round() as u32)), size, c) }
+    pub fn spin(&self, size: f32) -> El { self.turns.set(true); picture(Some(self.signs.spin(turning(self.born).0, (size * self.k).round() as u32)), size, self.tone.link) }
     /// A button that's only a sign.
-    fn button(&self, s: Sign, size: f32, round: f32, sign: f32, key: &str, hint: &str, act: Do) -> El {
+    pub fn button(&self, s: Sign, size: f32, round: f32, sign: f32, key: &str, hint: &str, act: Do) -> El {
         let on = self.hot == key || self.menu.as_ref().is_some_and(|m| m.from == crate::menu::From::Button(key.into()));
         row().size(size, size).radius(round).center().key(key).label(hint).hint(hint).hover(self.tone.over).press(self.tone.press).fill(if on && self.hot != key { self.tone.over } else { [0; 4] }).on_press(act).child(self.sign(s, sign, if on { self.tone.ink } else { self.tone.dim }))
     }
@@ -153,12 +156,23 @@ impl App {
         let mut e = row().w_full().h(HEAD).pl(if s.docked { 8.0 } else { 8.0 }).pr(8.0).gap(4.0).center_y();
         if !s.docked { e = e.child(self.button(Sign::Side, l.h38, l.r12, 17.0, "unfold", "展开左栏（Ctrl+B）", Do::Side)); }
         if self.page == Page::Talk && let Some(n) = self.desk.current().filter(|n| !n.fresh) {
+            if let Some(r) = self.desk.root().filter(|r| r.id != n.id) {
+                // A subagent, and what sent it.
+                e = e.child(row().key("back").label("主会话").hint("回到主会话").h(l.h38).px(10.0).gap(7.0).radius(l.r12).center_y().hover(t.over).on_press(Do::Into(String::new())).child(self.sign(Sign::Left, 13.0, t.dim)).child(text(named(&r.title), l.t3, t.dim).cut(Cut::Middle)))
+                    .child(self.t("/", t.faint)).child(row().h(l.h38).px(8.0).center_y().child(self.t(named(&n.title), t.ink)));
+                return self.aside(e);
+            }
             let project = self.keep.projects.contains(&n.dir) && !s.slim;
             let mut b = row().key("title").label("会话").h(l.h38).px(10.0).gap(7.0).radius(l.r12).center_y().hover(t.over).on_press(Do::More(n.id.clone()));
             if project { b = b.child(self.sign(Sign::Dir, 15.0, t.link)).child(self.t(format!("{} /", name(&n.dir)), t.dim)); }
             e = e.child(b.child(self.t(named(&n.title), t.ink)));
         }
-        e
+        self.aside(e)
+    }
+    /// With the button for what's at the right.
+    fn aside(&self, e: El) -> El {
+        if !self.has_panel() || self.has_out() && self.fits() { return e; }
+        e.child(el::el().grow(1.0)).child(self.button(Sign::Aside, self.look.h38, self.look.r12, 17.0, "panel-out", "展开右栏（Ctrl+Shift+B）", Do::Panel))
     }
 
     // ---------- The field at the bottom ----------
@@ -174,7 +188,7 @@ impl App {
         row().h(32.0).pl(10.0).pr(4.0).gap(6.0).radius(l.r6).center_y().fill(t.soft).child(self.sign(if pic { Sign::Pic } else { Sign::File }, 14.0, t.dim)).child(text(name, l.t3, t.ink).cut(Cut::Middle)).child(self.button(Sign::Close, 24.0, l.r6, 12.0, &key, "移除", Do::Unfile(i)))
     }
     /// A picture in so many pixels.
-    fn shot(&self, s: &Shot, w: f32, h: f32, round: f32) -> El {
+    pub fn shot(&self, s: &Shot, w: f32, h: f32, round: f32) -> El {
         let t = &self.tone;
         let e = el::el().size(w / self.k, h / self.k).radius(round);
         let of = |i, f: f32| picture(Some(i), 1.0, [255, 255, 255, (f * 255.0) as u8]).size(w / self.k, h / self.k).pin(Some(0.0), Some(0.0), None, None);
@@ -259,8 +273,10 @@ impl App {
             b = b.children(rows);
         }
         let model = s.or(self.desk.fresh.as_deref().and_then(|f| self.desk.get(f))).map(|s| (&s.model, &s.effort)).filter(|m| !m.0.now.is_empty());
-        let mut tools = row().w_full().h(l.h32 + 8.0).px(8.0).pb(8.0).gap(2.0).center_y().child(self.button(Sign::Plus, l.h32, l.r6, 17.0, "attach", "添加文件或图片", Do::Attach));
-        if let Some((m, e)) = model {
+        // A subagent only takes words, and keeps its model.
+        let own = s.is_none_or(|s| s.agent.is_none());
+        let mut tools = row().w_full().h(l.h32 + 8.0).px(8.0).pb(8.0).gap(2.0).center_y().children(own.then(|| self.button(Sign::Plus, l.h32, l.r6, 17.0, "attach", "添加附件，导出会话", Do::Attach)));
+        if let Some((m, e)) = model.filter(|_| own) {
             let name = m.all.iter().find(|o| o.0 == m.now).map_or(m.now.as_str(), |o| &o.1);
             let on = self.hot == "model" || self.menu.as_ref().is_some_and(|m| m.from == crate::menu::From::Button("model".into()));
             let c = if on { t.ink } else { t.dim };
@@ -284,7 +300,7 @@ impl App {
     /// The branch that a folder is on, as a button.
     fn branch(&self, h: &Head) -> El {
         let (l, t) = (&self.look, &self.tone);
-        row().key("branch").label("分支").hint(h.about()).on_press(Do::Nothing).h(28.0).px(10.0).gap(6.0).radius(l.r10).center_y().child(self.sign(Sign::Branch, 14.0, t.dim)).child(text(h.text(), l.t4, if h.doing.is_some() { t.warn } else { t.dim }).cut(Cut::Middle))
+        row().key("branch").label("分支").hint(format!("{}，点击切换", h.about())).on_press(Do::Branch).h(28.0).px(10.0).gap(6.0).radius(l.r10).center_y().fill(if self.menu.as_ref().is_some_and(|m| m.from == crate::menu::From::Button("branch".into())) { t.over } else { [0; 4] }).hover(t.over).child(self.sign(Sign::Branch, 14.0, t.dim)).child(text(h.text(), l.t4, if h.doing.is_some() { t.warn } else { t.dim }).cut(Cut::Middle))
     }
     fn under(&self, p: &mut Painter, s: Option<&Session>, w: f32) -> El {
         let (l, t) = (&self.look, &self.tone);
@@ -294,7 +310,7 @@ impl App {
         let mut e = e;
         if self.desk.presets.len() > 1 && !s.preset.1.is_empty() { e = e.child(b("preset", "预设", Do::Preset).child(self.sign(Sign::Set, 13.0, t.dim)).child(self.small(s.preset.1.as_str(), t.dim))); }
         let mut end: Vec<El> = vec![];
-        if s.jobs > 0 { end.push(row().h(28.0).px(10.0).gap(6.0).center_y().child(self.spin(14.0)).child(self.small(format!("{} 个后台命令", s.jobs), t.dim))); }
+        if s.jobs > 0 && !(self.has_out() && self.panel.tab == crate::panel::Tab::Tasks) { end.push(b("jobs", "看后台命令和子代理", Do::Tasks).child(self.spin(14.0)).child(self.small(format!("{} 个后台任务", s.jobs), t.dim))); }
         let u = &s.usage;
         if u.used > 0 {
             let near = u.size > 0 && u.used * 800 >= u.size * u.line.unwrap_or(80) * 7;
@@ -345,21 +361,25 @@ impl App {
         let rows = v[from..to].iter().map(|s| {
             let mark = self.mark(s).map(|(e, said, c)| row().gap(6.0).center_y().child(row().size(16.0, 16.0).center().child(e)).child(self.small(said, c)));
             let title = named(&s.title);
-            row().key(format!("a-{}", s.id)).label(&*title).w_full().h(ROW).px(12.0).gap(12.0).radius(l.r10).center_y().fill(if self.picked.contains(&s.id) { t.picked } else { [0; 4] }).hover(t.over).on_press(Do::Open(s.id.clone())).child(col().grow(1.0).child(self.t(title, t.ink)).child(text(if self.keep.projects.contains(&s.dir) { name(&s.dir) } else { short(&s.dir) }, l.t4, t.dim).cut(Cut::Path))).children(mark).child(row().w(l.t4 * 6.2).child(el::el().grow(1.0)).child(self.small(when(s.at, day, year), t.dim)))
+            row().key(format!("a-{}", s.id)).label(&*title).w_full().h(ROW).px(12.0).gap(12.0).radius(l.r10).center_y().fill(if self.picked.contains(&s.id) { t.picked } else if self.at_row.as_ref() == Some(&s.id) { t.pick } else { [0; 4] }).hover(t.over).on_press(Do::Open(s.id.clone())).child(col().grow(1.0).child(self.t(title, t.ink)).child(text(if self.keep.projects.contains(&s.dir) { name(&s.dir) } else { short(&s.dir) }, l.t4, t.dim).cut(Cut::Path))).children(mark).child(row().w(l.t4 * 6.2).child(el::el().grow(1.0)).child(self.small(when(s.at, day, year), t.dim)))
         });
         col().w_full().grow(1.0).key("page").center_x().scroll(self.pages.at).child(e.child(el::el().h(from as f32 * ROW).w_full()).children(rows).child(el::el().h((v.len() - to) as f32 * ROW + 32.0).w_full()))
     }
+    /// How far down the page of all a session is, and how high what's above them.
+    pub fn row_at(&self, i: usize) -> (f32, f32) { let l = &self.look; (l.t1 * 1.5 + 18.0 + l.h38 + 12.0 + l.h32 + 4.0 + 12.0 + i as f32 * ROW, ROW) }
+    /// The same for a project.
+    pub fn card_at(&self, i: usize, n: usize) -> (f32, f32) { let l = &self.look; let h = l.t3 * 1.5 + l.t4 * 3.0 + 66.0; (l.t1 * 1.5 + 8.0 + 12.0 + (i / n) as f32 * (h + 12.0), h) }
     fn projects(&self, w: f32) -> El {
         let (l, t) = (&self.look, &self.tone);
         let w = w.min(740.0);
-        let n = (((w - 48.0 + 12.0) / 222.0) as usize).max(1);
+        let n = across(w);
         let one = (w - 48.0 - 12.0 * (n - 1) as f32) / n as f32;
         let mut e = col().w(w).px(24.0).gap(12.0).pb(32.0).child(row().w_full().h(l.t1 * 1.5 + 8.0).pt(4.0).center_y().child(text("项目", l.t1, t.ink).bold().grow(1.0)).child(self.plain("添加项目…", Some(Sign::Plus), "add-project", Do::AddProject)));
         if self.keep.projects.is_empty() { e = e.child(text("把常用的目录添加到这里，左栏会把它的会话放在一起。", l.t3, t.dim).cut(Cut::Wrap(4)).line(l.t3 * 1.6).w_full()); }
         for c in self.keep.projects.chunks(n) {
             e = e.child(row().w_full().gap(12.0).children(c.iter().map(|d| {
                 let v = self.desk.listed().filter(|s| s.dir == *d).count();
-                col().key(format!("p-{d}")).label(name(d)).w(one).h(l.t3 * 1.5 + l.t4 * 3.0 + 66.0).px(16.0).py(14.0).gap(4.0).radius(l.r14).fill(t.code).hover(t.over).on_press(Do::Project(d.clone())).child(col().pb(4.0).child(self.sign(Sign::Dir, 19.0, t.link))).child(self.t(name(d), t.ink).bold()).child(text(short(d), l.t4, t.dim).cut(Cut::Path)).child(self.small(format!("{v} 个会话"), t.dim))
+                col().key(format!("p-{d}")).label(name(d)).w(one).h(l.t3 * 1.5 + l.t4 * 3.0 + 66.0).px(16.0).py(14.0).gap(4.0).radius(l.r14).fill(if self.at_row.as_ref() == Some(d) { t.pick } else { t.code }).hover(t.over).on_press(Do::Project(d.clone())).child(col().pb(4.0).child(self.sign(Sign::Dir, 19.0, t.link))).child(self.t(name(d), t.ink).bold()).child(text(short(d), l.t4, t.dim).cut(Cut::Path)).child(self.small(format!("{v} 个会话"), t.dim))
             })));
         }
         col().w_full().grow(1.0).key("page").center_x().scroll(self.pages.at).child(e)
@@ -393,9 +413,18 @@ impl App {
             },
         };
         e = e.child(o);
+        if s.panel > 0.0 { let all = self.panel_wide(); e = e.child(row().size(s.panel, s.h).child(self.panel(all, s.h).fill(t.chrome).pin(Some(0.0), Some(0.0), None, None).w(all)).child(el::el().pin(Some(0.0), Some(0.0), None, Some(0.0)).w(1.0).fill(t.line))); }
         // The line beside the sidebar lies on its edge.
         if s.side > 0.0 { e = e.child(el::el().pin(Some(s.side - 1.0), Some(0.0), None, Some(0.0)).w(1.0).fill(t.line)); }
         e
+    }
+    /// What's at the right, where it has to lie over the conversation.
+    pub fn mid(&self, s: &Shape) -> El {
+        let (l, t, f) = (&self.look, &self.tone, self.panel.drawer.now());
+        let e: El = el::el().size(s.w, s.h);
+        if f <= 0.0 || self.fits() { return e; }
+        let w = self.panel_wide();
+        e.child(el::el().key("veil").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(t.shade).shown(f).on_press(Do::Veil)).child(self.panel(w, s.h - 16.0).pin(Some((s.w - 8.0 - w + (w + 40.0) * (1.0 - f)).round()), Some(8.0), None, None).radius(l.r16).fill(t.menu).border(t.edge).shadow(28.0))
     }
     /// What lies over it.
     pub fn over(&self, s: &Shape, talk: Option<[f32; 4]>) -> El {
@@ -491,6 +520,7 @@ impl App {
             Dialog::Rename(_) => ("重命名".into(), String::new(), "改名", false),
             Dialog::Costs { text, .. } => ("切换预设".into(), text.clone(), "切换", false),
             Dialog::Picture(_) | Dialog::Help => Default::default(),
+            Dialog::Switch(op, n) => (if matches!(op, Op::Branch(_)) { "新建并切换分支？" } else { "切换分支？" }.into(), format!("有 {n} 个会话正在这个仓库里工作，切换以后它们用到的文件会跟着变。"), "切换", false),
             Dialog::Quit(n) => ("现在退出？".into(), format!("还有 {n} 个会话在工作，退出以后它们会停止。已经完成的内容不会丢失。"), "退出", true),
         };
         if let Dialog::Help = d { return self.help(s); }
@@ -502,9 +532,9 @@ impl App {
         col().key("shade").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).center().fill(t.shade).on_press(Do::No).child(e)
     }
 }
-const KEYS: [(&str, &str); 18] = [
-    ("Enter", "发送；列表打开时执行选中项"), ("Shift+Enter", "换行"), ("Tab", "补全命令"), ("↑ ↓", "在首行、末行时浏览输入历史"), ("Ctrl+R", "输入历史列表"), ("Esc Esc", "回答时中断，排队的消息退回输入框"),
-    ("Ctrl+N", "新建会话"), ("Ctrl+K", "全部会话"), ("Ctrl+B", "收起、展开左栏"), ("Ctrl+V", "粘贴；剪贴板中的图片作为附件"), ("Ctrl+Z Ctrl+Y", "撤销、恢复输入"), ("Ctrl+A Ctrl+C", "全选、复制"),
+const KEYS: &[(&str, &str)] = &[
+    ("Enter", "发送；列表打开时执行选中项"), ("Shift+Enter Ctrl+J", "换行"), ("Ctrl+Enter", "中断正在运行的命令，立即发送"), ("Ctrl+S", "暂存输入框里的内容，再按一次取回"), ("Tab", "补全命令"), ("↑ ↓", "在首行、末行时浏览输入历史"), ("Ctrl+R", "输入历史列表"), ("Esc Esc", "回答时中断，排队的消息退回输入框"),
+    ("Ctrl+N", "新建会话"), ("Ctrl+K", "全部会话"), ("Ctrl+B", "收起、展开左栏"), ("Ctrl+V", "粘贴；剪贴板中的图片作为附件"), ("Ctrl+Z Ctrl+Y", "撤销、恢复输入"), ("Ctrl+A Ctrl+C", "全选、复制；没有选中时 Ctrl+C 清空输入框"), ("Ctrl+W", "删除一个词；输入框为空时关闭窗口"), ("Alt+↑ Alt+↓", "上一个、下一个会话"), ("Ctrl+Shift+B", "收起、展开右栏"),
     ("PgUp PgDn", "滚动正文"), ("Ctrl+Home", "跳转到开头"), ("Ctrl+End", "跳转到底部"), ("Ctrl 点选", "在左栏和全部会话里多选"), ("Shift 点选", "连着选一段"), ("Ctrl+Q", "退出"),
 ];
 /// So far to the right is what's in a project.
@@ -524,6 +554,8 @@ impl App {
 }
 
 fn parts(s: i64) -> libc::tm { let t = s as libc::time_t; unsafe { let mut m = std::mem::zeroed(); libc::localtime_r(&t, &mut m); m } }
+/// So many projects are beside each other on a page this wide.
+pub fn across(w: f32) -> usize { (((w.min(740.0) - 48.0 + 12.0) / 222.0) as usize).max(1) }
 /// When today began.
 pub fn midnight() -> i64 { let mut m = parts(unix()); (m.tm_hour, m.tm_min, m.tm_sec, m.tm_isdst) = (0, 0, 0, -1); unsafe { libc::mktime(&mut m) as i64 } }
 /// When something is done next: at what time, and on which day unless that's today.

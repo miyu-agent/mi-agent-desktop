@@ -8,8 +8,8 @@ use std::process::{Command, Stdio};
 use qingqi::bus::{Bus, Msg, Took};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Pick { Dir, Files, Pictures, /** Where something is to be saved. */ Save }
-impl Pick { const ALL: [(Pick, &'static str, &'static str); 4] = [(Pick::Dir, "dir", "选择目录"), (Pick::Files, "files", "添加文件"), (Pick::Pictures, "pictures", "添加图片"), (Pick::Save, "save", "另存为")]; }
+pub enum Pick { Dir, Files, /** Where something is to be saved. */ Save }
+impl Pick { const ALL: [(Pick, &'static str, &'static str); 3] = [(Pick::Dir, "dir", "选择目录"), (Pick::Files, "files", "添加附件"), (Pick::Save, "save", "另存为")]; }
 
 const DESK: [&std::ffi::CStr; 3] = [c"org.freedesktop.portal.Desktop", c"/org/freedesktop/portal/desktop", c"org.freedesktop.portal.FileChooser"];
 
@@ -65,7 +65,6 @@ fn ask(bus: &mut Bus<Asked>, what: Pick, title: &str, parent: &str, name: &str) 
         m.put_list(c"{sv}", || {
             m.put_option("handle_token", c"s", || m.put_text(token));
             if what == Pick::Save { m.put_option("current_name", c"s", || m.put_text(name)); } else if what == Pick::Dir { m.put_option("directory", c"b", || m.put_flag(true)); } else { m.put_option("multiple", c"b", || m.put_flag(true)); }
-            if what == Pick::Pictures { m.put_option("filters", c"a(sa(us))", || m.put_list(c"(sa(us))", || m.put_tuple(c"sa(us)", || { m.put_text("图片"); m.put_list(c"(us)", || for g in ["image/png", "image/jpeg", "image/webp", "image/gif"] { m.put_tuple(c"us", || { m.put_number(1); m.put_text(g); }); }); }))); }
         });
     })?;
     if r.text_of(b'o').is_some_and(|p| p != at) { return Err("portal".into()); }

@@ -11,6 +11,7 @@ use qingqi::window::Side;
 
 use crate::app::Do;
 use crate::desk::{Choice, Preset, Session, Timer};
+use crate::git::{Found, Git};
 use crate::keep::{Keep, short};
 use crate::look::{Look, Tone};
 use crate::signs::{Sign, Signs};
@@ -19,7 +20,7 @@ use crate::say::{SEP, clock, count, part};
 type El = el::El<Do>;
 
 #[derive(Clone, PartialEq, Debug)]
-pub enum Cmd { Pin(String), Rename(String), CopyId(String), Delete(String), PinAll, DeleteAll, Model(String), Effort(String), Dir(String), OtherDir, Preset(String), /** It's written into the field. */ Slash(String), /** It's sent at once. */ Say(&'static str), Files, Pictures, Copy, /** A picture itself. */ CopyPicture(PathBuf), SavePicture(PathBuf), Large(PathBuf), Outside(PathBuf), Link(String), All(/** Of the field, not of the conversation. */ bool), Paste, Show(String), CopyDir(String), NewIn(String), Project(String), StopTimer(String), /** What this program does itself, by its name. */ Own(&'static str) }
+pub enum Cmd { Pin(String), Rename(String), CopyId(String), Delete(String), PinAll, DeleteAll, Model(String), Effort(String), Dir(String), OtherDir, Preset(String), /** It's written into the field. */ Slash(String), /** It's sent at once. */ Say(&'static str), Files, Copy, /** A picture itself. */ CopyPicture(PathBuf), SavePicture(PathBuf), Large(PathBuf), Outside(PathBuf), Link(String), All(/** Of the field, not of the conversation. */ bool), Paste, Show(String), CopyDir(String), NewIn(String), Project(String), StopTimer(String), /** What this program does itself, by its name. */ Own(&'static str), /** Goes to another branch, or begins one. */ Switch(String), NewBranch(String), /** All that isn't committed. */ Changes, Export }
 #[derive(Clone, PartialEq, Debug)]
 pub struct Entry { pub label: String, pub sign: Option<Sign>, /** At the right: a key, or what there is to say about it. */ pub key: String, /** It's one of several, and whether it's the one. */ pub tick: Option<bool>, pub bad: bool, pub off: bool, pub cmd: Cmd }
 #[derive(Clone, PartialEq, Debug)]
@@ -74,7 +75,20 @@ pub fn dirs(now: &str, k: &Keep) -> Vec<Row> {
 }
 pub fn dir(d: &str, k: &Keep) -> Vec<Row> { vec![entry("在这里新建会话", Sign::Plus, Cmd::NewIn(d.into())), entry("打开目录", Sign::Dir, Cmd::Show(d.into())), entry("复制路径", Sign::Copy, Cmd::CopyDir(d.into())), Row::Line, entry(if k.projects.iter().any(|p| p == d) { "从项目里移除" } else { "添加到项目" }, Sign::Dirs, Cmd::Project(d.into()))] }
 pub fn presets(v: &[Preset], now: &str) -> Vec<Row> { v.iter().map(|p| tick(&p.name, p.id == now, Cmd::Preset(p.id.clone()))).collect() }
-pub fn attach() -> Vec<Row> { vec![entry("添加文件…", Sign::File, Cmd::Files), entry("添加图片…", Sign::Pic, Cmd::Pictures)] }
+/// `said` is whether there's something in the conversation.
+pub fn attach(said: bool) -> Vec<Row> { vec![entry("添加附件…", Sign::Clip, Cmd::Files), Row::Line, with(entry("导出会话…", Sign::Out, Cmd::Export), |e| e.off = !said)] }
+/// The branches there are, those that were used last first, and what's typed as a new one.
+pub fn branches(g: &Git, find: &str) -> Vec<Row> {
+    let r = match &g.found { Some(Found::Repo(r)) => r, Some(Found::Bad(e)) => return vec![Row::Head(e.lines().next().unwrap_or_default().into())], Some(Found::None) => return vec![Row::Head("这里不是 git 仓库".into())], None => return vec![Row::Head("正在读取".into())] };
+    let f = find.trim();
+    let has = |b: &&String| f.is_empty() || b.to_lowercase().contains(&f.to_lowercase());
+    let mut v: Vec<Row> = r.branches.iter().filter(has).map(|b| tick(b, *b == r.branch, Cmd::Switch(b.clone()))).collect();
+    let far: Vec<Row> = r.far.iter().filter(has).map(|b| tick(b, false, Cmd::Switch(b.clone()))).collect();
+    if !far.is_empty() { v.push(Row::Head("只在远程仓库里".into())); v.extend(far); }
+    if !f.is_empty() && !r.branches.iter().any(|b| b == f) { if !v.is_empty() { v.push(Row::Line); } v.push(entry(format!("新建分支 {f}"), Sign::Plus, Cmd::NewBranch(f.into()))); }
+    if f.is_empty() && !r.files.is_empty() { if !v.is_empty() { v.push(Row::Line); } v.push(with(entry("看没提交的改动", Sign::Diff, Cmd::Changes), |e| e.key = format!("{} 个文件", r.files.len()))); }
+    v
+}
 pub fn usage(s: &Session) -> Vec<Row> {
     let u = &s.usage;
     let pair = |a: &str, b: String| Row::Pair(a.into(), b);
@@ -128,14 +142,14 @@ pub fn shot(p: &Path, large: bool) -> Vec<Row> {
     let of = || p.to_path_buf();
     let mut v = vec![];
     if !large { v.push(entry("查看大图", Sign::Pic, Cmd::Large(of()))); }
-    v.extend([entry("复制图片", Sign::Copy, Cmd::CopyPicture(of())), entry("另存为…", Sign::File, Cmd::SavePicture(of())), entry("用其他程序打开", Sign::Pen, Cmd::Outside(of()))]);
+    v.extend([entry("复制图片", Sign::Copy, Cmd::CopyPicture(of())), entry("另存为…", Sign::File, Cmd::SavePicture(of())), entry("用默认程序打开", Sign::Out, Cmd::Outside(of()))]);
     // Where it is means nothing if it's only there because we needed it to be somewhere.
     if !crate::pics::is_ours(p) && let Some(d) = p.parent() { v.extend([Row::Line, entry("打开所在目录", Sign::Dir, Cmd::Show(d.to_string_lossy().into_owned()))]); }
     v
 }
 /// What can be done with a file that's named somewhere.
 pub fn file(p: &Path) -> Vec<Row> {
-    let mut v = vec![entry("打开", Sign::Pen, Cmd::Outside(p.into()))];
+    let mut v = vec![entry("用默认程序打开", Sign::Out, Cmd::Outside(p.into()))];
     if let Some(d) = p.parent() { v.push(entry("打开所在目录", Sign::Dir, Cmd::Show(d.to_string_lossy().into_owned()))); }
     v.push(entry("复制路径", Sign::Copy, Cmd::CopyDir(p.to_string_lossy().into_owned())));
     v
@@ -249,7 +263,7 @@ impl Menu {
         let say = |s: &str, size: f32, c: Color| text(s, size, c).cut(Cut::End);
         let mut e = col().key("menu").radius(l.r16).fill(t.menu).border(t.edge).shadow(28.0).on_press(Do::Nothing);
         if let Some(f) = &self.find {
-            e = e.child(row().h(head).w_full().px(EDGE).pt(EDGE).child(row().w_full().h(l.h36).radius(l.r10).fill(t.used).px(10.0).gap(8.0).center_y().key("menu-seek").on_press(Do::Seek).child(pic(Sign::Find, 14.0, t.dim)).child(el::field(f, "搜索模型", l.t3, t.ink, t.faint, t.select).key("menu-find").w_full())));
+            e = e.child(row().h(head).w_full().px(EDGE).pt(EDGE).child(row().w_full().h(l.h36).radius(l.r10).fill(t.used).px(10.0).gap(8.0).center_y().key("menu-seek").on_press(Do::Seek).child(pic(Sign::Find, 14.0, t.dim)).child(el::field(f, if self.from == From::Button("branch".into()) { "搜索，或者输入新分支的名字" } else { "搜索模型" }, l.t3, t.ink, t.faint, t.select).key("menu-find").w_full())));
         }
         let over = self.scroll.most() > 0.5;
         let mut e = e.child(col().key("menu-rows").w_full().h(h - head).px(EDGE).py(EDGE).scroll(if over { self.scroll.at } else { 0.0 }).child(crate::bend::mark("rows", self.at_row.map(|i| format!("entry-{i}-0")).as_deref(), l.r10, t.over)).children(self.rows.iter().enumerate().map(|(i, r)| match r {

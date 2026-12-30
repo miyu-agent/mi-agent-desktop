@@ -68,6 +68,8 @@ fn is_rule(l: &str) -> bool { l.contains('-') && l.contains('|') && l.chars().al
 /// What's in a text. Lists and quotes hold others, though not for ever.
 pub fn read(s: &str) -> Vec<Block> { blocks(&s.lines().collect::<Vec<_>>(), 0) }
 const DEEP: u8 = 8;
+/// Code that begins with this says how a file has changed. Its name comes after that, and how many lines are new and gone.
+pub const PATCH: &str = "diff\u{1f}";
 fn blocks(v: &[&str], deep: u8) -> Vec<Block> {
     let (mut out, mut i) = (vec![], 0);
     while i < v.len() {
@@ -76,7 +78,7 @@ fn blocks(v: &[&str], deep: u8) -> Vec<Block> {
         if let Some((f, lang)) = fence(l) {
             let by = indent(l);
             let end = v[i + 1..].iter().position(|l| fence(l).is_some_and(|(g, r)| g.len() >= f.len() && g[..1] == f[..1] && r.is_empty())).map_or(v.len(), |n| i + 1 + n);
-            out.push(Block::Code { lang: lang.split([' ', ',', '{']).next().unwrap_or_default().into(), text: v[i + 1..end].iter().map(|l| cut(l, by)).collect::<Vec<_>>().join("\n"), done: end < v.len() });
+            out.push(Block::Code { lang: if lang.starts_with(PATCH) { lang.into() } else { lang.split([' ', ',', '{']).next().unwrap_or_default().into() }, text: v[i + 1..end].iter().map(|l| cut(l, by)).collect::<Vec<_>>().join("\n"), done: end < v.len() });
             i = end + 1;
             continue;
         }
@@ -339,7 +341,7 @@ pub fn tint(lang: &str, s: &str) -> Vec<(Range<usize>, Tint)> {
     let mut out: Vec<(Range<usize>, Tint)> = vec![];
     let mut put = |r: Range<usize>, t: Tint| { if r.is_empty() { return; } if let Some(o) = out.last_mut().filter(|o| o.1 == t) { o.0.end = r.end; } else { out.push((r, t)); } };
     if matches!(l.as_str(), "" | "text" | "txt" | "plain" | "plaintext" | "markdown" | "md" | "console" | "output") { put(0..s.len(), Tint::Plain); return out; }
-    if matches!(l.as_str(), "diff" | "patch") { let mut at = 0; for p in s.split_inclusive('\n') { put(at..at + p.len(), if p.starts_with('+') { Tint::Text } else if p.starts_with('-') { Tint::Number } else if p.starts_with("@@") { Tint::Word } else { Tint::Plain }); at += p.len(); } return out; }
+    if (matches!(l.as_str(), "diff" | "patch") || l.starts_with(PATCH)) { let mut at = 0; for p in s.split_inclusive('\n') { put(at..at + p.len(), if p.starts_with('+') { Tint::Text } else if p.starts_with('-') { Tint::Number } else if p.starts_with("@@") { Tint::Word } else { Tint::Plain }); at += p.len(); } return out; }
     let hash = !matches!(l.as_str(), "c" | "cpp" | "c++" | "h" | "hpp" | "rust" | "rs" | "js" | "ts" | "javascript" | "typescript" | "jsx" | "tsx" | "java" | "go" | "kotlin" | "swift" | "css" | "scss" | "html" | "xml" | "svg" | "json" | "kdl" | "csharp" | "cs" | "php" | "zig" | "dart");
     let sql = matches!(l.as_str(), "sql" | "mysql" | "postgresql" | "sqlite" | "psql");
     let dash = sql || matches!(l.as_str(), "sql" | "lua" | "haskell" | "hs");

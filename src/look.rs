@@ -19,6 +19,7 @@ keys! {
     text = "text-size", 10.0, 24.0, 14.0, "正文的大小。大标题、标题和小字从它算出来";
     motion = "motion", 0.0, 4.0, 1.0, "动画的时间乘以它，0 为没有动画";
     side = "sidebar-width", 180.0, 420.0, 252.0, "左栏的宽度";
+    panel = "panel-width", 240.0, 900.0, 360.0, "右栏的宽度";
     column = "column-width", 480.0, 1600.0, 800.0, "对话最宽多少";
     narrow = "narrow-below", 400.0, 1600.0, 800.0, "窗口比它窄时，左栏平时收起，打开时浮在对话上面";
     turns = "turns-at-once", 1.0, 200.0, 12.0, "打开会话时载入最近几轮，往上翻时每次再载入几轮";
@@ -26,6 +27,7 @@ keys! {
     think = "thinking-lines", -1.0, 60.0, -1.0, "时间线里每段思考显示最后几行，点开可以看全部。-1 为照 LiteMiyu 的 tui.timeline_thought_rows，0 为不显示";
     outs = "output-lines", -1.0, 60.0, -1.0, "时间线里每条命令的输出显示最后几行。-1 为照 LiteMiyu 的 tui.timeline_output_rows，0 为不显示";
     output = "output-height", 80.0, 4000.0, 280.0, "点开一步以后，输出最高多少，更长的可以在里面滚动";
+    tail = "background-lines", 1.0, 60.0, 12.0, "右栏里点开一条后台命令，显示输出的最后几行";
     thumb = "thumbnail-height", 0.0, 1000.0, 120.0, "时间线里的图片，没有点开时最高多少，0 为不显示";
     sent = "sent-picture-height", 40.0, 2000.0, 200.0, "发送的图片最高多少";
     picture = "picture-height", 40.0, 4000.0, 420.0, "回答里和点开以后的图片最高多少";

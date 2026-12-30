@@ -1,5 +1,6 @@
 //! All sessions and what goes on in them: what's asked of LiteMiyu, and what its answers change. It knows nothing of windows.
 
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -13,7 +14,11 @@ fn str(v: &Value) -> &str { v.as_str().unwrap_or_default() }
 /// A message that hasn't been sent yet.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Note { pub text: String, pub files: Vec<Added> }
-impl Note { pub fn is_empty(&self) -> bool { self.text.trim().is_empty() && self.files.is_empty() } }
+impl Note {
+    pub fn is_empty(&self) -> bool { self.text.trim().is_empty() && self.files.is_empty() }
+    /// Several as one.
+    fn all(v: impl IntoIterator<Item = Note>) -> Note { let v: Vec<Note> = v.into_iter().collect(); Note { text: v.iter().map(|n| n.text.trim()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n"), files: v.into_iter().flat_map(|n| n.files).collect() } }
+}
 
 #[derive(Clone, PartialEq, Debug, Default)]
 pub enum Stage { /** Only its name is known. */ #[default] Shut, Opens, Open, /** It's open somewhere else. */ Locked, /** It couldn't be opened, and why. */ Bad(String) }
@@ -27,33 +32,45 @@ enum Again { Same, With(Note) }
 /// Something that's done again and again, or once at a certain time.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Timer { /** Only once, which the AI has set itself. */ pub once: bool, /** In seconds, if it's always as long. */ pub every: Option<u64>, /** What's to be done, unless the AI decides that too. */ pub what: String, /** In milliseconds since 1970, once that's known. */ pub next: Option<i64>, /** How often it has been done. */ pub count: u64 }
+/// How something in the background stands.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Goes { Runs, Done, Failed, Stopped }
+/// A command in the background, or a subagent.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Job { pub id: String, pub agent: bool, pub title: String, pub command: String, pub goes: Goes, /** How it ended, or what it does right now, as LiteMiyu says it. */ pub said: String, /** In milliseconds since 1970. */ pub since: i64, /** Which subagent it's from. */ pub parent: Option<String>, pub session: String, /** It listens. */ pub talks: bool, /** It does something right now, and doesn't only wait. */ pub works: bool, pub tokens: u64 }
+/// What one of them wrote, or its end.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Out { pub text: String, /** What was before that isn't there. */ pub cut: bool, /** What there is to say if it's nothing. */ pub note: String, /** When it was asked for. */ at: Instant, asked: bool }
 /// Stands for something that was sent along with a message, until that comes back.
 pub fn kept(i: usize) -> Value { json!({"kept": i}) }
 
 #[derive(Default)]
 pub struct Session {
     pub id: String, pub title: String, pub dir: String, /** When it was last used, in seconds since 1970. */ pub at: i64, pub stage: Stage, pub turns: Vec<Turn>,
-    /** Since when it's been answering. */ pub busy: Option<Instant>, /** The message that's answered, or waits for that, and its turn. */ asked: Option<(u32, Note)>, /** The turn that was begun without one. */ woke: Option<u32>, /** The turn that ended last. */ ended: Option<u32>, /** It was told to stop, and hasn't yet. */ stops: bool, /** A message that LiteMiyu didn't take, and its turn. */ lost: Option<(u32, Note)>, /** What LiteMiyu says while it waits to ask once more. */ pub retry: Option<String>, /** What it's asked to take back is to be sent again. */ again: Option<(u32, Again)>,
+    /** Since when it's been answering. */ pub busy: Option<Instant>, /** The message that's answered, or waits for that, and its turn. */ asked: Option<(u32, Note)>, /** The turn that was begun without one. */ woke: Option<u32>, /** The turn that ended last. */ ended: Option<u32>, /** It was told to stop, and hasn't yet. */ stops: bool, /** What waits is said all at once then. */ hurries: bool, /** A message that LiteMiyu didn't take, and its turn. */ lost: Option<(u32, Note)>, /** What LiteMiyu says while it waits to ask once more. */ pub retry: Option<String>, /** What it's asked to take back is to be sent again. */ again: Option<(u32, Again)>,
     before: Option<String>, /** There's more before what's loaded, and whether it's on its way. */ pub more: bool, pub loads: bool,
     pub model: Choice, pub effort: Choice, pub preset: (String, String), pub usage: Use, /** Name and what it does. */ pub commands: Vec<(String, String)>,
     pub jobs: u64, pub timer: Option<Timer>, pub queue: Vec<Note>, pub draft: Note, /** Its last turn failed, and nobody has looked at it. */ pub mark: bool,
     /** It was begun here, and nothing has been said in it. */ pub fresh: bool,
+    /** What goes on in the background, or did, and how much more of that there was. */ pub tasks: Vec<Job>, pub lost_tasks: u64, pub outs: HashMap<String, Out>, /** It's a subagent: whose, and which one. */ pub agent: Option<(String, String)>,
 }
 impl Session {
     /// Nothing would be lost by closing it.
     fn is_idle(&self) -> bool { self.busy.is_none() && self.jobs == 0 && self.timer.is_none() && self.queue.is_empty() }
     /// Turns that are over and whose files nobody has looked for yet: what tells about them.
-    pub fn unlooked(&mut self) -> Vec<(u32, String, Vec<String>, f64)> {
-        let live = self.busy.and_then(|_| self.live().map(|t| t.key));
-        self.turns.iter_mut().filter(|t| Some(t.key) != live && t.made.is_none()).map(|t| { t.made = Some(Default::default()); let w = t.work(); (t.key, w.0, w.1, w.2) }).filter(|t| t.3 > 0.0).collect()
+    pub fn unlooked(&mut self) -> Vec<(u32, Option<i64>, String, Vec<String>, f64)> {
+        let live = self.goes();
+        self.turns.iter_mut().filter(|t| Some(t.key) != live && t.made.is_none()).map(|t| { t.made = Some(Default::default()); let w = t.work(); (t.key, t.id, w.0, w.1, w.2) }).filter(|t| t.4 > 0.0).collect()
     }
+    /// The turn that's going on.
+    pub fn goes(&self) -> Option<u32> { self.busy.and_then(|_| self.live().map(|t| t.key)) }
     /// The turn that something is done in now.
     pub fn live(&self) -> Option<&Turn> { let k = self.woke.or(self.asked.as_ref().map(|a| a.0)); self.turns.iter().rev().find(|t| Some(t.key) == k).or(self.turns.last()) }
 }
 #[derive(Clone, PartialEq, Debug)]
 pub struct Preset { pub id: String, pub name: String }
 
-enum About { Hello, List, /** Where, and with which preset. */ New(String, String), Load(String), More(String), Say(String, u32), /** Which session, what of it, and what that was before. */ Set(String, String, String), Undo(String), Rename(String), Delete(String), Presets, Preset(String, String), /** Which language was chosen for LiteMiyu. */ Speaks, /** Only what went wrong matters. */ Aid, /** It says itself what came of it. */ Says, Stopped, Spoken(String), Nothing }
+enum About { Hello, List, /** Where, and with which preset. */ New(String, String), Load(String), More(String), Say(String, u32), /** Which session, what of it, and what that was before. */ Set(String, String, String), Undo(String), Rename(String), Delete(String), Presets, Preset(String, String), /** Which language was chosen for LiteMiyu. */ Speaks, /** Only what went wrong matters. */ Aid, /** It says itself what came of it. */ Says, Stopped, Spoken(String), /** What goes on in this one in the background. */ Jobs(String), /** What one of those wrote. */ Output(String, String), /** This subagent is looked at. */ View(String), Nothing }
 /// What whoever shows it should know.
 #[derive(Clone, PartialEq, Debug)]
 pub enum News { /** Say this for a moment. */ Tell(String), /** This session has ended a turn. */ Ended(String), /** It has been opened, begun or loaded again: what was known of its turns means nothing now. */ Opened(String), /** This one is gone, and whether it was looked at. */ Gone(String, bool), /** There's no new session, though one was wanted. */ Unbegun, /** Its message is to be written again. */ Draft(String), /** Changing to this preset has a price, as is said here, with what can be done. */ Costs { session: String, preset: String, text: String }, /** All sessions are known. */ Listed, /** What was said in this one: which turn, when, and the beginning of it. */ Spoken(String, Vec<(i64, i64, String)>) }
@@ -83,7 +100,7 @@ impl Desk {
     pub fn current(&self) -> Option<&Session> { self.now.as_deref().and_then(|n| self.get(n)) }
     pub fn current_mut(&mut self) -> Option<&mut Session> { let n = self.now.clone()?; self.get_mut(&n) }
     /// Those that are something to show in a list: not the one that hasn't begun.
-    pub fn listed(&self) -> impl Iterator<Item = &Session> { self.sessions.iter().filter(|s| !s.fresh) }
+    pub fn listed(&self) -> impl Iterator<Item = &Session> { self.sessions.iter().filter(|s| !s.fresh && s.agent.is_none()) }
 
     /// Starts LiteMiyu, or starts it again.
     pub fn start(&mut self, program: &str, log: Option<std::fs::File>, turns: u32, wake: impl Fn() + Send + 'static) {
@@ -117,7 +134,7 @@ impl Desk {
     fn drop(&mut self, id: &str) { self.ask("session/close", json!({"sessionId": id}), About::Nothing); self.sessions.retain(|s| s.id != id); }
     /// Opens it. The one that was looked at is closed if nothing goes on in it, so that it can be opened elsewhere, and costs nothing here.
     pub fn open(&mut self, id: &str) {
-        if let Some(old) = self.now.clone().filter(|o| o != id) { self.leave(&old); }
+        self.part(Some(id));
         (self.now, self.next) = (Some(id.into()), None);
         self.load(id);
     }
@@ -137,15 +154,58 @@ impl Desk {
         let p = json!({"sessionId": id, "cwd": s.dir, "mcpServers": [], "_meta": {"litemiyu": {"replay": {"turns": turns}}}});
         self.ask("session/load", p, About::Load(id.into()));
     }
+    /// The session that's looked at, or whose subagent is.
+    pub fn root(&self) -> Option<&Session> { let s = self.current()?; match &s.agent { Some((p, _)) => self.get(p), None => Some(s) } }
+    /// Leaves what's looked at for another one. A subagent's own session stays while one of its subagents is looked at.
+    fn part(&mut self, to: Option<&str>) {
+        let Some(old) = self.now.clone().filter(|o| Some(o.as_str()) != to) else { return };
+        let of = |d: &Desk, id: &str| d.get(id).and_then(|s| s.agent.as_ref()).map_or_else(|| id.to_owned(), |a| a.0.clone());
+        let (root, next) = (of(self, &old), to.map(|t| of(self, t)));
+        if root != old { self.leave(&old); }
+        if next.as_ref() != Some(&root) { self.leave(&root); }
+    }
+    /// Looks at what a subagent does. All of it is told again, and then what's new.
+    pub fn look_into(&mut self, root: &str, job: &str) -> Option<String> {
+        let p = self.get(root)?;
+        let j = p.tasks.iter().find(|j| j.id == job && j.agent)?;
+        let (id, busy) = (j.session.clone(), (j.goes == Goes::Runs && j.works).then(Instant::now));
+        if id.is_empty() || self.now.as_ref() == Some(&id) { return None; }
+        let s = Session { id: id.clone(), title: j.title.clone(), dir: p.dir.clone(), at: p.at, stage: Stage::Opens, agent: Some((root.into(), job.into())), busy, ..Session::default() };
+        self.part(Some(root));
+        self.sessions.retain(|s| s.id != id);
+        self.sessions.push(s);
+        (self.now, self.next) = (Some(id.clone()), None);
+        self.ask("_litemiyu/session/agents/view", json!({"sessionId": root, "job": job}), About::View(id.clone()));
+        Some(id)
+    }
+    /// Has what one of them wrote read again, unless that was just done. Nothing is told when there's more.
+    pub fn peek(&mut self, root: &str, job: &str) -> Option<Duration> {
+        const EACH: Duration = Duration::from_secs(1);
+        let s = self.get_mut(root)?;
+        let runs = s.tasks.iter().find(|j| j.id == job)?.goes == Goes::Runs;
+        if let Some(o) = s.outs.get(job) {
+            if o.asked { return None; }
+            if let Some(left) = EACH.checked_sub(o.at.elapsed()) { return runs.then_some(left); }
+            if !runs { return None; }
+        }
+        let o = s.outs.entry(job.into()).or_insert_with(|| Out { text: String::new(), cut: false, note: String::new(), at: Instant::now(), asked: true });
+        (o.asked, o.at) = (true, Instant::now());
+        self.ask("_litemiyu/session/jobs/output", json!({"sessionId": root, "job": job, "maxBytes": 16384}), About::Output(root.into(), job.into()));
+        None
+    }
+    pub fn stop_job(&mut self, root: &str, job: &str) { self.ask("_litemiyu/session/jobs/stop", json!({"sessionId": root, "job": job}), About::Aid); }
     fn leave(&mut self, id: &str) {
+        if let Some((p, j)) = self.get(id).and_then(|s| s.agent.clone()) { self.ask("_litemiyu/session/agents/unview", json!({"sessionId": p, "job": j}), About::Nothing); return self.sessions.retain(|s| s.id != id); }
         let Some(s) = self.get_mut(id) else { return };
         if s.stage != Stage::Open || !s.is_idle() || s.fresh { return; }
         s.stage = Stage::Shut;
         s.turns.clear();
+        s.tasks.clear();
+        s.outs.clear();
         self.ask("session/close", json!({"sessionId": id}), About::Nothing);
     }
     /// Nothing is looked at.
-    pub fn look_away(&mut self) { if let Some(o) = self.now.take() { self.leave(&o); } }
+    pub fn look_away(&mut self) { self.part(None); self.now = None; }
     pub fn earlier(&mut self, id: &str) {
         let turns = self.turns;
         let Some(s) = self.get_mut(id) else { return };
@@ -157,6 +217,7 @@ impl Desk {
     pub fn say(&mut self, id: &str, n: Note) { self.put(id, n, None); }
     /// The same, in the place of a turn that's there already.
     fn put(&mut self, id: &str, n: Note, at: Option<u32>) {
+        if let Some((p, j)) = self.get(id).and_then(|s| s.agent.clone()) { return self.ask("_litemiyu/session/agents/say", json!({"sessionId": p, "job": j, "prompt": [{"type": "text", "text": n.text.trim()}]}), About::Aid); }
         let Some(s) = self.get_mut(id) else { return };
         if s.busy.is_some() || s.stage != Stage::Open { s.queue.push(n); return; }
         let text = n.text.trim().to_owned();
@@ -173,10 +234,20 @@ impl Desk {
         if was { self.fresh = None; }
         self.ask("session/prompt", json!({"sessionId": id, "prompt": p}), About::Say(id.into(), key));
     }
+    /// Doesn't wait for a command that's running: it's stopped, and all that waits is said as one. True if there's something like that.
+    pub fn hurry(&mut self, id: &str, n: Note) -> bool {
+        let Some(s) = self.get_mut(id).filter(|s| s.busy.is_some() && s.agent.is_none() && s.live().is_some_and(|t| matches!(t.parts.last(), Some(Part::Steps { v, .. }) if v.iter().any(|s| s.is_on() && !s.command.is_empty())))) else { return false };
+        if !n.is_empty() { s.queue.push(n); }
+        if s.queue.is_empty() { return true; }
+        s.hurries = true;
+        self.stop(id);
+        true
+    }
     /// Takes one back that's waiting.
     pub fn unsay(&mut self, id: &str, i: usize) -> Option<Note> { let q = &mut self.get_mut(id)?.queue; (i < q.len()).then(|| q.remove(i)) }
     pub fn stop(&mut self, id: &str) {
         let Some(s) = self.get_mut(id).filter(|s| s.busy.is_some()) else { return };
+        if let Some((p, j)) = s.agent.clone() { return self.ask("_litemiyu/session/agents/interrupt", json!({"sessionId": p, "job": j}), About::Aid); }
         s.stops = true;
         if let Some(l) = &self.link { l.tell("session/cancel", json!({"sessionId": id})); }
     }
@@ -250,8 +321,9 @@ impl Desk {
                     self.died = self.ready;
                     self.ready = false;
                     (self.fresh, self.coming) = (None, None);
-                    self.sessions.retain(|s| !s.fresh);
-                    for s in &mut self.sessions { for k in [s.woke.take(), s.asked.take().map(|a| a.0)].into_iter().flatten() { over(s, k, true); } s.busy = None; if s.stage != Stage::Shut { s.stage = Stage::Shut; } (s.jobs, s.timer, s.loads) = (0, None, false); }
+                    if let Some((p, _)) = self.current().and_then(|s| s.agent.clone()) { self.now = Some(p); }
+                    self.sessions.retain(|s| !s.fresh && s.agent.is_none());
+                    for s in &mut self.sessions { for k in [s.woke.take(), s.asked.take().map(|a| a.0)].into_iter().flatten() { over(s, k, true); } s.busy = None; if s.stage != Stage::Shut { s.stage = Stage::Shut; } (s.jobs, s.timer, s.loads) = (0, None, false); s.tasks.clear(); s.outs.clear(); }
                 }
             }
         }
@@ -300,21 +372,45 @@ impl Desk {
                 self.after(&id, cut || v["error"].is_object());
                 self.list();
             },
-            "_litemiyu/session/jobs" => s.jobs = v["running"]["commands"].as_u64().unwrap_or(0) + v["running"]["agents"].as_u64().unwrap_or(0),
+            "_litemiyu/session/jobs" => self.jobs(&id, &v),
             "_litemiyu/session/loop" => { let l = &v["loop"]; s.timer = l.is_object().then(|| Timer { once: l["pace"] == "once", every: l["every"].as_u64(), what: if l["auto"] == true { String::new() } else { str(&l["prompt"]).trim().into() }, next: l["next"].as_i64(), count: l["count"].as_u64().unwrap_or(0) }); }
             "_litemiyu/session/preset" | "_litemiyu/session/preset/state" => preset(s, &v["preset"]),
             "_litemiyu/session/notice" => { let t = str(&v["text"]).to_owned(); if !self.told.contains(&t) { self.news.push(News::Tell(t.clone())); self.told.push(t); } }
             _ => {}
         }
     }
+    /// What goes on in the background there.
+    fn jobs(&mut self, id: &str, v: &Value) {
+        let Some(s) = self.get_mut(id) else { return };
+        s.jobs = v["running"]["commands"].as_u64().unwrap_or(0) + v["running"]["agents"].as_u64().unwrap_or(0);
+        s.lost_tasks = v["omitted"].as_u64().unwrap_or(0);
+        let new: Vec<Job> = v["jobs"].as_array().into_iter().flatten().map(|j| {
+            let goes = match str(&j["state"]) { "running" => Goes::Runs, "failed" => Goes::Failed, "stopped" => Goes::Stopped, _ => Goes::Done };
+            let agent = j["kind"] == "agent";
+            let said = if goes == Goes::Runs { str(&j["status"]) } else { str(&j["label"]).trim_start_matches(['（', '(']).trim_end_matches(['）', ')']) };
+            Job { id: str(&j["job"]).into(), agent, title: str(&j["title"]).into(), command: str(&j["command"]).into(), goes, said: said.into(), since: j["startedAt"].as_i64().unwrap_or(0), parent: j["parent"].as_str().map(str::to_owned), session: str(&j["session"]).into(), talks: j["talkable"] == true, works: j["activity"]["working"] == true, tokens: j["activity"]["tokens"].as_u64().unwrap_or(0) }
+        }).collect();
+        // What it wrote last is still to be read, and what a subagent says changes with what it does.
+        s.outs.retain(|k, _| new.iter().any(|n| n.id == *k));
+        for n in &new { if s.tasks.iter().any(|o| o.id == n.id && (o.goes != n.goes || o.agent && o.said != n.said)) && let Some(o) = s.outs.get_mut(&n.id) { o.at = o.at.checked_sub(Duration::from_secs(9)).unwrap_or(o.at); o.asked = false; if n.goes != Goes::Runs { s.outs.remove(&n.id); } } }
+        s.tasks = new;
+        let all: Vec<(String, bool)> = s.tasks.iter().filter(|j| j.agent).map(|j| (j.session.clone(), j.goes == Goes::Runs && j.works)).collect();
+        for (of, works) in all { if let Some(a) = self.get_mut(&of).filter(|a| a.agent.is_some()) {
+            if works { a.busy.get_or_insert_with(Instant::now); } else if a.busy.take().is_some() && let Some(t) = a.turns.last_mut() { t.settle(); }
+        } }
+    }
     /// A turn is over. What was kept is said now, unless it went wrong: then it's to be written again.
     fn after(&mut self, id: &str, bad: bool) {
         self.news.push(News::Ended(id.into()));
         let Some(s) = self.get_mut(id) else { return };
+        let hurries = std::mem::take(&mut s.hurries);
         if s.queue.is_empty() || !bad && s.busy.is_some() { return; }
-        if bad {
+        if hurries {
+            let n = Note::all(std::iter::once(std::mem::take(&mut s.draft)).chain(s.queue.drain(..)));
+            self.say(id, n);
+        } else if bad {
             let all: Vec<Note> = s.queue.drain(..).chain([std::mem::take(&mut s.draft)]).collect();
-            s.draft = Note { text: all.iter().map(|n| n.text.trim()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n"), files: all.into_iter().flat_map(|n| n.files).collect() };
+            s.draft = Note::all(all);
             self.news.push(News::Draft(id.into()));
         } else { let n = s.queue.remove(0); self.say(id, n); }
     }
@@ -370,6 +466,7 @@ impl Desk {
                 tidy(&mut s.turns);
                 s.stage = Stage::Open;
                 self.news.push(News::Opened(id.clone()));
+                self.ask("_litemiyu/session/jobs/list", json!({"sessionId": id}), About::Jobs(id.clone()));
                 if self.next.as_deref() == Some(&id) {} else if self.now.as_deref() != Some(&id) { self.leave(&id); } else if let Some(s) = self.get_mut(&id) && !s.queue.is_empty() { let n = s.queue.remove(0); self.say(&id, n); }
             }
             (About::Load(id), Err(e)) => {
@@ -470,7 +567,18 @@ impl Desk {
             (About::Set(id, what, was), Err(e)) => { if let Some(s) = self.get_mut(&id) { (if what == "model" { &mut s.model } else { &mut s.effort }).now = was; } self.news.push(News::Tell(e.text)); }
             (About::Rename(_) | About::Preset(..) | About::Aid, Err(e)) => self.news.push(News::Tell(e.text)),
             (About::Speaks, Ok(v)) => self.chinese = v["items"].as_array().into_iter().flatten().any(|i| i["key"] == "ui.language" && i["value"] == "zh"),
-            (About::Presets | About::Nothing | About::Aid | About::Speaks, _) => {}
+            (About::Jobs(id), Ok(v)) => self.jobs(&id, &v),
+            (About::Output(id, job), r) => if let Some(o) = self.get_mut(&id).and_then(|s| s.outs.get_mut(&job)) {
+                o.asked = false;
+                match r { Ok(v) => (o.text, o.cut, o.note) = (str(&v["text"]).into(), v["truncated"] == true, str(&v["note"]).into()), Err(e) => o.note = e.text }
+            },
+            (About::View(id), Ok(_)) => if let Some(s) = self.get_mut(&id) {
+                s.stage = Stage::Open;
+                if s.busy.is_none() && let Some(t) = s.turns.last_mut() { t.settle(); }
+                self.news.push(News::Opened(id));
+            },
+            (About::View(id), Err(e)) => if let Some(s) = self.get_mut(&id) { s.stage = Stage::Bad(e.text); },
+            (About::Jobs(_) | About::Presets | About::Nothing | About::Aid | About::Speaks, _) => {}
         }
     }
     /// Has what's there sent again. It isn't closed for that, as that would end what goes on in the background.
@@ -540,6 +648,21 @@ mod tests {
         // Another one goes when somewhere else is wanted.
         d.begin("/y", "");
         assert_eq!(d.coming, Some(("/y".into(), String::new())));
+    }
+    #[test]
+    fn what_waits_can_be_said_at_once() {
+        let mut d = begun();
+        d.say("n", note("一"));
+        let key = d.get("n").unwrap().turns[0].key;
+        d.say("n", note("二"));
+        // Nothing runs that it would have to wait for.
+        assert!(!d.hurry("n", note("三")));
+        d.get_mut("n").unwrap().turns[0].parts.push(Part::Steps { v: vec![crate::talk::Step { id: "x".into(), kind: crate::talk::Kind::Command, title: "x".into(), told: true, about: "a.rs".into(), command: "ls -l\nls".into(), text: "one\ntwo".into(), pics: vec![], state: crate::talk::State::Runs, since: None, took: Some(1.2), open: false }], open: None, span: (1.0, 0.0) });
+        assert!(d.hurry("n", note("三")));
+        d.answer(About::Say("n".into(), key), Ok(json!({"stopReason": "cancelled"})));
+        let s = d.get("n").unwrap();
+        assert!(s.queue.is_empty() && s.draft.is_empty() && s.busy.is_some());
+        assert_eq!(s.turns.last().unwrap().from, From::User { text: "二\n三".into(), files: vec![] });
     }
     #[test]
     fn what_is_said_meanwhile_waits() {
@@ -702,5 +825,42 @@ mod tests {
         d.told("foo", json!(null));
         update(&mut d, "n", json!({"sessionUpdate": "usage_update", "used": 5, "size": 10, "_meta": {"litemiyu": {"session": {"context": {"used": 5, "window": 10, "compactionLine": 80, "state": null}, "parts": ["Σ9(C50%)", "¥0.1"], "total": 9, "input": 8, "output": 1, "cacheRead": 4, "compactions": 2, "cost": "¥0.1"}}}}));
         assert_eq!(d.get("n").unwrap().usage, Use { used: 5, size: 10, line: Some(80), parts: vec!["Σ9(C50%)".into(), "¥0.1".into()], cost: "¥0.1".into(), total: 9, input: 8, output: 1, cached: 4, folds: 2, bad: false });
+    }
+    fn jobs(d: &mut Desk, works: bool, state: &str) {
+        d.told("_litemiyu/session/jobs", json!({"sessionId": "n", "running": {"commands": 1, "agents": 1}, "jobs": [
+            {"job": "j1", "kind": "command", "title": "编译", "command": "make", "state": "running", "startedAt": 5, "label": "（运行中 0s）", "parent": null},
+            {"job": "j2", "kind": "agent", "title": "数文件", "command": null, "state": state, "startedAt": 6, "label": "（完成 5s）", "parent": null, "session": "sub", "talkable": true, "status": "思考中", "activity": {"working": works, "tokens": 12}},
+            {"job": "j2.1", "kind": "command", "title": "看", "command": "ls", "state": "failed", "startedAt": 7, "label": "（失败 退出码 1）", "parent": "j2"}], "omitted": 2}));
+    }
+    #[test]
+    fn what_goes_on_in_the_background() {
+        let mut d = begun();
+        d.say("n", note("派一个"));
+        d.now = Some("n".into());
+        jobs(&mut d, true, "running");
+        let s = d.get("n").unwrap();
+        assert_eq!((s.jobs, s.lost_tasks, s.tasks.len(), s.tasks[1].said.as_str(), s.tasks[2].said.as_str(), s.tasks[2].parent.as_deref(), s.tasks[2].goes), (2, 2, 3, "思考中", "失败 退出码 1", Some("j2"), Goes::Failed));
+        // What it wrote is asked for once, and again while it runs.
+        assert_eq!(d.peek("n", "j1"), None);
+        assert!(d.get("n").unwrap().outs["j1"].asked);
+        d.answer(About::Output("n".into(), "j1".into()), Ok(json!({"text": "好\n", "truncated": true, "note": null})));
+        assert_eq!((d.get("n").unwrap().outs["j1"].text.as_str(), d.get("n").unwrap().outs["j1"].cut), ("好\n", true));
+        assert!(d.peek("n", "j1").is_some_and(|w| w <= Duration::from_secs(1)));
+        // One is looked at, and where it's from stays.
+        assert_eq!(d.look_into("n", "j1"), None);
+        assert_eq!(d.look_into("n", "j2").as_deref(), Some("sub"));
+        assert_eq!((d.now.as_deref(), d.root().unwrap().id.as_str(), d.get("n").unwrap().stage.clone(), d.listed().any(|s| s.id == "sub")), (Some("sub"), "n", Stage::Open, false));
+        update(&mut d, "sub", json!({"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "数一数"}, "_meta": {"litemiyu": {"turn": 1}}}));
+        d.answer(About::View("sub".into()), Ok(json!({"job": "j2"})));
+        says(&mut d, "sub", "有三个");
+        let s = d.current().unwrap();
+        assert_eq!((s.turns.len(), s.turns[0].said().as_str(), s.busy.is_some(), s.stage.clone()), (1, "有三个", true, Stage::Open));
+        jobs(&mut d, false, "done");
+        assert!(d.current().unwrap().busy.is_none());
+        // Said to it, it's not a turn of ours.
+        d.say("sub", note("再数"));
+        assert!(d.current().unwrap().queue.is_empty() && d.current().unwrap().busy.is_none());
+        d.open("n");
+        assert!(d.get("sub").is_none() && d.now.as_deref() == Some("n"));
     }
 }

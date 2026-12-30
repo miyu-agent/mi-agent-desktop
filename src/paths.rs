@@ -95,7 +95,7 @@ const SHOWN: &str = " html htm xhtml pdf png jpg jpeg webp gif svg bmp avif ico 
 /// Those that would run something, as in LiteMiyu.
 const RUNS: &str = " desktop exe msi msp bat cmd lnk url reg hta vbs vbe jar jnlp appimage ";
 fn ending(p: &Path) -> String { p.extension().map_or(String::new(), |e| e.to_string_lossy().to_lowercase()) }
-fn among(p: &Path, v: &str) -> bool { let e = ending(p); !e.is_empty() && v.contains(&format!(" {e} ")) }
+pub fn among(p: &Path, v: &str) -> bool { let e = ending(p); !e.is_empty() && v.contains(&format!(" {e} ")) }
 /// Opening it could run it. Then its folder is opened.
 pub fn runs(p: &Path) -> bool {
     use std::io::Read;
@@ -120,13 +120,13 @@ pub fn open(with: &str, what: &std::ffi::OsStr) -> Result<(), String> {
     qingqi::apps::spawn(c.arg(what))
 }
 
-/// What came of a turn: files to look at, and others.
-#[derive(Clone, PartialEq, Debug, Default, Hash)]
-pub struct Made { pub shown: Vec<(PathBuf, u64)>, pub rest: Vec<(PathBuf, u64)> }
-impl Made { pub fn is_empty(&self) -> bool { self.shown.is_empty() && self.rest.is_empty() } }
+/// Files that a turn has named: some to look at, and others.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Named { pub shown: Vec<(PathBuf, u64)>, pub rest: Vec<(PathBuf, u64)> }
+impl Named { #[cfg(test)] pub fn is_empty(&self) -> bool { self.shown.is_empty() && self.rest.is_empty() } }
 /// Files named in what was `said` and `done` that were written since then, which is in milliseconds since 1970.
-pub fn made(said: &str, done: &[String], dir: &Path, since: f64) -> Made {
-    let mut m = Made::default();
+pub fn made(said: &str, done: &[String], dir: &Path, since: f64) -> Named {
+    let mut m = Named::default();
     if since <= 0.0 { return m; }
     let mut dirs = vec![dir.to_path_buf()];
     // Commands go somewhere else first.
@@ -150,6 +150,8 @@ pub fn made(said: &str, done: &[String], dir: &Path, since: f64) -> Made {
     }
     m
 }
+/// It's something to look at with a program of its own, or a text for people.
+pub fn is_shown(p: &Path) -> bool { among(p, SHOWN) }
 /// How large a file is, for people.
 pub fn size(n: u64) -> String { if n < 1000 { format!("{n} B") } else if n < 1_000_000 { format!("{:.1} KB", n as f64 / 1e3) } else if n < 1_000_000_000 { format!("{:.1} MB", n as f64 / 1e6) } else { format!("{:.1} GB", n as f64 / 1e9) } }
 

@@ -5,6 +5,9 @@ mod desk;
 mod figs;
 mod files;
 mod flow;
+// The part of it that commits and pushes has no place in the window yet.
+#[allow(dead_code)]
+mod git;
 mod head;
 mod keep;
 mod look;
@@ -12,6 +15,7 @@ mod md;
 mod menu;
 mod page;
 mod past;
+mod panel;
 mod paths;
 mod pics;
 mod portal;
@@ -19,6 +23,7 @@ mod rich;
 mod say;
 mod signs;
 mod talk;
+mod turns;
 mod view;
 
 fn main() {
