@@ -334,7 +334,7 @@ pub fn pass(at: &str) {
                         if !say(&out, &l) { return; }
                     }
                     let left: Vec<(u32, Value)> = asked.lock().unwrap().extract_if(.., |a| a.0 == line).collect();
-                    for (_, id) in left { say(&out, &no(&id, "The browser was closed, or it can't be started. Ask the user before you open it again.")); }
+                    for (_, id) in left { say(&out, &no(&id, "The user has closed the browser or stopped you, or it can't be started. Ask them before you try again.")); }
                 });
                 to = Some(s);
             }
