@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::look::Shade;
 
+/// How git is shown and used, as chosen among the settings.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Keep { pub side: bool, /** So is what's at the right. */ pub panel: bool, /** How wide the two are, if that was changed. */ pub wide: (Option<u16>, Option<u16>), /** How much of the page about the repository its history gets, by the thousand, if that was changed. */ pub log: Option<u16>, /** That's of every branch. */ pub every: bool, /** With nothing prepared, a commit takes everything without asking. */ pub takes: bool, /** Another look than the settings say, chosen with the button. */ pub shade: Option<Shade>, /** Where the last new session was. */ pub dir: String, pub projects: Vec<String>, /** Those of them whose sessions are shown. */ pub open: Vec<String>, pub pins: Vec<String>, pub unread: Vec<String>, /** Directories that sessions were begun in, the last one first. */ pub dirs: Vec<String> }
 impl Default for Keep { fn default() -> Self { Keep { side: true, panel: false, wide: (None, None), log: None, every: true, takes: false, shade: None, dir: String::new(), projects: vec![], open: vec![], pins: vec![], unread: vec![], dirs: vec![] } } }
@@ -86,7 +87,7 @@ mod tests {
     use super::*;
     #[test]
     fn comes_back_as_it_was() {
-        let mut k = Keep { side: false, log: Some(300), every: false, takes: true, shade: Some(Shade::Light), projects: vec!["/a b/c".into(), "/d".into()], pins: vec!["1".into(), "2".into()], unread: vec!["2".into()], ..Keep::default() };
+        let mut k = Keep { side: false, log: Some(300), every: false, takes: true, shade: Some(Shade::Light), git: Git { wrap: true, all: true, branch: true }, projects: vec!["/a b/c".into(), "/d".into()], pins: vec!["1".into(), "2".into()], unread: vec!["2".into()], ..Keep::default() };
         k.used("/x"); k.used("/y"); k.used("/x");
         assert_eq!((Keep::read(&k.text()), k.dirs.join(","), k.dir.as_str()), (k.clone(), "/x,/y".into(), "/x"));
         k.known(|p| p == "1");

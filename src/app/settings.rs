@@ -1,0 +1,425 @@
+//! What presses and keys do in the window for settings, and how what's chosen there takes effect. It lies over the rest like a dialog, and everything it knows is gone once it closes.
+
+use serde_json::{Value, json};
+
+use super::*;
+use crate::settings::{APIS, Ask, At, GIT, GROUND, List, OWN, Of, Press, Settings, Sub, TOPICS, Then, Topic, said};
+
+/// One of several: what's set by it, and what it's called.
+pub type Choice = (Value, String);
+/// So many can be beside each other. More of them are in a list.
+const BESIDE_EACH: usize = 4;
+
+fn design() -> PathBuf { qingqi::config_dir().join("litemiyu-desktop/design.conf") }
+/// What the file for how qingqi looks says of the ground of menus.
+fn ground() -> String {
+    let s = std::fs::read_to_string(design()).unwrap_or_default();
+    s.lines().filter_map(|l| l.split('#').next()?.split_once('=')).filter(|(k, _)| k.trim() == GROUND).last().map_or(String::new(), |(_, v)| v.trim().into())
+}
+
+impl App {
+    pub(super) fn in_sets(&self) -> bool { matches!(self.dialog, Some(Dialog::Settings)) && self.sets.is_some() }
+    /// The text of several lines there that's written in.
+    pub(super) fn sets_area(&mut self) -> Option<&mut Area> { if !self.in_sets() { return None; } let s = self.sets.as_mut()?; if s.sure.is_some() { return None; } s.areas.get_mut(s.typed.as_ref()?) }
+    /// The same for a single line.
+    pub(super) fn sets_line(&mut self) -> Option<&mut TextEdit> { if !self.in_sets() { return None; } let s = self.sets.as_mut()?; if s.sure.is_some() { return None; } let at = s.typed.as_ref()?; if s.areas.contains_key(at) { None } else { s.edits.get_mut(at) } }
+
+    /// Asks LiteMiyu what's wanted.
+    pub(super) fn sets_ask(&mut self) {
+        let Some(s) = &mut self.sets else { return };
+        while !s.wants.is_empty() { for (a, m, v) in std::mem::take(&mut s.wants) { match self.desk.config(m, v) { Some(n) => { s.asked.insert(n, (a, Instant::now())); } None => s.unasked(a) } } }
+        if std::mem::take(&mut s.again) { self.desk.relearn(); }
+    }
+    pub(super) fn sets_came(&mut self, n: u64, r: Result<Value, crate::acp::Fault>) { if let Some(s) = &mut self.sets && s.take(n, r) { self.sets_ask(); } }
+    /// LiteMiyu has begun, or ended, and may be another one than before.
+    pub(super) fn sets_can(&mut self) {
+        let can = if self.desk.ready { self.desk.can.clone() } else { Value::Null };
+        let Some(s) = &mut self.sets else { return };
+        if s.can == can { return; }
+        s.can = can;
+        s.came.retain(|c| !matches!(c.0, Ask::List(_)));
+        if let Some(p) = s.page { s.read_page(p, false); }
+        self.sets_ask();
+    }
+
+    // ---------- What's chosen ----------
+
+    /// What one of this program's own is now.
+    pub(super) fn own_now(&self, name: &str) -> Value {
+        match name {
+            "stop-at-start" => self.set.stops().into(), "fold-steps" => self.set.tucks().into(), "notify" => self.set.notify.into(),
+            "colors" => self.keep.shade.unwrap_or(self.set.shade).name().into(),
+            "unstaged" => if self.keep.takes { "all" } else { "ask" }.into(), "log" => if self.keep.every { "all" } else { "branch" }.into(),
+            GROUND => self.sets.as_ref().map_or("", |s| &s.ground).into(),
+            _ => self.set.nums.get(name).map_or(Value::Null, |n| n.to_string().into()),
+        }
+    }
+    /// Nobody has set it to anything else.
+    pub(super) fn own_usual(&self, name: &str) -> bool {
+        match name {
+            "stop-at-start" => self.set.stop.is_none(), "fold-steps" => self.set.tuck.is_none(), "notify" => !self.set.notify,
+            "colors" => self.own_now(name) == "system", GROUND => self.own_now(name) == "",
+            "unstaged" => !self.keep.takes, "log" => self.keep.every,
+            _ => look::KEYS.iter().find(|k| k.name == name).is_none_or(|k| self.set.nums.get(name) == Some(k.usual)),
+        }
+    }
+    fn own_set(&mut self, at: At, v: Value) {
+        let name = match at { At::Own(n) => n, At::Git(n) => {
+            if n == "unstaged" { self.keep.takes = v == "all"; } else { self.keep.every = v != "branch"; self.git.widen(self.keep.every); }
+            return self.save();
+        } _ => return };
+        let v = match v { Value::Null => None, Value::Bool(b) => Some(if b { "yes" } else { "no" }.to_owned()), v => Some(said(&v)) };
+        // What's usual needn't be written.
+        let v = v.filter(|v| match name { "colors" => v != "system", GROUND => !v.is_empty(), _ => look::KEYS.iter().find(|k| k.name == name).is_none_or(|k| v.parse() != Ok(k.usual)) });
+        let r = look::write(&if name == GROUND { design() } else { keep::settings() }, name, v.as_deref());
+        if let Some(s) = &mut self.sets {
+            let a = Ask::Put(At::Own(name));
+            s.came.retain(|c| c.0 != a);
+            if let Err(e) = r { return s.came.push((a, false, format!("无法保存：{e}"))); }
+            if name == GROUND { s.ground = ground(); }
+        }
+        // The button in the sidebar had the last word until now.
+        if name == "colors" && self.keep.shade.take().is_some() { self.save(); self.tone = look::tone(&self.theme, self.set.shade); }
+        self.reread();
+    }
+    /// The effort by the name that LiteMiyu has for it, if any session has told that.
+    fn effort(&self, e: &str) -> String { self.desk.sessions.iter().flat_map(|s| &s.effort.all).find(|o| o.0 == e).map_or(e.into(), |o| o.1.clone()) }
+    /// What this can be. Nothing if it isn't one of several.
+    pub(super) fn options(&self, at: &At) -> Vec<Choice> {
+        let Some(s) = &self.sets else { return vec![] };
+        let of = |v: &[(&str, &str)]| v.iter().map(|(a, b)| ((*a).into(), (*b).into())).collect::<Vec<Choice>>();
+        let count = |v: &[&str]| v.iter().enumerate().map(|(i, b)| (i.into(), (*b).into())).collect::<Vec<Choice>>();
+        match at {
+            At::Own(n) | At::Git(n) => {
+                let mut v = OWN.iter().chain(&GIT).find(|o| o.name == *n).map_or(vec![], |o| of(o.all));
+                let now = self.own_now(n);
+                // One that was written by hand is there too.
+                if !v.is_empty() && !v.iter().any(|o| o.0 == now) { let t = said(&now); v.push((now, t)); }
+                v
+            }
+            At::Lite(k) => s.item(k).and_then(|i| i["choices"].as_array()).into_iter().flatten().map(|c| (c["value"].clone(), said(&c["label"]))).collect(),
+            At::Provider(_, Of::Api) => of(&APIS),
+            At::Model(_, _, Of::Inputs) => vec![(json!(["text"]), "文字".into()), (json!(["text", "image"]), "文字、图像".into())],
+            At::Model(p, m, Of::Effort) => s.provider(p).and_then(|p| p.model(m)).map_or(vec![], |m| m.efforts.iter().map(|e| ((&**e).into(), self.effort(e))).collect()),
+            At::New(Of::Api) => count(&APIS.map(|a| a.1)),
+            At::New(Of::Auth) => count(&["密钥", "环境变量", "无"][..if matches!(s.sub(), Some(Sub::Vendor(None))) { 3 } else { 2 }]),
+            At::New(Of::Base) => ["full", "bare"].iter().enumerate().map(|(i, id)| (i.into(), s.presets.as_ref().and_then(|p| p["presets"].as_array()?.iter().find(|p| p["id"] == *id)).map_or((*id).into(), |p| said(&p["name"])))).collect(),
+            _ => vec![],
+        }
+    }
+    /// Which of them it is.
+    pub(super) fn option(&self, at: &At) -> Option<usize> {
+        let s = self.sets.as_ref()?;
+        let now = match at { At::Own(n) | At::Git(n) => self.own_now(n), At::Lite(k) => s.item(k)?["value"].clone(), At::New(Of::Api) => s.api.into(), At::New(Of::Auth) => s.auth.into(), At::New(Of::Base) => (s.bare as usize).into(), At::Model(p, m, Of::Inputs) => return Some((s.provider(p)?.model(m)?.inputs.now.contains("image")) as usize), At::Model(p, m, Of::Effort) => (&*s.provider(p)?.model(m)?.effort.now).into(), at => s.now(at).into() };
+        self.options(at).iter().position(|o| o.0 == now)
+    }
+    /// They're beside each other, and not in a list.
+    pub(super) fn beside_each(v: &[Choice]) -> bool { v.len() <= BESIDE_EACH && v.iter().map(|o| qingqi::area::wide(o.1.chars().next().unwrap_or(' ')) as usize * o.1.chars().count() + o.1.chars().count()).sum::<usize>() <= 36 }
+    /// What's in the list of a button.
+    fn sets_rows(&self, at: &At, find: &str) -> Vec<Row> {
+        let Some(s) = &self.sets else { return vec![] };
+        let models = matches!(at, At::Chat | At::Sight);
+        let c = if models { crate::desk::Choice { now: s.now(at), all: s.choices(at) } } else { let v = self.options(at); crate::desk::Choice { now: self.option(at).map_or(String::new(), |i| i.to_string()), all: v.into_iter().enumerate().map(|(i, o)| (i.to_string(), o.1, String::new())).collect() } };
+        menu::models(&c, find).into_iter().map(|r| match r {
+            Row::Do(mut e) => { if let Cmd::Model(v) = &e.cmd { let v = if models { v.as_str().into() } else { v.parse::<usize>().ok().and_then(|i| self.options(at).into_iter().nth(i)).map_or(Value::Null, |o| o.0) }; e.cmd = Cmd::Set(Press::Put(at.clone(), v)); } Row::Do(e) }
+            r => r,
+        }).collect()
+    }
+    /// The list that's open, by what's looked for in it. None if it's another one.
+    pub(super) fn sets_menu(&self, m: &Menu) -> Option<Vec<Row>> { let at = self.sets.as_ref()?.picks.as_ref()?; (m.from == menu::From::Button(at.key())).then(|| self.sets_rows(at, m.find.as_ref().map_or("", |f| &f.text))) }
+    fn sets_pick(&mut self, at: At) {
+        let rows = self.sets_rows(&at, "");
+        let long = rows.len() > 12;
+        let (key, wide) = (at.key(), self.rect(&at.key()).map_or(0.0, |r| r[2]));
+        if let Some(s) = &mut self.sets { s.picks = Some(at); }
+        self.drop(&key, Side::Below, rows);
+        if let Some(m) = &mut self.menu { (m.least, m.most) = (wide.max(if long { 260.0 } else { 0.0 }), self.look.h32 * 9.5); if long { m.find = Some(TextEdit::default()); } }
+    }
+    /// Sets one. This program's own take effect at once, and the others once LiteMiyu has said so.
+    fn sets_put(&mut self, at: At, v: Value) {
+        if matches!(at, At::Own(_) | At::Git(_)) { return self.own_set(at, v); }
+        let Some(s) = &mut self.sets else { return };
+        let n = v.as_u64().unwrap_or(0) as usize;
+        match at { At::New(Of::Auth) => s.auth = n, At::New(Of::Api) => s.api = n, At::New(Of::Base) => s.bare = n == 1, at => { let usual = matches!(&at, At::Lite(k) if s.item(k).is_some_and(|i| i["default"] == v)); s.put(at, if usual { Value::Null } else { v }); } }
+    }
+
+    // ---------- Presses ----------
+
+    pub(super) fn sets_act(&mut self, a: Press, w: &mut Window) {
+        if let Press::Begin(p) = a {
+            (self.menu, self.picker, self.over_side, self.panel.over) = (None, None, false, false);
+            self.unpeek();
+            let can = if self.desk.ready { self.desk.can.clone() } else { Value::Null };
+            let s = self.sets.get_or_insert_with(|| { let mut s = Settings::new(can); s.ground = ground(); Box::new(s) });
+            s.turn(p);
+            (s.focus, s.ring) = (format!("page-{p:?}"), false);
+            self.dialog = Some(Dialog::Settings);
+            return self.sets_ask();
+        }
+        let Some(s) = &mut self.sets else { return };
+        match a {
+            Press::Begin(_) | Press::Several(_) => {}
+            Press::Turn(p) => { s.leave(); s.turn(p); }
+            Press::Open(sub) => { s.edits.remove(&At::All); s.open(sub); }
+            Press::Back => { s.back(); }
+            Press::Field(at) => { s.focus = at.key(); s.begin(&at, true); }
+            Press::Save(at) => {
+                // Only one page has a button for all that's written there.
+                if matches!(at, At::New(_)) { s.add(); } else if !matches!(at, At::All | At::Here) && s.differs(&at) && let Some(v) = s.written(&at) { s.put(at, v); }
+            }
+            Press::Leave(at) => { s.edits.remove(&at); s.areas.remove(&at); s.came.retain(|c| c.0 != Ask::Put(at.clone())); if s.typed.as_ref() == Some(&at) { s.typed = None; } }
+            Press::Put(at, v) => self.sets_put(at, v),
+            // Nobody could write that again.
+            Press::Usual(at) if s.areas.contains_key(&at) && !s.now(&at).trim().is_empty() => { let title = if at == At::Prompt { "清空提示词？".into() } else { format!("恢复默认：{}？", match &at { At::Lite(k) => s.item(k).map_or(String::new(), |i| said(&i["label"])), _ => String::new() }) }; s.sure = Some(crate::settings::Sure { title, about: "现在写的内容会删除，不能恢复。".into(), yes: "删除".into(), bad: true, then: Then::Usual(at) }); }
+            Press::Usual(at) => { s.edits.remove(&at); s.areas.remove(&at); self.sets_put(at, Value::Null); }
+            Press::Pick(at) => self.sets_pick(at),
+            Press::Add => s.add(),
+            Press::Test(p, m) => if s.waits(&Ask::Test(p.clone(), m.clone())).is_none() { s.test(p, m); },
+            Press::Refresh(p) => if s.waits(&Ask::Refresh(p.clone())).is_none() { s.refresh(p); },
+            Press::Remove(g) => s.may(g),
+            Press::Sure => match s.sure.take().map(|s| s.then) { Some(Then::Gone(g)) => s.remove(g), Some(Then::Usual(at)) => s.put(at, Value::Null), Some(Then::Close) => return self.sets_gone(), None => {} },
+            Press::Unsure => s.sure = None,
+            Press::Every(p) => s.every(p),
+            Press::Again(l) => s.read(l, true),
+            Press::Vendors => s.open(Sub::Vendors),
+            Press::File => {
+                let p = keep::settings();
+                if !p.exists() && let Err(e) = p.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&p, look::reference())) { self.tell(format!("无法保存：{e}")); return; }
+                self.outside(p);
+            }
+        }
+        self.sets_ask();
+        let _ = w;
+    }
+    /// Nothing that lies at the side stays there while this is open.
+    fn unpeek(&mut self) { (self.peek, self.peek_at) = (false, None); }
+    /// Closes the window, unless something in it was written and not saved. Then that's asked.
+    pub(super) fn sets_close(&mut self) {
+        let Some(s) = &mut self.sets else { self.dialog = None; return };
+        s.leave();
+        if s.is_unsaved() { s.sure = Some(crate::settings::Sure { title: "放弃没有保存的内容？".into(), about: "有写了还没有保存的内容，关闭以后不能恢复。".into(), yes: "放弃".into(), bad: true, then: Then::Close }); } else { self.sets_gone(); }
+    }
+    fn sets_gone(&mut self) {
+        let Some(s) = self.sets.take() else { return };
+        // Whatever only wanted to know something needn't go on.
+        for (n, (a, _)) in &s.asked { if matches!(a, Ask::Test(..) | Ask::Refresh(_) | Ask::List(List::Catalog)) { self.desk.never_mind(*n); } }
+        (self.dialog, self.menu, self.focus) = (None, None, Focus::Say);
+        if s.fresh {
+            // The next session is to go by what was set.
+            self.desk.renew();
+            self.desk.bare = false;
+            if self.is_home() { let (d, p) = self.at_home(); let p = if self.desk.presets.iter().any(|o| o.id == p) { p } else { String::new() }; self.preset = p.clone(); self.desk.begin(&d, &p); }
+        }
+    }
+    /// A press on something there, before it's known whether it's let go of there too.
+    pub(super) fn sets_down(&mut self, key: &str, a: Option<&Do>, (x, y): (f32, f32), clicks: u32, extend: bool) -> bool {
+        let Some(s) = &mut self.sets else { return false };
+        s.ring = false;
+        let Some(Do::Set(Press::Field(at))) = a else {
+            if s.typed.is_some() { s.leave(); }
+            match a { Some(Do::Set(Press::Put(at, _))) if key.starts_with("seg-") => s.focus = at.key(), Some(Do::Nothing) | None => {} _ => s.focus = key.into() }
+            return false;
+        };
+        if s.typed.as_ref() != Some(at) { s.leave(); }
+        s.focus = at.key();
+        s.begin(at, false);
+        if s.areas.contains_key(at) { self.held = Some(Held::SetArea); self.queue.push(In::Down { x, y, clicks, extend }); return true; }
+        let e = s.edits.get_mut(at).unwrap();
+        if let Some(b) = self.over.find(&|e| e.key == at.key() + "-text").map(|f| f.byte_at(e, x)) { if clicks > 1 { e.set_selection(0, usize::MAX); } else { e.go(b, extend); } }
+        self.held = Some(Held::Set);
+        true
+    }
+    pub(super) fn sets_drag(&mut self, x: f32) {
+        let Some(s) = &mut self.sets else { return };
+        let Some(at) = &s.typed else { return };
+        if let Some(e) = s.edits.get_mut(at) && let Some(b) = self.over.find(&|e| e.key == at.key() + "-text").map(|f| f.byte_at(e, x)) { e.go(b, true); }
+    }
+    pub(super) fn sets_wheel(&mut self, (x, y): (f32, f32), dy: f32, wheel: bool, end: bool) {
+        let Some(s) = &mut self.sets else { return };
+        if s.sure.is_some() { return; }
+        for (at, a) in &mut s.areas { if a.scroll.most() > 0.0 && self.over.find(&|e| e.key == at.key() + "-area").is_some_and(|e| { let r = e.rect; x >= r[0] && y >= r[1] && x < r[0] + r[2] && y < r[1] + r[3] }) { return a.scroll.wheel(dy, wheel, end); } }
+        s.scroll.wheel(dy, wheel, end);
+    }
+
+    // ---------- Keys ----------
+
+    /// All that can be pressed there, from the first to the last. Of several beside each other all of them are one, and what empties a field has a key of its own.
+    fn sets_stops(&self) -> Vec<(String, Do)> {
+        fn into(e: &El, v: &mut Vec<(String, Do)>) {
+            if let Some(a) = e.action.as_ref().filter(|a| matches!(a, Do::Set(_) | Do::No | Do::Restart)) && !["seg-", "noat-"].iter().any(|k| e.key.starts_with(k)) && e.key != "shade" { v.push((e.key.clone(), a.clone())); }
+            for k in &e.kids { into(k, v); }
+        }
+        let mut v = vec![];
+        if let Some(e) = self.over.find(&|e| e.key == "sure").or_else(|| self.over.find(&|e| e.key == "dialog")) { into(e, &mut v); }
+        // What sets something comes before what takes that back.
+        let mut i = 1;
+        while i < v.len() { if v[i - 1].0.starts_with("unat-") { v.swap(i - 1, i); i += 1; } i += 1; }
+        v
+    }
+    fn sets_step(&mut self, by: isize) {
+        let v = self.sets_stops();
+        let Some(s) = &mut self.sets else { return };
+        if v.is_empty() { return; }
+        let n = v.len() as isize;
+        let i = match v.iter().position(|o| o.0 == s.focus) { Some(i) => (i as isize + by).rem_euclid(n), None if s.subs.is_empty() => (s.nth as isize).min(n - 1), None => return self.sets_first() } as usize;
+        self.sets_focus(i, &v);
+    }
+    /// The first on the page itself. The pages and the button that closes it all come before that.
+    fn sets_first(&mut self) { let v = self.sets_stops(); if let Some(i) = v.iter().rposition(|o| o.0 == "no" || o.0.starts_with("page-")).map(|i| i + 1).filter(|i| *i < v.len()) { self.sets_focus(i, &v); } }
+    fn sets_focus(&mut self, i: usize, v: &[(String, Do)]) {
+        let Some(s) = &mut self.sets else { return };
+        s.leave();
+        (s.focus, s.nth, s.ring, s.seek) = (v[i].0.clone(), i, true, true);
+        match &v[i].1 { Do::Set(Press::Field(at)) => s.begin(at, true), Do::Set(Press::Turn(p)) => { s.turn(*p); self.sets_ask(); } _ => {} }
+    }
+    /// The next of several.
+    fn sets_beside(&mut self, at: At, by: isize) {
+        let v = self.options(&at);
+        let i = self.option(&at).map_or(0, |i| (i as isize + by).clamp(0, v.len() as isize - 1) as usize);
+        if self.option(&at) != Some(i) && let Some(o) = v.into_iter().nth(i) { self.sets_put(at, o.0); self.sets_ask(); }
+    }
+    pub(super) fn sets_key(&mut self, k: Key, m: Mods, p: &mut Painter, w: &mut Window) {
+        let Some(s) = &mut self.sets else { return };
+        if s.sure.is_some() {
+            match k { Key::Escape => s.sure = None, Key::Tab | Key::Left | Key::Right => self.sets_step(if m.shift || k == Key::Left { -1 } else { 1 }), Key::Enter => { let no = s.focus == "sure-no"; self.sets_act(if no { Press::Unsure } else { Press::Sure }, w); } _ => {} }
+            return;
+        }
+        match (&k, m.ctrl) {
+            (Key::Command(','), _) => return self.sets_close(),
+            (Key::Command('f'), _) => return self.sets_act(Press::Field(At::All), w),
+            (Key::Tab, _) => return self.sets_step(if m.shift { -1 } else { 1 }),
+            // The page's text is saved from anywhere on its page.
+            (Key::Command('s'), _) if s.page == Some(Topic::Prompt) && s.sought().is_empty() && s.differs(&At::Prompt) => return self.sets_act(Press::Save(At::Prompt), w),
+            (Key::PageUp | Key::PageDown, _) if s.typed.as_ref().is_none_or(|t| !s.areas.contains_key(t)) => { let by = s.scroll.view * if k == Key::PageUp { -0.85 } else { 0.85 }; let at = s.scroll.at + by; return s.scroll.to(at); }
+            _ => {}
+        }
+        if let Some(at) = s.typed.clone() {
+            let area = s.areas.contains_key(&at);
+            match (&k, m.ctrl) {
+                (Key::Enter, true) | (Key::Command('s'), _) => return self.sets_act(Press::Save(at), w),
+                (Key::Enter, false) if area => { if let Some(a) = s.areas.get_mut(&at) { a.typed("\n"); } return; }
+                (Key::Enter, false) => {
+                    // What's found first is as good as chosen.
+                    if at == At::All { return self.sets_first(); }
+                    if at == At::Here { return self.sets_step(1); }
+                    return self.sets_act(Press::Save(at), w);
+                }
+                (Key::Escape, _) if area => { s.leave(); s.ring = true; return; }
+                (Key::Escape, _) if s.edits.get(&at).is_some_and(|e| !e.text.is_empty()) && (matches!(at, At::All | At::Here) || s.differs(&at)) => { s.edits.remove(&at); s.came.retain(|c| c.0 != Ask::Put(at.clone())); s.begin(&at, true); s.scroll.to(0.0); return; }
+                (Key::Escape, _) => { s.leave(); if at == At::All { s.focus = s.page.map_or(String::new(), |p| format!("page-{p:?}")); } s.ring = true; if s.subs.is_empty() && at != At::All { return; } return self.sets_escape(); }
+                (Key::Down, _) if at == At::All && !s.sought().is_empty() => return self.sets_first(),
+                (Key::Up | Key::Down, _) if !area => return self.sets_step(if k == Key::Up { -1 } else { 1 }),
+                (Key::Text(t), _) => { let t = t.clone(); return self.write(&t, true); }
+                _ => {}
+            }
+            let did = if let Some(a) = s.areas.get_mut(&at) { a.press(p, &k, m) } else if let Some(e) = s.edits.get_mut(&at) { e.press(&k, m) } else { return };
+            match did { Did::Copy(t) => w.copy_text(&t), Did::Cut(t) => { w.copy_text(&t); self.sets_wrote(); } Did::Paste => self.paste(w), Did::Typed => self.sets_wrote(), _ => {} }
+            return;
+        }
+        let on = self.sets_stops();
+        let Some(s) = &mut self.sets else { return };
+        let now = on.iter().find(|o| o.0 == s.focus).map(|o| o.1.clone());
+        let nav = s.focus.starts_with("page-");
+        match k {
+            Key::Escape => self.sets_escape(),
+            Key::Command('s') => if let Some(at) = s.areas.keys().find(|a| a.key() == s.focus).cloned() { self.sets_act(Press::Save(at), w); },
+            Key::Up => self.sets_step(-1),
+            Key::Down => self.sets_step(1),
+            Key::Home => self.sets_focus(0, &on),
+            Key::End => self.sets_focus(on.len() - 1, &on),
+            Key::Left | Key::Right => match now {
+                Some(Do::Set(Press::Several(at))) => self.sets_beside(at, if k == Key::Left { -1 } else { 1 }),
+                // From the pages into the one that's open, and back.
+                _ => if nav { if k == Key::Right { self.sets_first(); } } else if k == Key::Left && let Some(i) = s.page.and_then(|p| on.iter().position(|o| o.0 == format!("page-{p:?}"))) { (s.focus, s.nth, s.ring) = (on[i].0.clone(), i, true); }
+            },
+            Key::Enter | Key::Text(_) if k == Key::Enter || k == Key::Text(" ".into()) => { if let Some(a) = now { s.ring = true; match a { Do::Set(Press::Several(at)) => { let n = self.options(&at).len(); let i = self.option(&at).map_or(0, |i| (i + 1) % n.max(1)); if let Some(o) = self.options(&at).into_iter().nth(i) { self.sets_put(at, o.0); self.sets_ask(); } } Do::No => self.sets_close(), a => self.act(a, w) } } }
+            // Whatever is typed is looked for.
+            Key::Text(t) => if let Some(at) = s.looks() { s.begin(&at, false); s.focus = at.key(); self.write(&t, true); },
+            _ => {}
+        }
+    }
+    /// One step back: from what was looked for, to the page, and out of the window.
+    fn sets_escape(&mut self) {
+        let Some(s) = &mut self.sets else { return };
+        if !s.sought().is_empty() { s.edits.remove(&At::All); s.scroll.to(0.0); return; }
+        let was = s.sub().map(|s| match s { Sub::Provider(p) => format!("one-{p}"), Sub::Preset(p) => format!("one-{p}"), Sub::Model(_, m) => format!("model-{m}"), _ => String::new() });
+        if s.back() { s.focus = was.unwrap_or_default(); return; }
+        self.sets_close();
+    }
+    /// Something there has been written.
+    pub(super) fn sets_wrote(&mut self) {
+        let Some(s) = &mut self.sets else { return };
+        if matches!(s.typed, Some(At::All | At::Here)) { s.scroll.to(0.0); }
+        // What was wrong with it may be right by now.
+        if let Some(at) = s.typed.clone() { s.came.retain(|c| c.0 != Ask::Put(at.clone())); }
+        if s.typed == Some(At::All) && !s.sought().is_empty() { for (p, ..) in TOPICS { s.read_page(p, false); } self.sets_ask(); }
+    }
+
+    // ---------- Drawing ----------
+
+    /// What has to be there before it's laid out.
+    pub(super) fn sets_ready(&mut self) {
+        // Something else was asked in between.
+        if self.sets.is_some() && self.dialog.is_none() { self.dialog = Some(Dialog::Settings); }
+        let on = self.focused && self.in_sets() && self.menu.as_ref().is_none_or(|m| m.find.is_none());
+        let Some(s) = &mut self.sets else { return };
+        if self.menu.is_none() { s.picks = None; }
+        let mut long: Vec<At> = s.lite.as_ref().and_then(|l| l["items"].as_array()).into_iter().flatten().filter(|i| i["kind"] == "multiline").map(|i| At::Lite(said(&i["key"]))).collect();
+        if s.prompt.is_some() { long.push(At::Prompt); }
+        for at in long { if !s.areas.contains_key(&at) { let mut a = Area::default(); a.set(&s.now(&at)); s.areas.insert(at, a); } }
+        let on = on && s.sure.is_none();
+        for (at, e) in &mut s.edits { e.focused = on && s.typed.as_ref() == Some(at); }
+        for (at, a) in &mut s.areas { a.edit.focused = on && s.typed.as_ref() == Some(at); }
+    }
+    /// What isn't a box, over what was drawn from `from` on: fields of several lines, and around what has the keys. Says where the caret is, and when it has to be drawn again.
+    pub(super) fn sets_drawn(&mut self, p: &mut Painter, from: usize) -> (Option<[f32; 4]>, Option<Duration>) {
+        let (k, l, letters) = (self.k, self.look.clone(), self.letters());
+        let (ink, ring) = (Ink { text: self.tone.ink, hint: self.tone.faint, select: self.tone.select }, self.tone.link);
+        let Some(s) = self.sets.as_mut().filter(|_| matches!(self.dialog, Some(Dialog::Settings))) else { return (None, None) };
+        let (mut caret, mut again) = (None, None);
+        let page = self.over.find(&|e| e.key == "set-page");
+        let within = page.map(|e| e.rect);
+        if let Some(e) = page {
+            s.scroll.fit(e.rect[3], e.content);
+            // Where the long list begins is known only now.
+            if let Some(r) = self.over.find(&|e| e.key == "set-long").map(|r| r.rect[1] - e.rect[1] + e.scroll.unwrap_or(0.0)) && (r - s.top).abs() > 1.0 { s.top = r; again = Some(Duration::ZERO); }
+            if s.scroll.glide() { again = Some(Duration::ZERO); }
+        }
+        let clip = p.clip;
+        let cut = |r: [f32; 4]| [clip[0].max(r[0] * k), clip[1].max(r[1] * k), clip[2].min((r[0] + r[2]) * k), clip[3].min((r[1] + r[3]) * k)];
+        // While something is asked, their text is one of the boxes, below that.
+        for (at, a) in s.areas.iter_mut().filter(|_| s.sure.is_none()) {
+            let Some(r) = self.over.find(&|e| e.key == at.key() + "-area").map(|e| e.rect) else { continue };
+            a.fit(p, k, r[2], letters);
+            if let Some(w) = within { p.clip = cut(w); }
+            let c = a.paint(p, r, &ink, if *at == At::Prompt { "还没有写" } else { "" });
+            p.clip = clip;
+            if a.edit.focused { caret = Some(c); }
+            if a.scroll.glide() { again = Some(Duration::ZERO); }
+        }
+        if let Some(w) = within {
+            // What's large isn't cut off, but goes on.
+            let large: Vec<(usize, u8)> = p.quads.iter().enumerate().skip(from).filter(|(_, q)| q.rect[3] > 90.0 * k).map(|(i, q)| (i, q.color[3])).collect();
+            menu::fade(&mut p.quads[from..], w.map(|v| v * k), (s.scroll.at > 0.5, s.scroll.at < s.scroll.most() - 0.5), k);
+            for (i, a) in large { p.quads[i].color[3] = a; }
+        }
+        let f = self.dialog_in.now();
+        if f < 1.0 && !s.areas.is_empty() { again = Some(Duration::ZERO); }
+        if s.ring && s.typed.is_none() && self.menu.is_none() && s.sure.is_none() == !s.focus.starts_with("sure") && let Some(r) = self.over.find(&|e| e.key == s.focus).map(|e| e.rect) {
+            if let Some(w) = within.filter(|_| page.is_some_and(|e| e.find(&|e| e.key == s.focus).is_some())) { p.clip = cut(w); }
+            let q = [r[0] * k, r[1] * k, r[2] * k, r[3] * k].map(f32::round);
+            p.outline(q, l.r10.min(r[3] / 2.0) * k, (1.6 * k).round().max(1.0), ring);
+            p.clip = clip;
+        }
+        if std::mem::take(&mut s.seek) && let (Some(w), Some(r)) = (within, self.over.find(&|e| e.key == "set-page").and_then(|e| e.find(&|e| e.key == s.focus)).map(|e| e.rect)) {
+            let was = s.scroll.at;
+            s.scroll.show(r[1] - w[1] + was, r[3], 28.0);
+            if s.scroll.at != was { again = Some(Duration::ZERO); }
+        }
+        // What takes a while says so, though not at once.
+        for (_, since) in s.asked.values() { if let Some(d) = LATE.checked_sub(since.elapsed()) { again = Some(again.map_or(d, |a: Duration| a.min(d))); } }
+        (caret, again)
+    }
+    /// It's been asked for so long that this has to be seen.
+    pub(super) fn sets_waits(&self, a: &Ask) -> bool { self.sets.as_ref().and_then(|s| s.waits(a)).is_some_and(|t| t.elapsed() >= LATE) }
+}
