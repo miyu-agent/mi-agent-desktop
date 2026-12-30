@@ -21,7 +21,7 @@ type Then = Box<dyn FnOnce(Answer) + Send>;
 pub enum Said { Told { session: String, method: String, params: Value }, /** A picture of a page, still as it came: whose, its number, the JPEG in letters, and what's said about it. */ Frame { session: String, n: i64, data: Vec<u8>, about: Value }, Gone }
 
 /// Asks from any thread.
-pub struct Cdp { to: Sender<Vec<u8>>, waits: Mutex<Option<HashMap<u64, Then>>>, next: AtomicU64 }
+pub struct Cdp { to: Sender<Vec<u8>>, waits: Mutex<Option<HashMap<u64, (String, Then)>>>, next: AtomicU64 }
 impl Cdp {
     fn put(&self, session: &str, method: &str, params: Value, then: Option<Then>) -> bool {
         let id = self.next.fetch_add(1, Relaxed) + 1;
@@ -29,7 +29,7 @@ impl Cdp {
         if !session.is_empty() { m["sessionId"] = session.into(); }
         if let Some(t) = then {
             let mut w = self.waits.lock().unwrap();
-            match &mut *w { Some(w) => { w.insert(id, t); } None => { drop(w); t(Err(ENDED.into())); return false; } }
+            match &mut *w { Some(w) => { w.insert(id, (session.into(), t)); } None => { drop(w); t(Err(ENDED.into())); return false; } }
         }
         let mut b = m.to_string().into_bytes();
         b.push(0);
@@ -39,6 +39,11 @@ impl Cdp {
     pub fn tell(&self, session: &str, method: &str, params: Value) { self.put(session, method, params, None); }
     /// `f` runs on the thread that listens, so it must not wait for anything.
     pub fn then(&self, session: &str, method: &str, params: Value, f: impl FnOnce(Answer) + Send + 'static) { self.put(session, method, params, Some(Box::new(f))); }
+    /// This tab isn't there any more, so nothing will come of what it was asked.
+    pub fn leave(&self, session: &str) {
+        let gone: Vec<Then> = self.waits.lock().unwrap().as_mut().map(|w| w.extract_if(|_, v| v.0 == session).map(|(_, v)| v.1).collect()).unwrap_or_default();
+        for t in gone { t(Err("the tab was closed".into())); }
+    }
     /// Waits for the answer.
     pub fn ask(&self, session: &str, method: &str, params: Value, most: Duration) -> Answer {
         let (a, b): (Sender<Answer>, Receiver<Answer>) = channel();
@@ -51,7 +56,7 @@ impl Cdp {
         drop(b);
         if let Some(id) = m["id"].as_u64() {
             let t = self.waits.lock().unwrap().as_mut().and_then(|w| w.remove(&id));
-            if let Some(t) = t { t(if m["error"].is_object() { Err(m["error"]["message"].as_str().unwrap_or("error").into()) } else { Ok(m["result"].take()) }); }
+            if let Some((_, t)) = t { t(if m["error"].is_object() { Err(m["error"]["message"].as_str().unwrap_or("error").into()) } else { Ok(m["result"].take()) }); }
         } else if let Some(k) = m["method"].as_str() {
             if k == "Page.screencastFrame" && let Some(d) = m["params"]["data"].as_str() { return say(Said::Frame { session: m["sessionId"].as_str().unwrap_or_default().into(), n: m["params"]["sessionId"].as_i64().unwrap_or(0), about: m["params"]["metadata"].clone(), data: d.as_bytes().to_vec() }); }
             say(Said::Told { method: k.into(), session: m["sessionId"].as_str().unwrap_or_default().into(), params: m["params"].take() });
@@ -130,7 +135,7 @@ pub fn start(program: &str, args: &[String], say: impl Fn(Said) + Send + 'static
         }
         // Nobody waits for ever.
         let left = hears.waits.lock().unwrap().take();
-        for (_, t) in left.into_iter().flatten() { t(Err(ENDED.into())); }
+        for (_, (_, t)) in left.into_iter().flatten() { t(Err(ENDED.into())); }
         say(Said::Gone);
     });
     Ok((child, cdp, words))

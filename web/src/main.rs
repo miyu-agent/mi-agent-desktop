@@ -28,7 +28,7 @@ use browser::{Browser, Ev, str};
 fn main() {
     let arg = |i: usize| std::env::args().nth(i).unwrap_or_default();
     match arg(1).as_str() {
-        "mcp" => if tools::pass(&arg(2)).is_err() { std::process::exit(1); },
+        "mcp" => tools::pass(&arg(2)),
         "serve" => {
             let out = out::Out::new(std::io::stdout());
             if let Err(e) = serve(arg(2).parse().unwrap_or(-1), arg(3).parse().ok(), &out) { out.say(&json!({ "failed": e })); std::process::exit(1); }
@@ -49,7 +49,9 @@ fn serve(frames: i32, calls: Option<i32>, out: &out::Out) -> Result<(), String> 
     { use std::os::unix::fs::PermissionsExt; std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o700)).ok(); }
     // Chrome can't have what it knows twice. It's let go of when this ends.
     let lock = std::fs::File::create(home.join("litemiyu.lock")).map_err(|e| e.to_string())?;
-    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 { return Err("busy".into()); }
+    // One that was just closed may still be on its way out.
+    let until = Instant::now() + Duration::from_secs(4);
+    while unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 { if Instant::now() > until { return Err("busy".into()); } std::thread::sleep(Duration::from_millis(40)); }
 
     let (to, from) = channel();
     let hears = to.clone();

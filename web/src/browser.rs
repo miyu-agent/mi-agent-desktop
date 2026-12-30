@@ -45,7 +45,7 @@ struct World { session: String, id: i64, frame: String }
 #[derive(Default)]
 pub struct Tab {
     pub id: u32, /** What Chrome calls it, which is also what its outermost frame is called. */ pub target: String, pub session: String, /** Of frames that have a process of their own. */ kids: Vec<String>, worlds: Vec<World>,
-    pub title: String, pub url: String, pub loading: bool, back: Option<i64>, fwd: Option<i64>, pub crashed: bool, pub asks: Option<Asks>, /** What the page has written for its maker, and what went wrong. */ pub log: VecDeque<String>, /** So many times something else was loaded. */ pub loads: u64,
+    pub title: String, pub url: String, /** Where it's going, which may be somewhere else entirely. */ goes: Option<String>, /** The world of the page itself: a name that no other ever has, and whose it is. */ pub main: Option<(String, String)>, pub loading: bool, back: Option<i64>, fwd: Option<i64>, pub crashed: bool, pub asks: Option<Asks>, /** What the page has written for its maker, and what went wrong. */ pub log: VecDeque<String>, /** So many times something else was loaded. */ pub loads: u64,
 }
 impl Tab { /** The world beside the page itself. */ pub fn top(&self) -> Option<i64> { self.worlds.iter().rev().find(|w| w.session == self.session && w.frame == self.target).map(|w| w.id) } }
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
@@ -55,9 +55,11 @@ pub struct State {
     pub tabs: Vec<Tab>, pub on: u32, next: u32, fit: Fit, /** What it's drawn with now, as Chrome's screen has it. */ dense: f64, /** What Chrome calls its screen, or that it has none that can be changed. */ glass: Option<Option<String>>,
     dark: bool, sees: bool, /** Whose pictures come. */ casts: String, sleeps: bool, /** What's to be opened once there's a tab. */ wants: Option<String>, /** A tab that comes now is one to be looked at. */ front: bool, agent: String,
     /** Where text is written. */ writes: Option<World>, lists: Option<World>, /** The last time the user did something. */ user: Option<Instant>, frames: u64,
-    /** What the AI does, and until when that's said. */ ai: Option<(String, Option<[f64; 2]>, Instant)>, pub halted: bool, pub acts: u32, downloads: Vec<(String, String, String)>, pub got: Vec<PathBuf>, search: String, last: String,
+    /** What the AI does, and until when that's said. */ ai: Option<(String, Option<[f64; 2]>, Instant)>, pub halted: bool, pub acts: u32, /** The last time the AI has pressed something. */ pub hand: Option<Instant>, /** Where code of the AI runs. */ pub runs: Option<String>, downloads: Vec<(String, String, String)>, pub got: Vec<PathBuf>, search: String, last: String,
 }
 impl State {
+    /// What the page does now comes from what the AI has pressed, and not the user.
+    fn is_hers(&self) -> bool { self.hand.is_some_and(|h| h.elapsed() < Duration::from_secs(1) && self.user.is_none_or(|u| u < h)) }
     pub fn tab(&self) -> Option<&Tab> { self.tabs.iter().find(|t| t.id == self.on) }
     fn of(&mut self, session: &str) -> Option<&mut Tab> { self.tabs.iter_mut().find(|t| t.session == session || t.kids.iter().any(|k| k == session)) }
     /// How many of the page's points can be seen across.
@@ -105,7 +107,7 @@ fn settle(from: &Path, dir: &Path, name: &str) -> std::io::Result<PathBuf> {
 impl Browser {
     pub fn new(cdp: Arc<Cdp>, out: Out, screen: Screen, set: &Value, to: Sender<Ev>) -> Self {
         let s = |k: &str| set[k].as_str().unwrap_or_default();
-        let b = Browser { cdp, out, screen, home: s("profile").into(), downloads: s("downloads").into(), to, s: Mutex::new(State { dark: set["dark"] == true, search: s("search").into(), sees: true, ..State::default() }) };
+        let b = Browser { cdp, out, screen, home: s("profile").into(), downloads: s("downloads").into(), to, s: Mutex::new(State { dark: set["dark"] == true, search: s("search").into(), sees: true, halted: set["halted"] == true, ..State::default() }) };
         { let mut s = b.st(); s.fit = fit(set); s.dense = s.fit.k * s.fit.z; }
         b
     }
@@ -130,7 +132,8 @@ impl Browser {
         let mut u = User::default();
         loop {
             let now = Instant::now();
-            for t in [&mut u.still, &mut u.roll, &mut u.sleep, &mut u.fade] { if t.is_some_and(|t| t <= now) { *t = None; } }
+            // Whatever else comes, what's due is done.
+            if [u.still, u.roll, u.sleep, u.fade].into_iter().flatten().any(|t| t <= now) { self.due(&mut u, now); }
             let next = [u.still, u.roll, u.sleep, u.fade].into_iter().flatten().min();
             let e = match next { Some(t) => from.recv_timeout(t.saturating_duration_since(now)), None => from.recv().map_err(|_| RecvTimeoutError::Disconnected) };
             match e {
@@ -141,7 +144,7 @@ impl Browser {
                 Ok(Ev::Still(session, of, wide, data)) => { self.screen.put(Pic { session, n: None, data, wide, of }); }
                 Ok(Ev::Moved) => { u.moves = false; if let Some(m) = u.next.take() { self.moved(&mut u, m); } }
                 Ok(Ev::Rolled) => u.rolls = false,
-                Ok(Ev::Acts) => { u.fade = self.st().ai.as_ref().map(|a| a.2); self.acting(); }
+                Ok(Ev::Acts) => { let s = self.st(); u.fade = s.ai.as_ref().map(|a| a.2); if s.acts == 0 && !s.sees && !s.sleeps { u.sleep = Some(Instant::now() + SLEEP); } drop(s); self.acting(); }
                 Ok(Ev::Do(v)) => self.act(&mut u, &v),
                 Err(RecvTimeoutError::Timeout) => self.due(&mut u, now.max(next.unwrap())),
             }
@@ -264,6 +267,7 @@ impl Browser {
         self.out.say(&json!({ "write": null, "asks": asks(s.tab()) }));
     }
     fn gone(&self, session: &str) {
+        self.cdp.leave(session);
         let mut s = self.st();
         for t in &mut s.tabs { t.kids.retain(|k| k != session); t.worlds.retain(|w| w.session != session); }
         let Some(i) = s.tabs.iter().position(|t| t.session == session) else { return };
@@ -276,7 +280,7 @@ impl Browser {
     /// Says what tabs there are, if that's something new.
     fn tabs(&self) {
         let mut s = self.st();
-        let v = json!({ "tabs": s.tabs.iter().map(|t| json!({ "id": t.id, "title": t.title, "url": t.url, "loading": t.loading, "crashed": t.crashed })).collect::<Vec<_>>(), "on": s.on, "back": s.tab().is_some_and(|t| t.back.is_some()), "fwd": s.tab().is_some_and(|t| t.fwd.is_some()), "zoom": s.fit.z });
+        let v = json!({ "tabs": s.tabs.iter().map(|t| json!({ "id": t.id, "title": t.title, "url": t.goes.as_ref().unwrap_or(&t.url), "loading": t.loading, "crashed": t.crashed })).collect::<Vec<_>>(), "on": s.on, "back": s.tab().is_some_and(|t| t.back.is_some()), "fwd": s.tab().is_some_and(|t| t.fwd.is_some()), "zoom": s.fit.z });
         let l = v.to_string();
         if l != s.last { s.last = l; self.out.say(&v); }
     }
@@ -331,7 +335,8 @@ impl Browser {
                 let i = &p["targetInfo"];
                 let mut s = self.st();
                 let Some(t) = s.tabs.iter_mut().find(|t| Some(&*t.target) == i["targetId"].as_str()) else { return };
-                (t.url, t.title) = (str(&i["url"]), clean(i["title"].as_str().unwrap_or_default(), 200));
+                t.goes = i["url"].as_str().filter(|u| *u != t.url).map(str::to_owned);
+                t.title = clean(i["title"].as_str().unwrap_or_default(), 200);
                 let of = t.session.clone();
                 drop(s);
                 self.past(&of);
@@ -350,13 +355,15 @@ impl Browser {
                 let mut s = self.st();
                 let Some(t) = s.of(session).filter(|t| Some(&*t.target) == p["frameId"].as_str()) else { return };
                 t.loading = method == "Page.frameStartedLoading";
+                if !t.loading { t.goes = None; }
                 drop(s);
                 self.tabs();
             }
             "Page.frameNavigated" if p["frame"]["parentId"].is_null() => {
                 let mut s = self.st();
                 let Some(t) = s.of(session).filter(|t| t.session == session) else { return };
-                t.url = str(&p["frame"]["url"]) + p["frame"]["urlFragment"].as_str().unwrap_or_default();
+                let f = &p["frame"];
+                (t.url, t.goes) = (f["unreachableUrl"].as_str().or(f["url"].as_str()).unwrap_or_default().to_owned() + f["urlFragment"].as_str().unwrap_or_default(), None);
                 let was = std::mem::take(&mut t.crashed);
                 t.loads += 1;
                 t.log.clear();
@@ -367,10 +374,19 @@ impl Browser {
                 self.past(session);
                 self.tabs();
             }
-            "Page.navigatedWithinDocument" => { if self.st().tabs.iter().any(|t| t.session == session && Some(&*t.target) == p["frameId"].as_str()) { self.past(session); } }
+            "Page.navigatedWithinDocument" => {
+                let mut s = self.st();
+                let Some(t) = s.tabs.iter_mut().find(|t| t.session == session && Some(&*t.target) == p["frameId"].as_str()) else { return };
+                (t.url, t.goes) = (str(&p["url"]), None);
+                drop(s);
+                self.past(session);
+                self.tabs();
+            }
             "Runtime.executionContextCreated" => {
                 let c = &p["context"];
-                if c["name"] == WORLD && let Some(t) = self.st().of(session) { t.worlds.push(World { session: session.into(), id: c["id"].as_i64().unwrap_or(0), frame: str(&c["auxData"]["frameId"]) }); }
+                let mut s = self.st();
+                if c["auxData"]["isDefault"] == true && let Some(t) = s.tabs.iter_mut().find(|t| t.session == session && Some(&*t.target) == c["auxData"]["frameId"].as_str()) { t.main = Some((str(&c["uniqueId"]), str(&c["origin"]))); }
+                if c["name"] == WORLD && let Some(t) = s.of(session) { t.worlds.push(World { session: session.into(), id: c["id"].as_i64().unwrap_or(0), frame: str(&c["auxData"]["frameId"]) }); }
             }
             "Runtime.executionContextDestroyed" => if let Some(t) = self.st().of(session) { t.worlds.retain(|w| w.session != session || Some(w.id) != p["executionContextId"].as_i64()); },
             "Runtime.executionContextsCleared" => if let Some(t) = self.st().of(session) { t.worlds.retain(|w| w.session != session); },
@@ -440,12 +456,12 @@ impl Browser {
             }
             "copy" => {
                 // As in every browser, only what the user does can lead to this.
-                if s.user.is_none_or(|t| t.elapsed() > JUST) || s.acts > 0 { return; }
+                if s.user.is_none_or(|t| t.elapsed() > JUST) || s.is_hers() { return; }
                 self.out.say(&json!({ "copy": { "text": v["text"], "html": v["html"] } }));
             }
-            "menu" if s.acts == 0 => { let mut v = v; v["at"] = json!([u.at.0, u.at.1]); self.out.say(&json!({ "menu": v })); }
+            "menu" if !s.is_hers() => { let mut v = v; v["at"] = json!([u.at.0, u.at.1]); self.out.say(&json!({ "menu": v })); }
             // The AI chooses in another way.
-            "choose" if s.acts == 0 => {
+            "choose" if !s.is_hers() => {
                 let z = s.fit.z;
                 let at: Vec<f64> = v["at"].as_array().map(|r| r.iter().map(|n| n.as_f64().unwrap_or(0.0) * z).collect()).unwrap_or_else(|| vec![u.at.0, u.at.1, 1.0, 1.0]);
                 s.lists = Some(me);
@@ -545,7 +561,7 @@ impl Browser {
             "dark" => { let mut st = self.st(); st.dark = v["on"] == true; let m = media(st.dark); for t in &st.tabs { for of in [&t.session].into_iter().chain(&t.kids) { self.cdp.tell(of, "Emulation.setEmulatedMedia", m.clone()); } } }
             "shown" => self.screen.shown(),
             // The AI may go on, or not.
-            "halt" => { let mut st = self.st(); st.halted = v["on"] == true; if st.halted && let Some(a) = &mut st.ai { a.2 = Instant::now(); } drop(st); self.to.send(Ev::Acts).ok(); }
+            "halt" => { let mut st = self.st(); st.halted = v["on"] == true; if st.halted { if let Some(a) = &mut st.ai { a.2 = Instant::now(); } if let Some(r) = &st.runs { self.cdp.tell(r, "Runtime.terminateExecution", json!({})); } } drop(st); self.to.send(Ev::Acts).ok(); }
             // Only from ourselves.
             "past" => {
                 let v_ = &v["v"];

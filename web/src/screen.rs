@@ -13,7 +13,7 @@ use crate::shared::{ROOM, SIDE, Shared};
 /// `wide` is how many of the page's points it shows across. `n` is what Chrome wants to hear once it can send another one.
 pub struct Pic { pub session: String, pub n: Option<i64>, pub data: Vec<u8>, pub wide: f64, /** Which frame it's from. */ pub of: u64 }
 #[derive(Default)]
-struct Waits { pic: Option<Pic>, /** The window has shown the last one. */ ready: bool, /** The one that came last, to know when nothing has changed. */ last: Vec<u8>, of: u64 }
+struct Waits { pic: Option<Pic>, /** The window has shown the last one. */ ready: bool, /** The one that came last, to know when nothing has changed. */ last: Vec<u8>, of: u64, /** Those that were never shown, as something newer had come. Chrome hears of them with the next one that is, or it would go on at full speed for a window that nobody sees. */ owed: Vec<(String, i64)> }
 #[derive(Clone)]
 pub struct Screen { w: Arc<(Mutex<Waits>, Condvar)>, cdp: Arc<Cdp> }
 impl Screen {
@@ -38,7 +38,10 @@ impl Screen {
         });
         Ok(s)
     }
-    fn done(&self, p: &Pic) { if let Some(n) = p.n { self.cdp.tell(&p.session, "Page.screencastFrameAck", json!({ "sessionId": n })); } }
+    fn done(&self, p: &Pic) {
+        let owed = std::mem::take(&mut self.w.0.lock().unwrap().owed);
+        for (to, n) in owed.into_iter().chain(p.n.map(|n| (p.session.clone(), n))) { self.cdp.tell(&to, "Page.screencastFrameAck", json!({ "sessionId": n })); }
+    }
     /// The window has shown what it had.
     pub fn shown(&self) { self.w.0.lock().unwrap().ready = true; self.w.1.notify_all(); }
     /// Nothing that came before is the same as what comes next.
@@ -51,10 +54,9 @@ impl Screen {
             w.last.clone_from(&p.data);
         } else if w.of != p.of { return false; }
         w.of = p.of;
-        let old = w.pic.replace(p);
+        if let Some(Pic { session, n: Some(n), .. }) = w.pic.replace(p) { w.owed.push((session, n)); }
         drop(w);
         self.w.1.notify_all();
-        if let Some(o) = old { self.done(&o); }
         true
     }
 }

@@ -61,6 +61,14 @@ const tests = {
     p.d.querySelector('#own').addEventListener('contextmenu', (e) => e.preventDefault()); fire(p, p.d.querySelector('#own'), 'contextmenu'); assert.equal(p.told.filter((t) => t[0] === 'menu').length, 1);
     fire(p, p.d.querySelector('#pw'), 'contextmenu'); assert.deepEqual([p.last('menu').secret, p.last('menu').is.path], [true, '#pw']);
   },
+  'fields named like what a form has': () => {
+    const p = page('<form class="f g"><input name=children><input name=id><input name=parentElement><b>x</b></form>');
+    fire(p, p.d.querySelector('b'), 'contextmenu'); assert.equal(p.last('menu').is.path, 'html > body > form.f.g > b');
+  },
+  'secrets are known by their names': () => {
+    const p = page('<input name=q placeholder=搜索><input name=cardNumber><input id=otp><input name="user[verification_code]"><label>手机验证码<input name=a></label><input name=cvv2><input autocomplete=One-Time-Code><input name=discard placeholder="Postcode"><input name=barcode aria-label="Discount code"><input name=options>');
+    assert.deepEqual([...p.d.querySelectorAll('input')].map((e) => { e.focus(); return p.w.__lmd_kind(); }), ['text', 'secret', 'secret', 'secret', 'secret', 'secret', 'secret', 'text', 'text', 'text']);
+  },
   'where text is written': async () => {
     const p = page('<input id=a><input type=password id=b><input type=checkbox id=c><textarea id=d></textarea>'), k = async (i) => { p.d.querySelector(i).focus(); await wait(); return p.last('write')?.[0]; };
     assert.equal(await k('#a'), 'text'); assert.deepEqual(p.last('write')[1], [18, 20, 1, 30]); assert.equal(await k('#b'), 'secret'); assert.equal(await k('#c'), ''); assert.equal(await k('#d'), 'text');

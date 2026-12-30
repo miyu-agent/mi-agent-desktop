@@ -20,7 +20,7 @@ pub enum Act { Page, Address, Reply, Step(&'static str), More, Tab(u32), Close(u
 
 /// What the clipboard is asked for on behalf of the page, and whether the pointer is on that.
 #[derive(Default)]
-pub struct Hands { reads: Vec<(u64, &'static str)>, got: serde_json::Map<String, Value>, inside: bool, /** Nothing is composed any more, unless something is said right after that. */ over: bool }
+pub struct Hands { reads: Vec<(u64, &'static str)>, got: serde_json::Map<String, Value>, inside: bool, /** What's held down there. */ button: Option<Button>, /** Nothing is composed any more, unless something is said right after that. */ over: bool }
 
 fn bits(m: Mods) -> u32 { m.alt as u32 | (m.ctrl as u32) << 1 | (m.logo as u32) << 2 | (m.shift as u32) << 3 }
 /// What a page calls that shape.
@@ -36,8 +36,15 @@ fn shape(s: &str) -> Cursor {
 fn entry(label: impl Into<String>, sign: Sign, key: &str, off: bool, act: Act) -> Row { Row::Do(Entry { label: label.into(), sign: Some(sign), key: key.into(), tick: None, bad: false, off, cmd: Cmd::Web(act) }) }
 /// The part of an address that says whose it is.
 fn host(u: &str) -> &str { let r = u.split_once("://").map_or(u, |r| r.1); let r = r.split(['/', '?', '#']).next().unwrap_or(r); r.strip_prefix("www.").unwrap_or(r) }
+/// This computer, or one in the same house.
+fn is_near(host: &str) -> bool {
+    let h = if host.starts_with('[') { host.split_inclusive(']').next().unwrap_or(host) } else { host.split(':').next().unwrap_or(host) };
+    h == "localhost" || h.ends_with(".localhost") || h == "[::1]" || h.parse::<std::net::Ipv4Addr>().is_ok_and(|a| a.is_loopback() || a.is_private() || a.is_unspecified())
+}
 /// What's sent there can be read and changed by others on the way.
-fn is_open(u: &str) -> bool { u.starts_with("http://") && !["localhost", "127.", "[::1]", "0.0.0.0", "192.168.", "10."].iter().any(|h| u[7..].starts_with(h)) && !host(u).split(':').next().unwrap_or_default().ends_with(".localhost") }
+fn is_open(u: &str) -> bool { u.starts_with("http://") && !is_near(host(u).rsplit('@').next().unwrap_or_default()) }
+/// A page may have it opened: something on the web, or a file from a file.
+fn may_open(from: &str, u: &str) -> bool { ["https://", "http://", "blob:"].iter().any(|p| u.starts_with(p)) || u.starts_with("file://") && from.starts_with("file://") }
 /// It's shown there and not by another program.
 pub fn is_page(p: &std::path::Path) -> bool { crate::paths::among(p, " html htm xhtml ") }
 
@@ -211,7 +218,7 @@ impl App {
                     self.toast = None;
                     self.web_leave();
                     let (x, y) = self.web_at(x, y);
-                    self.held = Some(Held::Web);
+                    (self.held, self.hands.button) = (Some(Held::Web), Some(button));
                     self.web.tell("down", json!({ "x": x, "y": y, "button": name(button), "clicks": clicks, "mods": bits(w.mods()) }));
                     w.redraw_briefly();
                     return true;
@@ -242,7 +249,9 @@ impl App {
                 let (x, y) = self.web_at(x, y);
                 // With Ctrl it's the size that changes.
                 if w.mods().ctrl { if wheel && dy != 0.0 { self.web.tell("zoom", json!({ "by": if dy < 0.0 { 1 } else { -1 } })); } return true; }
-                self.web.tell("wheel", json!({ "x": x, "y": y, "dx": dx, "dy": dy, "wheel": wheel, "mods": bits(w.mods()) }));
+                // As far as everything else here goes with one notch.
+                let by = if wheel { 6.0 } else { 1.0 };
+                self.web.tell("wheel", json!({ "x": x, "y": y, "dx": dx * by, "dy": dy * by, "wheel": wheel, "mods": bits(w.mods()) }));
                 return true;
             },
             Event::Key(ref k) if free && self.in_web() => return self.web_key(k, w.key_mods(), w.key_repeats(), w),
@@ -309,6 +318,12 @@ impl App {
         w.redraw_briefly();
         true
     }
+    /// A menu takes the pointer, so the page won't hear of it when the button comes up.
+    fn web_lift(&mut self) {
+        if self.held != Some(Held::Web) { return; }
+        self.held = None;
+        if let (Some((x, y)), Some(b)) = (self.mouse, self.hands.button.take()) { let (x, y) = self.web_at(x, y); self.web.tell("up", json!({ "x": x, "y": y, "button": name(b), "clicks": 1, "mods": 0 })); }
+    }
     fn web_paste(&mut self, w: &mut Window) {
         let f = w.formats();
         let has = |v: &[&str]| v.iter().find(|m| f.iter().any(|f| f == *m)).map(|m| m.to_string());
@@ -343,7 +358,7 @@ impl App {
                 let (z, on) = (self.web.zoom, self.web.on != 0);
                 let v = vec![entry("新标签页", Sign::Plus, "Ctrl+T", false, Act::New), entry("在默认浏览器中打开", Sign::Out, "", !on, Act::Outside), Row::Line,
                     entry("放大", Sign::Find, "Ctrl++", !on || z >= 3.0, Act::Zoom(1)), entry("缩小", Sign::Find, "Ctrl+-", !on || z <= 0.25, Act::Zoom(-1)), entry(format!("原始大小（现在 {:.0}%）", z * 100.0), Sign::Find, "Ctrl+0", !on || z == 1.0, Act::Zoom(0)), Row::Line,
-                    if self.web.halted { entry("让 AI 操作浏览器", Sign::Tick, "", !on, Act::Halt(false)) } else { entry("不让 AI 操作浏览器", Sign::No, "", !on, Act::Halt(true)) }, Row::Line,
+                    if self.web.halted { entry("让 AI 操作浏览器", Sign::Tick, "", false, Act::Halt(false)) } else { entry("不让 AI 操作浏览器", Sign::No, "", false, Act::Halt(true)) }, Row::Line,
                     entry("关闭浏览器", Sign::Close, "", !self.web.runs(), Act::Shut)];
                 self.drop("web-more", Side::Below, v);
             }
@@ -372,15 +387,16 @@ impl App {
                         rows.push(Row::Do(Entry { label: s(&o["t"]), sign: None, key: String::new(), tick: Some(o["on"] == true), bad: false, off: o["off"] == true, cmd: Cmd::Web(Act::Pick(v["n"].as_i64().unwrap_or(0), i as i64)) }));
                     }
                     let at = place(&v["at"]);
-                    self.held = None;
+                    self.web_lift();
                     self.pop(menu::From::Place, at, Side::Below, rows);
                     if let Some(m) = &mut self.menu { m.least = at[2]; m.most = self.look.h32 * 9.5; }
                 }
                 News::Menu(v) => {
                     let (link, pic, text) = (s(&v["link"]), s(&v["picture"]), s(&v["text"]));
                     let mut rows = vec![];
-                    if !link.is_empty() { rows.extend([entry("在新标签页中打开链接", Sign::Web, "", false, Act::Open(link.clone())), entry("复制链接", Sign::Copy, "", false, Act::Copy(link)), Row::Line]); }
-                    if !pic.is_empty() { if !pic.starts_with("data:") { rows.extend([entry("在新标签页中打开图片", Sign::Pic, "", false, Act::Open(pic.clone())), entry("复制图片地址", Sign::Copy, "", false, Act::Copy(pic))]); } rows.push(Row::Line); }
+                    let from = self.web.tab().map(|t| t.url.clone()).unwrap_or_default();
+                    if !link.is_empty() { if may_open(&from, &link) { rows.push(entry("在新标签页中打开链接", Sign::Web, "", false, Act::Open(link.clone()))); } rows.extend([entry("复制链接", Sign::Copy, "", false, Act::Copy(link)), Row::Line]); }
+                    if !pic.is_empty() { if may_open(&from, &pic) { rows.extend([entry("在新标签页中打开图片", Sign::Pic, "", false, Act::Open(pic.clone())), entry("复制图片地址", Sign::Copy, "", false, Act::Copy(pic))]); } rows.push(Row::Line); }
                     let writes = v["writes"] == true;
                     if writes { rows.push(entry("剪切", Sign::Diff, "Ctrl+X", text.is_empty(), Act::Edit("cut"))); }
                     if writes || !text.is_empty() { rows.push(entry("复制", Sign::Copy, "Ctrl+C", text.is_empty(), Act::Edit("copy"))); }
@@ -391,7 +407,7 @@ impl App {
                     let url = self.web.tab().map(|t| t.url.clone()).unwrap_or_default();
                     rows.push(entry("在消息里引用这里", Sign::Chats, "", path.is_empty(), Act::Point(format!("（网页 {url} 里的 `{path}`{}）", if words.is_empty() { String::new() } else { format!("，内容是“{words}”") }))));
                     let at = place(&v["at"]);
-                    self.held = None;
+                    self.web_lift();
                     self.pop(menu::From::Place, [at[0], at[1], 1.0, 1.0], Side::Below, rows);
                 }
             }
@@ -412,7 +428,8 @@ mod tests {
     #[test]
     fn whose_it_is() {
         assert_eq!([host("https://www.example.com/a?b"), host("http://localhost:3000"), host("file:///a")], ["example.com", "localhost:3000", ""]);
-        assert!(is_open("http://example.com/") && !is_open("https://example.com/") && !is_open("http://localhost:3000/") && !is_open("http://a.localhost:1/") && !is_open("file:///a"));
+        assert!(is_open("http://example.com/") && !is_open("https://example.com/") && !is_open("http://localhost:3000/") && is_open("http://10.evil.com/") && is_open("http://localhost.evil.com") && is_open("http://localhost@evil.com/") && !is_open("http://192.168.1.4:80/") && !is_open("http://[::1]:3/") && !is_open("http://a.localhost:1/") && !is_open("file:///a"));
+        assert!(may_open("https://a/", "https://b/") && !may_open("https://a/", "file:///etc/passwd") && may_open("file:///a", "file:///b") && !may_open("https://a/", "chrome://settings") && !may_open("https://a/", "mailto:a@b"));
         assert_eq!([base(b"a"), base(b"abc")], ["YQ==", "YWJj"]);
         assert_eq!(bits(Mods { ctrl: true, shift: true, ..Mods::default() }), 10);
     }

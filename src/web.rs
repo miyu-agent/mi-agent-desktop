@@ -111,7 +111,7 @@ impl Web {
 
     /// What LiteMiyu is told, so that the AI finds it. It starts nothing until then.
     pub fn server(&self) -> Option<Value> {
-        let (at, _, key, _) = self.door.as_ref()?;
+        let (at, _, key, _) = self.door.as_ref().filter(|_| self.is_there())?;
         Some(json!({ "name": "desktop-browser", "command": helper()?, "args": ["mcp", at], "env": [{ "name": "LMD_WEB_KEY", "value": key }] }))
     }
     fn open_door(&self) -> Option<(PathBuf, UnixListener, String, Sender<()>)> {
@@ -169,7 +169,7 @@ impl Web {
             w.wake();
             child.wait().ok();
         });
-        let set = json!({ "program": p, "profile": qingqi::data_dir().join("litemiyu-desktop/browser"), "downloads": downloads(), "w": self.fit[0].max(1.0), "h": self.fit[1].max(1.0), "k": self.fit[2].max(1.0), "dark": self.dark, "search": self.how.search, "language": std::env::var("LANG").unwrap_or_default().split('.').next().unwrap_or_default().replace('_', "-"), "key": self.door.as_ref().map(|d| &d.2), "args": self.how.args.split_whitespace().collect::<Vec<_>>() });
+        let set = json!({ "program": p, "profile": qingqi::data_dir().join("litemiyu-desktop/browser"), "downloads": downloads(), "w": self.fit[0].max(1.0), "h": self.fit[1].max(1.0), "k": self.fit[2].max(1.0), "dark": self.dark, "halted": self.halted, "search": self.how.search, "language": std::env::var("LANG").unwrap_or_default().split('.').next().unwrap_or_default().replace('_', "-"), "key": self.door.as_ref().map(|d| &d.2), "args": self.how.args.split_whitespace().collect::<Vec<_>>() });
         to.send(format!("{set}\n")).ok();
         if !self.sees { to.send(format!("{}\n", json!({ "do": "see", "on": false }))).ok(); }
         self.link = Some(Link { to, from, map });
@@ -197,7 +197,7 @@ impl Web {
     fn gone(&mut self) {
         self.link = None;
         (self.tabs, self.on, self.back, self.fwd, self.zoom) = (vec![], 0, false, false, 1.0);
-        (self.frame, self.write, self.asks, self.ai, self.halted, self.at) = (None, None, None, None, false, At::Page);
+        (self.frame, self.write, self.asks, self.ai, self.at) = (None, None, None, None, At::Page);
         self.cursor.clear(); self.over.clear(); put(&mut self.address, "");
         self.turn_away();
     }
@@ -213,7 +213,7 @@ impl Web {
     /// Takes in what it has told. True if there's something new to be seen.
     pub fn take(&mut self) -> bool {
         let mut any = false;
-        if std::mem::take(&mut *self.calls.lock().unwrap()) { self.failed = None; if self.link.is_none() { self.start(); } if self.link.is_none() { self.turn_away(); } any = true; }
+        if std::mem::take(&mut *self.calls.lock().unwrap()) { self.failed = None; if self.link.is_none() && !self.halted { self.start(); } if self.link.is_none() { self.turn_away(); } any = true; }
         while let Some(m) = self.link.as_ref().and_then(|l| l.from.try_recv().ok()) {
             any = true;
             let Some(v) = m else { if self.link.is_some() { let why = self.failed.clone().unwrap_or_default(); self.gone(); self.failed = Some(why); self.news.push(News::Failed); } break };

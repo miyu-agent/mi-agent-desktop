@@ -35,8 +35,8 @@ class Page:
     def load(s):
         s.ev('Page.frameStartedLoading', frameId=s.id); s.ev('Runtime.executionContextsCleared')
         s.text = s.pre = s.said = ''; s.focus = False; s.scroll = 0; s.cur = ''; s.dead = False
-        for name in ('', 'litemiyu'): ctx[0] += 1; s.ev('Runtime.executionContextCreated', context={'id': ctx[0], 'name': name, 'origin': '', 'auxData': {'frameId': s.id, 'isDefault': not name}})
-        s.ctx = ctx[0]
+        for name in ('', 'litemiyu'): ctx[0] += 1; s.ev('Runtime.executionContextCreated', context={'id': ctx[0], 'uniqueId': f'u{ctx[0]}', 'name': name, 'origin': '/'.join(s.url.split('/')[:3]), 'auxData': {'frameId': s.id, 'isDefault': not name}})
+        s.ctx = ctx[0]; s.main = f'u{ctx[0] - 1}'
         u, _, f = s.url.partition('#'); s.ev('Page.frameNavigated', frame={'id': s.id, 'url': u, **({'urlFragment': '#' + f} if f else {})}, type='Navigation')
         say({'method': 'Target.targetInfoChanged', 'params': {'targetInfo': s.info()}})
         s.ev('Page.frameStoppedLoading', frameId=s.id); s.dirty = True
@@ -116,6 +116,8 @@ def handle(m):
     elif not s: pass
     elif s.dead and k != 'Page.navigate': say({'id': m['id'], 'sessionId': sid, 'error': {'code': -32000, 'message': 'Target crashed'}}); return
     elif k == 'Runtime.runIfWaitingForDebugger': say({'id': m['id'], 'sessionId': sid, 'result': {}}); s.load(); return
+    # One that's asked for and doesn't come: the old page is still there, while the tab says it's the new one.
+    elif k == 'Page.navigate' and p['url'].endswith('/slow'): say({'id': m['id'], 'sessionId': sid, 'result': {}}); say({'method': 'Target.targetInfoChanged', 'params': {'targetInfo': {**s.info(), 'url': p['url']}}}); return
     elif k == 'Page.navigate': say({'id': m['id'], 'sessionId': sid, 'result': {'frameId': s.id}}); s.go(p['url']); return
     elif k == 'Page.reload': s.load()
     elif k == 'Page.getNavigationHistory': r = {'currentIndex': s.at, 'entries': [{'id': i, 'url': u, 'title': ''} for i, u in enumerate(s.hist)]}
@@ -155,6 +157,7 @@ def handle(m):
             if o == 'link' and (p['button'] == 'middle' or p.get('modifiers', 0) & 2): n = Page('http://localhost:8000/two', s.id); n.attach()
             elif p['button'] == 'left': s.press(o)
     elif k in ('Runtime.callFunctionOn', 'Runtime.evaluate'):
+        if 'evaluate' in k and p.get('uniqueContextId') != s.main: say({'id': m['id'], 'sessionId': sid, 'error': {'code': -32000, 'message': 'uniqueContextId not found'}}); return
         if 'evaluate' in k: r = {'result': {'type': 'number', 'value': 42}}
         else: r = {'result': {'type': 'object', 'value': s.js(p)}}
     say({'id': m['id'], **({'sessionId': sid} if sid else {}), 'result': r})

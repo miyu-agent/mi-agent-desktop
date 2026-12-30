@@ -27,7 +27,9 @@
   };
   // What the AI is never to read or write. A password stays one when the page shows it.
   const secrets = new WeakSet();
-  const secret = (e) => { if (e?.localName !== 'input') return false; if (e.type === 'password') secrets.add(e); return secrets.has(e) || /password|cc-number|cc-csc|cc-exp|one-time-code/.test(e.getAttribute('autocomplete') ?? ''); };
+  // As far as names tell.
+  const PRIVATE = / (credit |debit )?(card|cc) ?(number|num|no) |cardnumber| (cvv|cvc|csc)2? | t?otp | one ?time ?(code|password|pin) |(verification|security|authentication|sms|2fa|login) ?code |passcode|密码|口令|验证码|校验码|动态码|安全码|卡号/i;
+  const secret = (e) => { if (e?.localName !== 'input') return false; if (e.type === 'password') secrets.add(e); return secrets.has(e) || /password|cc-number|cc-csc|cc-exp|one-time-code/i.test(e.getAttribute('autocomplete') ?? '') || PRIVATE.test([e.getAttribute('name'), e.getAttribute('id'), e.getAttribute('placeholder'), e.getAttribute('aria-label'), ...[...(e.labels ?? [])].map((l) => l.textContent.slice(0, 80))].map((s) => ` ${(s ?? '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[\s_\-.[\]]+/g, ' ')} `).join('|')); };
   addEventListener('input', (e) => { if (target(e)?.type === 'password') secrets.add(target(e)); }, { capture: true, passive: true });
   const guarded = (e) => secret(e) ? 'secret' : kind(e);
 
@@ -121,12 +123,16 @@
   };
 
   // ---------- Menus ----------
+  const [up, inside] = [Object.getOwnPropertyDescriptor(Node.prototype, 'parentElement').get, Object.getOwnPropertyDescriptor(Element.prototype, 'children').get];
   const called = (e) => {
     const path = [];
-    for (let n = e; n && n.nodeType === 1 && path.length < 5; n = n.parentElement) {
-      if (n.id) { path.unshift('#' + CSS.escape(n.id)); break; }
-      const c = [...n.classList].slice(0, 2).map((c) => '.' + CSS.escape(c)).join('');
-      const same = n.parentElement ? [...n.parentElement.children].filter((s) => s.localName === n.localName) : [];
+    for (let n = e; n && n.nodeType === 1 && path.length < 5; n = up.call(n)) {
+      // A form has its fields under their names, which may be any of these.
+      const id = n.getAttribute('id');
+      if (id) { path.unshift('#' + CSS.escape(id)); break; }
+      const c = (n.getAttribute('class') ?? '').split(/\s+/).filter(Boolean).slice(0, 2).map((c) => '.' + CSS.escape(c)).join('');
+      const p = up.call(n);
+      const same = p ? [...inside.call(p)].filter((s) => s.localName === n.localName) : [];
       path.unshift(n.localName + c + (same.length > 1 ? `:nth-of-type(${same.indexOf(n) + 1})` : ''));
     }
     return path.join(' > ');

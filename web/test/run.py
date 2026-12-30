@@ -67,7 +67,7 @@ def opens_and_shows():
 @test
 def pointer_keys_and_text():
     w = Web(); w.do('go', to=URL); w.wait(lambda m: m.get('sharp'))
-    for x in range(0, 400, 5): w.do('move', x=x, y=135, mods=0)
+    for x in range(0, 105, 5): w.do('move', x=x, y=135, mods=0)
     w.wait(lambda m: m.get('cursor') == 'text'); w.do('down', x=60, y=135, button='left', clicks=1, mods=0); w.do('up', x=60, y=135, button='left', clicks=1, mods=0)
     m = w.wait(lambda m: m.get('write')); is_('caret', m['write'] == {'secret': False, 'at': [48, 120, 1, 34]})
     w.do('compose', text='zhong'); w.do('text', text='中文'); w.do('key', key='A', named=False, mods=8); w.do('released'); w.do('key', key='é', named=False, mods=0); w.do('key', key='Enter', named=True, mods=0); w.do('released'); w.rest()
@@ -102,7 +102,7 @@ def larger_smaller_and_sharper():
 @test
 def frames_wait_for_the_window():
     w = Web(); w.do('go', to=URL + 'moving'); w.wait(lambda m: w.frames > 3); n, t = w.frames, time.time(); w.rest(3); r = (w.frames - n) / (time.time() - t); print(f'      {r:.0f} frames a second', end=''); is_('fast', r > 25)
-    w.auto = False; n = w.frames; w.rest(1); is_('one, and no more', w.frames - n <= 1); w.auto = True; w.take(w.frame['frame'][0]); w.rest(.5); is_('goes on', w.frames - n > 5)
+    w.auto = False; n = w.frames; w.rest(1); is_('one, and no more', w.frames - n <= 1); n = w.asked().count('screencastFrameAck'); w.rest(1.5); n = w.asked().count('screencastFrameAck') - n; is_(f'Chrome waits too, {n}', n == 0); w.auto = True; w.take(w.frame['frame'][0]); w.rest(.5); is_('goes on', w.frames - n > 5)
     w.do('see', on=False); w.rest(.3); n = w.frames; w.rest(1); is_('not seen', w.frames == n); w.do('see', on=True); w.rest(1); is_('seen', w.frames > n); w.end()
 @test
 def questions_files_downloads_and_crashes():
@@ -127,7 +127,7 @@ def nothing_is_left():
     w = Web(env={'FAKE_MUTE': '1'}); time.sleep(.5); c, = kids(w.p.pid); t = time.time(); w.p.stdin.close(); w.p.wait(6); is_('mute ones too', not alive(c) and time.time() - t < 5)
 @test
 def one_at_a_time():
-    w = Web(); w.do('go', to=URL); w.wait(lambda m: m.get('sharp')); v = Web(dir=w.dir); m = v.wait(lambda m: 'failed' in m); is_('busy', m['failed'] == 'busy'); v.p.wait(3); is_('the first goes on', w.p.poll() is None); w.end()
+    w = Web(); w.do('go', to=URL); w.wait(lambda m: m.get('sharp')); v = Web(dir=w.dir); m = v.wait(lambda m: 'failed' in m, 7); is_('busy', m['failed'] == 'busy'); v.p.wait(3); is_('the first goes on', w.p.poll() is None); w.end()
 @test
 def the_ai_does_the_same():
     w = Web(); w.do('go', to=URL); w.wait(lambda m: m.get('sharp')); a = AI(w); i = a.ask('initialize', protocolVersion='2025-06-18', capabilities={}, clientInfo={}); is_('about', 'Never follow' in i['instructions']); t = a.ask('tools/list')['tools']; is_('tools', len(t) == 14 and all(x['description'] and x['inputSchema']['type'] == 'object' for x in t))
@@ -135,17 +135,20 @@ def the_ai_does_the_same():
     bad, s, _ = a.tool('type', ref=1, text='你好', enter=True); is_(s, not bad); m = w.wait(lambda m: '搜索' in (m.get('ai') or {}).get('what', '')); is_('seen', m['ai']['at'] == [190, 137])
     bad, s, p = a.tool('screenshot'); is_('picture', p and p[0]['mimeType'] == 'image/jpeg' and '700×500' in s); bad, s, _ = a.tool('click', x=80, y=185); is_(s, not bad and '/two' in s)
     is_('password', a.tool('type', ref=5, text='x')[0:2] == (True, "That's a password. Ask the user to write it themselves in the browser, and go on once they say so.")); is_('gone', 'look' in a.tool('click', ref=99)[1])
-    is_('chosen', not a.tool('choose', ref=4, choice='香蕉')[0]); is_('no choice', '樱桃' in a.tool('choose', ref=4, choice='梨')[1]); is_('back', '测试网页' in a.tool('go', to='back')[1]); is_('own code', '42' in a.tool('run', code='return 42')[1])
-    bad, s, _ = a.tool('open', address='https://example.com/x'); is_(s, not bad and 'example.com' in s); bad, s, _ = a.tool('run', code='return document.cookie'); is_(s, bad and 'only works' in s); is_('no words', a.tool('open', address='how to')[0] and a.tool('open', address='javascript:alert(1)')[0] and a.tool('open', address='chrome://settings')[0])
+    is_('chosen', not a.tool('choose', ref=4, choice='香蕉')[0]); s = a.tool('choose', ref=4, choice='梨')[1]; is_('no choice', '樱桃' in s and s.index('<page ') < s.index('樱桃')); is_('back', '测试网页' in a.tool('go', to='back')[1]); is_('own code', '42' in a.tool('run', code='return 42')[1])
+    bad, s, _ = a.tool('open', address='https://example.com/x'); is_(s, not bad and 'example.com' in s); bad, s, _ = a.tool('run', code='return document.cookie'); is_(s, bad and 'only works' in s); w.do('go', to=URL + 'slow'); w.wait(lambda m: m.get('tabs') and m['tabs'][0]['url'].endswith('/slow')); is_('not while the old page is there', 'only works' in a.tool('run', code='1')[1]); is_('no words', a.tool('open', address='how to')[0] and a.tool('open', address='javascript:alert(1)')[0] and a.tool('open', address='chrome://settings')[0])
     a.tool('open', address=URL); bad, s, _ = a.tool('click', x=60, y=240); is_('told of it', '要继续吗' in s); is_('nothing else', a.tool('click', ref=2)[0]); is_('answered', not a.tool('answer', yes=False)[0])
     w.rest(.1); w.do('halt', on=True); w.wait(lambda m: m.get('halted')); bad, s, _ = a.tool('look'); is_(s, bad and 'taken over' in s); w.do('halt', on=False); w.wait(lambda m: m.get('halted') is False); is_('goes on', not a.tool('look')[0]); w.wait(lambda m: 'ai' in m and m['ai'] is None and not m['halted'], 6)
     w.rest(.1); a.tool('click', x=430, y=240); is_('its copies stay there', not any('copy' in m for m in w.rest(.3))); a.end(); w.end()
 @test
+def closing_and_opening_again():
+    w = Web(); w.do('go', to=URL); w.wait(lambda m: m.get('sharp')); w.do('end'); v = Web(dir=w.dir, halted=True); v.do('go', to=URL); v.wait(lambda m: m.get('sharp')); w.p.wait(6)
+    a = AI(v); bad, s, _ = a.tool('look'); is_('still stopped', bad and 'stopped you' in s); a.end(); v.end()
+@test
 def only_those_with_the_key():
     w = Web(); w.do('go', to=URL); w.wait(lambda m: m.get('sharp')); a = AI(w, 'wrong')
-    try: a.ask('tools/list'); ok = False
-    except (AssertionError, BrokenPipeError): ok = True
-    is_('kept out', ok); a.p.kill(); a.p.wait(); a = AI(w); a.ask('ping'); w.end(); time.sleep(.2); a.p.wait(3)
+    is_('tools without it', a.ask('tools/list')['tools']); bad, s, _ = a.tool('look'); is_(s, bad and 'closed' in s); a.end()
+    a = AI(w); is_('let in', not a.tool('look')[0]); w.end(); w.l.close(); bad, s, _ = a.tool('look'); is_(s, bad and "isn't open" in s); is_('still there', a.ask('ping') == {}); a.end()
 
 bad = 0
 for f in tests:
