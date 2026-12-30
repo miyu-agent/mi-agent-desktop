@@ -19,7 +19,7 @@ pub enum Tab { Tasks, /** The repository: what isn't committed, and what was. */
 /// All there are, in their order, with a key, a sign, what they're called and what's said about them.
 const TABS: [(Tab, &str, Sign, &str, &str); 4] = [
     (Tab::Tasks, "tab-tasks", Sign::Shell, zh!("后台"), zh!("后台命令和子代理")),
-    (Tab::Git, "tab-git", Sign::Branch, "git", zh!("git：更改和历史")),
+    (Tab::Git, "tab-git", Sign::Branch, zh!("git"), zh!("git：更改和历史")),
     (Tab::File, "tab-file", Sign::Eye, zh!("查看"), zh!("查看打开的文件和差异")),
     (Tab::Context, "tab-ctx", Sign::Stack, zh!("上下文"), zh!("上下文里有什么")),
 ];

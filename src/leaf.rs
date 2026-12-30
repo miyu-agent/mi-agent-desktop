@@ -38,9 +38,13 @@ pub enum Go {
     /** What a link leads to, from a folder on. */ Link { to: String, dir: PathBuf },
     /** How a turn has changed files: one of them, or all. */ Turn { made: Arc<Made>, one: Option<usize>, whence: Whence },
     /** What all turns of a session have changed, and the turn one came from. `goes` when one of them isn't over. */ Session { whence: Whence, goes: bool, turn: Option<Box<Go>> },
-    /** How a file differs in the repository, and what's said of where. Without one it's all of a commit. */ Git { root: PathBuf, file: Option<File>, of: Of, from: String },
+    /** How a file differs in the repository, and what the commit is called, if it's in one. Without a file it's all of that. */ Git { root: PathBuf, file: Option<File>, of: Of, from: String },
     /** All that isn't committed. */ Changes(Arc<Repo>),
     /** All that a command wrote. */ Output(String),
+}
+/// What a difference is of, for people: a commit with this title, or what isn't in one yet.
+fn stands(of: &Of, title: &str) -> String {
+    match &of.commit { Some(c) => tr!("提交 {}{}{}", &c[..c.len().min(7)], if title.is_empty() { "" } else { SEP }, title), None => if of.staged { tr("暂存的更改") } else { tr("没提交的改动") }.into() }
 }
 /// It's there now: what it's called, where it's from, how many lines are new and gone in all of it, where it is if it's a file, and its text, unless it's a picture.
 pub struct Got { pub go: Go, pub name: String, pub about: String, pub lines: Option<(u32, u32)>, pub file: Option<PathBuf>, pub text: Option<String> }
@@ -84,13 +88,13 @@ pub fn get(go: Go, with: &str) -> Came {
         Go::Git { root, file: Some(f), of, from } => {
             let s = crate::git::told(root, std::slice::from_ref(f), of, false);
             let at = Some(root.join(&f.path)).filter(|p| of.commit.is_none() && p.is_file());
-            let (n, about) = (name(Path::new(&f.path)), from.clone());
+            let (n, about) = (name(Path::new(&f.path)), stands(of, from));
             let lines = f.lines;
             with_lines(here(go, n, about, at, Some(if s.is_empty() { tr("没有可以显示的差异。\n").into() } else { s })), lines)
         }
         Go::Git { root, file: None, of, from } => {
             let v = of.commit.as_ref().and_then(|c| crate::git::inside(root, c).ok()).unwrap_or_default();
-            let (n, about, s) = (tr!("{} 个文件的改动", v.len()), from.clone(), crate::git::told(root, &v, of, true));
+            let (n, about, s) = (tr!("{} 个文件的改动", v.len()), stands(of, from), crate::git::told(root, &v, of, true));
             with_lines(here(go, n, about, None, Some(if s.is_empty() { tr("没有改动文件。\n").into() } else { s })), sum(&mut v.iter()))
         }
         Go::Changes(r) => { let (n, s) = (r.staged.len() + r.torn.len() + r.files.len(), crate::git::all(r)); let lines = sum(&mut r.staged.iter().chain(&r.torn).chain(&r.files)); with_lines(here(go, tr!("{} 个文件的改动", n), tr("没提交的改动").into(), None, Some(s)), lines) }

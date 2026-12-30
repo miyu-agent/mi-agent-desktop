@@ -12,7 +12,7 @@ use crate::say::{SEP, context, count, part};
 use crate::signs::Sign;
 use crate::talk::{From, Kind, Part, Tell, Turn};
 use crate::view::El;
-use crate::words::{tr, tr_as, zh};
+use crate::words::{begun, tr, tr_as, zh};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Sort { Prompt, Tools, Past, User, Say, Think, Run, View, Tool, Note, Picture, /** What nobody has told us. */ Rest }
@@ -246,7 +246,7 @@ impl App {
         if let Some(p) = u.line.filter(|_| u.size > 0) { bar = bar.child(el::el().size(2.0, 14.0).pin(Some(p as f32 / 100.0 * room - 1.0), Some(-2.0), None, None).fill(a(t.ink, 0.55))); }
         e = e.child(bar);
         let about = [u.line.filter(|_| u.size > 0).map(|p| tr!("到 {}% 自动压缩", p)), (u.folds > 0).then(|| tr!("已经压缩 {} 次", u.folds))].into_iter().flatten().collect::<Vec<_>>().join(SEP);
-        if !about.is_empty() { e = e.child(row().pt(6.0).child(self.small(about, t.faint))); }
+        if !about.is_empty() { e = e.child(row().pt(6.0).child(self.small(begun(about), t.faint))); }
         // Each sort, and what there is of it.
         let mut list = col().w_full().pt(10.0);
         for (s, n, many) in &sums {
@@ -285,11 +285,11 @@ impl App {
         }
         let pair = |k: &str, v: String| row().w_full().h(26.0).center_y().child(self.small(k, t.dim).grow(1.0)).child(self.small(v, t.ink));
         if u.total > 0 {
-            e = e.child(pair(tr("共"), format!("{} token", count(u.total)))).child(pair(tr("输入"), count(u.input))).child(pair(tr("输出"), count(u.output)));
+            e = e.child(pair(tr("共"), tr!("{} token", count(u.total)))).child(pair(tr("输入"), count(u.input))).child(pair(tr("输出"), count(u.output)));
             if u.input > 0 { e = e.child(pair(tr("缓存命中"), part(u.cached, u.input))); }
         }
         if !u.cost.is_empty() { e = e.child(pair(tr("花费"), u.cost.clone())); }
-        if s.agent.is_none() && s.busy.is_none() { e = e.child(row().pt(16.0).gap(8.0).child(self.plain(tr("压缩上下文"), Some(Sign::Zip), "ctx-zip", Do::Order("/compact"))).child(self.plain(tr("清空上下文"), Some(Sign::Bin), "ctx-clear", Do::Order("/clear")))); }
+        if s.agent.is_none() && s.busy.is_none() { e = e.child(row().pt(16.0).gap(8.0).child(self.plain(tr_as("压缩上下文", "button"), Some(Sign::Zip), "ctx-zip", Do::Order("/compact"))).child(self.plain(tr_as("清空上下文", "button"), Some(Sign::Bin), "ctx-clear", Do::Order("/clear")))); }
         e
     }
     /// Those that are listed in the window, by where they are.

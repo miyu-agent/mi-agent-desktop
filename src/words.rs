@@ -52,6 +52,8 @@ pub fn tr_as(zh: &'static str, sense: &str) -> &'static str { if now() == Tongue
 /// The same for one that was kept, and may as well be somebody else's: that one stays what it is.
 pub fn known(s: &str) -> &str { if now() == Tongue::Zh { s } else { english(s).unwrap_or(s) } }
 
+/// Something put together of parts, as the beginning of a line.
+pub fn begun(s: String) -> String { let mut c = s.chars(); match c.next() { Some(f) if f.is_ascii_lowercase() => f.to_ascii_uppercase().to_string() + c.as_str(), _ => s } }
 /// A text with these in it: `{}` is the next of them, `{0}` the first, and `{0|file|files}` one of two words, the first of them if the first is `1`.
 pub fn fill(t: &str, args: &[&dyn Display]) -> String {
     let (mut out, mut rest, mut next) = (String::with_capacity(t.len() + 16), t, 0);

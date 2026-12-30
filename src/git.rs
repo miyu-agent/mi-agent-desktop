@@ -104,8 +104,8 @@ impl Git {
         let t = self.to.clone();
         std::thread::spawn(move || { t.send(f()).ok(); w.wake(); });
     }
-    /// Which commit something is from, for people.
-    pub fn told(r: &Repo, id: &str) -> String { let title = r.log.iter().find(|c| c.id == id).map_or("", |c| &c.title); tr!("提交 {}{}{}", &id[..id.len().min(7)], if title.is_empty() { "" } else { crate::say::SEP }, title) }
+    /// The first line of what a commit says.
+    pub fn title(r: &Repo, id: &str) -> String { r.log.iter().find(|c| c.id == id).map_or(String::new(), |c| c.title.clone()) }
     pub fn repo(&self) -> Option<&Repo> { match &self.found { Some(Found::Repo(r)) => Some(r), _ => None } }
     /// Looks at this folder, and once more if it's looked at already, as something may have changed since it began.
     pub fn look(&mut self, dir: &str) {

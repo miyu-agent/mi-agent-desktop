@@ -613,11 +613,11 @@ impl App {
             Do::Attach => { let said = self.desk.current().is_some_and(|s| !s.turns.is_empty()); self.drop("attach", Side::Above, menu::attach(said)); }
             Do::Git(g) => self.git_go(g, w),
             Do::See(of) => if let (Some(f), Some(r)) = (self.git.file(&of).cloned(), self.git.repo()) {
-                let from = match &of.commit { Some(c) => Git::told(r, c), None => if of.staged { tr("暂存的更改") } else { tr("没提交的改动") }.into() };
+                let from = of.commit.as_ref().map_or(String::new(), |c| Git::title(r, c));
                 let g = Go::Git { root: r.root.clone(), file: Some(f), of, from };
                 let step = self.after_git(); self.visit(g, step);
             } else if let (Some(c), Some(r)) = (of.commit.clone().filter(|_| of.path.is_empty()), self.git.repo()) {
-                let g = Go::Git { root: r.root.clone(), file: None, from: Git::told(r, &c), of };
+                let g = Go::Git { root: r.root.clone(), file: None, from: Git::title(r, &c), of };
                 let step = self.after_git(); self.visit(g, step);
             },
             Do::AllChanges => self.cmd(Cmd::Changes, w),

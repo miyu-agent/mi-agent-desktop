@@ -313,7 +313,7 @@ impl App {
         let seg = |on: bool, s: &str, hint: &str| row().key(if on { "log-every" } else { "log-own" }).label(s).hint(hint).h(22.0).px(8.0).center_y().radius(l.r6).fill(if self.git.wide == on { a(t.ink, 0.1) } else { [0; 4] }).hover(if self.git.wide == on { [0; 4] } else { t.over }).on_press(Do::Git(Go::Every(on))).child(self.small(s, if self.git.wide == on { t.ink } else { t.dim }));
         let mut head = row().w_full().h(PAST - 1.0).pl(8.0).pr(8.0).gap(4.0).center_y()
             .child(row().grow(1.0).child(row().key("log-fold").label(tr("历史")).hint(if low { tr("展开历史") } else { tr("收起历史") }).h(26.0).pl(6.0).pr(8.0).gap(4.0).radius(l.r6 + 2.0).center_y().hover(t.over).on_press(Do::Git(Go::Low)).child(self.sign(if low { Sign::Right } else { Sign::Below }, 12.0, t.faint)).child(self.t(tr("历史"), t.ink)).children((!r.log.is_empty()).then(|| self.small(format!(" {}{}", r.log.len(), if r.more { "+" } else { "" }), t.faint)))));
-        if !low { head = head.child(row().padding(2.0).radius(l.r6 + 2.0).fill(t.soft).child(seg(true, tr("全部分支"), tr("所有分支和标签的提交"))).child(seg(false, tr("当前分支"), tr("当前分支和它在远程的提交")))).child(self.button(if tall { Sign::Below } else { Sign::Up }, 26.0, l.r6, 13.0, "log-tall", if tall { tr("还原") } else { tr("历史占满整页") }, Do::Git(Go::Tall))); }
+        if !low { head = head.child(row().padding(2.0).radius(l.r6 + 2.0).fill(t.soft).child(seg(true, tr_as("全部分支", "tab"), tr("所有分支和标签的提交"))).child(seg(false, tr_as("当前分支", "tab"), tr("当前分支和它在远程的提交")))).child(self.button(if tall { Sign::Below } else { Sign::Up }, 26.0, l.r6, 13.0, "log-tall", if tall { tr("还原") } else { tr("历史占满整页") }, Do::Git(Go::Tall))); }
         let on = self.hot == "git-split" || self.splits();
         let grip = row().key("git-split").pin(Some(0.0), Some(-5.0), Some(0.0), None).h(10.0).center_y().on_press(Do::Git(Go::Split)).child(el::el().w_full().h(if on { 2.0 } else { 0.0 }).fill(a(t.ink, 0.28)));
         let e = col().w_full().h(h).child(el::el().w_full().h(1.0).fill(t.line)).child(head);
@@ -367,7 +367,7 @@ impl App {
         let words = |s: &str, size: f32, c: Color| text(s, size, c).cut(Cut::Wrap(400)).line(size * 1.5).w_full();
         if title { e = e.child(words(&c.title, l.t3, t.ink).pb(if c.body.is_empty() { 6.0 } else { 0.0 })); }
         if !c.body.is_empty() { e = e.child(words(&c.body, l.t4, t.dim).pt(if title { 6.0 } else { 0.0 }).pb(8.0)); }
-        e = e.child(line(tr("提交"), vec![text(id, l.t4, t.dim).mono(), self.go(Sign::Copy, &format!("ch-{}", c.id), tr("复制提交号"), Go::Copy(c.id.clone()))]))
+        e = e.child(line(tr_as("提交", "line"), vec![text(id, l.t4, t.dim).mono(), self.go(Sign::Copy, &format!("ch-{}", c.id), tr("复制提交号"), Go::Copy(c.id.clone()))]))
             .child(line(tr("作者"), vec![self.small(if c.mail.is_empty() { c.who.clone() } else { format!("{} <{}>", c.who, c.mail) }, t.dim)]))
             .child(line(tr("时间"), vec![self.small(crate::view::exact(c.at), t.dim)]));
         if !c.parents.is_empty() { e = e.child(line(tr("上一个"), c.parents.iter().take(3).map(|p| row().key(format!("cp-{}-{p}", c.id)).label(tr("上一个提交")).hint(tr("转到这个提交")).h(20.0).radius(4.0).center_y().hover(t.over).on_press(Do::Git(Go::To(p.clone()))).child(text(&p[..p.len().min(7)], l.t4, t.dim).mono())).collect())); }

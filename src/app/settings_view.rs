@@ -10,11 +10,12 @@ use crate::bend::mark;
 use crate::look::a;
 use crate::settings::{Ask, At, FEW, GIT, Gone, List, OWN, Of, Press, Provider, Settings, Sub, TIERS, TOPICS, Topic, Val, has, said};
 use crate::signs::Sign;
-use crate::words::{tr, tr_as};
+use crate::words::{self, Tongue, tr, tr_as};
 
 /// How large it is where there's room for that, and how much of it the pages take.
 const SIZE: (f32, f32) = (860.0, 620.0);
-const SIDE: f32 = 196.0;
+/// The names of the pages are longer in English.
+fn side() -> f32 { if words::now() == Tongue::Zh { 196.0 } else { 222.0 } }
 /// Narrower than this, the pages are on top.
 const SLIM: f32 = 612.0;
 /// The room at the sides of a page, and of what's on it.
@@ -37,7 +38,7 @@ impl App {
         let (w, h) = (SIZE.0.min(sh.w - 28.0), SIZE.1.min(sh.h - 28.0));
         let slim = w < SLIM;
         let find = set.sought();
-        let wide = if slim { w } else { w - SIDE - 1.0 };
+        let wide = if slim { w } else { w - side() - 1.0 };
         let page = set.page.unwrap_or(Topic::Common);
         let name = TOPICS.iter().find(|p| p.0 == page).map_or("", |p| tr_as(p.2, "page"));
         let (title, body) = if !find.is_empty() { (String::from(tr("查找设置")), self.set_found(set, find, wide)) } else if !set.knows(page) { (name.into(), self.set_unknown()) } else { match set.sub() { Some(sub) => self.set_sub(set, sub, wide), None => (name.into(), self.set_page(set, page, wide)) } };
@@ -52,13 +53,13 @@ impl App {
         let on = Some(format!("page-{page:?}")).filter(|_| find.is_empty());
         let mut e = if slim {
             // All of them in one row, or in two where that doesn't fit.
-            let n = if w >= 500.0 && self.look.t3 < 14.6 { TOPICS.len() } else { TOPICS.len() / 2 };
-            let tab = |p: &(Topic, Sign, &'static str)| { let name = tr_as(p.2, "page"); let k = format!("page-{:?}", p.0); let e = row().key(&*k).label(name).h(l.h32).center().radius(l.r10).hover(if on.as_ref() == Some(&k) { [0; 4] } else { t.over }).on_press(Do::Set(Press::Turn(p.0))).child(self.t(name, if on.as_ref() == Some(&k) { t.ink } else { t.dim })); if n == TOPICS.len() { e.px(8.0) } else { e.grow(1.0) } };
+            let n = if w >= 500.0 && self.look.t3 < 14.6 && words::now() == Tongue::Zh { TOPICS.len() } else { TOPICS.len() / 2 };
+            let tab = |p: &(Topic, Sign, &'static str)| { let name = tr_as(p.2, "tab"); let k = format!("page-{:?}", p.0); let e = row().key(&*k).label(name).h(l.h32).center().radius(l.r10).hover(if on.as_ref() == Some(&k) { [0; 4] } else { t.over }).on_press(Do::Set(Press::Turn(p.0))).child(self.t(name, if on.as_ref() == Some(&k) { t.ink } else { t.dim })); if n == TOPICS.len() { e.px(8.0) } else { e.grow(1.0) } };
             let tabs = col().w_full().px(PAD - 8.0).pb(8.0).child(mark("set-pages", on.as_deref(), l.r10, t.pick)).children(TOPICS.chunks(n).map(|c| row().w_full().children(c.iter().map(tab))));
             col().size(w, h).child(row().w_full().h(54.0).pl(PAD - 8.0).pr(12.0).gap(8.0).center_y().child(search(row().grow(1.0))).child(close)).child(tabs).child(el::el().h(1.0).w_full().fill(t.line)).children((has_back || !find.is_empty()).then_some(head)).children((!has_back && find.is_empty()).then(|| el::el().h(14.0).w_full())).child(inner)
         } else {
             let nav = |p: &(Topic, Sign, &'static str)| { let name = tr_as(p.2, "page"); let k = format!("page-{:?}", p.0); let at = on.as_ref() == Some(&k); row().key(k).label(name).w_full().h(l.h34).px(10.0).gap(10.0).radius(l.r10).center_y().hover(if at { [0; 4] } else { t.over }).on_press(Do::Set(Press::Turn(p.0))).child(self.sign(p.1, 16.0, t.dim)).child(self.t(name, t.ink).grow(1.0)) };
-            let pages = col().w(SIDE).h_full().px(10.0).pt(12.0).child(search(row().w_full().pb(8.0))).child(col().w_full().gap(1.0).child(mark("set-pages", on.as_deref(), l.r10, t.pick)).children(TOPICS.iter().map(nav)));
+            let pages = col().w(side()).h_full().px(10.0).pt(12.0).child(search(row().w_full().pb(8.0))).child(col().w_full().gap(1.0).child(mark("set-pages", on.as_deref(), l.r10, t.pick)).children(TOPICS.iter().map(nav)));
             row().size(w, h).child(pages).child(el::el().size(1.0, h).fill(t.line)).child(col().w(wide).h_full().child(head.child(close)).child(inner))
         };
         e = e.key("dialog").radius(l.r16).fill(t.menu).border(t.edge).shadow(40.0).on_press(Do::Nothing);

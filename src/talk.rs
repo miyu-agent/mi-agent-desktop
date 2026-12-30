@@ -5,7 +5,7 @@ use std::time::Instant;
 use serde_json::Value;
 
 use crate::say::{SEP, count};
-use crate::words::{known, tr, zh};
+use crate::words::{self, known, tr, zh};
 
 /// Where one of our own things is in the messages.
 pub fn own(v: &Value) -> &Value { &v["_meta"]["litemiyu"] }
@@ -151,7 +151,8 @@ fn end(t: &Value) -> End { End { cut: false, line: t["parts"].as_array().into_it
 pub fn now() -> f64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64() * 1e3) }
 /// The lines about what started a turn.
 pub fn causes(v: &Value) -> Vec<String> { v.as_array().into_iter().flatten().map(|c| { let l = str(&c["line"]); if l.is_empty() { str(&c["title"]) } else { l }.to_owned() }).filter(|s| !s.is_empty()).collect() }
-pub fn fail(text: &str, class: &str) -> Fail { let (a, b) = text.split_once('：').unwrap_or((text, "")); Fail { class: class.into(), title: a.trim().into(), about: b.trim().into() } }
+/// What went wrong, in short, and the rest of what's known. LiteMiyu has a colon between them.
+pub fn fail(text: &str, class: &str) -> Fail { let (a, b) = text.split_once('：').or_else(|| text.split_once(": ").filter(|_| words::now() == words::Tongue::En)).unwrap_or((text, "")); Fail { class: class.into(), title: a.trim().into(), about: b.trim().into() } }
 
 /// Takes in one update. `live` when it's happening now, and not told again. True if anything that's to be seen of the turns has changed.
 pub fn take(turns: &mut Vec<Turn>, u: &Value, live: bool) -> bool {
