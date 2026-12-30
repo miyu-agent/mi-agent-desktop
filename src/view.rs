@@ -188,7 +188,7 @@ impl App {
             let (w, h) = s.fit(72.0 * self.k, 40.0 * self.k);
             return row().h(48.0).pl(4.0).pr(4.0).gap(8.0).radius(l.r10).center_y().fill(t.soft).child(self.shot(&s, w, h, l.r6).key(format!("shot-{i}")).label("查看大图").hint("查看大图").on_press(Do::Show(s.file.clone()))).child(text(name, l.t3, t.ink).cut(Cut::Middle)).child(self.button(Sign::Close, 24.0, l.r6, 12.0, &key, "移除", Do::Unfile(i)));
         }
-        row().h(32.0).pl(10.0).pr(4.0).gap(6.0).radius(l.r6).center_y().fill(t.soft).child(self.sign(if pic { Sign::Pic } else { Sign::File }, 14.0, t.dim)).child(text(name, l.t3, t.ink).cut(Cut::Middle)).child(self.button(Sign::Close, 24.0, l.r6, 12.0, &key, "移除", Do::Unfile(i)))
+        row().h(32.0).pl(10.0).pr(4.0).gap(6.0).radius(l.r6).center_y().fill(t.soft).child(if pic { self.sign(Sign::Pic, 15.0, t.dim) } else { self.logo(name, 15.0) }).child(text(name, l.t3, t.ink).cut(Cut::Middle)).child(self.button(Sign::Close, 24.0, l.r6, 12.0, &key, "移除", Do::Unfile(i)))
     }
     /// A picture in so many pixels.
     pub fn shot(&self, s: &Shot, w: f32, h: f32, round: f32) -> El {

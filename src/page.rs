@@ -35,6 +35,8 @@ pub enum Put {
     Glow { at: [f32; 2], line: Rc<Line>, style: Style },
     Fill { at: [f32; 4], round: f32, color: Color },
     Sign { at: [f32; 4], sign: Sign, color: Color },
+    /// A sign that's filled: its outline.
+    Logo { at: [f32; 4], d: &'static str, color: Color },
     Shot { at: [f32; 4], shot: Rc<Shot>, round: f32 },
     /// One that comes and goes.
     Breath { at: [f32; 2], line: Rc<Line>, style: Style, color: Color },
@@ -209,6 +211,13 @@ impl Pen<'_, '_> {
     /// What was just put there is brighter under the pointer.
     fn soft(&mut self) { if let Some(Put::Label { soft, .. }) = self.c.puts.last_mut() { *soft = true; } }
     fn sign(&mut self, sign: Sign, size: f32, x: f32, y: f32, high: f32, color: Color) { let s = self.px(size); self.c.puts.push(Put::Sign { at: [x, y + (high - s) / 2.0, s, s], sign, color }); }
+    /// What a file is, where a sign would be. What isn't there any more is paler.
+    fn logo(&mut self, p: &std::path::Path, size: f32, x: f32, y: f32, high: f32, gone: bool) {
+        let o = crate::logo::of(p);
+        let c = o.color(self.w.tone);
+        let color = if gone { a(c, 0.55) } else { c };
+        match o { crate::logo::Of::Sign(s) => self.sign(s, size, x, y, high, color), _ => { let s = self.px(size).round(); self.c.puts.push(Put::Logo { at: [x, y + ((high - s) / 2.0).round(), s, s], d: o.outline().unwrap(), color }); } }
+    }
     /// A sign that's a letter, in the middle of its column. Returns what it's drawn with.
     /// The second one is for when no font has the first.
     fn glyph(&mut self, c: [char; 2], y: f32, high: f32) -> ([f32; 2], Rc<Line>, Style) {
@@ -268,7 +277,7 @@ impl Pen<'_, '_> {
         if !files.is_empty() {
             let (high, pad, gap, i) = (self.px(32.0), self.px(10.0), self.px(6.0), self.px(14.0));
             // From the right, and on to another line when there's no more room.
-            let mut rows: Vec<Vec<(String, bool, f32)>> = vec![vec![]];
+            let mut rows: Vec<Vec<(String, &File, f32)>> = vec![vec![]];
             let mut used = 0.0;
             for f in files {
                 let st = self.base();
@@ -276,13 +285,13 @@ impl Pen<'_, '_> {
                 let wide = self.w.p.line(&name, st).width + pad * 2.0 + i + gap;
                 if used + wide > most && used > 0.0 { rows.push(vec![]); used = 0.0; }
                 used += wide + gap;
-                rows.last_mut().unwrap().push((name, f.picture, wide));
+                rows.last_mut().unwrap().push((name, f, wide));
             }
             for r in rows {
                 let mut x = w - r.iter().map(|f| f.2 + gap).sum::<f32>() + gap;
-                for (name, picture, wide) in r {
+                for (name, f, wide) in r {
                     self.c.puts.push(Put::Fill { at: [x, y, wide, high], round: self.px(l.r10), color: t.soft });
-                    self.sign(if picture { Sign::Pic } else { Sign::File }, 14.0, x + pad, y, high, t.dim);
+                    if f.picture { self.sign(Sign::Pic, 14.0, x + pad, y, high, t.dim); } else { self.logo(std::path::Path::new(&f.name), 14.0, x + pad, y, high, false); }
                     let st = self.base();
                     self.label(&name, st, t.ink, x + pad + i + gap, y, high, f32::MAX);
                     x += wide + gap;
@@ -616,9 +625,9 @@ impl Pen<'_, '_> {
             later.push(Put::Fill { at: [pad, y, w - pad * 2.0, line], round: 0.0, color: t.line });
             let high = self.px(l.t4 * 1.5 + 14.0);
             let said = if open { "收起".into() } else { format!("另外 {} 个文件", m.items.len() - CARDS) };
-            let x = self.label(&said, small, t.dim, pad + self.px(38.0), y, high, f32::MAX);
+            let x = self.label(&said, small, t.dim, pad + self.px(28.0), y, high, f32::MAX);
             let s = self.px(12.0);
-            self.c.hits.push(Hit { at: [0.0, y, w, high], act: Act::Turn(rest_of(turn)), hint: "", sign: Some((if open { Sign::Below } else { Sign::Right }, [pad + self.px(8.0), y + (high - s) / 2.0, s, s], Some(t.faint), t.ink)), over: t.over, round: self.px(l.r12), shy: false });
+            self.c.hits.push(Hit { at: [0.0, y, w, high], act: Act::Turn(rest_of(turn)), hint: "", sign: Some((if open { Sign::Below } else { Sign::Right }, [pad + self.px(3.0), y + (high - s) / 2.0, s, s], Some(t.faint), t.ink)), over: t.over, round: self.px(l.r12), shy: false });
             let _ = x;
             y += high;
         }
@@ -638,25 +647,15 @@ impl Pen<'_, '_> {
         let dir = self.w.dir.to_path_buf();
         let place = f.path.parent().filter(|d| *d != dir).map(|d| d.strip_prefix(&dir).map_or_else(|_| crate::keep::short(&d.to_string_lossy()), |d| d.to_string_lossy().into_owned()));
         let name = f.path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
-        let end = f.path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-        let (sign, color) = match &*end {
-            "png" | "jpg" | "jpeg" | "webp" | "gif" | "svg" | "bmp" | "avif" | "ico" | "tiff" => (Sign::Pic, t.ok),
-            "html" | "htm" | "xhtml" => (Sign::Web, t.warn),
-            "md" | "markdown" | "txt" | "pdf" | "doc" | "docx" | "odt" | "csv" | "xls" | "xlsx" | "ods" | "epub" | "" => (Sign::File, t.link),
-            _ => (Sign::Code, t.accent),
-        };
         let gone = f.size.is_none();
-        let color = if gone { t.faint } else { color };
         let how = f.change.as_ref().map(|c| c.how);
         // It's opened, or if there's more to how it has changed, that's shown.
         let diff = f.change.as_ref().is_some_and(|c| c.lines.is_some_and(|l| l != (0, 0)));
         let act = if diff && (gone || how != Some(How::New) && !crate::panel::is_other(&f.path)) { Act::Diff(Some(n as u32)) } else { Act::File(f.path.clone()) };
         let hint = match &act { Act::Diff(_) => "看差异", _ => "打开" };
         if !gone || diff { self.c.hits.push(Hit { at: [0.0, y, w, high], act, hint, sign: None, over: t.over, round: self.px(l.r12), shy: false }); }
-        // What it is stands on a ground of its colour.
-        let tile = self.px(28.0);
-        self.c.puts.push(Put::Fill { at: [pad, y + ((high - tile) / 2.0).round(), tile, tile], round: self.px(l.r6 + 2.0), color: a(color, 0.16) });
-        self.sign(sign, 16.0, pad + self.px(6.0), y, high, color);
+        let i = self.px(18.0);
+        self.logo(&f.path, 18.0, pad, y, high, gone);
         let b = self.px(28.0);
         let mut stop = w - pad + self.px(4.0);
         if !gone { stop -= b; self.button(Sign::Dir, stop, y + (high - b) / 2.0, Act::Place(f.path.clone()), "打开所在目录", false); }
@@ -667,22 +666,15 @@ impl Pen<'_, '_> {
             self.plus((a, d), small, stop + self.px(4.0), y, high);
             self.c.hits.push(Hit { at: [stop - self.px(2.0), y + (high - b) / 2.0, nw + self.px(12.0), b], act: Act::Diff(Some(n as u32)), hint: "看差异", sign: None, over: t.over, round: self.px(l.r6), shy: false });
         }
-        let mut x = pad + tile + self.px(10.0);
+        let mut x = pad + i + self.px(10.0);
         let word = how.map(How::word);
-        let word_w = word.map_or(0.0, |w| self.wide(w, small) + self.px(20.0));
+        let word_w = word.map_or(0.0, |w| self.wide(w, small) + self.px(8.0));
         let about = [f.size.map(crate::paths::size), place].into_iter().flatten().collect::<Vec<_>>().join(SEP);
         let about_w = self.wide(&about, small).min((stop - x) * 0.4);
         let n = self.cut(&name, st, (stop - x - word_w - about_w - self.px(18.0)).max(self.px(56.0)), Cut::Middle);
         x += self.label(&n, st, if gone { t.dim } else { t.ink }, x, y, high, f32::MAX) + self.px(8.0);
-        if let Some(word) = word {
-            let c = match how { Some(How::New) => t.ok, Some(How::Gone | How::Torn) => t.bad, _ => t.link };
-            let (bw, bh) = (word_w - self.px(8.0), self.px(l.t4 * 1.5 + 1.0));
-            if x + bw < stop {
-                self.c.puts.push(Put::Fill { at: [x, y + ((high - bh) / 2.0).round(), bw, bh], round: self.px(l.r6), color: a(c, 0.15) });
-                self.label(word, small, c, x + self.px(6.0), y, high, f32::MAX);
-                x += bw + self.px(10.0);
-            }
-        }
+        // Only what still has to be done about it stands out.
+        if let Some(word) = word && x + word_w < stop { x += self.label(word, small, if how == Some(How::Torn) { t.bad } else { t.dim }, x, y, high, f32::MAX) + self.px(10.0); }
         let room = stop - x - self.px(6.0);
         if room > self.px(36.0) { let s = self.cut(&about, small, room, Cut::End); self.label(&s, small, t.dim, x, y, high, f32::MAX); }
     }
@@ -821,7 +813,7 @@ impl Pen<'_, '_> {
                 self.say(x + px + i, y + py, r, &title.links, "> ".into(), "\n");
                 if !v.is_empty() { h += self.px(3.0); h += self.blocks(v, x + px, y + h, w - px * 2.0); }
                 h += py;
-                self.c.puts.insert(n, Put::Fill { at: [x, y, w, h], round: self.px(l.r12), color: a(c, 0.09) });
+                self.c.puts.insert(n, Put::Fill { at: [x, y, w, h], round: self.px(l.r12), color: t.code });
                 h
             }
             Block::Fold(title, v) => {

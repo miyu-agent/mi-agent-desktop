@@ -105,3 +105,5 @@ LiteMiyu 不报告文件的改动，所以桌面版在一轮开始和结束时�
 对话由 LiteMiyu 保存，桌面版不另外保存一份。
 
 代码怎么分、为什么这样做，见 [docs/结构.md](docs/结构.md)。
+
+文件名前面的图标来自 [Simple Icons](https://github.com/simple-icons/simple-icons) 16.42.0（CC0 1.0），见 [第三方.md](第三方.md)。

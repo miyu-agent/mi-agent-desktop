@@ -433,6 +433,7 @@ impl Flow {
                 }
                 Put::Fill { at, round, color } => { let q = on(*at); v.p.rect([q[0].round(), q[1].round(), q[2].round().max(1.0), q[3].round().max(1.0)], *round, a(*color, color[3] as f32 / 255.0 * s.back)); }
                 Put::Sign { at, sign, color } => { let i = v.signs.get(*sign, at[2].round() as u32); v.p.picture(&i, on(*at), *color); }
+                Put::Logo { at, d, color } => { let i = v.signs.filled(d, at[2].round() as u32); v.p.picture(&i, on(*at), *color); }
                 // A diagram has no edge of its own.
                 Put::Shot { at, shot, round } if *round == 0.0 => figure(v, shot, on(*at), next),
                 Put::Shot { at, shot, round } => {

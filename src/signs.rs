@@ -34,6 +34,9 @@ signs! {
     Chats = "M4 5h12v9H9l-4 3v-3H4zM19 9h1v9h-1v3l-4-3h-4",
     Sun = "M12 8a4 4 0 1 0 0 8a4 4 0 0 0 0-8zM12 2v2M12 20v2M4 12H2M22 12h-2M5 5l1.500 1.500M17.500 17.500L19 19M19 5l-1.500 1.500M6.500 17.500L5 19",
     Moon = "M20 14a8 8 0 1 1-10-10a6.500 6.500 0 0 0 10 10z",
+    Lines = "M5 6h14M5 10h14M5 14h14M5 18h8", Paper = "M6 3h8l5 5v13H6zM14 3v5h5M9.500 12.500h6M9.500 16.500h6", Table = "M4 5h16v14H4zM4 10h16M4 14.500h16M10 5v14", Film = "M4 5h16v14H4zM10 9l5 3-5 3z",
+    Sound = "M9 18V6l11-2v12M9 18a2.500 2.500 0 1 1-5 0a2.500 2.500 0 0 1 5 0zM20 16a2.500 2.500 0 1 1-5 0a2.500 2.500 0 0 1 5 0z", Box = "M3 4h18v4H3zM5 8v12h14V8M10 12h4", Font = "M5 19l6-14h2l6 14M7.500 14h9",
+    Key = "M8 11a4 4 0 1 0 0 8a4 4 0 0 0 0-8zM11 12.200L20 4M16.500 7.500l3 3", Shell = "M4 5h16v14H4zM7.500 9.500l3 2.500-3 2.500M13 15h4",
 }
 
 /// How often a sign that turns is another one, and how long all the way round takes.
@@ -42,7 +45,7 @@ pub const TURN: u32 = 800;
 
 /// The signs that have been drawn, by size. Their numbers begin where the pictures' own ones can't be.
 #[derive(Default)]
-pub struct Signs { drawn: RefCell<HashMap<(Sign, u32), Rc<Pixels>>>, spins: RefCell<HashMap<(u32, u32), Rc<Pixels>>>, next: std::cell::Cell<u32> }
+pub struct Signs { fills: RefCell<HashMap<(*const u8, u32), Rc<Pixels>>>, drawn: RefCell<HashMap<(Sign, u32), Rc<Pixels>>>, spins: RefCell<HashMap<(u32, u32), Rc<Pixels>>>, next: std::cell::Cell<u32> }
 impl Signs {
     fn id(&self) -> u32 { let n = self.next.get() + 1; self.next.set(n); n }
     pub fn get(&self, s: Sign, px: u32) -> Rc<Pixels> {
@@ -52,18 +55,67 @@ impl Signs {
             Rc::new(symbol(self.id(), px, 24.0, &v.iter().map(|l| (&l[..], width)).collect::<Vec<_>>()))
         }).clone()
     }
+    /// Something that's filled, like a logo. It's told from others by where its outline is written down.
+    pub fn filled(&self, d: &'static str, px: u32) -> Rc<Pixels> {
+        let mut v = self.fills.borrow_mut();
+        if v.len() >= MOST { v.clear(); }
+        v.entry((d.as_ptr(), px)).or_insert_with(|| Rc::new(Pixels { id: self.id(), w: px, h: px, mask: true, data: fill(&path(d), px, 24.0).into(), apart: None })).clone()
+    }
     /// A quarter of a ring, turned by so many steps.
     pub fn spin(&self, step: u32, px: u32) -> Rc<Pixels> {
         self.spins.borrow_mut().entry((step % TURNS, px)).or_insert_with(|| Rc::new(symbol(self.id(), px, 24.0, &[(&arc((step % TURNS) as f32 / TURNS as f32 - 0.25, 0.25, 8.0), 2.8)]))).clone()
     }
     /// Lets go of all that can be drawn again. Their numbers aren't used twice.
-    pub fn forget(&self) { self.drawn.borrow_mut().clear(); self.spins.borrow_mut().clear(); }
+    pub fn forget(&self) { self.drawn.borrow_mut().clear(); self.spins.borrow_mut().clear(); self.fills.borrow_mut().clear(); }
+}
+/// No more filled ones are kept than this.
+const MOST: usize = 256;
+/// How much of each pixel is inside of some lines, each of which goes back to where it began. What's gone round twice is inside too, and what's gone round the other way within it isn't.
+fn fill(lines: &[Vec<[f32; 2]>], px: u32, of: f32) -> Vec<u8> {
+    let (n, k) = (px as usize, px as f32 / of);
+    // Each line adds what it covers of the pixels it crosses, and all to the right of it follows from the sum along the row.
+    let mut sum = vec![0.0f32; (n + 2) * n];
+    for l in lines { for i in 0..l.len() {
+        let (a, b) = (l[i].map(|v| v * k), l[(i + 1) % l.len()].map(|v| v * k));
+        if a[1] == b[1] { continue; }
+        let (way, a, b) = if a[1] < b[1] { (1.0, a, b) } else { (-1.0, b, a) };
+        let by = (b[0] - a[0]) / (b[1] - a[1]);
+        for y in (a[1].max(0.0) as usize)..(b[1].ceil().max(0.0) as usize).min(n) {
+            let (from, to) = (a[1].max(y as f32), b[1].min(y as f32 + 1.0));
+            let tall = to - from;
+            if tall <= 0.0 { continue; }
+            let at = |y: f32| (a[0] + (y - a[1]) * by).clamp(0.0, n as f32);
+            let (x0, x1) = { let (p, q) = (at(from), at(to)); (p.min(q), p.max(q)) };
+            let row = &mut sum[y * (n + 2)..][..n + 2];
+            // How much is to the right of the line and to the left of here.
+            let left = |x: f32| if x <= x0 { 0.0 } else if x < x1 { (x - x0) * (x - x0) / (2.0 * (x1 - x0)) } else { x - (x0 + x1) / 2.0 };
+            let (mut was, last) = (0.0, x1.ceil() as usize);
+            for x in x0 as usize..=last { let now = left(x as f32 + 1.0) - left(x as f32); row[x] += way * tall * (now - was); was = now; }
+        }
+    } }
+    let mut out = vec![0; n * n];
+    for y in 0..n { let mut at = 0.0; for x in 0..n { at += sum[y * (n + 2) + x]; out[y * n + x] = (at.abs().min(1.0) * 255.0).round() as u8; } }
+    out
 }
 fn arc(from: f32, part: f32, r: f32) -> Vec<[f32; 2]> { if part <= 0.0 { return vec![]; } (0..=32).map(|i| { let (y, x) = ((from + part * i as f32 / 32.0) * std::f32::consts::TAU).sin_cos(); [12.0 + r * x, 12.0 + r * y] }).collect() }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn what_is_inside_is_filled() {
+        let q = |d: &str, px| fill(&path(d), px, 4.0);
+        assert_eq!(q("M1 1h2v2H1z", 4), [0, 0, 0, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 0, 0, 0]);
+        // Half of a pixel, and one side at a slant.
+        assert_eq!(q("M.5 0H4V4H.5z", 4)[..4], [128, 255, 255, 255]);
+        assert_eq!(q("M0 0L4 4H0z", 4), [128, 0, 0, 0, 255, 128, 0, 0, 255, 255, 128, 0, 255, 255, 255, 128]);
+        assert_eq!(q("M0 0L4 2V4H0z", 4)[..8], [191, 64, 0, 0, 255, 255, 191, 64]);
+        // Round twice is still inside, and round the other way isn't.
+        assert_eq!(q("M0 0h4v4H0zM1 1h2v2H1z", 4)[5], 255);
+        assert_eq!(q("M0 0h4v4H0zM1 1v2h2V1z", 4)[5], 0);
+        // What reaches past the edges is cut off there.
+        assert_eq!(q("M-9 -9H9V9H-9z", 4), [255; 16]);
+    }
     #[test]
     fn every_sign_shows() {
         let s = Signs::default();
