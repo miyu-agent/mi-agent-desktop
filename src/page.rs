@@ -290,6 +290,8 @@ impl Pen<'_, '_> {
             self.text([left, y - self.px(3.0)], r, String::new(), "\n");
             y += h - self.px(3.0);
         }
+        // On whole pixels, so that the line has no gaps between one step and the next.
+        let y = y.ceil();
         // The sign stands in a gap of that line.
         let gap = self.px(4.0);
         if !first { self.rail(0.0, at[1] - gap); }
@@ -334,6 +336,7 @@ impl Pen<'_, '_> {
             }
             y += self.px(5.0);
         }
+        let y = y.ceil();
         self.rail(0.0, y);
         self.c.h = y;
     }
@@ -382,6 +385,7 @@ impl Pen<'_, '_> {
             self.c.puts.insert(back, Put::Fill { at: [left, y, w - left, h], round: self.px(l.r10), color: t.code });
             y += h + self.px(8.0);
         }
+        let y = y.ceil();
         self.rail(0.0, y);
         self.c.h = y;
     }

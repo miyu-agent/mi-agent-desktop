@@ -174,14 +174,12 @@ mod tests {
         assert_eq!((r.at(&mut p, 50.0, 5.0).1, r.at(&mut p, 2.0, 5.0), r.at(&mut p, 300.0, 1000.0).0), (1, (0, 0), s.len()));
     }
     #[test]
-    fn some_of_the_lines() {
+    fn where_lines_begin() {
         let mut p = painter();
-        let mut r = Rich::one(&mut p, "1\n2\n3\n4".into(), PLAIN, INK, 100.0, 20.0);
-        r.keep(1..3);
-        assert_eq!(rows(&r), ["2", "3"]);
-        assert_eq!(r.at(&mut p, 0.0, 25.0).0, 4);
-        r.keep(5..9);
-        assert_eq!((r.rows(), r.at(&mut p, 0.0, 0.0).0), (0, 0));
+        let r = Rich::one(&mut p, "1\n二二二二二二\n3".into(), PLAIN, INK, 60.0, 20.0);
+        let all: Vec<usize> = (0..r.rows()).map(|n| r.begins(n)).collect();
+        // Also where one goes on because it's too long.
+        assert!(all.len() > 3 && all[..2] == [0, 2] && all.last() == Some(&21) && all.iter().all(|i| r.text.is_char_boundary(*i)), "{all:?}");
     }
     #[test]
     fn what_cannot_be_seen_is_left_out() {
