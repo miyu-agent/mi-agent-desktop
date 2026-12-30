@@ -65,6 +65,8 @@ impl<T> Link<T> {
         self.say(json!({"jsonrpc": "2.0", "id": self.next, "method": method, "params": params}));
         self.next
     }
+    /// The number of what was asked last.
+    pub fn last(&self) -> u64 { self.next }
     pub fn tell(&self, method: &str, params: Value) { self.say(json!({"jsonrpc": "2.0", "method": method, "params": params})); }
     pub fn next(&self) -> Option<Heard> { self.from.try_recv().ok() }
     pub fn about(&mut self, id: u64) -> Option<T> { self.asked.remove(&id) }

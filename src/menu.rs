@@ -20,7 +20,7 @@ use crate::say::{SEP, clock, count, part};
 type El = el::El<Do>;
 
 #[derive(Clone, PartialEq, Debug)]
-pub enum Cmd { Pin(String), Rename(String), CopyId(String), Delete(String), PinAll, DeleteAll, Model(String), Effort(String), Dir(String), OtherDir, Preset(String), /** It's written into the field. */ Slash(String), /** It's sent at once. */ Say(&'static str), Files, Copy, /** A picture itself. */ CopyPicture(PathBuf), SavePicture(PathBuf), Large(PathBuf), Outside(PathBuf), Link(String), All(/** Of the field, not of the conversation. */ bool), Paste, Show(String), CopyDir(String), NewIn(String), Project(String), StopTimer(String), /** What this program does itself, by its name. */ Own(&'static str), /** Goes to another branch, or begins one. */ Switch(String), NewBranch(String), /** All that isn't committed. */ Changes, Export }
+pub enum Cmd { Pin(String), Rename(String), CopyId(String), Delete(String), PinAll, DeleteAll, Model(String), Effort(String), Dir(String), OtherDir, Preset(String), /** It's written into the field. */ Slash(String), /** It's sent at once. */ Say(&'static str), Files, Copy, /** A picture itself. */ CopyPicture(PathBuf), SavePicture(PathBuf), Large(PathBuf), Outside(PathBuf), Link(String), All(/** Of the field, not of the conversation. */ bool), Paste, Show(String), CopyDir(String), NewIn(String), Project(String), StopTimer(String), /** What this program does itself, by its name. */ Own(&'static str), /** Goes to another branch, or begins one. */ Switch(String), NewBranch(String), /** One of a list among the settings. */ Set(crate::settings::Press), /** All that isn't committed. */ Changes, Export }
 #[derive(Clone, PartialEq, Debug)]
 pub struct Entry { pub label: String, pub sign: Option<Sign>, /** At the right: a key, or what there is to say about it. */ pub key: String, /** It's one of several, and whether it's the one. */ pub tick: Option<bool>, pub bad: bool, pub off: bool, pub cmd: Cmd }
 #[derive(Clone, PartialEq, Debug)]
@@ -122,11 +122,11 @@ pub fn timer(id: &str, t: &Timer) -> Vec<Row> {
 pub struct Own { pub name: &'static str, pub also: &'static [&'static str], pub about: &'static str, pub inside: bool, pub theirs: bool }
 const fn here(name: &'static str, also: &'static [&'static str], about: &'static str) -> Own { Own { name, also, about, inside: false, theirs: false } }
 const fn inside(name: &'static str, also: &'static [&'static str], about: &'static str) -> Own { Own { name, also, about, inside: true, theirs: false } }
-pub const OWN: [Own; 21] = [
+pub const OWN: [Own; 22] = [
     here("new", &[], "新建会话"), here("sessions", &["resume"], "切换会话"), inside("rename", &[], "重命名会话"), inside("delete", &[], "删除当前会话"),
     inside("undo", &["rewind"], "撤回最近发送的消息"), inside("redo", &[], "从最近发送的消息重新运行"), inside("edit", &[], "编辑最近发送的消息并重新发送"), inside("jump", &[], "跳转到发送过的消息"),
     Own { theirs: true, ..inside("clear", &["reset"], "清空上下文") }, Own { theirs: true, ..inside("compact", &[], "压缩上下文") }, inside("context", &[], "查看上下文窗口"), Own { theirs: true, ..here("loop", &[], "循环执行") },
-    inside("stop", &[], "停止当前会话的所有任务"), here("model", &[], "切换模型"), here("effort", &[], "调整思考强度"), here("preset", &[], "切换预设"),
+    inside("stop", &[], "停止当前会话的所有任务"), here("model", &[], "切换模型"), here("effort", &[], "调整思考强度"), here("preset", &[], "切换预设"), here("config", &["settings"], "打开配置"),
     inside("status", &[], "查看会话状态"), inside("copy", &[], "复制最近的回答"), inside("export", &[], "导出当前会话"), here("help", &[], "查看按键和命令"), here("exit", &["quit"], "退出"),
 ];
 pub fn known(name: &str) -> Option<&'static Own> { OWN.iter().find(|c| c.name == name || c.also.contains(&name)) }
@@ -330,9 +330,9 @@ mod tests {
     fn commands_are_those_of_the_terminal() {
         let theirs: Vec<(String, String)> = [("compact", "a"), ("clear", "b"), ("loop", "c"), ("review", "看看")].map(|(a, b)| (a.into(), b.into())).into();
         let v = |b: &str, home: bool| slash(&theirs, b, home).iter().map(|r| match r { Row::Do(e) => e.label.clone(), _ => String::new() }).collect::<Vec<_>>().join(" ");
-        assert_eq!((v("/re", false), v("/c", false), v("/q", true), v("/x", false)), ("/sessions /rename /undo /redo /clear /review".into(), "/clear /compact /context /copy".into(), "/exit".into(), String::new()));
-        assert_eq!(v("/", true), "/new /sessions /loop /model /effort /preset /help /exit /review");
-        assert_eq!((v("/", false).split(' ').count(), known("quit").map(|c| c.name), known("review").is_none()), (22, Some("exit"), true));
+        assert_eq!((v("/re", false), v("/c", false), v("/q", true), v("/x", false)), ("/sessions /rename /undo /redo /clear /review".into(), "/clear /compact /context /config /copy".into(), "/exit".into(), String::new()));
+        assert_eq!(v("/", true), "/new /sessions /loop /model /effort /preset /config /help /exit /review");
+        assert_eq!((v("/", false).split(' ').count(), known("quit").map(|c| c.name), known("review").is_none()), (23, Some("exit"), true));
     }
     #[test]
     fn what_is_below_is_turned_through() {

@@ -82,18 +82,18 @@ impl Session {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Preset { pub id: String, pub name: String }
 
-enum About { Hello, List, /** Where, and with which preset. */ New(String, String), Load(String), More(String), Say(String, u32), /** Which session, what of it, and what that was before. */ Set(String, String, String), /** It's to be said in the middle of a turn there. */ Hand(String, u32), /** That's to be taken back. */ Back(String, u32), Undo(String), Rename(String), Delete(String), Presets, Preset(String, String), /** Which language was chosen for LiteMiyu. */ Speaks, /** Only what went wrong matters. */ Aid, /** It says itself what came of it. */ Says, Stopped, Spoken(String), /** What goes on in this one in the background. */ Jobs(String), /** What one of those wrote. */ Output(String, String), /** This subagent is looked at. */ View(String), /** What's in the context of this one. */ Context(String), Nothing }
+enum About { Hello, List, /** Where, and with which preset. */ New(String, String), Load(String), More(String), Say(String, u32), /** Which session, what of it, and what that was before. */ Set(String, String, String), /** It's to be said in the middle of a turn there. */ Hand(String, u32), /** That's to be taken back. */ Back(String, u32), Undo(String), Rename(String), Delete(String), Presets, Preset(String, String), /** Which language was chosen for LiteMiyu. */ Speaks, /** Only what went wrong matters. */ Aid, /** It says itself what came of it. */ Says, Stopped, Spoken(String), /** What goes on in this one in the background. */ Jobs(String), /** What one of those wrote. */ Output(String, String), /** This subagent is looked at. */ View(String), /** What's in the context of this one. */ Context(String), /** Something about settings, by its number. */ Config(u64), Nothing }
 /// What whoever shows it should know.
 #[derive(Clone, PartialEq, Debug)]
-pub enum News { /** Say this for a moment. */ Tell(String), /** This session has ended a turn. */ Ended(String), /** It has been opened, begun or loaded again: what was known of its turns means nothing now. */ Opened(String), /** This one is gone, and whether it was looked at. */ Gone(String, bool), /** There's no new session, though one was wanted. */ Unbegun, /** Its message is to be written again. */ Draft(String), /** Changing to this preset has a price, as is said here, with what can be done. */ Costs { session: String, preset: String, text: String }, /** What's in the context of this one, if that can be told. */ Context(String, Option<Value>), /** All sessions are known. */ Listed, /** What was said in this one: which turn, when, and the beginning of it. */ Spoken(String, Vec<(i64, i64, String)>) }
+pub enum News { /** Say this for a moment. */ Tell(String), /** This session has ended a turn. */ Ended(String), /** It has been opened, begun or loaded again: what was known of its turns means nothing now. */ Opened(String), /** This one is gone, and whether it was looked at. */ Gone(String, bool), /** There's no new session, though one was wanted. */ Unbegun, /** Its message is to be written again. */ Draft(String), /** Changing to this preset has a price, as is said here, with what can be done. */ Costs { session: String, preset: String, text: String }, /** What's in the context of this one, if that can be told. */ Context(String, Option<Value>), /** All sessions are known. */ Listed, /** What came of what was asked about settings. */ Config(u64, Result<Value, Fault>), /** What was said in this one: which turn, when, and the beginning of it. */ Spoken(String, Vec<(i64, i64, String)>) }
 
 pub struct Desk {
-    link: Option<Link<About>>, pub sessions: Vec<Session>, pub presets: Vec<Preset>, pub usual: String, pub limit: Limit, /** It can tell what's in a context. */ tells: bool, /** It can take in what's said in the middle of a turn. */ pub says: bool,
+    link: Option<Link<About>>, pub sessions: Vec<Session>, pub presets: Vec<Preset>, pub usual: String, pub limit: Limit, /** It can tell what's in a context. */ tells: bool, /** It can take in what's said in the middle of a turn. */ pub says: bool, /** All that it can do, as it says itself. */ pub can: Value,
     /** Why nothing works, if that's so. */ pub down: Option<String>, /** It worked, and then ended by itself. */ pub died: bool, pub ready: bool, pub listed: bool, /** That's what was chosen in LiteMiyu, rather than what the system speaks. */ pub chinese: bool, /** There's no model yet. */ pub bare: bool,
     /** A new session that nothing has been said in, and one that's on its way with the directory and preset it's for. */ pub fresh: Option<String>, coming: Option<(String, String)>, /** The one that's looked at. */ pub now: Option<String>,
     pub news: Vec<News>, turns: u32, told: Vec<String>, /** One that's to be looked at as soon as it has been loaded. */ pub next: Option<String>,
 }
-impl Default for Desk { fn default() -> Self { Desk { link: None, sessions: vec![], presets: vec![], usual: String::new(), chinese: false, limit: Limit::default(), tells: false, says: false, down: None, died: false, ready: false, listed: false, bare: false, fresh: None, coming: None, now: None, news: vec![], turns: 12, told: vec![], next: None } } }
+impl Default for Desk { fn default() -> Self { Desk { link: None, sessions: vec![], presets: vec![], usual: String::new(), chinese: false, limit: Limit::default(), tells: false, says: false, can: Value::Null, down: None, died: false, ready: false, listed: false, bare: false, fresh: None, coming: None, now: None, news: vec![], turns: 12, told: vec![], next: None } } }
 
 /// Seconds since 1970 of a time written like `2026-12-29T06:36:14.889Z`.
 pub fn time(s: &str) -> i64 {
@@ -123,6 +123,14 @@ impl Desk {
         }
     }
     fn ask(&mut self, method: &str, params: Value, about: About) { if let Some(l) = &mut self.link { l.ask(method, params, about); } }
+    /// Asks something about settings. What comes of it is news with this number. None if there's nobody to ask.
+    pub fn config(&mut self, method: &str, params: Value) -> Option<u64> { if !self.ready { return None; } let l = self.link.as_mut()?; let n = l.last() + 1; l.ask(method, params, About::Config(n)); Some(n) }
+    /// Nobody waits for that any more.
+    pub fn never_mind(&mut self, n: u64) { if let Some(l) = &self.link { l.tell("$/cancel_request", json!({"requestId": n})); } }
+    /// Settings have changed: which presets there are, and what it speaks.
+    pub fn relearn(&mut self) { self.ask("_litemiyu/presets/list", json!({}), About::Presets); self.ask("_litemiyu/settings/list", json!({}), About::Speaks); }
+    /// The session that nothing has been said in is of before that.
+    pub fn renew(&mut self) { self.coming = None; if let Some(f) = self.fresh.take() { self.drop(&f); } }
     pub fn stop_all(&mut self, wait: Duration) { if let Some(mut l) = self.link.take() { l.close(wait); } }
     pub fn busy(&self) -> usize { self.sessions.iter().filter(|s| s.busy.is_some() || s.jobs > 0 || s.timer.is_some()).count() }
 
@@ -474,6 +482,7 @@ impl Desk {
                 let can = &v["agentCapabilities"]["_meta"]["litemiyu"];
                 self.tells = can["context"].is_u64();
                 self.says = can["say"].is_u64();
+                self.can = can.clone();
                 if let (Some(b), Some(s)) = (can["picture"]["maxBytes"].as_u64(), can["picture"]["maxSide"].as_u64()) { self.limit = Limit { bytes: b as usize, side: s as u32 }; }
                 if !can.is_object() { self.down = Some("这个 LiteMiyu 太旧，桌面版不能使用，请先更新。".into()); self.ready = false; return; }
                 self.list();
@@ -628,6 +637,7 @@ impl Desk {
                 if let Some(t) = v["said"].as_str() { self.news.push(News::Tell(t.into())); }
             }
             (About::Rename(_), Err(e)) if e.code == -32002 => {}
+            (About::Config(n), r) => self.news.push(News::Config(n, r)),
             (About::Stopped, Ok(v)) => {
                 let n = |k: &str| v[k].as_u64().unwrap_or(0);
                 let all: Vec<String> = [(v["turn"] == true).then(|| "回答".into()), (n("commands") > 0).then(|| format!("{} 个后台命令", n("commands"))), (n("agents") > 0).then(|| format!("{} 个子代理", n("agents"))), (v["loop"] == true).then(|| "循环".into())].into_iter().flatten().collect();

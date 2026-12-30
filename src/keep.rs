@@ -4,9 +4,13 @@ use std::path::{Path, PathBuf};
 
 use crate::look::Shade;
 
+/// How git is shown and used, as chosen among the settings.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Git { /** Long lines of a difference go on in the next one. */ pub wrap: bool, /** With nothing chosen for a commit, everything goes in, and nobody is asked. */ pub all: bool, /** Only the commits of the branch that's worked on are listed. */ pub branch: bool }
+
 #[derive(Clone, PartialEq, Debug)]
-pub struct Keep { pub side: bool, /** So is what's at the right. */ pub panel: bool, /** How wide the two are, if that was changed. */ pub wide: (Option<u16>, Option<u16>), /** Another look than the settings say, chosen with the button. */ pub shade: Option<Shade>, /** Where the last new session was. */ pub dir: String, pub projects: Vec<String>, /** Those of them whose sessions are shown. */ pub open: Vec<String>, pub pins: Vec<String>, pub unread: Vec<String>, /** Directories that sessions were begun in, the last one first. */ pub dirs: Vec<String> }
-impl Default for Keep { fn default() -> Self { Keep { side: true, panel: false, wide: (None, None), shade: None, dir: String::new(), projects: vec![], open: vec![], pins: vec![], unread: vec![], dirs: vec![] } } }
+pub struct Keep { pub side: bool, /** So is what's at the right. */ pub panel: bool, /** How wide the two are, if that was changed. */ pub wide: (Option<u16>, Option<u16>), /** Another look than the settings say, chosen with the button. */ pub shade: Option<Shade>, /** How git is shown and used. */ pub git: Git, /** Where the last new session was. */ pub dir: String, pub projects: Vec<String>, /** Those of them whose sessions are shown. */ pub open: Vec<String>, pub pins: Vec<String>, pub unread: Vec<String>, /** Directories that sessions were begun in, the last one first. */ pub dirs: Vec<String> }
+impl Default for Keep { fn default() -> Self { Keep { side: true, panel: false, wide: (None, None), shade: None, git: Git::default(), dir: String::new(), projects: vec![], open: vec![], pins: vec![], unread: vec![], dirs: vec![] } } }
 
 /// One value per line. Paths can hold anything but a line break, and one with that isn't remembered.
 impl Keep {
@@ -14,7 +18,7 @@ impl Keep {
         let mut k = Keep::default();
         for l in s.lines() {
             let Some((a, b)) = l.split_once(' ') else { continue };
-            let list = match a { "project" => &mut k.projects, "open" => &mut k.open, "pin" => &mut k.pins, "unread" => &mut k.unread, "recent" => &mut k.dirs, "side" => { k.side = b != "no"; continue } "panel" => { k.panel = b == "yes"; continue } "side-width" => { k.wide.0 = b.parse().ok(); continue } "panel-width" => { k.wide.1 = b.parse().ok(); continue } "dir" => { k.dir = b.into(); continue } "colors" => { k.shade = Shade::ALL.iter().find(|s| s.1 == b).map(|s| s.0); continue } _ => continue };
+            let list = match a { "project" => &mut k.projects, "open" => &mut k.open, "pin" => &mut k.pins, "unread" => &mut k.unread, "recent" => &mut k.dirs, "side" => { k.side = b != "no"; continue } "panel" => { k.panel = b == "yes"; continue } "side-width" => { k.wide.0 = b.parse().ok(); continue } "panel-width" => { k.wide.1 = b.parse().ok(); continue } "git-wrap" => { k.git.wrap = b == "yes"; continue } "git-unstaged" => { k.git.all = b == "all"; continue } "git-log" => { k.git.branch = b == "branch"; continue } "dir" => { k.dir = b.into(); continue } "colors" => { k.shade = Shade::ALL.iter().find(|s| s.1 == b).map(|s| s.0); continue } _ => continue };
             if !b.is_empty() && !list.iter().any(|o| o == b) { list.push(b.into()); }
         }
         k
@@ -26,6 +30,7 @@ impl Keep {
         put("dir", &self.dir);
         for (k, v) in [("side-width", self.wide.0), ("panel-width", self.wide.1)] { if let Some(v) = v { put(k, &v.to_string()); } }
         if let Some(c) = self.shade { put("colors", c.name()); }
+        for (k, v, on) in [("git-wrap", "yes", self.git.wrap), ("git-unstaged", "all", self.git.all), ("git-log", "branch", self.git.branch)] { if on { put(k, v); } }
         for (k, v) in [("project", &self.projects), ("open", &self.open), ("pin", &self.pins), ("unread", &self.unread), ("recent", &self.dirs)] { for v in v { put(k, v); } }
         s
     }
@@ -54,6 +59,7 @@ impl Keep {
         if self.wide.0 == was.wide.0 { self.wide.0 = o.wide.0; }
         if self.wide.1 == was.wide.1 { self.wide.1 = o.wide.1; }
         if self.shade == was.shade { self.shade = o.shade; }
+        if self.git == was.git { self.git = o.git; }
         if self.dir == was.dir { self.dir = o.dir; }
         for (v, was, o) in [(&mut self.projects, &was.projects, o.projects), (&mut self.open, &was.open, o.open), (&mut self.pins, &was.pins, o.pins), (&mut self.unread, &was.unread, o.unread), (&mut self.dirs, &was.dirs, o.dirs)] {
             v.retain(|s| o.contains(s) || !was.contains(s));
@@ -81,7 +87,7 @@ mod tests {
     use super::*;
     #[test]
     fn comes_back_as_it_was() {
-        let mut k = Keep { side: false, shade: Some(Shade::Light), projects: vec!["/a b/c".into(), "/d".into()], pins: vec!["1".into(), "2".into()], unread: vec!["2".into()], ..Keep::default() };
+        let mut k = Keep { side: false, shade: Some(Shade::Light), git: Git { wrap: true, all: true, branch: true }, projects: vec!["/a b/c".into(), "/d".into()], pins: vec!["1".into(), "2".into()], unread: vec!["2".into()], ..Keep::default() };
         k.used("/x"); k.used("/y"); k.used("/x");
         assert_eq!((Keep::read(&k.text()), k.dirs.join(","), k.dir.as_str()), (k.clone(), "/x,/y".into(), "/x"));
         k.known(|p| p == "1");

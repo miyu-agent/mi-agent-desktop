@@ -55,6 +55,7 @@ qingqi-core = { path = "…/qingqi/crates/core" }
 | Alt+↑、Alt+↓ | 左栏里的上一个、下一个会话 |
 | Ctrl+N | 新建会话 |
 | Ctrl+K | 全部会话，可以搜索 |
+| Ctrl+, | 设置 |
 | Ctrl+B | 收起或者展开左栏 |
 | Ctrl+Shift+B | 收起或者展开右栏 |
 | Ctrl+Home、Ctrl+End | 对话的开头、结尾 |
@@ -89,14 +90,23 @@ LiteMiyu 不报告文件的改动，所以桌面版在一轮开始和结束时�
 
 ## 设置
 
-把 [data/settings.conf](data/settings.conf) 复制到 `~/.config/litemiyu-desktop/settings.conf` 再修改，窗口再次得到焦点时生效。`litemiyu-desktop --settings` 输出同样的内容。
+左栏底部的齿轮、`/config` 和 Ctrl+, 打开设置窗口。“通用”“外观”和“Git”是桌面版自己的设置，修改以后立即生效。其他几页修改的是 LiteMiyu 的设置，由 LiteMiyu 写进它自己的配置文件，终端里也会使用。模型分级、MCP 等没有列出的设置仍然用 `litemiyu config` 修改。
+
+- 开关和选项点了就生效。文字和数字按 Enter 或者“保存”以后才写入，Esc 恢复原来的内容。多行的文字用 Ctrl+S 保存。
+- 名称后面有圆点的设置修改过，点旁边的箭头恢复默认。
+- 密钥只能写入，不能查看，保存以后输入框清空。
+- “测试连接”只取回模型列表。在模型的页面里测试会发送一句话，产生很少的费用。
+- 只用键盘：Tab、↑、↓ 移动，← → 换选项，Enter 或者空格执行，直接输入文字就是搜索。Esc 返回上一层，最后关闭窗口。
+
+没有列在窗口里的设置写在文件里：把 [data/settings.conf](data/settings.conf) 复制到 `~/.config/litemiyu-desktop/settings.conf` 再修改，窗口再次得到焦点时生效。`litemiyu-desktop --settings` 输出同样的内容。
 
 ## 文件
 
 | 位置 | 内容 |
 |---|---|
-| `~/.config/litemiyu-desktop/settings.conf` | 设置 |
-| `~/.local/state/litemiyu-desktop/state` | 项目、置顶、未读、左栏是否展开 |
+| `~/.config/litemiyu-desktop/settings.conf` | 设置。设置窗口只改对应的那一行，其他内容保持原样 |
+| `~/.config/litemiyu-desktop/design.conf` | “面板的底”，只对桌面版有效。`~/.config/qingqi/design.conf` 对所有用清气的程序有效 |
+| `~/.local/state/litemiyu-desktop/state` | 项目、置顶、未读、左栏是否展开、“Git”一页的设置 |
 | `~/.local/state/litemiyu-desktop/history.jsonl` | 在桌面版里说过的话，Ctrl+R 用。LiteMiyu 自己的那份只读 |
 | `~/.local/state/litemiyu-desktop/turns/` | 每个会话最近 300 轮改动了哪些文件 |
 | `~/.cache/litemiyu-desktop/turns/` | 比较改动用的内容，可以随时删除 |

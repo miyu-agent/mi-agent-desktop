@@ -11,7 +11,10 @@ macro_rules! keys { ($($at:ident = $name:literal, $least:literal, $most:literal,
     pub struct Nums { $(pub $at: f32),* }
     pub const KEYS: &[Key] = &[$(Key { name: $name, least: $least, most: $most, usual: $usual, about: $about }),*];
     impl Default for Nums { fn default() -> Self { Nums { $($at: $usual),* } } }
-    impl Nums { fn of(&mut self, name: &str) -> Option<&mut f32> { match name { $($name => Some(&mut self.$at),)* _ => None } } }
+    impl Nums {
+        fn of(&mut self, name: &str) -> Option<&mut f32> { match name { $($name => Some(&mut self.$at),)* _ => None } }
+        pub fn get(mut self, name: &str) -> Option<f32> { self.of(name).map(|v| *v) }
+    }
 } }
 keys! {
     radius = "radius", 0.0, 32.0, 16.0, "圆角。菜单和对话框用它，卡片、输入框、按钮从它算出来";
@@ -48,8 +51,8 @@ impl Shade {
 
 /// What the user's file says.
 #[derive(Clone, PartialEq, Debug)]
-pub struct Set { pub nums: Nums, pub shade: Shade, /** An answer that's higher than the window stops at its beginning, unless LiteMiyu's own settings are to say. */ pub stop: Option<bool>, /** Steps are folded up once the answer begins, just as that. */ pub tuck: Option<bool>, /** What LiteMiyu's terminal does. */ pub own: Own, /** The program behind all this. */ pub agent: String, /** LiteMiyu's settings say so, and not this file. */ pub chinese: bool }
-impl Default for Set { fn default() -> Self { Set { nums: Nums::default(), shade: Shade::System, stop: None, tuck: None, own: Own::default(), agent: "litemiyu".into(), chinese: false } } }
+pub struct Set { pub nums: Nums, pub shade: Shade, /** An answer that's higher than the window stops at its beginning, unless LiteMiyu's own settings are to say. */ pub stop: Option<bool>, /** Steps are folded up once the answer begins, just as that. */ pub tuck: Option<bool>, /** The desktop is told once an answer is there. */ pub notify: bool, /** What LiteMiyu's terminal does. */ pub own: Own, /** The program behind all this. */ pub agent: String, /** LiteMiyu's settings say so, and not this file. */ pub chinese: bool }
+impl Default for Set { fn default() -> Self { Set { nums: Nums::default(), shade: Shade::System, stop: None, tuck: None, notify: false, own: Own::default(), agent: "litemiyu".into(), chinese: false } } }
 
 impl Set {
     pub fn stops(&self) -> bool { self.stop.unwrap_or(self.own.stop) }
@@ -84,10 +87,11 @@ impl Own {
 }
 
 /// The settings that aren't numbers: the name, what can be written, and what it's for.
-const WORDS: [(&str, &str, &str); 4] = [
+const WORDS: [(&str, &str, &str); 5] = [
     ("colors", "system", "配色：system 使用桌面主题的颜色，dark 深色，light 浅色"),
     ("stop-at-start", "litemiyu", "回答超过一屏时停在它的开头：yes 停下，no 一直跟到最后一行，litemiyu 照 LiteMiyu 的 tui.stop_at_answer_top"),
     ("fold-steps", "litemiyu", "回答开始以后把步骤收成一行：yes 收起，no 一直展开，litemiyu 照 LiteMiyu 的 tui.timeline_fold"),
+    ("notify", "no", "回答完成时发桌面通知，只在窗口没有焦点时发：yes 发送，no 不发"),
     ("agent", "litemiyu", "LiteMiyu 的程序，可以写完整的路径"),
 ];
 
@@ -101,6 +105,7 @@ pub fn read(s: &str) -> (Set, Vec<String>) {
             "colors" => if let Some(s) = Shade::ALL.iter().find(|s| s.1 == v) { set.shade = s.0; } else { wrong.push(format!("第 {n} 行：{k} 可以写 system、dark 或 light")); },
             "stop-at-start" => if let Some(b) = on { set.stop = b; } else { wrong.push(format!("第 {n} 行：{k} 可以写 yes、no 或 litemiyu")); },
             "fold-steps" => if let Some(b) = on { set.tuck = b; } else { wrong.push(format!("第 {n} 行：{k} 可以写 yes、no 或 litemiyu")); },
+            "notify" => if let Some(Some(b)) = on { set.notify = b; } else { wrong.push(format!("第 {n} 行：{k} 可以写 yes 或 no")); },
             "agent" => if v.is_empty() { wrong.push(format!("第 {n} 行：{k} 不能为空")); } else { set.agent = v.into(); },
             _ => match (KEYS.iter().find(|x| x.name == k), v.parse::<f32>()) {
                 (None, _) => wrong.push(format!("第 {n} 行：没有 {k} 这一项")),
@@ -110,6 +115,36 @@ pub fn read(s: &str) -> (Set, Vec<String>) {
         }
     }
     (set, wrong)
+}
+/// Such a file with this set in it, or as it is without one. Whatever else is written there stays as it is.
+pub fn put(s: &str, name: &str, value: Option<&str>) -> String {
+    let is = |l: &str| l.split_once('=').is_some_and(|(k, _)| k.trim() == name);
+    let mut v: Vec<String> = s.lines().map(Into::into).collect();
+    // The last one is what counts, and one that's only a remark is where it belongs.
+    let on = v.iter().rposition(|l| is(l.trim()));
+    let Some(value) = value else {
+        // Those before it would count otherwise.
+        for l in v.iter_mut().filter(|l| is(l.trim())) { l.insert(0, '#'); }
+        return if on.is_some() { v.join("\n") + "\n" } else { s.into() };
+    };
+    let new = format!("{name} = {value}");
+    match on.or_else(|| v.iter().rposition(|l| l.trim().strip_prefix('#').is_some_and(is))) { Some(i) => v[i] = new, None => v.push(new) }
+    v.join("\n") + "\n"
+}
+/// The same with the file itself: all of it at once, and where a link to it leads.
+pub fn write(p: &std::path::Path, name: &str, value: Option<&str>) -> std::io::Result<()> {
+    use std::fs;
+    let to = fs::canonicalize(p).unwrap_or(p.into());
+    // One that can't be read isn't written over.
+    let old = match fs::read_to_string(&to) { Ok(s) => Some(s), Err(e) if e.kind() == std::io::ErrorKind::NotFound => None, Err(e) => return Err(e) };
+    if old.is_none() && value.is_none() { return Ok(()); }
+    let new = put(old.as_deref().unwrap_or(""), name, value);
+    if old.as_ref() == Some(&new) { return Ok(()); }
+    if let Some(d) = to.parent() { fs::create_dir_all(d)?; }
+    let by = to.with_extension(format!("conf.{}.new", std::process::id()));
+    fs::write(&by, new)?;
+    if let Ok(m) = fs::metadata(&to) { fs::set_permissions(&by, m.permissions()).ok(); }
+    fs::rename(&by, &to).inspect_err(|_| { fs::remove_file(&by).ok(); })
 }
 /// The file with every setting in it, each as it is without one. `data/settings.conf` is this.
 pub fn reference() -> String {
@@ -196,6 +231,34 @@ mod tests {
         assert_eq!(w.len(), 4, "{w:?}");
         // What a user wrote may be private, and isn't repeated.
         assert!(w.iter().all(|w| !w.contains("99") && !w.contains("maybe")));
+    }
+    #[test]
+    fn one_line_changes_and_the_others_stay() {
+        let s = "# mine\nradius = 12\n#density = 0\n\ntext-size=15 \nradius = 20\n";
+        assert_eq!(put(s, "radius", Some("16")), "# mine\nradius = 12\n#density = 0\n\ntext-size=15 \nradius = 16\n");
+        assert_eq!(put(s, "density", Some("4")), "# mine\nradius = 12\ndensity = 4\n\ntext-size=15 \nradius = 20\n");
+        let off = put(s, "radius", None);
+        assert_eq!((read(&off).0.nums.radius, read(&off).0.nums.text, read(&off).1), (16.0, 15.0, Vec::<String>::new()));
+        assert_eq!((put("", "motion", Some("0")), put("x", "motion", None)), ("motion = 0\n".into(), "x".into()));
+        // The file with all of them in it only gets one less remark.
+        let all = put(&reference(), "notify", Some("yes"));
+        assert!(all.lines().count() == reference().lines().count() && read(&all).0.notify);
+    }
+    #[test]
+    fn a_file_is_written_where_its_link_leads() {
+        let d = std::env::temp_dir().join(format!("litemiyu-desktop-look-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("a")).unwrap();
+        let (file, link) = (d.join("a/mine.conf"), d.join("settings.conf"));
+        std::fs::write(&file, "radius = 9\n").unwrap();
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        write(&link, "radius", Some("10")).unwrap();
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "radius = 10\n");
+        std::fs::write(&file, [0xff, 0xfe]).unwrap();
+        assert!(write(&link, "radius", Some("11")).is_err());
+        write(&d.join("b/new.conf"), "radius", None).unwrap();
+        assert!(!d.join("b").exists());
+        std::fs::remove_dir_all(&d).ok();
     }
     #[test]
     fn the_terminal_has_its_say() {
