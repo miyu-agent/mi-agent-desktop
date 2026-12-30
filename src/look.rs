@@ -88,10 +88,13 @@ pub struct Look {
     /** Heights of what's in a menu, in the sidebar, of buttons in dialogs, and of tools and fields. */ pub h32: f32, pub h34: f32, pub h36: f32, pub h38: f32,
     /** Sizes of text: page titles, titles, everything, and what's less important. */ pub t1: f32, pub t2: f32, pub t3: f32, pub t4: f32,
 }
-pub fn look(n: Nums) -> Look {
+/// Letters are drawn on as many whole pixels as come closest to their size. At a size in between, each lies on the pixels in another way, and small ones run together. `k` is how many pixels a point has.
+pub fn whole(size: f32, k: f32) -> f32 { ((size * k).round().max(1.0) + 0.002) / k }
+pub fn look(n: Nums, k: f32) -> Look {
+    let t = |by: f32| whole(n.text * by, k);
     let r = |less: f32| (n.radius - less).max(n.radius / 2.0);
     let h = |v: f32| v + n.dense;
-    Look { n, r16: n.radius, r14: r(2.0), r12: r(4.0), r10: r(6.0), r6: (n.radius - 10.0).max(n.radius * 0.375), h32: h(32.0), h34: h(34.0), h36: h(36.0), h38: h(38.0), t1: n.text * 1.57, t2: n.text * 1.14, t3: n.text, t4: n.text * 0.86 }
+    Look { n, r16: n.radius, r14: r(2.0), r12: r(4.0), r10: r(6.0), r6: (n.radius - 10.0).max(n.radius * 0.375), h32: h(32.0), h34: h(34.0), h36: h(36.0), h38: h(38.0), t1: t(1.57), t2: t(1.14), t3: t(1.0), t4: t(0.93) }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -136,7 +139,7 @@ pub fn tone(t: &Theme, shade: Shade) -> Tone {
     let on_all = [view, chrome, menu, code, mix(view, ink, 0.1), mix(chrome, ink, 0.1)];
     Tone {
         chrome, view, ink, accent, on, menu, bad: clear(bad, ink, &on_all), warn: clear(warn, ink, &on_all), ok: clear(ok, ink, &on_all),
-        dim: readable(ink, 0.78, &on_all), faint: readable(ink, 0.66, &on_all), link: clear(mix(ink, accent, 0.8), ink, &on_all),
+        dim: readable(ink, 0.86, &on_all), faint: readable(ink, 0.72, &on_all), link: clear(mix(ink, accent, 0.8), ink, &on_all),
         soft: a(ink, 0.08), used: a(ink, 0.11), over: a(ink, 0.10), press: a(ink, 0.15), line: a(ink, 0.09), edge: a(ink, 0.12), rail: mix(view, ink, 0.2),
         code, pick: a(accent, 0.26), select: a(accent, 0.35), shade: if dark { [0, 0, 0, 0x99] } else { [0x1c, 0x24, 0x2c, 0x59] },
     }
@@ -162,11 +165,11 @@ mod tests {
     }
     #[test]
     fn as_in_the_design() {
-        let l = look(Nums::default());
+        let l = look(Nums::default(), 1.0);
         assert_eq!([l.r16, l.r14, l.r12, l.r10, l.h32, l.h34, l.h36, l.h38], [16.0, 14.0, 12.0, 10.0, 32.0, 34.0, 36.0, 38.0]);
-        assert_eq!([l.t1, l.t2, l.t3, l.t4].map(f32::round), [22.0, 16.0, 14.0, 12.0]);
+        assert_eq!([l.t1, l.t2, l.t3, l.t4].map(f32::round), [22.0, 16.0, 14.0, 13.0]);
         // Rounder or not, nothing inside is less than half as round.
-        assert_eq!(look(Nums { radius: 4.0, ..Nums::default() }).r10, 2.0);
+        assert_eq!(look(Nums { radius: 4.0, ..Nums::default() }, 1.0).r10, 2.0);
     }
     #[test]
     fn all_text_can_be_read() {

@@ -88,7 +88,7 @@ impl App {
         let keep = if start { Keep::load(&keep::file()) } else { Keep::default() };
         let (set, wrong) = if start { settings() } else { (Set::default(), vec![]) };
         let mut s = App {
-            desk: Desk::default(), look: look::look(set.nums), tone: look::tone(&theme, keep.shade.unwrap_or(set.shade)), keep: keep.clone(), set, theme, signs: Signs::default(), k: 1.0, born: Instant::now(),
+            desk: Desk::default(), look: look::look(set.nums, 1.0), tone: look::tone(&theme, keep.shade.unwrap_or(set.shade)), keep: keep.clone(), set, theme, signs: Signs::default(), k: 1.0, born: Instant::now(),
             page: Page::Talk, focus: Focus::Say, over_side: false, slide: Way::new(keep.side as u8 as f32, SLIDE), area: Area::default(), files: vec![], home: Note::default(), find: TextEdit::default(), name: TextEdit::default(), filter: 0,
             flow: Flow::default(), list: Scroll::default(), pages: Scroll::default(), hot: String::new(), menu: None, menus: 0, dialog: None, toast: None, dropping: false,
             first: None, preset: String::new(), since: Instant::now(), begun: Instant::now(), escape: None, base: qingqi::el::el(), over: qingqi::el::el(), shown: None, popped: None, repop: false, hint: Hint::default(), mouse: None, held: None, queue: vec![], drawn: Instant::now(), size: (0.0, 0.0), focused: true, reads: HashMap::new(), adds: vec![], sends: false, listed: Instant::now(),
@@ -624,7 +624,7 @@ impl Program for App {
                 if !on { return; }
                 let (mut s, wrong) = settings();
                 s.chinese = self.desk.chinese;
-                if s != self.set && self.saves { self.set = s; self.look = look::look(self.set.nums); self.tone = look::tone(&self.theme, self.keep.shade.unwrap_or(self.set.shade)); self.motion_set(); if let Some(x) = wrong.first() { self.tell(format!("设置文件{x}")); } }
+                if s != self.set && self.saves { self.set = s; self.look = look::look(self.set.nums, self.k); self.tone = look::tone(&self.theme, self.keep.shade.unwrap_or(self.set.shade)); self.motion_set(); if let Some(x) = wrong.first() { self.tell(format!("设置文件{x}")); } }
                 // Sessions may have come and gone in a terminal.
                 if self.listed.elapsed() > Duration::from_secs(2) { self.listed = Instant::now(); self.desk.list(); }
             }
@@ -685,7 +685,7 @@ impl Program for App {
 
     fn draw(&mut self, p: &mut Painter, w: &mut Window, size: (f32, f32), k: f32) {
         let from = Instant::now();
-        self.k = k;
+        if self.k != k { self.k = k; self.look = look::look(self.set.nums, k); }
         self.size = (size.0 / k, size.1 / k);
         self.catch_up(p, w);
         if !self.is_slim() { self.over_side = false; }

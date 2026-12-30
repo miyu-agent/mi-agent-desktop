@@ -24,6 +24,9 @@ pub fn tokens(text: &str) -> String { if text.is_empty() { String::new() } else 
 /// So much of it, with one more digit where that isn't a whole one: `54.7%`.
 pub fn part(n: u64, of: u64) -> String { tenths(even(n * 1000, of.max(1))) + "%" }
 
+/// What there is in the context: `4.1k/128k(3.3%)`.
+pub fn context(used: u64, size: u64) -> String { if size > 0 { format!("{}/{}({})", count(used), count(size), part(used, size)) } else { count(used) } }
+
 /// Between the parts of a line.
 pub const SEP: &str = " · ";
 
@@ -48,6 +51,13 @@ pub fn steps(v: &[Step], span: f32, zh: bool) -> Vec<(String, bool)> {
     out.push((long, all));
     out
 }
+
+/// The sign of a step, as in the terminal: from Nerd Fonts, and what it uses for other fonts.
+pub fn sign(kind: Kind, bad: bool) -> [char; 2] {
+    if bad { ['\u{f00d}', '✗'] } else { match kind { Kind::Command => ['\u{f489}', '$'], Kind::View => ['\u{f0f6}', '⚙'], Kind::Think => ['\u{ee99}', '✳'], Kind::Wait => ['\u{f017}', '◷'], Kind::Agent | Kind::Other => ['\u{f0ad}', '⚙'] } }
+}
+/// The sign of what came to pass in the background, and of a packed context.
+pub const DONE: [char; 2] = ['●'; 2];
 
 const FIRST: [&str; 7] = ["深度求索", "思考中", "斟酌中", "琢磨中", "推敲中", "容我想想", "稍等片刻"];
 const LATER: [&str; 4] = ["抽丝剥茧", "穿针引线", "仔细推敲", "细细琢磨"];
@@ -101,5 +111,10 @@ mod tests {
     fn a_word_gives_way_to_another() {
         for seed in 0..40 { let w = |s: u64| pulse(Duration::from_secs(s), seed).split('.').next().unwrap().to_owned(); assert_ne!(w(0), w(16)); assert_ne!(w(33), w(49)); assert_ne!(w(97), w(113)); }
         assert!(pulse(Duration::from_millis(1100), 1).ends_with("..  1s") && pulse(Duration::from_secs(65), 1).ends_with("1m 05s"));
+    }
+    #[test]
+    fn signs_and_the_context() {
+        assert_eq!([sign(Kind::Command, false)[0], sign(Kind::Think, false)[1], sign(Kind::View, true)[0]], ['\u{f489}', '✳', '\u{f00d}']);
+        assert_eq!([context(4100, 128000), context(5100, 1_000_000), context(7, 0)], ["4.1k/128k(3.2%)", "5.1k/1M(0.5%)", "7"]);
     }
 }

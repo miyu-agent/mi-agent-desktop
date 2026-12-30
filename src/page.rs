@@ -34,7 +34,7 @@ pub enum Put {
     Fill { at: [f32; 4], round: f32, color: Color },
     Sign { at: [f32; 4], sign: Sign, color: Color, soft: bool },
     /// One that comes and goes.
-    Breath { at: [f32; 4], sign: Sign, color: Color },
+    Breath { at: [f32; 2], line: Rc<Line>, style: Style, color: Color },
     /// One that turns.
     Spin { at: [f32; 4], color: Color },
     /// How long something has been going on, and what follows.
@@ -129,7 +129,7 @@ pub fn turn(w: &mut Way, t: &Turn, last: bool, live: bool, waits: bool, shown: i
 
 impl Pen<'_, '_> {
     fn px(&self, v: f32) -> f32 { v * self.w.k }
-    fn style(&self, size: f32, bold: bool, mono: bool) -> Style { Style { size: (size * self.w.k * 64.0) as i32, bold, mono } }
+    fn style(&self, size: f32, bold: bool, mono: bool) -> Style { Style { size: (crate::look::whole(size, self.w.k) * self.w.k * 64.0) as i32, bold, mono } }
     fn base(&self) -> Style { self.style(self.w.look.t3, false, false) }
     fn text(&mut self, at: [f32; 2], rich: Rich, lead: String, next: &'static str) { let ord = self.ord; self.ord += 1; self.c.puts.push(Put::Text { at, ord, rich, lead, next }); }
     /// A line that's cut to its room. Says how wide it is.
@@ -144,6 +144,17 @@ impl Pen<'_, '_> {
     /// What was just put there is brighter under the pointer.
     fn soft(&mut self) { if let Some(Put::Label { soft, .. } | Put::Sign { soft, .. }) = self.c.puts.last_mut() { *soft = true; } }
     fn sign(&mut self, sign: Sign, size: f32, x: f32, y: f32, high: f32, color: Color) { let s = self.px(size); self.c.puts.push(Put::Sign { at: [x, y + (high - s) / 2.0, s, s], sign, color, soft: false }); }
+    /// A sign that's a letter, in the middle of its column. Returns what it's drawn with.
+    /// The second one is for when no font has the first.
+    fn glyph(&mut self, c: [char; 2], y: f32, high: f32) -> ([f32; 2], Rc<Line>, Style) {
+        let st = self.style(self.w.look.t4 + 1.0, false, true);
+        let mut line = |c: char| self.w.p.line(c.encode_utf8(&mut [0; 4]), st);
+        let there = |l: &Rc<Line>| l.glyphs.first().is_some_and(|g| g.id != 0);
+        let line = Some(line(c[0])).filter(there).or_else(|| Some(line(c[1])).filter(there)).unwrap_or_else(|| line('•'));
+        // Many reach far out of the place they take up in a line, so it's what is drawn that's put in the middle.
+        let (x, up) = line.glyphs.first().and_then(|g| self.w.p.fonts.draw(g.face, g.id, st.size, 0)).map_or((0.0, 0.0), |d| ((d.left as f32 + d.w as f32 / 2.0) * d.scale, (d.top as f32 - d.h as f32 / 2.0) * d.scale));
+        ([(self.px(7.5).floor() + self.w.k.round().max(1.0) / 2.0 - x).round(), (y + high / 2.0 + up).round()], line, st)
+    }
     /// A small button that's only a sign.
     fn button(&mut self, sign: Sign, x: f32, y: f32, act: Act, hint: &'static str, shy: bool) {
         let (s, t, i) = (self.px(28.0), self.w.tone, self.px(14.0));
@@ -205,7 +216,7 @@ impl Pen<'_, '_> {
         let line = r.line();
         match how {
             Tell::Busy => self.c.puts.push(Put::Spin { at: [self.px(1.0), top + (line - i) / 2.0, i, i], color: t.link }),
-            _ => { let (s, c) = match how { Tell::Packed => (Sign::Zip, t.dim), Tell::Warn => (Sign::Bad, t.warn), Tell::Woke if s.contains("完成") => (Sign::Tick, t.ok), _ => (Sign::Spark, t.dim) }; self.sign(s, 14.0, self.px(1.0), top, line, c); }
+            _ => { let (s, c) = match how { Tell::Warn => (say::sign(Kind::Other, true), t.warn), Tell::Woke if s.contains("失败") || s.contains("出错") => (say::sign(Kind::Other, true), t.bad), Tell::Woke if s.contains("完成") => (say::DONE, t.ok), _ => (say::DONE, t.dim) }; let (at, line, style) = self.glyph(s, top, line); self.c.puts.push(Put::Label { at, line, style, color: c, soft: false }); }
         }
         self.text([x, top], r, String::new(), "\n");
         self.c.h = high + self.px(8.0);
@@ -236,16 +247,15 @@ impl Pen<'_, '_> {
     #[allow(clippy::too_many_arguments)]
     fn step(&mut self, part: u32, n: u32, s: &Step, first: bool, last: bool, now: bool) {
         let (t, l, w) = (self.w.tone, *self.w.look, self.w.w);
-        let (left, row, st, name, mono) = (self.px(LEFT), self.px(row(&l)), self.style(l.t4, false, false), self.style(l.t4, true, false), self.style(l.t4 * 0.96, false, true));
+        let (left, row, st, name, mono) = (self.px(LEFT), self.px(row(&l)), self.style(l.t4, false, false), self.style(l.t4, true, false), self.style(l.t4, false, true));
         let (think, on, bad) = (s.kind == Kind::Think, s.is_on(), s.state == State::Failed);
         let can = s.state != State::Prepares && !(think && s.text.trim().is_empty());
         let i = self.px(14.0);
         let at = [self.px(1.0), (row - i) / 2.0, i, i];
-        if on && think { self.c.puts.push(Put::Breath { at, sign: Sign::Spark, color: t.link }); }
-        else if on { self.c.puts.push(Put::Spin { at, color: t.link }); }
+        if on && !think { self.c.puts.push(Put::Spin { at, color: t.link }); }
         else {
-            self.sign(if bad { Sign::Bad } else { match s.kind { Kind::Think => Sign::Spark, Kind::Command => Sign::Cmd, Kind::View => Sign::File, Kind::Agent => Sign::Bot, Kind::Wait => Sign::Clock, Kind::Other => Sign::Set } }, 14.0, at[0], 0.0, row, if bad { t.bad } else { t.dim });
-            if !bad { self.soft(); }
+            let (at, line, style) = self.glyph(say::sign(s.kind, bad), 0.0, row);
+            self.c.puts.push(if on { Put::Breath { at, line, style, color: t.link } } else { Put::Label { at, line, style, color: if bad { t.bad } else { t.dim }, soft: !bad } });
         }
         // What it's called, what it's about, how long it took and how much it was, with a point between them.
         let title = if think { if on { "思考中" } else { "已思考" } } else { &s.title };
@@ -306,7 +316,7 @@ impl Pen<'_, '_> {
     /// The lines of a command that are always there, and what comes after them.
     fn command<'s>(&mut self, s: &'s Step) -> (Rich, &'s str) {
         let l = *self.w.look;
-        let (all, st, most) = (clip(&s.command).0, self.style(l.t4 * 0.96, false, true), l.n.lines as usize);
+        let (all, st, most) = (clip(&s.command).0, self.style(l.t4, false, true), l.n.lines as usize);
         let (w, high, dim) = (self.w.w - self.px(LEFT), self.px(l.t4 * 1.6), self.w.tone.dim);
         let r = Rich::one(self.w.p, plain(all), st, dim, w, high);
         if r.rows() <= most { return (r, ""); }
@@ -329,7 +339,7 @@ impl Pen<'_, '_> {
         } else {
             let rest = self.command(s).1;
             if !rest.is_empty() {
-                let (high, mono) = (self.px(l.t4 * 1.6), self.style(l.t4 * 0.96, false, true));
+                let (high, mono) = (self.px(l.t4 * 1.6), self.style(l.t4, false, true));
                 let more = Rich::one(self.w.p, plain(rest), mono, t.dim, w - left, high).rows();
                 self.label(&format!("⋮ 已省略 {more} 行"), st, t.faint, left, y, high, w - left);
                 y += high;
@@ -356,7 +366,7 @@ impl Pen<'_, '_> {
             if s.kind != Kind::Agent && !s.command.is_empty() {
                 let rest = self.command(s).1.to_owned();
                 if !rest.is_empty() {
-                    let r = Rich::one(self.w.p, plain(&rest), self.style(l.t4 * 0.96, false, true), t.dim, w - left, self.px(l.t4 * 1.6));
+                    let r = Rich::one(self.w.p, plain(&rest), self.style(l.t4, false, true), t.dim, w - left, self.px(l.t4 * 1.6));
                     let h = r.high();
                     self.text([left, y], r, String::new(), "\n");
                     y += h;

@@ -82,7 +82,7 @@ fn named(s: &mut Step, u: &Value) {
     if s.title.is_empty() { s.title = str(&u["name"]).into(); }
 }
 fn kind(u: &Value) -> Kind {
-    match str(&u["name"]) { "schedule_wakeup" => Kind::Wait, "agent" => Kind::Agent, "view" => Kind::View, _ => match str(&u["kind"]) { "execute" => Kind::Command, "read" => Kind::View, "think" => Kind::Think, _ => Kind::Other } }
+    match str(&u["name"]) { "schedule_wakeup" => Kind::Wait, "agent" => Kind::Agent, "view" => Kind::View, _ => match str(&u["kind"]) { "execute" => Kind::Command, "read" if u["name"].is_null() => Kind::View, "think" => Kind::Think, _ => Kind::Other } }
 }
 /// Without what can't be seen, so that what's copied is what was read: signs for a terminal, and those that turn the order of letters around.
 fn clean(s: &str) -> String { s.chars().filter(|c| matches!(c, '\n' | '\t') || !c.is_control() && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')).collect() }

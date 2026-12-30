@@ -9,7 +9,7 @@ use crate::desk::{Session, Stage, unix};
 use crate::flow::turning;
 use crate::keep::{name, short};
 use crate::look::a;
-use crate::say::{SEP, count};
+use crate::say::{SEP, context};
 use crate::signs::Sign;
 
 pub type El = el::El<Do>;
@@ -147,17 +147,20 @@ impl App {
             b = b.children(rows);
         }
         let model = s.or(self.desk.fresh.as_deref().and_then(|f| self.desk.get(f))).map(|s| (&s.model, &s.effort)).filter(|m| !m.0.now.is_empty());
-        let mut tools = row().w_full().h(l.h36 + 8.0).px(6.0).pt(2.0).pb(6.0).gap(2.0).center_y().child(self.button(Sign::Plus, l.h36, l.r6, 17.0, "attach", "添加文件或图片", Do::Attach));
+        let mut tools = row().w_full().h(l.h32 + 8.0).px(8.0).pb(8.0).gap(2.0).center_y().child(self.button(Sign::Plus, l.h32, l.r6, 17.0, "attach", "添加文件或图片", Do::Attach));
         if let Some((m, e)) = model {
             let name = m.all.iter().find(|o| o.0 == m.now).map_or(m.now.as_str(), |o| &o.1);
             let on = self.hot == "model" || self.menu.as_ref().is_some_and(|m| m.from == crate::menu::From::Button("model".into()));
             let c = if on { t.ink } else { t.dim };
-            tools = tools.child(row().key("model").label("模型和思考强度").hint("模型和思考强度").h(l.h36).px(10.0).gap(7.0).radius(l.r6).center_y().fill(if on && self.hot != "model" { t.over } else { [0; 4] }).hover(t.over).on_press(Do::Model).child(text(name, l.t3, c).cut(Cut::Middle)).children(e.all.iter().find(|o| o.0 == e.now && o.0 != "default").filter(|_| w > 420.0).map(|o| self.t(o.1.as_str(), t.faint))).child(self.sign(Sign::Down, 13.0, t.faint)));
+            tools = tools.child(row().key("model").label("模型和思考强度").hint("模型和思考强度").h(l.h32).px(10.0).gap(7.0).radius(l.r6).center_y().fill(if on && self.hot != "model" { t.over } else { [0; 4] }).hover(t.over).on_press(Do::Model).child(text(name, l.t3, c).cut(Cut::Middle)).children(e.all.iter().find(|o| o.0 == e.now && o.0 != "default").filter(|_| w > 420.0).map(|o| self.t(o.1.as_str(), t.faint))).child(self.sign(Sign::Down, 13.0, t.faint)));
         }
         tools = tools.child(el::el().grow(1.0));
-        if busy { tools = tools.child(row().size(l.h36, l.h36).radius(l.r6).center().key("stop").label("中断").hint("中断（按两次 Esc）").fill(t.soft).hover(t.over).press(t.press).on_press(Do::Stop).child(el::el().size(11.0, 11.0).radius(3.0).fill(t.ink))); }
+        // Both are the same round button. Only what can be pressed has a colour of its own.
+        let d = l.h32 - 4.0;
+        let round = |s: El| row().size(d, d).radius(d / 2.0).center().child(s);
+        if busy { tools = tools.child(round(el::el().size(9.0, 9.0).radius(2.5).fill(t.ink)).key("stop").label("中断").hint("中断（按两次 Esc）").fill(t.soft).hover(t.over).press(t.press).on_press(Do::Stop)); }
         if !busy || !empty {
-            let send = row().size(l.h36, l.h36).radius(l.r6).center().label("发送").child(self.sign(Sign::Send, 17.0, if empty { t.faint } else { t.on }));
+            let send = round(self.sign(Sign::Send, 15.0, if empty { t.faint } else { t.on })).label("发送");
             tools = tools.child(row().pl(4.0).child(if empty { send.fill(t.soft) } else { send.key("send").hint(if busy { "排队发送" } else { "发送（Enter）" }).fill(t.accent).hover(a(t.on, 0.1)).press(a(t.on, 0.18)).on_press(Do::Send) }));
         }
         b = b.child(col().w_full().h(high + FIELD[1] + FIELD[3]).pl(FIELD[0]).pt(FIELD[1]).pr(FIELD[2]).pb(FIELD[3]).key("say").on_press(Do::Say).child(el::el().key("text").w_full().h(high))).child(tools);
@@ -176,12 +179,10 @@ impl App {
         e = e.child(el::el().grow(1.0));
         let u = &s.usage;
         if u.used > 0 {
-            let part = if u.size > 0 { (u.used * 100 / u.size).min(100) as u8 } else { 0 };
-            let c = if part as u64 * 8 >= u.line.unwrap_or(80) * 7 || u.bad { t.warn } else { t.dim };
-            let mut o = b("usage", "上下文和用量", Do::Usage);
-            if u.size > 0 { let [all, full] = self.signs.ring(part, (14.0 * self.k).round() as u32); o = o.child(picture(Some(all), 14.0, a(c, 0.3)).child(picture(Some(full), 14.0, c).pin(Some(0.0), Some(0.0), None, None))); }
+            let near = u.size > 0 && u.used * 800 >= u.size * u.line.unwrap_or(80) * 7;
+            // Both as they are in the terminal.
             let more = if u.parts.is_empty() || w < 560.0 { String::new() } else { format!("{SEP}{}", u.parts.join(SEP)) };
-            o = o.child(row().child(self.small(count(u.used), c)).child(self.small(more, t.dim)));
+            let o = b("usage", "上下文和用量", Do::Usage).child(row().child(self.small(context(u.used, u.size), if near || u.bad { t.warn } else { t.dim })).child(self.small(more, t.dim)));
             e = e.child(o);
         }
         e

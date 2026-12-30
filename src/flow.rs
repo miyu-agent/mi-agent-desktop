@@ -332,10 +332,9 @@ impl Flow {
                     v.p.clip = c;
                     if more > 0.0 { for g in &mut v.p.quads[from..] { let t = ((g.rect[0] - q[0]) / (32.0 * k)).clamp(0.0, 1.0); g.color[3] = (g.color[3] as f32 * t) as u8; } }
                 }
-                Put::Breath { at, sign, color } => {
+                Put::Breath { at, line, style, color } => {
                     let t = if qingqi::design::motion() { sooner(next, FRAME); (self.since.elapsed().as_secs_f32() / 1.6 * std::f32::consts::TAU).cos() * 0.5 + 0.5 } else { 1.0 };
-                    let i = v.signs.get(*sign, at[2].round() as u32);
-                    v.p.picture(&i, on(*at), a(*color, color[3] as f32 / 255.0 * (0.35 + 0.65 * t)));
+                    v.p.text(line, *style, s.x + at[0], s.y + at[1], a(*color, color[3] as f32 / 255.0 * (0.35 + 0.65 * t)));
                 }
                 Put::Roll { at, id, rich } => {
                     let (q, now, rows, line) = (on(*at), Instant::now(), rich.rows(), rich.line());
@@ -547,7 +546,7 @@ mod tests {
 
     struct Place { p: Painter, look: Look, tone: Tone, set: Set, signs: Signs, flow: Flow, w: f32, h: f32, busy: bool }
     impl Place {
-        fn new() -> Self { qingqi::design::set_motion(false); let set = Set::default(); Place { p: Painter::new("sans-serif"), look: look(set.nums), tone: tone(&qingqi::theme::load(), Shade::Dark), set, signs: Signs::default(), flow: Flow::default(), w: 700.0, h: 400.0, busy: false } }
+        fn new() -> Self { qingqi::design::set_motion(false); let set = Set::default(); Place { p: Painter::new("sans-serif"), look: look(set.nums, 1.0), tone: tone(&qingqi::theme::load(), Shade::Dark), set, signs: Signs::default(), flow: Flow::default(), w: 700.0, h: 400.0, busy: false } }
         fn view(&mut self) -> (View<'_>, &mut Flow) { (View { p: &mut self.p, k: 1.0, rect: [0.0, 0.0, self.w, self.h], look: &self.look, tone: &self.tone, set: &self.set, signs: &self.signs, busy: self.busy, waits: false, pointer: None }, &mut self.flow) }
         fn draw(&mut self, t: &[Turn]) -> Option<Duration> { self.p.begin(self.w, self.h); let (mut v, f) = self.view(); f.draw(&mut v, t) }
         fn calm(&mut self, t: &[Turn]) { for _ in 0..200 { if self.draw(t).is_none_or(|d| d > Duration::ZERO) { return; } } panic!("never calm") }
