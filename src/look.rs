@@ -1,0 +1,182 @@
+//! How everything looks: the numbers of the desktop's design, all of them settings, and the colours, all of them from the theme.
+
+use qingqi::el::Color;
+use qingqi::theme::{Rgba, Theme};
+
+/// One setting that's a number: its name in the file, from where to where it goes, what it is without one, and what it's for.
+pub struct Key { pub name: &'static str, pub least: f32, pub most: f32, pub usual: f32, pub about: &'static str }
+macro_rules! keys { ($($at:ident = $name:literal, $least:literal, $most:literal, $usual:literal, $about:literal;)*) => {
+    /// The settings that are numbers.
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    pub struct Nums { $(pub $at: f32),* }
+    pub const KEYS: &[Key] = &[$(Key { name: $name, least: $least, most: $most, usual: $usual, about: $about }),*];
+    impl Default for Nums { fn default() -> Self { Nums { $($at: $usual),* } } }
+    impl Nums { fn of(&mut self, name: &str) -> Option<&mut f32> { match name { $($name => Some(&mut self.$at),)* _ => None } } }
+} }
+keys! {
+    radius = "radius", 0.0, 32.0, 16.0, "圆角。菜单和对话框用它，卡片、输入框、按钮从它算出来";
+    dense = "density", -8.0, 16.0, 0.0, "疏密，加到菜单、列表、按钮和输入框每一项的高度上";
+    text = "text-size", 10.0, 24.0, 14.0, "正文的大小。大标题、标题和小字从它算出来";
+    motion = "motion", 0.0, 4.0, 1.0, "动画的时间乘以它，0 为没有动画";
+    side = "sidebar-width", 180.0, 420.0, 252.0, "左栏的宽度";
+    column = "column-width", 480.0, 1600.0, 800.0, "对话最宽多少";
+    narrow = "narrow-below", 400.0, 1600.0, 800.0, "窗口比它窄时，左栏平时收起，打开时浮在对话上面";
+    turns = "turns-at-once", 1.0, 200.0, 12.0, "打开会话时载入最近几轮，往上翻时每次再载入几轮";
+    lines = "command-lines", 1.0, 100.0, 3.0, "时间线里每条命令最多显示几行，点开可以看全部";
+    think = "thinking-lines", 1.0, 100.0, 7.0, "正在思考时最多显示几行";
+    output = "output-height", 80.0, 4000.0, 280.0, "点开一步以后，输出最高多少，更长的可以在里面滚动";
+    composer = "composer-height", 60.0, 1000.0, 220.0, "输入框最高多少";
+    fold = "fold-ms", 0.0, 2000.0, 360.0, "步骤收起和展开的时间，毫秒";
+    frames = "answer-frames", 5.0, 240.0, 30.0, "回答逐步显示时每秒最多画几次";
+    escape = "stop-ms", 200.0, 5000.0, 1500.0, "两次 Esc 相隔不超过多少毫秒时停止回答";
+}
+
+/// Which colours: those of the desktop's theme, or one of the two made here.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Shade { #[default] System, Dark, Light }
+impl Shade {
+    pub const ALL: [(Shade, &'static str); 3] = [(Shade::System, "system"), (Shade::Dark, "dark"), (Shade::Light, "light")];
+    pub fn name(self) -> &'static str { Shade::ALL.iter().find(|s| s.0 == self).unwrap().1 }
+}
+
+/// What the user's file says.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Set { pub nums: Nums, pub shade: Shade, /** An answer that's higher than the window stops at its beginning. */ pub stop: bool, /** Steps are folded up once the answer begins. */ pub tuck: bool, /** The program behind all this. */ pub agent: String }
+impl Default for Set { fn default() -> Self { Set { nums: Nums::default(), shade: Shade::System, stop: true, tuck: true, agent: "litemiyu".into() } } }
+
+/// The settings that aren't numbers: the name, what can be written, and what it's for.
+const WORDS: [(&str, &str, &str); 4] = [
+    ("colors", "system", "配色：system 使用桌面主题的颜色，dark 深色，light 浅色"),
+    ("stop-at-start", "yes", "回答超过一屏时停在它的开头，no 为一直跟到最后一行"),
+    ("fold-steps", "yes", "回答开始以后把步骤收成一行，no 为一直展开"),
+    ("agent", "litemiyu", "LiteMiyu 的程序，可以写完整的路径"),
+];
+
+/// Reads such a file. What's wrong in it is said, and what's right counts all the same.
+pub fn read(s: &str) -> (Set, Vec<String>) {
+    let (mut set, mut wrong) = (Set::default(), vec![]);
+    for (n, l) in s.lines().enumerate().map(|(n, l)| (n + 1, l.trim())).filter(|(_, l)| !l.is_empty() && !l.starts_with('#')) {
+        let Some((k, v)) = l.split_once('=').map(|(k, v)| (k.trim(), v.trim())) else { wrong.push(format!("第 {n} 行：应写成“名称 = 值”")); continue };
+        let on = match v { "yes" => Some(true), "no" => Some(false), _ => None };
+        match k {
+            "colors" => if let Some(s) = Shade::ALL.iter().find(|s| s.1 == v) { set.shade = s.0; } else { wrong.push(format!("第 {n} 行：{k} 可以写 system、dark 或 light")); },
+            "stop-at-start" => if let Some(b) = on { set.stop = b; } else { wrong.push(format!("第 {n} 行：{k} 可以写 yes 或 no")); },
+            "fold-steps" => if let Some(b) = on { set.tuck = b; } else { wrong.push(format!("第 {n} 行：{k} 可以写 yes 或 no")); },
+            "agent" => if v.is_empty() { wrong.push(format!("第 {n} 行：{k} 不能为空")); } else { set.agent = v.into(); },
+            _ => match (KEYS.iter().find(|x| x.name == k), v.parse::<f32>()) {
+                (None, _) => wrong.push(format!("第 {n} 行：没有 {k} 这一项")),
+                (Some(x), Ok(f)) if (x.least..=x.most).contains(&f) => *set.nums.of(k).unwrap() = f,
+                (Some(x), _) => wrong.push(format!("第 {n} 行：{k} 可以写 {} 到 {}", x.least, x.most)),
+            },
+        }
+    }
+    (set, wrong)
+}
+/// The file with every setting in it, each as it is without one. `data/settings.conf` is this.
+pub fn reference() -> String {
+    let mut s = String::from("# LiteMiyu 桌面版的设置。复制到 ~/.config/litemiyu-desktop/settings.conf，去掉要改的那一行开头的 #。\n# 窗口再次得到焦点时生效。没写或写错的项使用下面的默认值。长度的单位是逻辑像素。\n");
+    for (k, v, about) in WORDS { s += &format!("\n# {about}\n#{k} = {v}\n"); }
+    for k in KEYS { s += &format!("\n# {}，{} 到 {}\n#{} = {}\n", k.about, k.least, k.most, k.name, k.usual); }
+    s
+}
+
+/// What follows from the numbers.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Look {
+    pub n: Nums,
+    /** Corners of what's on top, of cards, of fields and tiles, of what's in a menu or a list, and of what's in those. */ pub r16: f32, pub r14: f32, pub r12: f32, pub r10: f32, pub r6: f32,
+    /** Heights of what's in a menu, in the sidebar, of buttons in dialogs, and of tools and fields. */ pub h32: f32, pub h34: f32, pub h36: f32, pub h38: f32,
+    /** Sizes of text: page titles, titles, everything, and what's less important. */ pub t1: f32, pub t2: f32, pub t3: f32, pub t4: f32,
+}
+pub fn look(n: Nums) -> Look {
+    let r = |less: f32| (n.radius - less).max(n.radius / 2.0);
+    let h = |v: f32| v + n.dense;
+    Look { n, r16: n.radius, r14: r(2.0), r12: r(4.0), r10: r(6.0), r6: (n.radius - 10.0).max(n.radius * 0.375), h32: h(32.0), h34: h(34.0), h36: h(36.0), h38: h(38.0), t1: n.text * 1.57, t2: n.text * 1.14, t3: n.text, t4: n.text * 0.86 }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Tone {
+    pub chrome: Color, pub view: Color, pub ink: Color, pub accent: Color, /** What's written on that. */ pub on: Color, pub menu: Color,
+    pub bad: Color, pub warn: Color, pub ok: Color,
+    /** Text that's less important, and even less. */ pub dim: Color, pub faint: Color, /** Text in the theme's colour. */ pub link: Color,
+    /** Behind buttons and fields, a field in use, under the pointer, and pressed. */ pub soft: Color, pub used: Color, pub over: Color, pub press: Color,
+    /** Between things, and around what's on top. */ pub line: Color, pub edge: Color, /** The line of time. */ pub rail: Color,
+    /** Behind code. */ pub code: Color, /** What's chosen, and text that's selected. */ pub pick: Color, pub select: Color, /** Over what's behind a dialog. */ pub shade: Color,
+}
+
+pub fn a(c: Color, by: f32) -> Color { [c[0], c[1], c[2], (by * 255.0).round() as u8] }
+pub fn mix(a: Color, b: Color, t: f32) -> Color { std::array::from_fn(|i| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * t).round() as u8) }
+fn light(c: Color) -> f32 { let f = |v: u8| { let v = v as f32 / 255.0; if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } }; 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]) }
+pub fn contrast(a: Color, b: Color) -> f32 { let (a, b) = (light(a), light(b)); (a.max(b) + 0.05) / (a.min(b) + 0.05) }
+/// As much of `ink` as is wanted, but enough to be read on each of these.
+fn readable(ink: Color, part: f32, on: &[Color]) -> Color {
+    let mut t = part;
+    while t < 1.0 && on.iter().any(|b| contrast(mix(*b, ink, t), *b) < 4.55) { t += 0.01; }
+    a(ink, t.min(1.0))
+}
+/// `c`, as far towards `ink` as it takes to be read on each of these.
+fn clear(c: Color, ink: Color, on: &[Color]) -> Color {
+    let mut t = 0.0;
+    while t < 1.0 && on.iter().any(|b| contrast(mix(c, ink, t), *b) < 4.55) { t += 0.02; }
+    mix(c, ink, t)
+}
+
+pub fn tone(t: &Theme, shade: Shade) -> Tone {
+    let c = |v: Rgba| v.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+    let hex = |v: u32| [(v >> 16) as u8, (v >> 8) as u8, v as u8, 255];
+    let (chrome, view, ink, accent, on, menu) = match shade {
+        Shade::System => (c(t.chrome), c(t.view), c(t.text), c(t.accent), c(t.accent_text), c(t.menu)),
+        Shade::Dark => (hex(0x30353b), hex(0x1e1e1e), hex(0xffffff), hex(0x2b72ce), hex(0xffffff), hex(0x383838)),
+        Shade::Light => (hex(0xf3f8fd), hex(0xffffff), hex(0x24262b), hex(0x1c71d8), hex(0xffffff), hex(0xffffff)),
+    };
+    let dark = light(ink) > light(view);
+    let [bad, warn, ok] = (if dark { [0xff9a8f, 0xf0b45c, 0xa5d6a0] } else { [0xad2a34, 0x895008, 0x1d6b35] }).map(hex);
+    let code = mix(view, ink, 0.05);
+    // The palest things text is on, with what's under the pointer there.
+    let on_all = [view, chrome, menu, code, mix(view, ink, 0.1), mix(chrome, ink, 0.1)];
+    Tone {
+        chrome, view, ink, accent, on, menu, bad: clear(bad, ink, &on_all), warn: clear(warn, ink, &on_all), ok: clear(ok, ink, &on_all),
+        dim: readable(ink, 0.78, &on_all), faint: readable(ink, 0.66, &on_all), link: clear(mix(ink, accent, 0.8), ink, &on_all),
+        soft: a(ink, 0.08), used: a(ink, 0.11), over: a(ink, 0.10), press: a(ink, 0.15), line: a(ink, 0.09), edge: a(ink, 0.12), rail: mix(view, ink, 0.2),
+        code, pick: a(accent, 0.26), select: a(accent, 0.35), shade: if dark { [0, 0, 0, 0x99] } else { [0x1c, 0x24, 0x2c, 0x59] },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn the_file_is_read_and_what_is_wrong_is_said() {
+        let (s, w) = read("# x\nradius = 20\ncolors=light\n\ntext-size = 99\nfoo = 1\nbar\nfold-steps = no\nagent = /opt/x y\nstop-at-start = maybe");
+        assert_eq!((s.nums.radius, s.shade, s.nums.text, s.tuck, s.agent.as_str(), s.stop), (20.0, Shade::Light, 14.0, false, "/opt/x y", true));
+        assert_eq!(w.len(), 4, "{w:?}");
+        // What a user wrote may be private, and isn't repeated.
+        assert!(w.iter().all(|w| !w.contains("99") && !w.contains("maybe")));
+    }
+    #[test]
+    fn the_reference_is_up_to_date() {
+        let all = reference();
+        let on: String = all.lines().map(|l| match l.strip_prefix('#') { Some(l) if !l.starts_with(' ') => l, _ => "" }).collect::<Vec<_>>().join("\n");
+        assert_eq!(read(&on), (Set::default(), vec![]));
+        assert_eq!(all, include_str!("../data/settings.conf"), "litemiyu-desktop --settings > data/settings.conf");
+    }
+    #[test]
+    fn as_in_the_design() {
+        let l = look(Nums::default());
+        assert_eq!([l.r16, l.r14, l.r12, l.r10, l.h32, l.h34, l.h36, l.h38], [16.0, 14.0, 12.0, 10.0, 32.0, 34.0, 36.0, 38.0]);
+        assert_eq!([l.t1, l.t2, l.t3, l.t4].map(f32::round), [22.0, 16.0, 14.0, 12.0]);
+        // Rounder or not, nothing inside is less than half as round.
+        assert_eq!(look(Nums { radius: 4.0, ..Nums::default() }).r10, 2.0);
+    }
+    #[test]
+    fn all_text_can_be_read() {
+        let own = |v: [u32; 6]| { let f = |x: u32| [x >> 16, x >> 8, x, 255].map(|v| (v & 255) as f32 / 255.0); Theme { chrome: f(v[0]), view: f(v[1]), text: f(v[2]), accent: f(v[3]), accent_text: f(v[4]), menu: f(v[5]), border: f(0), selected: f(0), airy: false, icon_theme: String::new(), font: String::new(), font_size: 14.0 } };
+        for (t, s) in [(own([0x342626, 0x231919, 0xf0dedd, 0xffb3b1, 0x571d1e, 0x271d1d]), Shade::System), (own([0xf3e2d3, 0xfff8f2, 0x221a14, 0xe0a060, 0xffffff, 0xffffff]), Shade::System), (own([0; 6]), Shade::Dark), (own([0; 6]), Shade::Light)] {
+            let c = tone(&t, s);
+            for on in [c.view, c.chrome, c.menu, c.code] { for ink in [c.ink, c.dim, c.faint, c.link, c.bad, c.warn, c.ok] {
+                let over = mix(on, [ink[0], ink[1], ink[2], 255], ink[3] as f32 / 255.0);
+                assert!(contrast(over, on) >= 4.5, "{s:?} {ink:?} on {on:?}: {}", contrast(over, on));
+            } }
+        }
+    }
+}

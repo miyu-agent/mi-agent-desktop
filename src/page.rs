@@ -1,0 +1,476 @@
+//! What a turn looks like: its message, the line of time with its steps, the answer, and what came of it. Each part is laid out once
+//! and kept for as long as nothing in it changes, in pixels from its own corner.
+
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::ops::Range;
+use std::rc::Rc;
+use std::time::Instant;
+
+use qingqi::el::{Color, Cut, fit};
+use qingqi::font::Style;
+use qingqi::paint::{Line, Painter};
+
+use crate::look::{Look, Set, Tone, a, mix};
+use crate::md::{self, Block, Tint};
+use crate::rich::{self, Rich, Span, plain};
+use crate::signs::Sign;
+use crate::talk::{File, From, Kind, Part, State, Step, Tell, Turn, long};
+
+/// What a press on something in the conversation does.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Act { /** The steps of a part are shown or not. */ Group(u32), /** So is everything about one of them. */ Step(u32, u32), Link(Box<str>), Copy(Rc<str>), CopyAsk, CopyTurn, Undo, Again, Model }
+/// Something that can be pressed.
+pub struct Hit { pub at: [f32; 4], pub act: Act, pub hint: &'static str, /** Which sign it has, how large, where, and its colour otherwise and under the pointer. Without the first it's only there under the pointer. */ pub sign: Option<(Sign, [f32; 4], Option<Color>, Color)>, /** Behind it under the pointer. */ pub over: Color, pub round: f32, /** Only there while the pointer is on the part it's in. */ pub shy: bool }
+pub enum Put {
+    /// Text that can be selected. `lead` is what's before it when it's copied from its start, and `next` what's between it and what follows.
+    Text { at: [f32; 2], ord: u64, rich: Rich, lead: String, next: &'static str },
+    /// A line that can't.
+    Label { at: [f32; 2], line: Rc<Line>, style: Style, color: Color },
+    Fill { at: [f32; 4], round: f32, color: Color },
+    Sign { at: [f32; 4], sign: Sign, color: Color },
+    /// One that turns.
+    Spin { at: [f32; 4], color: Color },
+    /// How long something has been going on.
+    Clock { at: [f32; 2], since: Instant, style: Style, color: Color },
+    /// Text in a place that scrolls. Which one it is outlasts what's laid out.
+    Pane { at: [f32; 4], id: u64, ord: u64, rich: Rich },
+}
+pub struct Chunk { of: u64, /** Which part of the turn it's of. */ pub part: u32, pub h: f32, pub puts: Vec<Put>, pub hits: Vec<Hit>, /** It's shown as far as that part's steps are. */ pub folds: bool, /** Where the links of its texts lead to, with the text's number. */ links: Vec<(u64, Box<str>)>, /** An answer begins with it. */ pub answer: bool }
+
+/// Everything that how things are laid out depends on.
+pub struct Way<'a> { pub p: &'a mut Painter, /** Pixels per point. */ pub k: f32, /** In pixels. */ pub w: f32, pub look: &'a Look, pub tone: &'a Tone, pub set: &'a Set }
+
+/// More of what a command wrote isn't laid out.
+const MOST: usize = 200_000;
+
+struct Pen<'a, 'b> { w: &'a mut Way<'b>, c: Chunk, ord: u64 }
+
+fn hash(v: &impl Hash) -> u64 { let mut h = DefaultHasher::new(); v.hash(&mut h); h.finish() }
+
+/// Whether the steps of a part are shown: as the user wants, or until the answer begins.
+pub fn is_open(t: &Turn, part: usize, live: bool, set: &Set) -> bool { let Part::Steps { open, .. } = &t.parts[part] else { return true }; open.unwrap_or(!set.tuck || live && part + 1 == t.parts.len()) }
+
+/// Lays out a turn. What hasn't changed is taken from `old`. `shown` says whether anything is to be seen of a part's steps, and `on` whether the turn is still going on.
+pub fn turn(w: &mut Way, t: &Turn, live: bool, waits: bool, shown: impl Fn(usize) -> bool, old: &[Rc<Chunk>]) -> Vec<Rc<Chunk>> {
+    let mut out: Vec<Rc<Chunk>> = vec![];
+    let mut next = 0;
+    let mut put = |w: &mut Way, part: u32, sub: u32, of: u64, folds: bool, f: &mut dyn FnMut(&mut Pen)| {
+        // They mostly come in the order they had.
+        let same = |c: &Rc<Chunk>| c.of == of && c.part == part;
+        let i = if old.get(next).is_some_and(same) { Some(next) } else { old.iter().position(same) };
+        if let Some(i) = i { next = i + 1; out.push(old[i].clone()); return; }
+        let mut pen = Pen { w, c: Chunk { of, part, h: 0.0, puts: vec![], hits: vec![], folds, links: vec![], answer: false }, ord: (part as u64) << 40 | (sub as u64) << 20 };
+        f(&mut pen);
+        out.push(Rc::new(pen.c));
+    };
+    match &t.from {
+        From::User { text, files } => put(w, 0, 0, hash(&(text, files.iter().map(|f| (&f.name, f.picture)).collect::<Vec<_>>(), t.id.is_some())), false, &mut |p| p.asked(text, files, t.id.is_some())),
+        From::Woke(v) => for (i, s) in v.iter().enumerate() { put(w, 0, i as u32, hash(&(1, s)), false, &mut |p| p.note(Tell::Woke, s)); },
+        From::Nobody => {}
+    }
+    for (i, part) in t.parts.iter().enumerate() {
+        let n = i as u32 + 1;
+        match part {
+            Part::Say(s) => { let v = md::read(s); let last = v.len(); for (j, b) in v.iter().enumerate() { put(w, n, j as u32, hash(&(b, j == 0, j + 1 == last)), false, &mut |p| p.answer(b, j == 0, j + 1 == last)); } }
+            Part::User(s) => put(w, n, 0, hash(&(2, s)), false, &mut |p| p.asked(s, &[], false)),
+            Part::Note { how, text, .. } => put(w, n, 0, hash(&(how, text)), false, &mut |p| p.note(*how, text)),
+            Part::Steps { v, .. } => {
+                let (now, open) = (live && i + 1 == t.parts.len() || v.iter().any(Step::is_on), is_open(t, i, live, w.set));
+                if !now { put(w, n, 0, hash(&(3, open, v.iter().map(|s| (s.kind, s.state, s.took.map(f32::to_bits))).collect::<Vec<_>>())), false, &mut |p| p.sum(i as u32, v, open)); }
+                if shown(i) { for (j, s) in v.iter().enumerate() {
+                    let of = hash(&(4, s.kind, &s.title, &s.about, &s.command, &s.text, s.state, s.took.map(f32::to_bits), s.open, j == 0, j + 1 == v.len()));
+                    put(w, n, j as u32 + 1, of ^ hash(&s.since.map(|t| format!("{t:?}"))), true, &mut |p| p.step(t.key, i as u32, j as u32, s, j == 0, j + 1 == v.len()));
+                } }
+                put(w, n, 900, 5, false, &mut |p| p.c.h = p.px(10.0));
+            }
+        }
+    }
+    let n = t.parts.len() as u32 + 1;
+    if live && t.parts.is_empty() && !waits { put(w, n, 0, 6, false, &mut |p| p.first()); }
+    if let Some(f) = &t.fail { put(w, n, 1, hash(&(&f.class, &f.title, &f.about)), false, &mut |p| p.fail(&f.title, &f.about)); }
+    if let Some(e) = &t.end { let said = t.parts.iter().any(|p| matches!(p, Part::Say(_))); put(w, n, 2, hash(&(e.cut, &e.line, said)), false, &mut |p| p.end(e.cut, &e.line, said)); }
+    out
+}
+
+impl Pen<'_, '_> {
+    fn px(&self, v: f32) -> f32 { v * self.w.k }
+    fn style(&self, size: f32, bold: bool, mono: bool) -> Style { Style { size: (size * self.w.k * 64.0) as i32, bold, mono } }
+    fn base(&self) -> Style { self.style(self.w.look.t3, false, false) }
+    fn text(&mut self, at: [f32; 2], rich: Rich, lead: String, next: &'static str) { let ord = self.ord; self.ord += 1; self.c.puts.push(Put::Text { at, ord, rich, lead, next }); }
+    /// A line that's cut to its room. Says how wide it is.
+    fn label(&mut self, s: &str, st: Style, color: Color, x: f32, y: f32, high: f32, room: f32) -> f32 {
+        let s = fit(self.w.p, &s.replace('\n', " "), st, room, Cut::End).pop().unwrap_or_default();
+        let line = self.w.p.line(&s, st);
+        let wide = line.width;
+        let (up, tall) = self.w.p.fonts.line(st);
+        self.c.puts.push(Put::Label { at: [x, y + (high - tall) / 2.0 + up], line, style: st, color });
+        wide
+    }
+    fn sign(&mut self, sign: Sign, size: f32, x: f32, y: f32, high: f32, color: Color) { let s = self.px(size); self.c.puts.push(Put::Sign { at: [x, y + (high - s) / 2.0, s, s], sign, color }); }
+    /// A small button that's only a sign.
+    fn button(&mut self, sign: Sign, x: f32, y: f32, act: Act, hint: &'static str, shy: bool) {
+        let (s, t, i) = (self.px(28.0), self.w.tone, self.px(14.0));
+        self.c.hits.push(Hit { at: [x, y, s, s], act, hint, sign: Some((sign, [x + (s - i) / 2.0, y + (s - i) / 2.0, i, i], Some(t.faint), t.ink)), over: t.over, round: self.px(self.w.look.r6), shy });
+    }
+
+    /// What the user wrote, at the right.
+    fn asked(&mut self, text: &str, files: &[File], known: bool) {
+        let (w, t, l) = (self.w.w, self.w.tone, *self.w.look);
+        let most = (w * 0.78).min(self.px(620.0));
+        let mut y = 0.0;
+        if !files.is_empty() {
+            let (high, pad, gap, i) = (self.px(32.0), self.px(10.0), self.px(6.0), self.px(14.0));
+            // From the right, and on to another line when there's no more room.
+            let mut rows: Vec<Vec<(String, bool, f32)>> = vec![vec![]];
+            let mut used = 0.0;
+            for f in files {
+                let st = self.base();
+                let name = fit(self.w.p, &f.name, st, most - pad * 2.0 - i - gap, Cut::Middle).pop().unwrap_or_default();
+                let wide = self.w.p.line(&name, st).width + pad * 2.0 + i + gap;
+                if used + wide > most && used > 0.0 { rows.push(vec![]); used = 0.0; }
+                used += wide + gap;
+                rows.last_mut().unwrap().push((name, f.picture, wide));
+            }
+            for r in rows {
+                let mut x = w - r.iter().map(|f| f.2 + gap).sum::<f32>() + gap;
+                for (name, picture, wide) in r {
+                    self.c.puts.push(Put::Fill { at: [x, y, wide, high], round: self.px(l.r10), color: t.soft });
+                    self.sign(if picture { Sign::Pic } else { Sign::File }, 14.0, x + pad, y, high, t.dim);
+                    let st = self.base();
+                    self.label(&name, st, t.ink, x + pad + i + gap, y, high, f32::MAX);
+                    x += wide + gap;
+                }
+                y += high + gap;
+            }
+        }
+        if !text.trim().is_empty() {
+            let (px, py, st) = (self.px(16.0), self.px(10.0), self.base());
+            let r = Rich::one(self.w.p, plain(text.trim_end()), st, t.ink, most - px * 2.0, self.px(l.t3 * 1.65));
+            let (bw, bh) = (r.wide.ceil() + px * 2.0, r.high() + py * 2.0);
+            self.c.puts.push(Put::Fill { at: [w - bw, y, bw, bh], round: self.px(l.r14), color: t.soft });
+            self.text([w - bw + px, y + py], r, String::new(), "\n\n");
+            y += bh;
+        }
+        let s = self.px(28.0);
+        if known { self.button(Sign::Undo, w - s, y, Act::Undo, "撤回到这里", true); }
+        if !text.is_empty() { self.button(Sign::Copy, w - s * (1 + known as u8) as f32, y, Act::CopyAsk, "复制", true); }
+        self.c.h = y + self.px(28.0);
+    }
+
+    fn note(&mut self, how: Tell, s: &str) {
+        let t = self.w.tone;
+        let (i, x) = (self.px(15.0), self.px(25.0));
+        let st = self.base();
+        let r = Rich::one(self.w.p, plain(s), st, t.dim, self.w.w - x, self.px(self.w.look.t3 * 1.5));
+        let high = (r.high() + self.px(10.0)).max(self.px(32.0));
+        let top = (high - r.high()) / 2.0;
+        let line = r.line();
+        match how {
+            Tell::Busy => self.c.puts.push(Put::Spin { at: [0.0, top + (line - i) / 2.0, i, i], color: t.link }),
+            _ => { let (s, c) = match how { Tell::Packed => (Sign::Zip, t.dim), Tell::Warn => (Sign::Bad, t.warn), Tell::Woke => (Sign::Tick, t.ok), _ => (Sign::Spark, t.dim) }; self.sign(s, 15.0, 0.0, top, line, c); }
+        }
+        self.text([x, top], r, String::new(), "\n");
+        self.c.h = high + self.px(10.0);
+    }
+
+    /// The steps in one line.
+    fn sum(&mut self, part: u32, v: &[Step], open: bool) {
+        let (t, st, high) = (self.w.tone, self.base(), self.px(28.0));
+        let n = |k: Kind| v.iter().filter(|s| s.kind == k).count();
+        let (c, b, f, h, o) = (n(Kind::Command), n(Kind::Agent), n(Kind::View), n(Kind::Think), n(Kind::Other) + n(Kind::Wait));
+        let mut s: Vec<(String, Color)> = vec![];
+        if c > 0 { s.push((format!("执行了 {c} 条命令"), t.dim)); }
+        if b > 0 { s.push((format!("派出 {b} 个子代理"), t.dim)); }
+        if f > 0 { s.push((format!("查看了 {f} 个文件"), t.dim)); }
+        if o > 0 { s.push((format!("使用了 {o} 次工具"), t.dim)); }
+        if h > 0 { s.push((if s.is_empty() { "思考了一会儿".into() } else { format!("{h} 次思考") }, t.dim)); }
+        let took: f32 = v.iter().filter_map(|s| s.took).sum();
+        if took >= 0.05 { s.push((long(took), t.dim)); }
+        let bad = v.iter().filter(|s| s.state == State::Failed).count();
+        if bad > 0 { s.push((format!("{bad} 个出错"), t.bad)); }
+        let (mut x, mut y, room) = (0.0, 0.0, self.w.w - self.px(20.0));
+        for (i, (s, c)) in s.iter().enumerate() {
+            let wide = self.w.p.line(s, st).width;
+            if i > 0 && x + wide + self.px(16.0) > room { x = 0.0; y += high * 0.8; }
+            if x > 0.0 { x += self.px(7.0); x += self.label("·", st, t.faint, x, y, high, f32::MAX) + self.px(7.0); }
+            x += self.label(s, st, *c, x, y, high, room - x);
+        }
+        let i = self.px(13.0);
+        self.c.hits.push(Hit { at: [0.0, 0.0, if y > 0.0 { self.w.w } else { x + self.px(20.0) }, y + high], act: Act::Group(part), hint: "", sign: Some((if open { Sign::Below } else { Sign::Right }, [x + self.px(6.0), y + (high - i) / 2.0, i, i], Some(t.faint), t.ink)), over: [0; 4], round: 0.0, shy: false });
+        self.c.h = y + high;
+    }
+
+    fn step(&mut self, turn: u32, part: u32, n: u32, s: &Step, first: bool, last: bool) {
+        let (t, l, w) = (self.w.tone, *self.w.look, self.w.w);
+        let (left, row, st, small, mono) = (self.px(26.0), self.px((l.t3 * 1.5 + 8.0).max(32.0)), self.base(), self.style(l.t4, false, false), self.style(l.t4, false, true));
+        let (think, on, bad) = (s.kind == Kind::Think, s.is_on(), s.state == State::Failed);
+        let can = s.state != State::Prepares && !(think && on);
+        // The node. A thin line leads there and on.
+        let i = self.px(15.0);
+        if on { self.c.puts.push(Put::Spin { at: [self.px(0.5), (row - i) / 2.0, i, i], color: t.link }); }
+        else { self.sign(if bad { Sign::Bad } else { match s.kind { Kind::Think => Sign::Spark, Kind::Command => Sign::Cmd, Kind::View => Sign::File, Kind::Agent => Sign::Bot, Kind::Wait => Sign::Clock, Kind::Other => Sign::Set } }, 14.5, self.px(0.75), 0.0, row, if bad { t.bad } else { t.dim }); }
+        // What it's called, how long it took, and whether there's more.
+        let title = if think { if on { "正在思考" } else { "已思考" } } else if s.state == State::Prepares { if s.kind == Kind::View { "准备查看" } else { "准备执行命令" } } else { &s.title };
+        let gap = self.px(7.0);
+        let took = if s.state == State::Cut { "已中断".into() } else { s.took.filter(|_| !on).map(long).unwrap_or_default() };
+        let after = if took.is_empty() { self.px(if on { 60.0 } else { 0.0 }) } else { self.w.p.line(&took, small).width + gap } + self.px(20.0);
+        let mut x = left;
+        x += self.label(title, st, if bad { t.bad } else { t.ink }, x, 0.0, row, w - x - after) + gap;
+        if !s.about.is_empty() && w - x - after > self.px(30.0) { x += self.label(&s.about, st, t.dim, x, 0.0, row, w - x - after) + gap; }
+        if !took.is_empty() { x += self.label(&took, small, t.faint, x, 0.0, row, f32::MAX) + gap; }
+        else if let Some(since) = s.since.filter(|_| on) { let (up, tall) = self.w.p.fonts.line(small); self.c.puts.push(Put::Clock { at: [x, (row - tall) / 2.0 + up], since, style: small, color: t.faint }); }
+        let mut y = row;
+        let mut more = false;
+        let pad = |p: &Self| p.px(7.0);
+        if !s.command.is_empty() && s.state != State::Prepares && s.kind != Kind::Agent {
+            let mut r = Rich::one(self.w.p, plain(clip(&s.command).0), mono, t.dim, w - left, self.px(l.t4 * 1.65));
+            let (all, most) = (r.rows(), if s.open { usize::MAX } else { l.n.lines as usize });
+            r.keep(0..most);
+            y += r.high();
+            self.text([left, y - r.high()], r, String::new(), "\n");
+            if all > most { let high = self.px(l.t4 * 1.65); self.label(&format!("⋮ 还有 {} 行", all - most), small, t.faint, left, y, high, w - left); y += high; }
+            y += pad(self);
+            more = true;
+        }
+        if think && on && !s.text.is_empty() {
+            // The newest of it. No more than could be seen of it is laid out.
+            let from = s.text.char_indices().rev().nth(4000).map_or(0, |c| c.0);
+            let mut r = Rich::one(self.w.p, plain(s.text[from..].trim_end()), st, t.dim, w - left - self.px(10.0), self.px(l.t3 * 1.65));
+            r.keep(r.rows().saturating_sub(l.n.think as usize)..usize::MAX);
+            let high = r.high();
+            self.text([left, y], r, String::new(), "\n");
+            y += high + self.px(6.0);
+            more = true;
+        }
+        if s.open && can {
+            let high = |p: &Self| p.px(l.t4 * 1.6);
+            if think {
+                let r = Rich::one(self.w.p, plain(clip(s.text.trim_end()).0), st, t.dim, w - left - self.px(10.0), self.px(l.t3 * 1.65));
+                let h = r.high();
+                self.text([left, y + self.px(1.0)], r, String::new(), "\n");
+                y += h + self.px(13.0);
+            } else {
+                let (px, py) = (self.px(13.0), self.px(10.0));
+                let body = if s.kind == Kind::Agent && !s.command.is_empty() { format!("{}\n\n{}", s.command, s.text) } else { s.text.clone() };
+                let (body, rest) = clip(body.trim_end());
+                y += self.px(1.0);
+                let back = self.c.puts.len();
+                let h = if body.is_empty() {
+                    let line = self.px(l.t3 * 1.5);
+                    self.label(if on { "结束以后才有输出" } else { "没有输出" }, st, t.dim, left + px, y + py, line, f32::MAX);
+                    line
+                } else {
+                    let r = Rich::one(self.w.p, plain(body), mono, if bad { t.bad } else { t.ink }, w - left - px * 2.0, high(self));
+                    let (h, most) = (r.high(), self.px(l.n.output));
+                    let ord = self.ord;
+                    self.ord += 1;
+                    if h <= most { self.c.puts.push(Put::Text { at: [left + px, y + py], ord, rich: r, lead: String::new(), next: "\n" }); h }
+                    else { self.c.puts.push(Put::Pane { at: [left + px, y + py, w - left - px * 2.0, most], id: hash(&(turn, part, n)), ord, rich: r }); most }
+                };
+                let mut h = h + py * 2.0;
+                if rest > 0 { let line = self.px(l.t4 * 1.6); self.label(&format!("后面还有 {} KB 没有显示", rest.div_ceil(1000)), small, t.faint, left + px, y + h - py + self.px(4.0), line, f32::MAX); h += line + self.px(4.0); }
+                self.c.puts.insert(back, Put::Fill { at: [left, y, w - left, h], round: self.px(l.r12), color: t.code });
+                y += h + self.px(10.0);
+            }
+            more = true;
+        }
+        let (at, thin, node) = (self.px(8.0).floor(), self.w.k.round().max(1.0), (row - self.px(20.0)) / 2.0);
+        if !first { self.c.puts.push(Put::Fill { at: [at, 0.0, thin, node], round: 0.0, color: t.rail }); }
+        if !last || more { self.c.puts.push(Put::Fill { at: [at, row - node, thin, y - row + node], round: 0.0, color: t.rail }); }
+        if can {
+            let i = self.px(12.0);
+            // The command belongs to it as well.
+            let h = if s.command.is_empty() || s.open { row } else { y };
+            self.c.hits.push(Hit { at: [0.0, 0.0, w, h], act: Act::Step(part, n), hint: "", sign: Some((if s.open { Sign::Below } else { Sign::Right }, [x, (row - i) / 2.0, i, i], s.open.then_some(t.dim), t.dim)), over: [0; 4], round: 0.0, shy: false });
+        }
+        self.c.h = y;
+    }
+    fn first(&mut self) { let (i, h) = (self.px(15.0), self.px(32.0)); self.c.puts.push(Put::Spin { at: [0.0, (h - i) / 2.0, i, i], color: self.w.tone.link }); self.c.h = h; }
+
+    fn fail(&mut self, title: &str, about: &str) {
+        let (t, l, x) = (self.w.tone, *self.w.look, self.px(26.0));
+        let (bold, mono) = (self.style(l.t3, true, false), self.style(l.t4, false, true));
+        let mut y = self.px(2.0);
+        let r = Rich::one(self.w.p, plain(title), bold, t.bad, self.w.w - x, self.px(l.t3 * 1.5));
+        self.sign(Sign::Bad, 16.0, 0.0, y, r.line(), t.bad);
+        let h = r.high();
+        self.text([x, y], r, String::new(), "\n");
+        y += h;
+        if !about.is_empty() {
+            let r = Rich::one(self.w.p, plain(clip(about).0), mono, t.dim, self.w.w - x, self.px(l.t4 * 1.5));
+            y += self.px(2.0);
+            let h = r.high();
+            self.text([x, y], r, String::new(), "\n");
+            y += h;
+        }
+        y += self.px(10.0);
+        let (mut at, high, st) = (x, self.px(l.h36), self.base());
+        for (s, act) in [("再发一次", Act::Again), ("更换模型", Act::Model)] {
+            let w = self.w.p.line(s, st).width + self.px(28.0);
+            let r = [at, y, w, high];
+            self.c.puts.push(Put::Fill { at: r, round: self.px(l.r10), color: t.soft });
+            self.label(s, st, t.ink, at + self.px(14.0), y, high, f32::MAX);
+            self.c.hits.push(Hit { at: r, act, hint: "", sign: None, over: t.over, round: self.px(l.r10), shy: false });
+            at += w + self.px(8.0);
+        }
+        self.c.h = y + high + self.px(6.0);
+    }
+    fn end(&mut self, cut: bool, line: &str, said: bool) {
+        let (t, st, high) = (self.w.tone, self.style(self.w.look.t4, false, false), self.px(28.0));
+        let s = match (cut, line.is_empty()) { (true, true) => "已中断".into(), (true, false) => format!("已中断 · {line}"), _ => line.to_owned() };
+        let room = self.w.w - self.px(36.0);
+        let x = self.label(&s, st, t.faint, 0.0, 0.0, high, room);
+        if said { self.button(Sign::Copy, x + self.px(4.0), 0.0, Act::CopyTurn, "复制回答", false); }
+        self.c.h = high;
+    }
+
+    // ---------- What's written in Markdown ----------
+
+    fn answer(&mut self, b: &Block, first: bool, last: bool) {
+        self.c.answer = first;
+        // Above a title there's more room than below what's before it.
+        let above = if first { 0.0 } else { match b { Block::Title(1..=2, _) => 9.0, Block::Title(..) => 7.0, _ => 0.0 } };
+        let y = self.px(above);
+        let h = self.block(b, 0.0, y, self.w.w);
+        self.c.h = y + h + self.px(if last { 12.0 } else { 11.0 });
+    }
+    fn words(&mut self, w: &md::Words, size: f32, bold: bool, color: Color, line: f32, room: f32) -> Rich {
+        let (t, k) = (self.w.tone, self.w.k);
+        let spans = w.marks.iter().map(|(r, m)| Span { back: if m.code { t.soft } else { [0; 4] }, under: m.link > 0, gone: m.gone, link: m.link, ..Span::new(r.end, self.style(size, bold || m.bold, m.code), if m.link > 0 { t.link } else { color }) }).collect();
+        Rich::new(self.w.p, w.text.clone(), spans, room, rich::Set { high: line * k, pad: 5.0 * k, round: self.w.look.r6 * k })
+    }
+    /// Puts it there with what its links do.
+    fn say(&mut self, x: f32, y: f32, r: Rich, links: &[String], lead: String, next: &'static str) {
+        let ord = self.ord;
+        self.c.links.extend(links.iter().map(|l| (ord, l.as_str().into())));
+        self.text([x, y], r, lead, next);
+    }
+    fn block(&mut self, b: &Block, x: f32, y: f32, w: f32) -> f32 {
+        let (t, l) = (self.w.tone, *self.w.look);
+        match b {
+            Block::Text(v) => { let r = self.words(v, l.t3, false, t.ink, l.t3 * 1.72, w); let h = r.high(); self.say(x, y, r, &v.links, String::new(), "\n\n"); h }
+            Block::Title(n, v) => {
+                let size = match n { 1 => (l.t1 + l.t2) / 2.0, 2 => l.t2, _ => l.t3 };
+                let r = self.words(v, size, true, t.ink, size * if *n > 2 { 1.72 } else { 1.4 }, w);
+                let h = r.high();
+                self.say(x, y, r, &v.links, format!("{} ", "#".repeat(*n as usize)), "\n\n");
+                h
+            }
+            Block::Line => { let h = self.w.k.round().max(1.0); self.c.puts.push(Put::Fill { at: [x, y + self.px(4.0), w, h], round: 0.0, color: t.line }); self.px(8.0) + h }
+            Block::Quote(v) => {
+                let h = self.blocks(v, x + self.px(15.0), y, w - self.px(15.0));
+                let bar = self.px(3.0).round();
+                self.c.puts.push(Put::Fill { at: [x, y, bar, h], round: bar / 2.0, color: t.rail });
+                h
+            }
+            Block::List(v) => {
+                let (mut at, line, st) = (0.0, self.px(l.t3 * 1.72), self.base());
+                // Room for the longest number.
+                let room = self.px(7.0);
+                let most = v.iter().map(|(s, _)| match s { md::Sign::Number(n) => self.w.p.line(&format!("{n}."), st).width + room, _ => 0.0 }).fold(0.0, f32::max).max(self.px(22.0)).min(w / 2.0);
+                for (i, (s, v)) in v.iter().enumerate() {
+                    if i > 0 { at += self.px(4.0); }
+                    let n = self.c.puts.len();
+                    let lead = match s {
+                        md::Sign::Dot => { let d = self.px(4.5); self.c.puts.push(Put::Fill { at: [x + most - self.px(14.0), y + at + (line - d) / 2.0, d, d], round: d / 2.0, color: t.faint }); "- ".into() }
+                        md::Sign::Number(n) => { let s = format!("{n}."); let wide = self.w.p.line(&s, st).width; self.label(&s, st, t.faint, x + most - self.px(7.0) - wide, y + at, line, f32::MAX); format!("{s} ") }
+                        md::Sign::Box(on) => {
+                            let s = self.px(14.0);
+                            let r = [x + most - self.px(20.0), y + at + (line - s) / 2.0, s, s];
+                            self.c.puts.push(Put::Fill { at: r, round: self.px(4.0), color: if *on { t.accent } else { a(t.ink, 0.2) } });
+                            if *on { self.sign(Sign::Tick, 11.0, r[0] + self.px(1.5), y + at, line, t.on); }
+                            format!("- [{}] ", if *on { "x" } else { " " })
+                        }
+                    };
+                    let h = self.blocks(v, x + most, y + at, w - most);
+                    // What's in a list is one line after another when it's copied.
+                    if let Some(Put::Text { lead: o, .. }) = self.c.puts[n..].iter_mut().find(|p| matches!(p, Put::Text { .. })) { *o = lead + o; }
+                    if let Some(Put::Text { next, .. }) = self.c.puts[n..].iter_mut().rev().find(|p| matches!(p, Put::Text { .. })) { *next = "\n"; }
+                    at += h.max(line);
+                }
+                if let Some(Put::Text { next, .. }) = self.c.puts.iter_mut().rev().find(|p| matches!(p, Put::Text { .. })) { *next = "\n\n"; }
+                at
+            }
+            Block::Code { lang, text } => {
+                let (head, px, st, small) = (self.px(38.0), self.px(16.0), self.style(l.t3, false, true), self.style(l.t4, false, false));
+                let s = plain(text);
+                let f = mix(t.ink, t.accent, 0.45);
+                let spans = if s.len() > MOST { vec![Span::new(s.len(), st, t.ink)] } else { md::tint(lang, &s).into_iter().map(|(r, c)| Span::new(r.end, st, match c { Tint::Plain => t.ink, Tint::Word => t.link, Tint::Text => t.ok, Tint::Number => t.warn, Tint::Note => t.faint, Tint::Call => f })).collect() };
+                let r = Rich::new(self.w.p, s, spans, w - px * 2.0, rich::Set { high: self.px(l.t3 * 1.62), pad: 0.0, round: 0.0 });
+                let h = head + self.px(2.0) + r.high() + self.px(14.0);
+                self.c.puts.push(Put::Fill { at: [x, y, w, h], round: self.px(l.r14), color: t.code });
+                self.label(lang, small, t.faint, x + px, y, head, w / 2.0);
+                let (wide, bh, i) = (self.w.p.line("复制", small).width, self.px(28.0), self.px(13.0));
+                let bw = wide + i + self.px(23.0);
+                let b = [x + w - bw - self.px(5.0), y + self.px(5.0), bw, bh];
+                self.label("复制", small, t.faint, b[0] + i + self.px(14.0), y + self.px(5.0), bh, f32::MAX);
+                self.c.hits.push(Hit { at: b, act: Act::Copy(text.as_str().into()), hint: "", sign: Some((Sign::Copy, [b[0] + self.px(9.0), b[1] + (bh - i) / 2.0, i, i], Some(t.faint), t.ink)), over: t.over, round: self.px((l.r14 - 5.0).max(0.0)), shy: false });
+                self.text([x + px, y + head + self.px(2.0)], r, String::new(), "\n\n");
+                h
+            }
+            Block::Table { head, rows, end } => self.table(head, rows, end, x, y, w),
+        }
+    }
+    fn blocks(&mut self, v: &[Block], x: f32, y: f32, w: f32) -> f32 {
+        let mut at = 0.0;
+        let w = w.max(self.px(40.0));
+        for (i, b) in v.iter().enumerate() { if i > 0 { at += self.px(if matches!(b, Block::List(_)) { 4.0 } else { 8.0 }); } at += self.block(b, x, y + at, w); }
+        at
+    }
+    fn table(&mut self, head: &[md::Words], rows: &[Vec<md::Words>], end: &[bool], x: f32, y: f32, w: f32) -> f32 {
+        let (t, l) = (self.w.tone, *self.w.look);
+        let n = head.len().max(1);
+        let (gap, py, line) = (self.px(16.0), self.px(7.0), l.t3 * 1.5);
+        let empty = md::Words::default();
+        let all: Vec<&[md::Words]> = std::iter::once(head).chain(rows.iter().map(|r| &r[..])).collect();
+        // As wide as they want to be. When that's too much the widest ones give way.
+        let mut wide = vec![self.px(12.0); n];
+        for (i, r) in all.iter().enumerate() { for (c, o) in r.iter().zip(&mut wide) { let v = self.words(c, l.t3, i == 0, t.ink, line, f32::MAX); *o = o.max(v.wide.ceil() + 1.0); } }
+        let room = (w - gap * (n - 1) as f32).max(self.px(30.0) * n as f32);
+        if wide.iter().sum::<f32>() > room {
+            let mut v = wide.clone();
+            v.sort_by(f32::total_cmp);
+            let (mut left, mut most) = (room, 0.0);
+            for (i, c) in v.iter().enumerate() { most = left / (n - i) as f32; if *c > most { break; } left -= c; }
+            for c in &mut wide { *c = c.min(most); }
+        } else { let more = room - wide.iter().sum::<f32>(); *wide.last_mut().unwrap() += more; }
+        let (mut at, thin) = (0.0, self.w.k.round().max(1.0));
+        for (i, r) in all.iter().enumerate() {
+            let (mut cx, mut high) = (x, self.px(line));
+            for (j, room) in wide.iter().enumerate() {
+                let c = r.get(j).unwrap_or(&empty);
+                let v = self.words(c, l.t3, i == 0, if i == 0 { t.dim } else { t.ink }, line, *room);
+                high = high.max(v.high());
+                let shift = if end.get(j) == Some(&true) { (room - v.wide).max(0.0) } else { 0.0 };
+                self.say(cx + shift, y + at + py, v, &c.links, String::new(), if j + 1 == n { "\n" } else { "\t" });
+                cx += room + gap;
+            }
+            at += high + py * 2.0;
+            self.c.puts.push(Put::Fill { at: [x, y + at, w, thin], round: 0.0, color: t.line });
+            at += thin;
+        }
+        if let Some(Put::Text { next, .. }) = self.c.puts.iter_mut().rev().find(|p| matches!(p, Put::Text { .. })) { *next = "\n\n"; }
+        at
+    }
+}
+/// As much of a text as is laid out, and how much is left.
+fn clip(s: &str) -> (&str, usize) { if s.len() <= MOST { return (s, 0); } let mut n = MOST; while !s.is_char_boundary(n) { n -= 1; } (&s[..n], s.len() - n) }
+
+impl Chunk {
+    /// The text with this number.
+    #[cfg(test)]
+    pub fn text(&self, ord: u64) -> Option<&Put> { self.puts.iter().find(|p| matches!(p, Put::Text { ord: o, .. } | Put::Pane { ord: o, .. } if *o == ord)) }
+    /// Where one of a text's links leads to.
+    pub fn link(&self, ord: u64, n: u16) -> Option<&str> { self.links.iter().filter(|l| l.0 == ord).nth((n as usize).checked_sub(1)?).map(|l| &*l.1) }
+    /// The parts of what's selected that are in here, as they're copied.
+    pub fn copy(&self, sel: impl Fn(u64, usize) -> Range<usize>, out: &mut String) {
+        for p in &self.puts {
+            let (ord, rich, lead, next) = match p { Put::Text { ord, rich, lead, next, .. } => (*ord, rich, lead.as_str(), *next), Put::Pane { ord, rich, .. } => (*ord, rich, "", "\n"), _ => continue };
+            let r = sel(ord, rich.text.len());
+            if r.is_empty() { continue; }
+            if r.start == 0 && !out.is_empty() { *out += lead; }
+            *out += &rich.text[r.clone()];
+            if r.end == rich.text.len() { *out += next; }
+        }
+    }
+}

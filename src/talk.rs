@@ -1,0 +1,278 @@
+//! A conversation: its turns, what they're made of, and how what LiteMiyu says about it changes them. The same for what's happening now and for what's loaded again.
+
+use std::time::Instant;
+
+use serde_json::Value;
+
+/// Where one of our own things is in the messages.
+pub fn own(v: &Value) -> &Value { &v["_meta"]["litemiyu"] }
+fn str(v: &Value) -> &str { v.as_str().unwrap_or_default() }
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct File { pub name: String, pub picture: bool }
+#[derive(Clone, PartialEq, Debug)]
+pub enum From { User { text: String, files: Vec<File> }, /** Something in the background, with a line for each. */ Woke(Vec<String>), /** A command, which only leaves a note. */ Nobody }
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum Kind { Think, Command, View, Agent, Wait, Other }
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum State { /** What it's to do is still being written. */ Prepares, Runs, Done, Failed, /** It was stopped. */ Cut }
+#[derive(Clone, Debug)]
+pub struct Step { pub id: String, pub kind: Kind, pub title: String, /** What it's about, such as a file. */ pub about: String, pub command: String, /** What was thought, or what came out. */ pub text: String, pub state: State, pub since: Option<Instant>, /** In seconds. */ pub took: Option<f32>, /** The user wants to see all of it. */ pub open: bool }
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum Tell { /** Something goes on. */ Busy, Packed, Info, Warn, Woke }
+#[derive(Clone, Debug)]
+pub enum Part { Steps { v: Vec<Step>, /** What the user wants, if they've said. */ open: Option<bool> }, Say(String), /** The user again, in the middle of a turn. */ User(String), Note { how: Tell, text: String, /** Which packing it's about. */ id: String } }
+#[derive(Clone, PartialEq, Debug)]
+pub struct Fail { pub class: String, pub title: String, pub about: String }
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct End { pub cut: bool, pub line: String }
+
+#[derive(Clone, Debug)]
+pub struct Turn { /** Ours, which never changes. */ pub key: u32, /** LiteMiyu's, once it's known. */ pub id: Option<i64>, pub from: From, pub parts: Vec<Part>, pub end: Option<End>, pub fail: Option<Fail>, /** Changes with everything in it. */ pub age: u32 }
+
+/// Numbers for turns.
+fn key() -> u32 { static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1); NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) }
+
+impl Turn {
+    pub fn new(from: From) -> Self { Turn { key: key(), id: None, from, parts: vec![], end: None, fail: None, age: 0 } }
+    pub fn user(text: &str, files: Vec<File>) -> Self { Turn::new(From::User { text: text.into(), files }) }
+    pub fn touch(&mut self) { self.age += 1; }
+    /// What was said in answer, as it was written.
+    pub fn said(&self) -> String { self.parts.iter().filter_map(|p| if let Part::Say(s) = p { Some(s.trim()) } else { None }).collect::<Vec<_>>().join("\n\n") }
+    fn steps(&mut self) -> &mut Vec<Step> {
+        if !matches!(self.parts.last(), Some(Part::Steps { .. })) { self.parts.push(Part::Steps { v: vec![], open: None }); }
+        let Some(Part::Steps { v, .. }) = self.parts.last_mut() else { unreachable!() };
+        v
+    }
+    fn step(&mut self, id: &str) -> Option<&mut Step> { self.parts.iter_mut().rev().filter_map(|p| if let Part::Steps { v, .. } = p { Some(v) } else { None }).flat_map(|v| v.iter_mut().rev()).find(|s| s.id == id) }
+    /// What was being thought is over once something else comes.
+    fn thought(&mut self) { if let Some(Part::Steps { v, .. }) = self.parts.last_mut() && let Some(s) = v.last_mut().filter(|s| s.kind == Kind::Think && s.state == State::Runs) { s.end(State::Done); } }
+    /// Nothing in it goes on any more.
+    pub fn settle(&mut self) {
+        for p in &mut self.parts { match p {
+            Part::Steps { v, .. } => { v.retain(|s| s.state != State::Prepares); for s in v.iter_mut().filter(|s| s.state == State::Runs) { s.end(if s.kind == Kind::Think { State::Done } else { State::Cut }); } }
+            Part::Note { how, .. } if *how == Tell::Busy => *how = Tell::Info,
+            _ => {}
+        } }
+        self.parts.retain(|p| !matches!(p, Part::Steps { v, .. } if v.is_empty()));
+        self.touch();
+    }
+}
+impl Step {
+    fn end(&mut self, to: State) { if let Some(t) = self.since.take() && self.took.is_none() { self.took = Some(t.elapsed().as_secs_f32()); } self.state = to; }
+    pub fn is_on(&self) -> bool { matches!(self.state, State::Prepares | State::Runs) }
+}
+
+/// What a command is called. The part in front of an action says what's done, and the rest is what to.
+fn named(s: &mut Step, u: &Value) {
+    let (title, raw) = (str(&u["title"]), &u["rawInput"]);
+    s.command = str(&raw["command"]).trim_end().to_owned();
+    let about = str(&raw["description"]);
+    (s.title, s.about) = if !about.is_empty() { (about.into(), String::new()) } else if !s.command.is_empty() { ("执行命令".into(), String::new()) }
+        else if s.kind == Kind::View { let (a, b) = title.split_once(' ').unwrap_or((title, "")); (a.into(), b.into()) } else { (title.into(), String::new()) };
+    if s.title.is_empty() { s.title = "使用工具".into(); }
+}
+fn kind(u: &Value) -> Kind {
+    match str(&u["name"]) { "schedule_wakeup" => Kind::Wait, "agent" => Kind::Agent, "view" => Kind::View, _ => match str(&u["kind"]) { "execute" => Kind::Command, "read" => Kind::View, "think" => Kind::Think, _ => Kind::Other } }
+}
+/// The words in a list of contents.
+fn words(v: &Value) -> String { v.as_array().into_iter().flatten().filter_map(|c| c["content"]["text"].as_str()).collect::<Vec<_>>().join("\n") }
+pub fn count(n: u64) -> String { if n < 1000 { n.to_string() } else if n < 100_000 { format!("{:.1}k", n as f32 / 1e3) } else if n < 1_000_000 { format!("{}k", n / 1000) } else { format!("{:.1}M", n as f32 / 1e6) } }
+pub fn long(s: f32) -> String {
+    if s < 0.05 { "0.0s".into() } else if s < 9.95 { format!("{s:.1}s") } else if s < 59.5 { format!("{}s", s.round()) } else { let s = s.round() as u32; if s < 3600 { format!("{}m {}s", s / 60, s % 60) } else { format!("{}h {}m", s / 3600, s / 60 % 60) } }
+}
+/// The line below a turn: when, with which model, for how long and what it took.
+fn end(t: &Value) -> End {
+    let at = str(&t["startedAt"]).split_once('T').and_then(|t| t.1.get(..5)).unwrap_or_default();
+    let model = str(&t["model"]).rsplit('/').next().unwrap_or_default();
+    let n = |k: &str| t[k].as_u64().unwrap_or(0);
+    let mut v: Vec<String> = [at, model].iter().filter(|s| !s.is_empty()).map(|s| s.to_string()).collect();
+    if let Some(s) = t["seconds"].as_f64() { v.push(long(s as f32)); }
+    let (input, all) = (n("input"), n("input") + n("output"));
+    if all > 0 { v.push(if input > 0 && n("cacheRead") > 0 { format!("{}（缓存 {}%）", count(all), n("cacheRead") * 100 / input) } else { count(all) }); }
+    if let Some(s) = t["tokensPerSecond"].as_f64() { v.push(format!("{} tok/s", s.round())); }
+    End { cut: false, line: v.join(" · ") }
+}
+/// The lines about what started a turn.
+pub fn causes(v: &Value) -> Vec<String> { v.as_array().into_iter().flatten().map(|c| { let l = str(&c["line"]); if l.is_empty() { str(&c["title"]) } else { l }.to_owned() }).filter(|s| !s.is_empty()).collect() }
+pub fn fail(text: &str, class: &str) -> Fail { let (a, b) = text.split_once('：').unwrap_or((text, "")); Fail { class: class.into(), title: a.trim().into(), about: b.trim().into() } }
+
+/// Takes in one update. `live` when it's happening now, and not told again. True if anything that's to be seen of the turns has changed.
+pub fn take(turns: &mut Vec<Turn>, u: &Value, live: bool) -> bool {
+    let (what, ours) = (str(&u["sessionUpdate"]), own(u));
+    if !matches!(what, "user_message_chunk" | "agent_thought_chunk" | "agent_message_chunk" | "tool_call" | "tool_call_update" | "usage_update" | "compaction_update" | "notice") { return false; }
+    let number = ours["turn"].as_i64();
+    if what == "usage_update" {
+        // An object is what the turn before took. A number only says which one it is.
+        let (Some(t), Some(l)) = (Some(&ours["turn"]).filter(|t| t.is_object()), turns.last_mut()) else { return false };
+        let cut = l.end.as_ref().is_some_and(|e| e.cut);
+        let mut e = end(t);
+        // One that was stopped says so itself, and one that failed as well.
+        if t["error"].is_object() && l.fail.is_none() { l.fail = Some(fail(str(&t["error"]["message"]), str(&t["error"]["data"]["class"]))); }
+        e.cut = cut || !live && t["parts"].as_array().is_some_and(|p| p.iter().any(|p| str(p).contains("中断") || str(p).contains("nterrupt")));
+        l.end = Some(e);
+        if !live { l.settle(); }
+        l.touch();
+        return true;
+    }
+    let text = || { let c = &u["content"]; c["text"].as_str().map(str::to_owned).unwrap_or_default() };
+    // Another number is another turn, whoever began it.
+    if turns.last().is_none_or(|l| number.is_some() && l.id.is_some() && l.id != number) {
+        if !live && let Some(l) = turns.last_mut() { l.settle(); }
+        turns.push(Turn { id: number, ..Turn::new(From::Nobody) });
+    }
+    let fresh = turns.last().is_some_and(|l| l.parts.is_empty() && l.end.is_none());
+    if what == "user_message_chunk" && !fresh && number.is_none() { turns.push(Turn::new(From::Nobody)); }
+    let t = turns.last_mut().unwrap();
+    if t.id.is_none() { t.id = number; }
+    t.touch();
+    if what != "agent_thought_chunk" { t.thought(); }
+    match what {
+        "user_message_chunk" => {
+            let woke = &ours["woke"];
+            let c = &u["content"];
+            let file = match str(&c["type"]) { "resource_link" => Some(File { name: str(&c["name"]).into(), picture: str(&c["mimeType"]).starts_with("image/") }), "image" => Some(File { name: "图片".into(), picture: true }), _ => None };
+            if woke.is_object() {
+                let mut v = causes(&woke["causes"]);
+                if v.is_empty() { v.push(text()); }
+                if woke["inTurn"] == true || !t.parts.is_empty() { for s in v { t.parts.push(Part::Note { how: Tell::Woke, text: s, id: String::new() }); } }
+                else if let From::Woke(o) = &mut t.from { o.extend(v); } else if t.from == From::Nobody { t.from = From::Woke(v); }
+                else { for s in v { t.parts.push(Part::Note { how: Tell::Woke, text: s, id: String::new() }); } }
+            } else if !t.parts.is_empty() { t.parts.push(Part::User(file.map_or_else(text, |f| f.name))); }
+            else {
+                if t.from == From::Nobody { t.from = From::User { text: String::new(), files: vec![] }; }
+                if let From::User { text: s, files } = &mut t.from { match file { Some(f) => files.push(f), None => *s += &text() } }
+                else { t.parts.push(Part::User(text())); }
+            }
+        }
+        "agent_thought_chunk" => {
+            let s = text();
+            let v = t.steps();
+            if let Some(l) = v.last_mut().filter(|l| l.kind == Kind::Think && l.state == State::Runs) { l.text += &s; }
+            else if !s.trim().is_empty() { v.push(Step { id: String::new(), kind: Kind::Think, title: String::new(), about: String::new(), command: String::new(), text: s.trim_start().into(), state: State::Runs, since: live.then(Instant::now), took: None, open: false }); }
+            if !live && let Some(l) = v.last_mut() { l.took = ours["tookMs"].as_f64().map(|m| m as f32 / 1e3); }
+        }
+        "agent_message_chunk" => {
+            let s = text();
+            let note = &ours["notice"];
+            if note.is_object() {
+                let bad = matches!(str(&note["result"]), "failed" | "bad_params");
+                let how = if bad { Tell::Warn } else if matches!(str(&note["command"]), "compact" | "clear") { Tell::Packed } else { Tell::Info };
+                // The packing has a note already, which this says better.
+                if str(&note["command"]) == "compact" && let Some(Part::Note { how: h, text, .. }) = t.parts.iter_mut().rev().find(|p| matches!(p, Part::Note { id, .. } if !id.is_empty())) { (*h, *text) = (how, s); }
+                else { t.parts.push(Part::Note { how, text: s, id: String::new() }); }
+            } else if let Some(Part::Say(o)) = t.parts.last_mut() { o.push_str(&s); }
+            // Many begin with empty lines, also before they only use a tool.
+            else if !s.trim().is_empty() { t.parts.push(Part::Say(s.trim_start().into())); }
+        }
+        "tool_call" | "tool_call_update" => {
+            let id = str(&u["toolCallId"]);
+            if ours["discarded"] == true {
+                for p in &mut t.parts { if let Part::Steps { v, .. } = p { v.retain(|s| s.id != id); } }
+                t.parts.retain(|p| !matches!(p, Part::Steps { v, .. } if v.is_empty()));
+                return true;
+            }
+            if t.step(id).is_none() {
+                // One that's over without ever having been there is nothing to show.
+                if what == "tool_call_update" && u["title"].is_null() { return false; }
+                let k = kind(u);
+                t.steps().push(Step { id: id.into(), kind: k, title: String::new(), about: String::new(), command: String::new(), text: String::new(), state: State::Runs, since: None, took: None, open: false });
+            }
+            let s = t.step(id).unwrap();
+            if u["title"].is_string() { named(s, u); }
+            let ran = ours["ranMs"].as_f64().or(ours["tookMs"].as_f64()).map(|m| m as f32 / 1e3);
+            let out = words(&u["content"]);
+            if !out.is_empty() { s.text = out; }
+            match str(&u["status"]) {
+                "pending" => s.state = State::Prepares,
+                "in_progress" => { s.state = State::Runs; if live && s.since.is_none() { s.since = Some(Instant::now()); } }
+                "completed" => { s.took = ran.or(s.took); s.end(State::Done); }
+                "failed" => { s.took = ran.or(s.took); s.end(State::Failed); }
+                _ => {}
+            }
+        }
+        "compaction_update" => {
+            let (id, n) = (str(&u["compactionId"]), |k: &str| ours[k].as_u64().unwrap_or(0));
+            let (how, text) = match str(&u["status"]) {
+                "in_progress" => (Tell::Busy, "正在压缩上下文".into()),
+                "completed" => (Tell::Packed, format!("上下文已压缩：{} → {} token", count(n("before")), count(n("after")))),
+                "cancelled" => (Tell::Info, "已停止压缩上下文".into()),
+                _ => (Tell::Warn, "压缩上下文没有成功".into()),
+            };
+            if let Some(Part::Note { how: h, text: o, .. }) = t.parts.iter_mut().find(|p| matches!(p, Part::Note { id: i, .. } if i == id)) { (*h, *o) = (how, text); }
+            else { t.parts.push(Part::Note { how, text, id: id.into() }); }
+        }
+        _ => t.parts.push(Part::Note { how: if str(&u["severity"]) == "info" { Tell::Info } else { Tell::Warn }, text: str(&u["title"]).into(), id: String::new() }),
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn all(lines: &str, live: bool) -> Vec<Turn> { let mut v = vec![]; if live { v.push(Turn::user("目录里有什么？", vec![])); } for l in lines.lines().filter(|l| !l.trim().is_empty()) { take(&mut v, &serde_json::from_str(l.trim()).unwrap(), live); } v }
+    fn steps(t: &Turn, i: usize) -> &[Step] { if let Part::Steps { v, .. } = &t.parts[i] { v } else { panic!("{t:?}") } }
+
+    /// From the document about the interface.
+    #[test]
+    fn a_turn_as_it_happens() {
+        let v = all(r#"
+            {"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"先看看。"}}
+            {"sessionUpdate":"tool_call","toolCallId":"1/call_1","title":"准备执行命令","name":"shell","kind":"execute","status":"pending","_meta":{"litemiyu":{"preparing":true}}}
+            {"sessionUpdate":"tool_call_update","toolCallId":"1/call_1","title":"执行命令 ls","name":"shell","kind":"execute","status":"in_progress","rawInput":{"command":"ls","description":"列出文件"},"_meta":{"litemiyu":{"preparing":false}}}
+            {"sessionUpdate":"tool_call_update","toolCallId":"1/call_1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"README.md\n"}}],"_meta":{"litemiyu":{"ranAt":1798526142924,"ranMs":41}}}
+            {"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\n\n目录里"}}
+            {"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"只有一个 README.md。"}}
+            {"sessionUpdate":"usage_update","used":1230,"size":128000,"_meta":{"litemiyu":{"session":{},"turn":{"parts":["14:35"],"startedAt":"2026-12-29T14:35:42+08:00","model":"relay/model-a","seconds":0.458,"input":2400,"output":60,"cacheRead":2000,"cacheWrite":0,"tokensPerSecond":252}}}}"#, true);
+        assert_eq!(v.len(), 1);
+        let s = steps(&v[0], 0);
+        assert_eq!((s.len(), s[0].kind, s[0].state, s[0].text.as_str()), (2, Kind::Think, State::Done, "先看看。"));
+        assert_eq!((s[1].title.as_str(), s[1].command.as_str(), s[1].text.as_str(), s[1].state, s[1].took), ("列出文件", "ls", "README.md\n", State::Done, Some(0.041)));
+        assert_eq!((v[0].said().as_str(), v[0].end.as_ref().unwrap().line.as_str()), ("目录里只有一个 README.md。", "14:35 · model-a · 0.5s · 2.5k（缓存 83%） · 252 tok/s"));
+    }
+    #[test]
+    fn what_never_ran_goes_and_what_was_stopped_stays() {
+        let mut v = all(r#"
+            {"sessionUpdate":"tool_call","toolCallId":"a","title":"准备执行命令","name":"shell","kind":"execute","status":"pending"}
+            {"sessionUpdate":"tool_call_update","toolCallId":"a","status":"failed","_meta":{"litemiyu":{"preparing":false,"discarded":true}}}"#, true);
+        assert!(v[0].parts.is_empty());
+        for l in [r#"{"sessionUpdate":"tool_call","toolCallId":"b","title":"查看 a b.txt","name":"view","kind":"read","status":"in_progress","rawInput":{"path":"a b.txt"}}"#, r#"{"sessionUpdate":"tool_call","toolCallId":"c","title":"准备查看","name":"view","kind":"read","status":"pending"}"#] { take(&mut v, &serde_json::from_str(l).unwrap(), true); }
+        v[0].settle();
+        let s = steps(&v[0], 0);
+        assert_eq!((s.len(), s[0].title.as_str(), s[0].about.as_str(), s[0].state), (1, "查看", "a b.txt", State::Cut));
+    }
+    /// Loaded again, with a turn that began by itself.
+    #[test]
+    fn turns_are_told_again() {
+        let v = all(r#"
+            {"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"在后台运行一个短任务"},"_meta":{"litemiyu":{"turn":4}}}
+            {"sessionUpdate":"user_message_chunk","content":{"type":"resource_link","name":"a.png","uri":"file:///a.png","mimeType":"image/png"},"_meta":{"litemiyu":{"turn":4}}}
+            {"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"好"},"_meta":{"litemiyu":{"turn":4,"tookMs":1500}}}
+            {"sessionUpdate":"tool_call","toolCallId":"4/c","title":"执行命令 sleep 1","name":"shell","kind":"execute","status":"in_progress","rawInput":{"command":"sleep 1"},"_meta":{"litemiyu":{"startedAt":1,"turn":4}}}
+            {"sessionUpdate":"tool_call_update","toolCallId":"4/c","status":"completed","content":[],"_meta":{"litemiyu":{"tookMs":116,"ranMs":18,"turn":4}}}
+            {"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"已经在后台编译。"},"_meta":{"litemiyu":{"turn":4}}}
+            {"sessionUpdate":"usage_update","used":1230,"size":128000,"_meta":{"litemiyu":{"turn":{"parts":["14:36"],"startedAt":"2026-12-29T14:36:13+08:00","model":"relay/model-a","seconds":0.227,"input":2400,"output":60}}}}
+            {"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"后台命令完成 · 编译 · 0s"},"_meta":{"litemiyu":{"turn":9,"woke":{"causes":[{"kind":"command","job":"j1","title":"编译","line":"后台命令完成 · 编译 · 0s"}]}}}}
+            {"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"已经完成。"},"_meta":{"litemiyu":{"turn":9}}}
+            {"sessionUpdate":"usage_update","used":1230,"size":128000,"_meta":{"litemiyu":{"session":{},"turn":9}}}"#, false);
+        assert_eq!(v.iter().map(|t| t.id).collect::<Vec<_>>(), [Some(4), Some(9)]);
+        assert_eq!(v[0].from, From::User { text: "在后台运行一个短任务".into(), files: vec![File { name: "a.png".into(), picture: true }] });
+        assert_eq!((steps(&v[0], 0)[0].took, steps(&v[0], 0)[0].state, steps(&v[0], 0)[1].took, steps(&v[0], 0)[1].title.as_str()), (Some(1.5), State::Done, Some(0.018), "执行命令"));
+        assert_eq!((v[1].from.clone(), v[1].said().as_str(), v[1].end.clone()), (From::Woke(vec!["后台命令完成 · 编译 · 0s".into()]), "已经完成。", None));
+    }
+    #[test]
+    fn packing_has_one_note() {
+        let mut v = all("", true);
+        v[0].from = From::Nobody;
+        let mut on = |l: &str| { take(&mut v, &serde_json::from_str(l).unwrap(), true); let Part::Note { how, text, .. } = v[0].parts.last().unwrap() else { panic!() }; (v[0].parts.len(), *how, text.clone()) };
+        assert_eq!(on(r#"{"sessionUpdate":"compaction_update","compactionId":"c1","status":"in_progress","_meta":{"litemiyu":{"trigger":"manual"}}}"#), (1, Tell::Busy, "正在压缩上下文".into()));
+        assert_eq!(on(r#"{"sessionUpdate":"compaction_update","compactionId":"c1","status":"completed","_meta":{"litemiyu":{"before":45300,"after":1217}}}"#), (1, Tell::Packed, "上下文已压缩：45.3k → 1.2k token".into()));
+        assert_eq!(on(r#"{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"压缩好了"},"_meta":{"litemiyu":{"notice":{"command":"compact","result":"compacted"}}}}"#), (1, Tell::Packed, "压缩好了".into()));
+    }
+    #[test]
+    fn numbers_as_people_write_them() {
+        assert_eq!([0.041, 3.21, 12.4, 74.0, 3700.0].map(long), ["0.0s", "3.2s", "12s", "1m 14s", "1h 1m"]);
+        assert_eq!([12, 1230, 148_000, 2_100_000].map(count), ["12", "1.2k", "148k", "2.1M"]);
+        assert_eq!(fail("密钥无效：HTTP 401: x", "auth"), Fail { class: "auth".into(), title: "密钥无效".into(), about: "HTTP 401: x".into() });
+    }
+}

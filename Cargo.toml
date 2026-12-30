@@ -1,18 +1,22 @@
 [package]
 name = "litemiyu-desktop"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
+description = "A window for LiteMiyu"
 
 [dependencies]
-ab_glyph = "0.2"
-memmap2 = "0.9"
-rustix = { version = "1", features = ["event", "fs", "mm", "pipe", "stdio"] }
+libc = "0.2"
+# The toolkit, and the commit it's taken from. `area` has to be in it.
+qingqi = { git = "https://github.com/Shorin-Linux/qingqi" }
 serde_json = "1"
-wayland-client = "0.31"
-wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
 
 [profile.release]
-lto = "thin"
+opt-level = "z"
+lto = "fat"
 codegen-units = 1
-opt-level = "s"
 strip = "symbols"
+panic = "abort"
+
+# Drawing without the GPU goes over every pixel, where size costs several times the work.
+[profile.release.package.qingqi]
+opt-level = 3
