@@ -23,7 +23,7 @@ fn apart(p: &str) -> (&str, &str) { p.rsplit_once('/').map_or((p, ""), |(d, n)| 
 
 impl App {
     /// Something in the middle of the right, with a button if there's something to be done about it.
-    fn nothing(&self, s: &str, b: Option<El>) -> El { col().w_full().py(28.0).gap(12.0).center_x().child(text(s, self.look.t3, self.tone.faint).cut(Cut::Wrap(4)).text_center()).children(b) }
+    pub fn nothing(&self, s: &str, b: Option<El>) -> El { col().w_full().py(28.0).gap(12.0).center_x().child(text(s, self.look.t3, self.tone.faint).cut(Cut::Wrap(4)).text_center()).children(b) }
     /// The repository, or what's there instead of it.
     fn repo_or(&self) -> Result<&Repo, El> {
         match &self.git.found {
@@ -42,7 +42,7 @@ impl App {
         row().size(16.0, 20.0).center().child(text(h.letter(), self.look.t4, match h { How::New => t.ok, How::Gone | How::Torn => t.bad, _ => t.link }).mono())
     }
     /// A small button with a sign and a word.
-    fn act_on(&self, s: Option<Sign>, word: impl Into<String>, key: &str, act: Do) -> El {
+    pub fn act_on(&self, s: Option<Sign>, word: impl Into<String>, key: &str, act: Do) -> El {
         let (l, t) = (&self.look, &self.tone);
         let word = word.into();
         row().key(key).label(&*word).h(28.0).px(9.0).gap(6.0).radius(l.r6 + 2.0).center_y().hover(t.over).press(t.press).on_press(act).children(s.map(|s| self.sign(s, 13.0, t.link))).child(self.small(word, t.link))

@@ -716,7 +716,7 @@ mod tests {
         fn copy(&mut self, t: &[Turn]) -> String { let (mut v, f) = self.view(); f.copy(&mut v, t) }
     }
     fn step(kind: Kind, title: &str, state: State) -> Step { Step { id: title.into(), kind, title: title.into(), told: true, about: "a.rs".into(), command: "ls -l\nls".into(), text: "one\ntwo".into(), pics: vec![], state, since: None, took: Some(1.2), open: false } }
-    fn turn(n: usize, said: &str) -> Turn { let mut t = Turn::user(&format!("问题 {n}"), vec![]); t.id = Some(n as i64); t.parts = vec![Part::Steps { v: vec![step(Kind::Command, "看看", State::Done), step(Kind::View, "读", State::Failed)], open: None, span: (0.0, 0.0) }, Part::Say(said.into())]; t.end = Some(End { cut: false, line: "12:00".into() }); t }
+    fn turn(n: usize, said: &str) -> Turn { let mut t = Turn::user(&format!("问题 {n}"), vec![]); t.id = Some(n as i64); t.parts = vec![Part::Steps { v: vec![step(Kind::Command, "看看", State::Done), step(Kind::View, "读", State::Failed)], open: None, span: (0.0, 0.0) }, Part::Say(said.into())]; t.end = Some(End { cut: false, line: "12:00".into(), took: None }); t }
     const SAID: &str = "# 一\n\n第一段，**很** `重` 要。\n\n- 甲\n- 乙\n\n```rust\nfn a() {}\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n";
 
     #[test]

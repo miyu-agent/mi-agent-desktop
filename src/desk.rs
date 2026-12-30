@@ -70,18 +70,18 @@ impl Session {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Preset { pub id: String, pub name: String }
 
-enum About { Hello, List, /** Where, and with which preset. */ New(String, String), Load(String), More(String), Say(String, u32), /** Which session, what of it, and what that was before. */ Set(String, String, String), Undo(String), Rename(String), Delete(String), Presets, Preset(String, String), /** Which language was chosen for LiteMiyu. */ Speaks, /** Only what went wrong matters. */ Aid, /** It says itself what came of it. */ Says, Stopped, Spoken(String), /** What goes on in this one in the background. */ Jobs(String), /** What one of those wrote. */ Output(String, String), /** This subagent is looked at. */ View(String), Nothing }
+enum About { Hello, List, /** Where, and with which preset. */ New(String, String), Load(String), More(String), Say(String, u32), /** Which session, what of it, and what that was before. */ Set(String, String, String), Undo(String), Rename(String), Delete(String), Presets, Preset(String, String), /** Which language was chosen for LiteMiyu. */ Speaks, /** Only what went wrong matters. */ Aid, /** It says itself what came of it. */ Says, Stopped, Spoken(String), /** What goes on in this one in the background. */ Jobs(String), /** What one of those wrote. */ Output(String, String), /** This subagent is looked at. */ View(String), /** What's in the context of this one. */ Context(String), Nothing }
 /// What whoever shows it should know.
 #[derive(Clone, PartialEq, Debug)]
-pub enum News { /** Say this for a moment. */ Tell(String), /** This session has ended a turn. */ Ended(String), /** It has been opened, begun or loaded again: what was known of its turns means nothing now. */ Opened(String), /** This one is gone, and whether it was looked at. */ Gone(String, bool), /** There's no new session, though one was wanted. */ Unbegun, /** Its message is to be written again. */ Draft(String), /** Changing to this preset has a price, as is said here, with what can be done. */ Costs { session: String, preset: String, text: String }, /** All sessions are known. */ Listed, /** What was said in this one: which turn, when, and the beginning of it. */ Spoken(String, Vec<(i64, i64, String)>) }
+pub enum News { /** Say this for a moment. */ Tell(String), /** This session has ended a turn. */ Ended(String), /** It has been opened, begun or loaded again: what was known of its turns means nothing now. */ Opened(String), /** This one is gone, and whether it was looked at. */ Gone(String, bool), /** There's no new session, though one was wanted. */ Unbegun, /** Its message is to be written again. */ Draft(String), /** Changing to this preset has a price, as is said here, with what can be done. */ Costs { session: String, preset: String, text: String }, /** What's in the context of this one, if that can be told. */ Context(String, Option<Value>), /** All sessions are known. */ Listed, /** What was said in this one: which turn, when, and the beginning of it. */ Spoken(String, Vec<(i64, i64, String)>) }
 
 pub struct Desk {
-    link: Option<Link<About>>, pub sessions: Vec<Session>, pub presets: Vec<Preset>, pub usual: String, pub limit: Limit,
+    link: Option<Link<About>>, pub sessions: Vec<Session>, pub presets: Vec<Preset>, pub usual: String, pub limit: Limit, /** It can tell what's in a context. */ tells: bool,
     /** Why nothing works, if that's so. */ pub down: Option<String>, /** It worked, and then ended by itself. */ pub died: bool, pub ready: bool, pub listed: bool, /** That's what was chosen in LiteMiyu, rather than what the system speaks. */ pub chinese: bool, /** There's no model yet. */ pub bare: bool,
     /** A new session that nothing has been said in, and one that's on its way with the directory and preset it's for. */ pub fresh: Option<String>, coming: Option<(String, String)>, /** The one that's looked at. */ pub now: Option<String>,
     pub news: Vec<News>, turns: u32, told: Vec<String>, /** One that's to be looked at as soon as it has been loaded. */ pub next: Option<String>,
 }
-impl Default for Desk { fn default() -> Self { Desk { link: None, sessions: vec![], presets: vec![], usual: String::new(), chinese: false, limit: Limit::default(), down: None, died: false, ready: false, listed: false, bare: false, fresh: None, coming: None, now: None, news: vec![], turns: 12, told: vec![], next: None } } }
+impl Default for Desk { fn default() -> Self { Desk { link: None, sessions: vec![], presets: vec![], usual: String::new(), chinese: false, limit: Limit::default(), tells: false, down: None, died: false, ready: false, listed: false, bare: false, fresh: None, coming: None, now: None, news: vec![], turns: 12, told: vec![], next: None } } }
 
 /// Seconds since 1970 of a time written like `2026-12-29T06:36:14.889Z`.
 pub fn time(s: &str) -> i64 {
@@ -137,6 +137,12 @@ impl Desk {
         self.part(Some(id));
         (self.now, self.next) = (Some(id.into()), None);
         self.load(id);
+    }
+    /// Asks what's in the context of this session. False if it can't be told, and then nothing comes.
+    pub fn context(&mut self, id: &str) -> bool {
+        let can = self.tells && self.get(id).is_some_and(|s| s.agent.is_none() && s.stage == Stage::Open);
+        if can { self.ask("_litemiyu/session/context", json!({"sessionId": id}), About::Context(id.into())); }
+        can
     }
     /// Has it loaded while something else is still looked at. True if there's nothing to wait for.
     pub fn prepare(&mut self, id: &str) -> bool {
@@ -367,7 +373,7 @@ impl Desk {
             } else {
                 let cut = v["stopReason"] == "cancelled";
                 let Some(k) = s.woke.take() else { return };
-                if let Some(t) = s.turns.iter_mut().find(|t| t.key == k) { if v["error"].is_object() { t.fail = Some(fail(str(&v["error"]["message"]), str(&v["error"]["data"]["class"]))); s.mark = true; } if cut { t.end = Some(End { cut, line: String::new() }); } }
+                if let Some(t) = s.turns.iter_mut().find(|t| t.key == k) { if v["error"].is_object() { t.fail = Some(fail(str(&v["error"]["message"]), str(&v["error"]["data"]["class"]))); s.mark = true; } if cut { t.end = Some(End { cut, line: String::new(), took: None }); } }
                 over(s, k, cut || v["error"].is_object());
                 self.after(&id, cut || v["error"].is_object());
                 self.list();
@@ -420,6 +426,7 @@ impl Desk {
             (About::Hello, Ok(v)) => {
                 self.ready = true;
                 let can = &v["agentCapabilities"]["_meta"]["litemiyu"];
+                self.tells = can["context"].is_u64();
                 if let (Some(b), Some(s)) = (can["picture"]["maxBytes"].as_u64(), can["picture"]["maxSide"].as_u64()) { self.limit = Limit { bytes: b as usize, side: s as u32 }; }
                 if !can.is_object() { self.down = Some("这个 LiteMiyu 太旧，桌面版不能使用，请先更新。".into()); self.ready = false; return; }
                 self.list();
@@ -506,7 +513,7 @@ impl Desk {
                 let (cut, turn) = match &r { Ok(v) => (v["stopReason"] == "cancelled", own(v)["turn"].as_i64()), Err(e) => (false, own(&e.data)["turn"].as_i64()) };
                 if let Some(t) = i.map(|i| &mut s.turns[i]) {
                     t.id = turn.or(t.id);
-                    if cut { t.end = Some(End { cut, line: String::new() }); }
+                    if cut { t.end = Some(End { cut, line: String::new(), took: None }); }
                     if let Ok(v) = &r && v["stopReason"] == "max_turn_requests" { t.parts.push(Part::Note { how: talk::Tell::Warn, text: "请求模型的次数达到了上限，可以让它继续".into(), id: String::new() }); }
                     if let Err(e) = &r { t.fail = Some(fail(&e.text, str(&e.data["class"]))); (bad, s.mark) = (true, true); if t.id.is_none() { s.lost = note; } }
                 }
@@ -568,6 +575,7 @@ impl Desk {
             (About::Rename(_) | About::Preset(..) | About::Aid, Err(e)) => self.news.push(News::Tell(e.text)),
             (About::Speaks, Ok(v)) => self.chinese = v["items"].as_array().into_iter().flatten().any(|i| i["key"] == "ui.language" && i["value"] == "zh"),
             (About::Jobs(id), Ok(v)) => self.jobs(&id, &v),
+            (About::Context(id), r) => self.news.push(News::Context(id, r.ok())),
             (About::Output(id, job), r) => if let Some(o) = self.get_mut(&id).and_then(|s| s.outs.get_mut(&job)) {
                 o.asked = false;
                 match r { Ok(v) => (o.text, o.cut, o.note) = (str(&v["text"]).into(), v["truncated"] == true, str(&v["note"]).into()), Err(e) => o.note = e.text }
@@ -591,7 +599,7 @@ impl Desk {
 fn over(s: &mut Session, key: u32, cut: bool) {
     s.stops = false;
     (s.busy, s.retry, s.ended) = ((s.woke.is_some() || s.asked.is_some()).then(Instant::now), None, Some(key));
-    if let Some(t) = s.turns.iter_mut().find(|t| t.key == key) { t.settle(); if cut && t.end.is_none() && t.fail.is_none() { t.end = Some(End { cut: true, line: String::new() }); } }
+    if let Some(t) = s.turns.iter_mut().find(|t| t.key == key) { t.settle(); if cut && t.end.is_none() && t.fail.is_none() { t.end = Some(End { cut: true, line: String::new(), took: None }); } }
 }
 /// Those that nothing can be seen of are left out.
 fn tidy(v: &mut Vec<Turn>) { v.retain(|t| t.from != From::Nobody || !t.parts.is_empty() || t.fail.is_some()); }

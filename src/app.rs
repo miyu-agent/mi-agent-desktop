@@ -18,6 +18,7 @@ use qingqi::way::Way;
 use qingqi::window::{AROUND, Button, Cursor, Event, Formats, Popup, Program, Side, Waker, Window};
 
 use crate::bend::{self, Bend, Marks, STEP};
+use crate::ctx::{Context, Raw, Sort};
 use crate::desk::{Desk, News, Note, Stage, kept};
 use crate::files::{self, Added};
 use crate::flow::{Flow, View, turning};
@@ -43,9 +44,9 @@ pub enum Page { Talk, All, Projects }
 pub enum Focus { Say, Find, /** What a commit is to say. */ Words }
 /// What a press does.
 #[derive(Clone, PartialEq, Debug)]
-pub enum Do { Nothing, Side, Veil, Look, New(Option<String>), Page(Page), Open(String), More(String), Project(String), AddProject, Say, Attach, Model, Send, Stop, Unsay(usize), Unfile(usize), Where, Preset, Usage, Bottom, Jump(u32), Filter(u8), Find, Name, No, Yes, Entry(usize, usize), Restart, Again, Timer, Unedit, Show(PathBuf), /** Opens it with the program that's for it. */ Outside(PathBuf), PinAll, DeleteAll, PickNone, /** What's looked for in a menu is written there. */ Seek, /** One of the list of what was typed. */ Said(usize), Unpick, /** What's at the right. */ Panel, Tab(Tab), /** What goes on in the background, wherever that's shown. */ Tasks, /** The output of a command. */ Peek(String), /** The conversation of a subagent, or the one it's from. */ Into(String), Halt(String), Ended, Whole(String), Take(String), Shut, /** The branches there are. */ Branch, /** One file is to be committed, or not, and all of them. */ Check(String), CheckAll, /** How one has changed. */ See(Of), /** What's in a commit. */ Unfold(String), Drop(String), AllChanges, Words, WriteWords, Commit, Push, Init, /** Shows how a file has changed, or what's in it. */ Flip }
+pub enum Do { Nothing, Side, Veil, Look, New(Option<String>), Page(Page), Open(String), More(String), Project(String), AddProject, Say, Attach, Model, Send, Stop, Unsay(usize), Unfile(usize), Where, Preset, Usage, Bottom, Jump(u32), Filter(u8), Find, Name, No, Yes, Entry(usize, usize), Restart, Again, Timer, Unedit, Show(PathBuf), /** Opens it with the program that's for it. */ Outside(PathBuf), PinAll, DeleteAll, PickNone, /** What's looked for in a menu is written there. */ Seek, /** One of the list of what was typed. */ Said(usize), Unpick, /** What's at the right. */ Panel, Tab(Tab), /** What goes on in the background, wherever that's shown. */ Tasks, /** The output of a command. */ Peek(String), /** The conversation of a subagent, or the one it's from. */ Into(String), Halt(String), Ended, Whole(String), Take(String), Shut, /** The branches there are. */ Branch, /** One file is to be committed, or not, and all of them. */ Check(String), CheckAll, /** How one has changed. */ See(Of), /** What's in a commit. */ Unfold(String), Drop(String), AllChanges, Words, WriteWords, Commit, Push, Init, /** Shows how a file has changed, or what's in it. */ Flip, /** Shows what there is of one sort in the context, and all of that. */ Sort(Sort), SortAll, /** Every part of it as it's sent, from this one on. */ Raw(usize), RawAt(usize), RawOnly(u8), RawCopy, /** A command, as if it had been typed. */ Order(&'static str) }
 #[derive(Clone, PartialEq, Debug)]
-pub enum Dialog { Undo { id: String, turn: i64, turns: usize }, Redo { id: String, key: u32, turns: usize }, Delete(String), DeleteAll(Vec<String>), Rename(String), Costs { id: String, preset: String, text: String }, /** So many sessions are at work where the files will be others. */ Switch(Op, usize), /** Where to, how many, and whether the branch is new there. */ Push { to: String, n: u32, new: bool }, DropFile(git::File), /** What git had to say. */ Said(String), /** So many sessions are at work. */ Quit(usize), Picture(PathBuf), /** Commands and keys. */ Help }
+pub enum Dialog { Undo { id: String, turn: i64, turns: usize }, Redo { id: String, key: u32, turns: usize }, Delete(String), DeleteAll(Vec<String>), Rename(String), Costs { id: String, preset: String, text: String }, /** So many sessions are at work where the files will be others. */ Switch(Op, usize), /** Where to, how many, and whether the branch is new there. */ Push { to: String, n: u32, new: bool }, DropFile(git::File), /** What git had to say. */ Said(String), /** So many sessions are at work. */ Quit(usize), Picture(PathBuf), /** Commands and keys. */ Help, /** Every part of the context. */ Raw }
 /// A message that's written anew: whose it is, and what was in the field before.
 pub struct Edit { id: String, turn: i64, pub key: u32, before: Note }
 /// What left the field, and where its text began, in points. The turn that comes of it is newer than `key`.
@@ -81,6 +82,7 @@ pub struct App {
     /** What was typed before: the list of it, and what the arrows bring back. */ pub picker: Option<Picker>, recall: Option<Recall>, /** This turn is to be gone to once it's there. */ seeks: Option<(String, i64)>, /** This session is to be saved as a document once all of it is there. */ exports: Option<String>, /** What the clipboard is to get, and whether the window is to close. */ clip: Option<Formats>, quits: bool, pub help: Scroll,
     /** What's known of the repository that's worked in. */ pub git: Git, /** What the next commit is to say, and what was begun for other folders. */ pub words: Area, begun_words: HashMap<String, String>, words_of: String, /** What was chosen with the keys on a page. */ pub at_row: Option<String>, /** What was in the field as it was cleared, the last first, and what was put aside. */ cleared: Vec<String>, aside: Option<Note>,
     /** What was there as the turns began that go on, by session. */ watch: HashMap<String, (u32, turns::Start)>, /** What's asked for is of this turn. */ wants: Option<(Arc<Made>, Option<usize>)>,
+    /** What's in the context, as long as that's looked at: which of it is unfolded, and what it was asked for. */ pub ctx: Option<Context>, pub ctx_open: Option<Sort>, pub ctx_all: bool, ctx_key: Option<(String, u64, usize, bool)>, pub raw: Raw,
     /** What the portal knows our window by. */ handle: String,
     /** What was last saved. */ saved: Keep, /** How long drawing it took. */ cost: Duration, waker: Waker, to: mpsc::Sender<Msg>, from: mpsc::Receiver<Msg>, saves: bool, /** Where LiteMiyu goes when the window does. */ left: Left,
 }
@@ -123,7 +125,7 @@ impl App {
             flow: Flow::default(), list: Scroll::default(), pages: Scroll::default(), hot: String::new(), picked: vec![], anchor: None, menu: None, menus: 0, dialog: None, toast: None, dropping: false,
             first: None, preset: String::new(), since: Instant::now(), begun: Instant::now(), escape: None, panel: Panel::new(keep.panel), in_leaf: false, mid: qingqi::el::el(), mid_marks: Marks::default(), base: qingqi::el::el(), over: qingqi::el::el(), shown: None, popped: None, repop: false, hint: Hint::default(), mouse: None, held: None, queue: vec![], drawn: Instant::now(), size: (0.0, 0.0), focused: true, reads: HashMap::new(), adds: vec![], sends: false, listed: Instant::now(),
             opens: HashMap::new(), drawer: Bend::new(0.0, 0.26), dialog_in: Bend::new(0.0, 0.14), rail_in: Bend::new(0.0, 0.16), stops: Bend::new(0.0, 0.18), sends_now: Bend::new(0.0, 0.14), marks: Default::default(), lands: None, leaves: None, edit: None, menu_at: Instant::now(),
-            head: Default::default(), heeds: None, head_of: None, turns: Cell::new(false), comes: Cell::new(false), picker: None, recall: None, seeks: None, exports: None, clip: None, quits: false, git: Git::new(start.then(|| waker.clone())), words: Area::default(), begun_words: HashMap::new(), words_of: String::new(), at_row: None, cleared: vec![], aside: None, watch: HashMap::new(), wants: None, handle: String::new(), help: Scroll::default(), saved: keep.clone(), cost: Duration::ZERO, waker, to, from, saves: start, left,
+            head: Default::default(), heeds: None, head_of: None, turns: Cell::new(false), comes: Cell::new(false), picker: None, recall: None, seeks: None, exports: None, clip: None, quits: false, git: Git::new(start.then(|| waker.clone())), words: Area::default(), begun_words: HashMap::new(), words_of: String::new(), at_row: None, cleared: vec![], aside: None, watch: HashMap::new(), wants: None, ctx: None, ctx_open: None, ctx_all: false, ctx_key: None, raw: Raw::default(), handle: String::new(), help: Scroll::default(), saved: keep.clone(), cost: Duration::ZERO, waker, to, from, saves: start, left,
         };
         s.motion_set(); s.measured(1.0);
         if start {
@@ -431,6 +433,7 @@ impl App {
                 },
                 News::Unbegun => none = true,
                 News::Draft(id) => if now(self, &id) { let n = self.desk.current_mut().map(|s| std::mem::take(&mut s.draft)).unwrap_or_default(); self.unite(n); self.focus = Focus::Say; self.flow.follow(true); },
+                News::Context(id, v) => if self.ctx_key.as_ref().is_some_and(|k| k.0 == id) && !matches!(self.dialog, Some(Dialog::Raw)) && let Some(s) = self.desk.get(&id) { self.ctx = Some(Context::of(&id, v.as_ref(), &s.turns, s.usage.used)); },
                 News::Costs { session, preset, text } => self.dialog = Some(Dialog::Costs { id: session, preset, text }),
                 News::Listed => {
                     let k = self.keep.clone();
@@ -501,6 +504,13 @@ impl App {
                 if self.fits() { self.keep.panel ^= true; self.save(); } else { self.panel.over ^= true; } self.look_git(); } else { self.tell("开始对话以后才有右栏"); },
             Do::Tab(t) => { if t != self.panel.tab { self.panel.scroll.to(0.0); } self.panel.tab = t; self.look_git(); }
             Do::Tasks => { self.panel.tab = Tab::Tasks; self.bring_out(); }
+            Do::Sort(s) => { self.ctx_open = if self.ctx_open == Some(s) { None } else { Some(s) }; self.ctx_all = false; }
+            Do::SortAll => self.ctx_all = true,
+            Do::Raw(i) => { self.raw.filter = 0; self.dialog = Some(Dialog::Raw); self.raw_to(i); }
+            Do::RawAt(i) => self.raw_to(i),
+            Do::RawOnly(f) => { self.raw.filter = f; self.raw.list.to(0.0); let v = self.raw_list(); if !v.contains(&self.raw.at) && let Some(i) = v.first() { self.raw_to(*i); } }
+            Do::RawCopy => if let Some(b) = self.ctx.as_ref().and_then(|c| c.bits.get(self.raw.at)) { let t = match &b.out { Some(o) => format!("{}\n\n{o}", b.text), None => b.text.clone() }; w.copy_text(&t); self.tell(format!("已复制 {} 个字符", t.chars().count())); },
+            Do::Order(c) => self.cmd(Cmd::Say(c), w),
             Do::Peek(j) => self.panel.open = if self.panel.open.as_ref() == Some(&j) { None } else { Some(j) },
             Do::Ended => self.panel.all = true,
             Do::Into(j) => self.look_into(&j),
@@ -577,7 +587,7 @@ impl App {
             Do::Show(p) => self.dialog = Some(Dialog::Picture(p)),
             Do::Outside(p) => self.outside(p),
             Do::Unedit => { self.unedit(); self.focus = Focus::Say; }
-            Do::Usage => if let Some(v) = self.desk.current().map(menu::usage) { self.drop("usage", Side::Above, v); },
+            Do::Usage => if self.has_out() && self.panel.tab == Tab::Context { self.act(Do::Panel, w); } else { self.act(Do::Tab(Tab::Context), w); self.bring_out(); },
             Do::Bottom => self.flow.follow(true),
             Do::Jump(k) => self.flow.go(k),
             Do::Filter(i) => { self.at_row = None; self.filter = i; self.pages.to(0.0); }
@@ -591,7 +601,7 @@ impl App {
         }
     }
     fn yes(&mut self, w: &mut Window) {
-        if !matches!(self.dialog, Some(Dialog::Quit(_) | Dialog::Picture(_) | Dialog::Help)) { self.revive(); }
+        if !matches!(self.dialog, Some(Dialog::Quit(_) | Dialog::Picture(_) | Dialog::Help | Dialog::Raw)) { self.revive(); }
         match self.dialog.take() {
             Some(Dialog::Undo { id, turn, .. }) => self.desk.undo(&id, turn),
             Some(Dialog::Redo { id, key, .. }) => { self.desk.again(&id, key); self.flow.follow(false); }
@@ -604,7 +614,7 @@ impl App {
             Some(Dialog::Push { .. }) => self.git.act(Op::Push),
             Some(Dialog::DropFile(f)) => self.git.act(Op::Drop(f)),
             Some(Dialog::Said(_)) => {}
-            Some(Dialog::Picture(_) | Dialog::Help) | None => {}
+            Some(Dialog::Picture(_) | Dialog::Help | Dialog::Raw) | None => {}
         }
     }
     fn cmd(&mut self, c: Cmd, w: &mut Window) {
@@ -646,7 +656,7 @@ impl App {
                 std::thread::spawn(move || { let s = git::told(&r); if t.send(Msg::Changes(r.files.len(), s)).is_ok() { w.wake(); } });
             },
             Cmd::Copy => { self.queue.push(In::Key(Key::Command('c'), Mods { ctrl: true, ..Mods::default() })); }
-            Cmd::All(false) if self.in_leaf => if let Some(Leaf { holds: Holds::Text(v), .. }) = &self.panel.leaf { self.panel.flow.all(v); },
+            Cmd::All(false) if self.in_leaf => if let Some((_, v)) = reads(&self.dialog, &self.raw, &self.panel.leaf, self.panel.tab) { self.panel.flow.all(v); },
             Cmd::All(false) => if let Some(id) = &self.desk.now && let Some(s) = self.desk.get(id) { self.flow.all(&s.turns); },
             Cmd::All(true) => { self.queue.push(In::Key(Key::Command('a'), Mods { ctrl: true, ..Mods::default() })); }
             Cmd::Paste => self.paste(w),
@@ -766,6 +776,13 @@ impl App {
             }
             return;
         }
+        if let Some(Dialog::Raw) = self.dialog {
+            let v = self.raw_list();
+            let at = v.iter().position(|i| *i == self.raw.at).unwrap_or(0);
+            let to = match k { Key::Escape => { self.dialog = None; return; } Key::Command('c') => return self.copy_leaf(p, w), Key::Up => at.saturating_sub(1), Key::Down => at + 1, Key::Home => 0, Key::End => usize::MAX, Key::PageUp | Key::PageDown => return self.panel.flow.page(if k == Key::PageUp { -1.0 } else { 1.0 }), _ => return };
+            if let Some(i) = v.get(to.min(v.len().saturating_sub(1))) { self.raw_to(*i); }
+            return;
+        }
         if let Some(d) = &self.dialog {
             match k { Key::Escape => { self.dialog = None; return; } Key::Enter if !matches!(d, Dialog::Rename(_)) || self.name.preedit.is_empty() => return self.yes(w), _ => {} }
         } else {
@@ -869,9 +886,40 @@ impl App {
         if self.escape.is_some_and(|e| e.elapsed().as_secs_f32() * 1000.0 < self.set.nums.escape) { self.escape = None; self.toast = None; self.desk.stop(&id); } else { self.escape = Some(Instant::now()); self.tell("再按一次 Esc 中断"); }
     }
     fn close(&mut self, w: &mut Window) { let n = self.desk.busy(); if n > 0 && self.desk.down.is_none() { self.menu = None; self.dialog = Some(Dialog::Quit(n)); } else { w.close(); } }
+    /// Shows this part of the context, and where it is in the list.
+    fn raw_to(&mut self, i: usize) {
+        let Some(b) = self.ctx.as_ref().and_then(|c| c.bits.get(i)) else { return };
+        let Holds::Text(v) = panel::page(b.page()) else { return };
+        (self.raw.at, self.raw.v, self.panel.flow) = (i, v, Flow::read());
+        let (y, _) = self.raw_place();
+        let (at, high) = (self.raw.list.at, self.rect("raw-list").map_or(560.0, |r| r[3]));
+        if y < at { self.raw.list.to(y); } else if y + 46.0 > at + high { self.raw.list.to(y + 46.0 - high); }
+    }
+    /// What's in the context is known as long as it's looked at.
+    fn look_ctx(&mut self) {
+        let raw = matches!(self.dialog, Some(Dialog::Raw));
+        if !raw && !self.raw.v.is_empty() { (self.raw.v, self.panel.flow) = (vec![], if self.panel.leaf.is_some() { Flow::read() } else { Flow::default() }); }
+        if raw { return; }
+        if !self.has_out() || self.panel.tab != Tab::Context { (self.ctx, self.ctx_key) = (None, None); return; }
+        let Some(s) = self.desk.current().filter(|s| s.stage == Stage::Open) else { return };
+        let key = (s.id.clone(), s.usage.used, s.turns.len(), s.busy.is_some());
+        if self.ctx_key.as_ref() == Some(&key) { return; }
+        self.ctx_key = Some(key.clone());
+        if !self.desk.context(&key.0) && let Some(s) = self.desk.get(&key.0) { self.ctx = Some(Context::of(&key.0, None, &s.turns, s.usage.used)).filter(|c| !c.bits.is_empty()); }
+    }
+    /// The text at the right, or in the window over the rest.
+    fn draw_leaf(&mut self, p: &mut Painter) -> Option<Duration> {
+        let r = self.rect("leaf")?;
+        let (dir, v) = reads(&self.dialog, &self.raw, &self.panel.leaf, self.panel.tab)?;
+        let clear = (self.dialog.is_none() || matches!(self.dialog, Some(Dialog::Raw))) && self.menu.is_none();
+        let mut q = View { plain: true, p, k: self.k, rect: r, look: &self.look, tone: &self.tone, set: &self.set, signs: &self.signs, pics: &self.pics, figs: &self.figs, dir, busy: false, waits: false, pointer: self.mouse.filter(|_| clear), floor: f32::MAX };
+        let d = self.panel.flow.draw(&mut q, v);
+        self.pics.paths.look();
+        d
+    }
     fn copy_leaf(&mut self, p: &mut Painter, w: &mut Window) {
-        let (Some(r), Some(Leaf { file, holds: Holds::Text(v), .. })) = (self.rect("leaf"), &self.panel.leaf) else { return };
-        let dir = file.as_ref().and_then(|p| p.parent()).unwrap_or(std::path::Path::new("/"));
+        let Some(r) = self.rect("leaf") else { return };
+        let Some((dir, v)) = reads(&self.dialog, &self.raw, &self.panel.leaf, self.panel.tab) else { return };
         let mut q = View { plain: true, p, k: self.k, rect: r, look: &self.look, tone: &self.tone, set: &self.set, signs: &self.signs, pics: &self.pics, figs: &self.figs, dir, busy: false, waits: false, pointer: None, floor: f32::MAX };
         let t = self.panel.flow.copy(&mut q, v);
         if !t.is_empty() { w.copy_text(&t); }
@@ -1132,7 +1180,7 @@ impl App {
     fn on_flow(&self, x: f32, y: f32) -> bool { self.page == Page::Talk && matches!(self.shows(), Shows::Talk) && self.flow.has(x, y) && !self.covered(x, y) && self.mid.hit(x, y, &|e| e.action.is_some()).is_none() }
     fn covered(&self, x: f32, y: f32) -> bool { self.over.hit(x, y, &|e| e.action.is_some()).is_some() }
     /// It's in the text at the right.
-    fn on_leaf(&self, x: f32, y: f32) -> bool { self.panel.tab == Tab::File && self.panel.leaf.as_ref().is_some_and(|l| matches!(l.holds, Holds::Text(_))) && self.rect("leaf").is_some() && self.panel.flow.has(x, y) && !self.covered(x, y) }
+    fn on_leaf(&self, x: f32, y: f32) -> bool { reads(&self.dialog, &self.raw, &self.panel.leaf, self.panel.tab).is_some() && self.rect("leaf").is_some() && self.panel.flow.has(x, y) && if matches!(self.dialog, Some(Dialog::Raw)) { self.over.hit(x, y, &|e| e.action.is_some()).is_some_and(|e| e.key == "dialog") } else { !self.covered(x, y) } }
     /// The text that's under a point: the conversation, or what's at the right.
     fn text_at(&self, x: f32, y: f32) -> Option<&Flow> { if self.on_leaf(x, y) { Some(&self.panel.flow) } else if self.on_flow(x, y) { Some(&self.flow) } else { None } }
     /// Sets what's lit. True if that's something else than before.
@@ -1398,6 +1446,7 @@ impl Program for App {
                 self.hint.enough();
                 if let Some(m) = &mut self.menu { m.scroll.wheel(dy, wheel, end); return w.redraw(); }
                 if matches!(self.dialog, Some(Dialog::Help)) { self.help.wheel(dy, wheel, end); return w.redraw(); }
+                if let Some(Dialog::Raw) = self.dialog { if x < self.rect("leaf").map_or(0.0, |r| r[0]) { self.raw.list.wheel(dy, wheel, end); } else { self.panel.flow.wheel(dy, wheel, end); } return w.redraw(); }
                 if self.dialog.is_some() { return; }
                 if let Some(p) = &mut self.picker { p.scroll.wheel(dy, wheel, end); return w.redraw(); }
                 let on = |r: Option<[f32; 4]>| r.is_some_and(|r| x >= r[0] && y >= r[1] && x < r[0] + r[2] && y < r[1] + r[3]);
@@ -1451,6 +1500,7 @@ impl Program for App {
         let mut glides = self.panel.scroll.glide() | self.list.glide() | self.pages.glide() | self.area.scroll.glide();
         self.survey();
         self.heads(false);
+        self.look_ctx();
         p.begin(size.0, size.1);
         self.base = self.frame(p, &shape);
         // What's under the pointer may be something else by now.
@@ -1514,13 +1564,7 @@ impl Program for App {
             let c = self.words.paint(p, r, &ink, "写提交说明");
             if self.words.edit.focused { caret = Some(c); }
         }
-        if let Some(r) = self.rect("leaf") && let Some(Leaf { file, holds: Holds::Text(v), .. }) = &self.panel.leaf {
-            let dir = file.as_ref().and_then(|p| p.parent()).unwrap_or(std::path::Path::new("/"));
-            let clear = self.dialog.is_none() && self.menu.is_none();
-            let mut q = View { plain: true, p, k, rect: r, look: &self.look, tone: &self.tone, set: &self.set, signs: &self.signs, pics: &self.pics, figs: &self.figs, dir, busy: false, waits: false, pointer: self.mouse.filter(|_| clear), floor: f32::MAX };
-            if let Some(d) = self.panel.flow.draw(&mut q, v) { sooner(d); }
-            self.pics.paths.look();
-        }
+        if !matches!(self.dialog, Some(Dialog::Raw)) && let Some(d) = self.draw_leaf(p) { sooner(d); }
         // What runs says for how long, and what's shown of it may have become more.
         if (self.rect("tasks").is_some()) && let Some(root) = self.desk.root().map(|s| s.id.clone()) {
             if self.desk.root().is_some_and(|s| s.jobs > 0) { sooner(Duration::from_millis(1000 - (talk::now() as u64) % 1000)); }
@@ -1537,6 +1581,8 @@ impl Program for App {
         self.over = over;
         for (key, s) in [("said", self.picker.as_ref().map(|n| &n.scroll)), ("help", Some(&self.help))] { if let Some(s) = s && let Some(e) = self.over.find(&|e| e.key == key) { menu::fade(&mut p.quads[top..], e.rect.map(|v| v * k), (s.at > 0.5, s.at < s.most() - 0.5), k); } }
         if let Some((h, all)) = self.over.find(&|e| e.key == "help" && e.scroll.is_some()).map(|e| (e.rect[3], e.content)) { self.help.fit(h, all); glides |= self.help.glide(); }
+        if let Some(r) = self.rect("raw-list") { let (_, all) = self.raw_place(); self.raw.list.fit(r[3], all + 8.0); glides |= self.raw.list.glide(); menu::fade(&mut p.quads[top..], r.map(|v| v * k), (self.raw.list.at > 0.5, self.raw.list.at < self.raw.list.most() - 0.5), k); }
+        if matches!(self.dialog, Some(Dialog::Raw)) && let Some(d) = self.draw_leaf(p) { sooner(d); }
         self.pics.drawn();
         if self.comes.get() { sooner(Duration::ZERO); }
         if caret.is_none() { for of in ["said-find", "name-text", "find-text"] { if let Some(f) = self.over.find(&|e| e.key == of).or_else(|| self.base.find(&|e| e.key == of)).and_then(|e| e.field.as_ref()).filter(|f| f.focused) { caret = Some(f.caret); break; } } }
@@ -1648,6 +1694,11 @@ impl App {
         }
         if s.bar.moving() { Some(Duration::ZERO) } else { s.bar.next().map(|t| t.saturating_duration_since(Instant::now())) }
     }
+}
+/// What's read apart from the conversation: where files that are named in it are, and the text.
+fn reads<'a>(d: &Option<Dialog>, raw: &'a Raw, leaf: &'a Option<Leaf>, tab: Tab) -> Option<(&'a std::path::Path, &'a [talk::Turn])> {
+    if matches!(d, Some(Dialog::Raw)) { return Some((std::path::Path::new("/"), &raw.v)); }
+    match leaf { Some(Leaf { file, holds: Holds::Text(v), .. }) if tab == Tab::File => Some((file.as_ref().and_then(|p| p.parent()).unwrap_or(std::path::Path::new("/")), v)), _ => None }
 }
 /// What the clipboard has of text.
 fn plain(t: &str) -> Formats { ["text/plain;charset=utf-8", "text/plain", "UTF8_STRING"].map(|m| (m.into(), t.as_bytes().to_vec())).into() }

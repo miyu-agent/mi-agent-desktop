@@ -480,7 +480,7 @@ impl App {
         let e = col().key("dialog").w(w).padding(22.0).radius(l.r16).fill(t.menu).border(t.edge).shadow(40.0).on_press(Do::Nothing)
             .child(row().w_full().pb(10.0).center_y().child(text("命令和按键", l.t2, t.ink).bold().grow(1.0)).child(self.button(Sign::Close, l.h32, l.r6, 14.0, "no", "关闭（Esc）", Do::No)))
             .child(col().key("help").w_full().h(high.min(s.h - 140.0).max(120.0)).scroll(self.help.at).child(both));
-        col().key("shade").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).center().fill(t.shade).on_press(Do::No).child(e)
+        self.shaded(e)
     }
     /// The user's messages at the right, to go to.
     fn rail(&self, r: [f32; 4]) -> Option<El> {
@@ -519,7 +519,7 @@ impl App {
             Dialog::DeleteAll(v) => (format!("删除这 {} 个会话？", v.len()), "这些会话和它们派出的子代理的会话会从硬盘上删除，不能恢复。项目里的文件不受影响。".into(), "删除", true),
             Dialog::Rename(_) => ("重命名".into(), String::new(), "改名", false),
             Dialog::Costs { text, .. } => ("切换预设".into(), text.clone(), "切换", false),
-            Dialog::Picture(_) | Dialog::Help => Default::default(),
+            Dialog::Picture(_) | Dialog::Help | Dialog::Raw => Default::default(),
             Dialog::Switch(op, n) => (if matches!(op, Op::Branch(_)) { "新建并切换分支？" } else { "切换分支？" }.into(), format!("有 {n} 个会话正在这个仓库里工作，切换以后它们用到的文件会跟着变。"), "切换", false),
             Dialog::Push { to, n, new } => (format!("推送到 {to}？"), if *n == 0 { "会在远程仓库里新建这个分支，其他人可以看到。".into() } else { format!("会把 {n} 个提交上传到远程仓库{}，其他人可以看到。", if *new { "的新分支" } else { "" }) }, "推送", false),
             Dialog::DropFile(f) => ("放弃这个文件的改动？".into(), format!("{} 会{}。", f.path, if f.how == How::New { "移到回收站" } else { "恢复成上一次提交的内容，不能撤销" }), "放弃改动", true),
@@ -527,12 +527,13 @@ impl App {
             Dialog::Quit(n) => ("现在退出？".into(), format!("还有 {n} 个会话在工作，退出以后它们会停止。已经完成的内容不会丢失。"), "退出", true),
         };
         if let Dialog::Help = d { return self.help(s); }
+        if let Dialog::Raw = d { return self.raw(s); }
         let mut e = col().key("dialog").w(w).padding(22.0).radius(l.r16).fill(t.menu).border(t.edge).shadow(40.0).on_press(Do::Nothing).child(text(title, l.t2, t.ink).bold().cut(Cut::Wrap(3)).w_full());
         if !about.is_empty() { e = e.child(text(about, l.t3, t.dim).cut(Cut::Wrap(12)).line(l.t3 * 1.5).w_full().pt(8.0)); }
         if let Dialog::Rename(_) = d { e = e.child(col().w_full().pt(12.0).child(row().w_full().h(l.h38).px(12.0).radius(l.r10).center_y().fill(t.used).key("name").on_press(Do::Name).child(field(&self.name, "标题", l.t3, t.ink, t.faint, t.select).key("name-text").w_full()))); }
         let go = if bad { row().h(l.h36).px(14.0).radius(l.r10).center_y().key("yes").label(yes).fill(t.soft).hover(t.over).press(t.press).on_press(Do::Yes).child(self.t(yes, t.bad).bold()) } else { self.main(yes, "yes", Do::Yes) };
         e = e.child(row().w_full().pt(16.0).gap(8.0).child(el::el().grow(1.0)).children((!matches!(d, Dialog::Said(_))).then(|| self.plain("取消", None, "no", Do::No))).child(go));
-        col().key("shade").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).center().fill(t.shade).on_press(Do::No).child(e)
+        self.shaded(e)
     }
 }
 const KEYS: &[(&str, &str)] = &[

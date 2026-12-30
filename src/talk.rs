@@ -27,7 +27,7 @@ pub enum Part { Steps { v: Vec<Step>, /** What the user wants, if they've said. 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Fail { pub class: String, pub title: String, pub about: String }
 #[derive(Clone, PartialEq, Debug, Default)]
-pub struct End { pub cut: bool, pub line: String }
+pub struct End { pub cut: bool, pub line: String, /** Tokens that went in, how many of those were known already, and what came out. */ pub took: Option<[u64; 3]> }
 
 #[derive(Clone, Debug)]
 pub struct Turn { /** Ours, which never changes. */ pub key: u32, /** LiteMiyu's, once it's known. */ pub id: Option<i64>, pub from: From, pub parts: Vec<Part>, pub end: Option<End>, pub fail: Option<Fail>, /** What came in from elsewhere and is shown whole: the part it is, and which of that. */ wide: Vec<(u32, u32)>, /** The files that were written in it, once somebody has looked. */ pub made: Option<crate::turns::Made>, /** Changes with everything in it. */ pub age: u32 }
@@ -138,7 +138,7 @@ pub fn clean(s: &str) -> String { s.chars().filter(|c| matches!(c, '\n' | '\t') 
 /// The words in a list of contents.
 fn words(v: &Value) -> String { v.as_array().into_iter().flatten().filter_map(|c| c["content"]["text"].as_str()).collect::<Vec<_>>().join("\n") }
 /// The line below a turn, just as LiteMiyu says it: when, with which model, for how long, what it took and how fast it was.
-fn end(t: &Value) -> End { End { cut: false, line: t["parts"].as_array().into_iter().flatten().map(str).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(SEP) } }
+fn end(t: &Value) -> End { End { cut: false, line: t["parts"].as_array().into_iter().flatten().map(str).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(SEP), took: Some(["input", "cacheRead", "output"].map(|k| t[k].as_u64().unwrap_or(0))).filter(|v| v[0] + v[2] > 0) } }
 /// Milliseconds since 1970.
 pub fn now() -> f64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64() * 1e3) }
 /// The lines about what started a turn.
