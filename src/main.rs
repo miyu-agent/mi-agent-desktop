@@ -2,6 +2,7 @@ mod acp;
 mod app;
 mod bend;
 mod desk;
+mod figs;
 mod files;
 mod flow;
 mod keep;

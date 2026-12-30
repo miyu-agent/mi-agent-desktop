@@ -1,0 +1,26 @@
+[package]
+name = "litemiyu-desktop-figures"
+version = "0.1.0"
+edition = "2024"
+description = "Draws formulas and diagrams for the LiteMiyu window"
+
+[dependencies]
+libc = "0.2"
+# Diagrams in Mermaid, with everything it can draw without a browser.
+merman = "0.14"
+# Formulas in TeX, with the letters for them.
+ratex-layout = "0.1.16"
+ratex-parser = "0.1.16"
+ratex-svg = { version = "0.1.16", features = ["embed-fonts"] }
+ratex-types = "0.1.16"
+serde_json = "1"
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
+
+# Its own, so that the window is built without any of this.
+[workspace]

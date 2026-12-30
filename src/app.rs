@@ -25,6 +25,7 @@ use crate::keep::{self, Keep};
 use crate::look::{self, Look, Set, Shade, Tone};
 use crate::menu::{self, Cmd, Menu, Row};
 use crate::page::Act;
+use crate::figs::Figs;
 use crate::pics::{self, Pics};
 use crate::portal::{self, Pick};
 use crate::say;
@@ -57,7 +58,7 @@ enum Held { Press(String), Field, Flow, List(f32), Pages(f32), Find, Name }
 pub struct Shape { pub w: f32, pub h: f32, /** It's too narrow for the sidebar to be beside the rest. */ pub slim: bool, pub docked: bool, pub side: f32, pub stage: f32, pub dock: f32, /** How high the text in the field is. */ pub field: f32 }
 
 pub struct App {
-    pub desk: Desk, pub keep: Keep, set: Set, theme: Theme, pub look: Look, pub tone: Tone, pub signs: Signs, pub pics: Pics, pub k: f32, pub born: Instant,
+    pub desk: Desk, pub keep: Keep, set: Set, theme: Theme, pub look: Look, pub tone: Tone, pub signs: Signs, pub pics: Pics, pub figs: Figs, pub k: f32, pub born: Instant,
     pub page: Page, pub focus: Focus, pub over_side: bool, /** How far the sidebar is out. */ slide: Way, pub area: Area, pub files: Vec<Added>, /** What was written for a new session. */ home: Note, pub find: TextEdit, pub name: TextEdit, pub filter: u8,
     pub flow: Flow, pub list: Scroll, pub pages: Scroll, pub hot: String, /** Sessions that something is to be done with together, and the one that a range begins at. */ pub picked: Vec<String>, anchor: Option<String>, pub menu: Option<Menu>, menus: u64, pub dialog: Option<Dialog>, pub toast: Option<(String, Instant)>, pub dropping: bool,
     /** The first message, which has no session yet. */ first: Option<Note>, preset: String, since: Instant, /** When LiteMiyu was started. */ begun: Instant, escape: Option<Instant>,
@@ -99,7 +100,7 @@ impl App {
         let keep = if start { Keep::load(&keep::file()) } else { Keep::default() };
         let (set, wrong) = if start { settings() } else { (Set::default(), vec![]) };
         let mut s = App {
-            desk: Desk::default(), look: look::look(set.nums, 1.0), tone: look::tone(&theme, keep.shade.unwrap_or(set.shade)), keep: keep.clone(), set, theme, signs: Signs::default(), pics: Pics::new(start.then(|| waker.clone())), k: 1.0, born: Instant::now(),
+            desk: Desk::default(), look: look::look(set.nums, 1.0), tone: look::tone(&theme, keep.shade.unwrap_or(set.shade)), keep: keep.clone(), set, theme, signs: Signs::default(), pics: Pics::new(start.then(|| waker.clone())), figs: Figs::new(start.then(|| waker.clone())), k: 1.0, born: Instant::now(),
             page: Page::Talk, focus: Focus::Say, over_side: false, slide: Way::new(keep.side as u8 as f32, SLIDE), area: Area::default(), files: vec![], home: Note::default(), find: TextEdit::default(), name: TextEdit::default(), filter: 0,
             flow: Flow::default(), list: Scroll::default(), pages: Scroll::default(), hot: String::new(), picked: vec![], anchor: None, menu: None, menus: 0, dialog: None, toast: None, dropping: false,
             first: None, preset: String::new(), since: Instant::now(), begun: Instant::now(), escape: None, base: qingqi::el::el(), over: qingqi::el::el(), shown: None, popped: None, repop: false, hint: Hint::default(), mouse: None, held: None, queue: vec![], drawn: Instant::now(), size: (0.0, 0.0), focused: true, reads: HashMap::new(), adds: vec![], sends: false, listed: Instant::now(),
@@ -540,7 +541,7 @@ impl App {
     fn copy(&mut self, p: &mut Painter, w: &mut Window) {
         let Some(s) = self.desk.now.as_ref().and_then(|n| self.desk.sessions.iter().find(|s| s.id == *n)) else { return };
         let r = self.base.find(&|e| e.key == "talk").map_or([0.0; 4], |e| e.rect);
-        let mut v = View { p, k: self.k, rect: r, look: &self.look, tone: &self.tone, set: &self.set, signs: &self.signs, pics: &self.pics, dir: std::path::Path::new(&s.dir), busy: s.busy.is_some(), waits: s.retry.is_some(), pointer: None, floor: f32::MAX };
+        let mut v = View { p, k: self.k, rect: r, look: &self.look, tone: &self.tone, set: &self.set, signs: &self.signs, pics: &self.pics, figs: &self.figs, dir: std::path::Path::new(&s.dir), busy: s.busy.is_some(), waits: s.retry.is_some(), pointer: None, floor: f32::MAX };
         let t = self.flow.copy(&mut v, &s.turns);
         if !t.is_empty() { w.copy_text(&t); }
     }
@@ -565,6 +566,7 @@ impl App {
             Act::Again => { self.desk.again(&id, turn); self.flow.follow(false); None }
             Act::Model => { self.models(); None }
             Act::Show(p) => { self.dialog = Some(Dialog::Picture(p)); None }
+            Act::Turn(id) => { self.figs.turn(id); self.flow.stay(); self.flow.again(); None }
             Act::Fetch(u) => { self.pics.fetch(&u); self.flow.stay(); self.flow.renew(); None }
             Act::Link(u) => {
                 // Only what a browser or a mail program is for. Anything else could run something here.
@@ -706,8 +708,10 @@ impl App {
             any = true;
         }
         let (come, net) = self.pics.take();
+        let drawn = self.figs.take();
         if net { self.flow.renew(); }
-        any || come || net
+        if drawn { self.flow.again(); }
+        any || come || net || drawn
     }
     /// Draws again, though not more often than that's any use while an answer is written.
     fn soon(&mut self, w: &mut Window) {
@@ -844,7 +848,7 @@ impl Program for App {
         if let Some(r) = talk && let Some(s) = self.desk.now.as_ref().and_then(|n| self.desk.sessions.iter().find(|s| s.id == *n)) {
             let floor = if self.lands.is_some() { self.rect("dock").map_or(f32::MAX, |r| r[1]) } else { f32::MAX };
             let clear = self.dialog.is_none() && self.menu.is_none() && !(shape.slim && self.over_side);
-            let mut v = View { p, k, rect: r, look: &self.look, tone: &self.tone, set: &self.set, signs: &self.signs, pics: &self.pics, dir: std::path::Path::new(&s.dir), busy: s.busy.is_some(), waits: s.retry.is_some(), pointer: self.mouse.filter(|_| clear), floor };
+            let mut v = View { p, k, rect: r, look: &self.look, tone: &self.tone, set: &self.set, signs: &self.signs, pics: &self.pics, figs: &self.figs, dir: std::path::Path::new(&s.dir), busy: s.busy.is_some(), waits: s.retry.is_some(), pointer: self.mouse.filter(|_| clear), floor };
             if let Some(l) = &self.leaves {
                 let new = s.turns.last().filter(|t| t.key > l.key && matches!(t.from, From::User { .. }));
                 if let Some(t) = new { self.flow.fly(t.key, l.from); }
@@ -923,7 +927,7 @@ impl Program for App {
         if let Some(l) = e.find(&|e| e.key == "menu-rows") { crate::menu::fade(&mut p.quads[from..], l.rect.map(|v| v * k), m.more(), k); }
         self.shown = Some((id, place, e));
     }
-    fn idle(&mut self) { if let Some(s) = self.desk.current() { self.flow.forget(&s.turns); } self.flow.rest(); self.signs.forget(); self.pics.rest(); qingqi::memory::release(); }
+    fn idle(&mut self) { if let Some(s) = self.desk.current() { self.flow.forget(&s.turns); } self.flow.rest(); self.signs.forget(); self.pics.rest(); self.figs.rest(); qingqi::memory::release(); }
 }
 impl App {
     /// Has everything that's on its way go on. True while something still is.

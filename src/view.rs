@@ -9,7 +9,7 @@ use crate::bend::mark;
 use crate::desk::{Session, Stage, unix};
 use crate::flow::{behind, turning};
 use crate::keep::{name, short};
-use crate::look::{a, mix};
+use crate::look::{a, mix, over};
 use crate::pics::{Seen, Shot};
 use crate::say::{SEP, context};
 use crate::signs::Sign;
@@ -163,9 +163,11 @@ impl App {
         let t = &self.tone;
         let e = el::el().size(w / self.k, h / self.k).radius(round);
         let of = |i, f: f32| picture(Some(i), 1.0, [255, 255, 255, (f * 255.0) as u8]).size(w / self.k, h / self.k).pin(Some(0.0), Some(0.0), None, None);
+        // What's drawn here is made for its own ground.
+        let own = crate::figs::is_one(&s.file).then(|| over(t.view, t.code));
         match self.pics.see(s, w, h, round * self.k) {
-            Seen::Here(i, f, clear) => { if f < 1.0 { self.comes.set(true); } if f < 1.0 || clear.is_some() { e.fill(behind(clear, t)) } else { e }.child(of(i, f)) }
-            Seen::Waits(i) => e.fill(t.code).children(i.map(|i| of(i, 1.0))),
+            Seen::Here(i, f, clear) => { if f < 1.0 { self.comes.set(true); } if f < 1.0 || clear.is_some() { e.fill(own.unwrap_or_else(|| behind(clear, t))) } else { e }.child(of(i, f)) }
+            Seen::Waits(i) => e.fill(own.unwrap_or(t.code)).children(i.map(|i| of(i, 1.0))),
             Seen::Bad => e.fill(t.code).center().child(self.sign(Sign::Pic, 16.0, t.faint)),
         }
     }
@@ -173,7 +175,7 @@ impl App {
     fn large(&self, p: &std::path::Path, s: &Shape) -> El {
         let (l, t) = (&self.look, &self.tone);
         const TOP: f32 = 56.0;
-        let name = p.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let name = if crate::figs::is_one(p) { "mermaid".into() } else { p.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()) };
         let about = self.pics.of(p);
         let size = about.as_ref().map(|s| if s.any { String::new() } else { format!("{} × {}", s.w, s.h) }).unwrap_or_default();
         let e = col().key("shade").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(t.shade).on_press(Do::No)

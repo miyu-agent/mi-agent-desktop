@@ -1,6 +1,6 @@
 # Maintainer: shorin
 pkgname=litemiyu-desktop
-pkgver=0.4.0.r21.gf185fb6
+pkgver=0.4.0.r22.g0387ccb
 pkgrel=1
 pkgdesc='A window for LiteMiyu: conversations, steps and models'
 arch=('x86_64')
@@ -38,6 +38,8 @@ qingqi = { path = "$srcdir/qingqi/crates/ui" }
 qingqi-core = { path = "$srcdir/qingqi/crates/core" }
 END
   cargo fetch --locked --target "$CARCH-unknown-linux-gnu"
+  # What draws formulas and diagrams is built by itself, without the toolkit.
+  cd figures && cargo fetch --locked --target "$CARCH-unknown-linux-gnu"
 }
 
 build() {
@@ -45,13 +47,14 @@ build() {
   export CARGO_TARGET_DIR=target
   local target="$CARCH-unknown-linux-gnu" std="$(rustc --print sysroot)/lib/rustlib/src/rust/library/Cargo.lock"
   export RUSTFLAGS="-Clink-arg=-fuse-ld=lld -Clink-arg=-Wl,-z,relro,-z,now,-z,pack-relative-relocs,--icf=all"
+  local -a how=(--frozen)
   if [[ $(rustc --version) == *nightly* && -f $std ]]; then
     # Builds the standard library too, for size and without the text of panics.
-    RUSTFLAGS+=" -Zunstable-options -Cpanic=immediate-abort -Cforce-unwind-tables=no" CARGO_PROFILE_RELEASE_PANIC=immediate-abort \
-      cargo build --locked --release --target "$target" -Z panic-immediate-abort -Z build-std=std,panic_abort -Z build-std-features=optimize_for_size
-  else
-    cargo build --frozen --release --target "$target"
+    export RUSTFLAGS+=" -Zunstable-options -Cpanic=immediate-abort -Cforce-unwind-tables=no" CARGO_PROFILE_RELEASE_PANIC=immediate-abort
+    how=(--locked -Z panic-immediate-abort -Z build-std=std,panic_abort -Z build-std-features=optimize_for_size)
   fi
+  cargo build --release --target "$target" "${how[@]}"
+  cd figures && cargo build --release --target "$target" "${how[@]}"
 }
 
 check() {
@@ -64,6 +67,7 @@ check() {
 package() {
   cd "$pkgname"
   install -Dm755 "target/$CARCH-unknown-linux-gnu/release/litemiyu-desktop" -t "$pkgdir/usr/bin"
+  install -Dm755 "figures/target/$CARCH-unknown-linux-gnu/release/litemiyu-desktop-figures" "$pkgdir/usr/lib/$pkgname/figures"
   install -Dm644 data/litemiyu-desktop.desktop -t "$pkgdir/usr/share/applications"
   install -Dm644 data/settings.conf -t "$pkgdir/usr/share/doc/$pkgname"
   install -Dm644 data/litemiyu-desktop.svg -t "$pkgdir/usr/share/icons/hicolor/scalable/apps"

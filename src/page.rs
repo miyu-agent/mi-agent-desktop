@@ -10,17 +10,18 @@ use qingqi::el::{Color, Cut, fit};
 use qingqi::font::Style;
 use qingqi::paint::{Line, Painter};
 
-use crate::look::{Look, Set, Tone, a, mix};
+use crate::figs::{Figs, Ink, Kind as Draws, Now};
+use crate::look::{Look, Set, Tone, a, mix, over};
 use crate::md::{self, Block, Tint};
 use crate::pics::{Net, Pics, Shot, is_far};
-use crate::rich::{self, Rich, Span, plain};
+use crate::rich::{self, THING, Thing, Rich, Span, plain};
 use crate::signs::Sign;
 use crate::say::{self, SEP};
 use crate::talk::{File, From, Kind, Part, State, Step, Tell, Turn, span};
 
 /// What a press on something in the conversation does.
 #[derive(Clone, PartialEq, Debug)]
-pub enum Act { /** The steps of a part are shown or not. */ Group(u32), /** So is everything about one of them. */ Step(u32, u32), Link(Box<str>), Copy(Rc<str>), /** A picture, as large as there's room for. */ Show(std::path::PathBuf), /** One from the net. */ Fetch(Box<str>), CopyAsk, CopyTurn, Undo, /** Has the message answered once more. */ Redo, Edit, Again, Model }
+pub enum Act { /** The steps of a part are shown or not. */ Group(u32), /** So is everything about one of them. */ Step(u32, u32), Link(Box<str>), Copy(Rc<str>), /** A picture, as large as there's room for. */ Show(std::path::PathBuf), /** One from the net. */ Fetch(Box<str>), /** Something that's folded, or the source of a diagram. */ Turn(u64), CopyAsk, CopyTurn, Undo, /** Has the message answered once more. */ Redo, Edit, Again, Model }
 /// Something that can be pressed.
 pub struct Hit { pub at: [f32; 4], pub act: Act, pub hint: &'static str, /** Which sign it has, how large, where, and its colour otherwise and under the pointer. Without the first it's only there under the pointer. */ pub sign: Option<(Sign, [f32; 4], Option<Color>, Color)>, /** Behind it under the pointer. */ pub over: Color, pub round: f32, /** Only there while the pointer is on the part it's in. */ pub shy: bool }
 pub enum Put {
@@ -63,19 +64,32 @@ pub fn goes_on(t: &Turn, part: usize, live: bool) -> bool { live && part + 1 == 
 pub struct Chunk { of: u64, /** Which part of the turn it's of. */ pub part: u32, /** Which of that part's. */ pub sub: u32, pub h: f32, pub puts: Vec<Put>, pub hits: Vec<Hit>, pub fold: Fold, /** Where the links of its texts lead to, with the text's number. */ links: Vec<(u64, Box<str>)>, /** An answer begins with it. */ pub answer: bool }
 
 /// Everything that how things are laid out depends on.
-pub struct Way<'a> { pub p: &'a mut Painter, /** Pixels per point. */ pub k: f32, /** In pixels. */ pub w: f32, pub look: &'a Look, pub tone: &'a Tone, pub set: &'a Set, pub pics: &'a Pics, /** Where the session is. */ pub dir: &'a std::path::Path }
+pub struct Way<'a> { pub p: &'a mut Painter, /** Pixels per point. */ pub k: f32, /** In pixels. */ pub w: f32, pub look: &'a Look, pub tone: &'a Tone, pub set: &'a Set, pub pics: &'a Pics, pub figs: &'a Figs, /** Where the session is. */ pub dir: &'a std::path::Path }
 impl Way<'_> {
+    fn ink(&self) -> Ink { Ink { ink: self.tone.ink, view: self.tone.view, accent: self.tone.accent } }
+    /// On the ground that code has.
+    fn drawn(&self) -> Ink { Ink { view: over(self.tone.view, self.tone.code), ..self.ink() } }
+    fn is(&self, k: Draws, s: &str) -> u8 { match self.figs.get(k, s, if k == Draws::Diagram { self.drawn() } else { self.ink() }) { Now::Waits => 1, Now::Here(_) => 2, Now::Bad(_) => 3 } }
+    fn marks(&self, w: &md::Words) -> u64 { w.marks.iter().filter(|m| m.1.math).fold(0, |n, (r, _)| n * 4 + self.is(Draws::Inline, &w.text[r.clone()]) as u64) }
     /// Changes with the pictures in an answer, as they're now.
     fn state(&self, b: &Block) -> u64 {
         match b {
             Block::Pics(v) => hash(&v.iter().map(|(_, s)| (self.pics.net(s), self.pics.named(s, self.dir).map(|s| s.id))).collect::<Vec<_>>()),
-            Block::Quote(v) => v.iter().fold(0, |n, b| n ^ self.state(b)),
+            Block::Text(w) | Block::Title(_, w) | Block::Foot(_, w) => self.marks(w),
+            Block::Table { head, rows, .. } => rows.iter().flatten().chain(head).fold(0, |n, w| n.rotate_left(3) ^ self.marks(w)),
+            Block::Math { text, done: true } => self.is(Draws::Math, text) as u64,
+            Block::Code { text, done: true, .. } if is_diagram(b) => self.is(Draws::Diagram, text) as u64 + 8 * self.figs.is_open(hash(b)) as u64,
+            // What's folded doesn't matter until it's shown.
+            Block::Fold(t, v) => self.marks(t) ^ if self.figs.is_open(hash(b)) { v.iter().fold(1 << 40, |n: u64, b| n.rotate_left(1) ^ self.state(b)) } else { 0 },
+            Block::Quote(v) | Block::Call(_, _, v) => v.iter().fold(0, |n: u64, b| n.rotate_left(1) ^ self.state(b)),
             Block::List(v) => v.iter().flat_map(|v| &v.1).fold(0, |n, b| n.rotate_left(1) ^ self.state(b)),
             _ => 0,
         }
     }
     fn ids(&self, s: &Step) -> Vec<Option<u64>> { if shows(s) { s.pics.iter().map(|p| self.pics.named(p, self.dir).map(|s| s.id)).collect() } else { vec![] } }
 }
+
+fn is_diagram(b: &Block) -> bool { matches!(b, Block::Code { lang, .. } if lang.eq_ignore_ascii_case("mermaid") || lang == "mmd") }
 
 /// More of what a command wrote isn't laid out.
 const MOST: usize = 200_000;
@@ -530,8 +544,31 @@ impl Pen<'_, '_> {
     }
     fn words(&mut self, w: &md::Words, size: f32, bold: bool, color: Color, line: f32, room: f32) -> Rich {
         let (t, k) = (self.w.tone, self.w.k);
+        if w.marks.iter().any(|m| m.1.math) { return self.mixed(w, size, bold, color, line, room); }
         let spans = w.marks.iter().map(|(r, m)| Span { back: if m.code { t.soft } else { [0; 4] }, under: m.link > 0, gone: m.gone, link: m.link, ..Span::new(r.end, self.style(size, bold || m.bold, m.code), if m.link > 0 { t.link } else { color }) }).collect();
         Rich::new(self.w.p, w.text.clone(), spans, room, rich::Set { high: line * k, pad: 5.0 * k, round: self.w.look.r6 * k })
+    }
+    /// The same with formulas in it. One that isn't drawn yet, or can't be, shows as it was written.
+    fn mixed(&mut self, w: &md::Words, size: f32, bold: bool, color: Color, line: f32, room: f32) -> Rich {
+        let (t, k, ink) = (self.w.tone, self.w.k, self.w.ink());
+        let (mut text, mut spans, mut things) = (String::new(), vec![], vec![]);
+        // Its letters look as large as those around it.
+        let em = size * k * 1.12;
+        for (r, m) in &w.marks {
+            let s = &w.text[r.clone()];
+            let fig = if m.math { match self.w.figs.get(Draws::Inline, s, ink) { Now::Here(f) => Some(f), _ => None } } else { None };
+            let color = if m.link > 0 { t.link } else { color };
+            if let Some(f) = fig {
+                let em = em * (room / (f.w * em)).min(1.0);
+                text.push(THING);
+                things.push(Thing { w: f.w * em, up: (f.h - f.down) * em, down: f.down * em, said: format!("${s}$").into(), fig: f });
+                spans.push(Span { thing: things.len() as u16, link: m.link, ..Span::new(text.len(), self.style(size, false, false), color) });
+            } else {
+                if m.math { text += &format!("${s}$"); } else { text += s; }
+                spans.push(Span { back: if m.code { t.soft } else { [0; 4] }, under: m.link > 0, gone: m.gone, link: m.link, ..Span::new(text.len(), self.style(size, bold || m.bold, m.code || m.math), if m.math { t.dim } else { color }) });
+            }
+        }
+        Rich::with(self.w.p, text, spans, things, room, rich::Set { high: line * k, pad: 5.0 * k, round: self.w.look.r6 * k })
     }
     /// Puts it there with what its links do.
     fn say(&mut self, x: f32, y: f32, r: Rich, links: &[String], lead: String, next: &'static str) {
@@ -585,22 +622,97 @@ impl Pen<'_, '_> {
                 if let Some(Put::Text { next, .. }) = self.c.puts.iter_mut().rev().find(|p| matches!(p, Put::Text { .. })) { *next = "\n\n"; }
                 at
             }
-            Block::Code { lang, text } => {
-                let (head, px, st, small) = (self.px(38.0), self.px(16.0), self.style(l.t3, false, true), self.style(l.t4, false, false));
+            Block::Math { text, done } => {
+                let now = if *done { self.w.figs.get(Draws::Math, text, self.w.ink()) } else { Now::Waits };
+                if let Now::Here(f) = now {
+                    let em = self.px(l.t3) * 1.2;
+                    let em = em * (w / (f.w * em)).min(1.0);
+                    let (fw, fh, pad) = ((f.w * em).round(), (f.h * em).round(), self.px(5.0));
+                    let at = [(x + (w - fw) / 2.0).round(), y + pad, fw, fh];
+                    // It's text as well: what it was written as can be selected with what's around it.
+                    let thing = Thing { fig: f, w: fw, up: fh, down: 0.0, said: format!("$$\n{text}\n$$").into() };
+                    let st = self.base();
+                    let r = Rich::with(self.w.p, THING.into(), vec![Span { thing: 1, ..Span::new(THING.len_utf8(), st, t.ink) }], vec![thing], f32::MAX, rich::Set { high: 1.0, pad: 0.0, round: 0.0 });
+                    let h = r.high();
+                    self.text([at[0], at[1]], r, String::new(), "\n\n");
+                    return h + pad * 2.0;
+                }
+                let bad = matches!(now, Now::Bad(_));
+                let st = self.style(l.t3, false, true);
+                let r = Rich::one(self.w.p, plain(text), st, if bad { t.ink } else { t.dim }, w, self.px(l.t3 * 1.62));
+                let mut h = r.high();
+                self.text([x, y], r, "$$\n".into(), "\n$$\n\n");
+                if let Now::Bad(e) = &now { h += self.why(e, x, y + h, w); }
+                h
+            }
+            Block::Call(k, title, v) => {
+                use md::Call::*;
+                let (sign, name, c) = match k { Note => (Sign::Info, "注意", t.link), Tip => (Sign::Bulb, "提示", t.ok), Important => (Sign::Star, "重要", t.accent), Warning => (Sign::Bad, "警告", t.warn), Caution => (Sign::No, "小心", t.bad) };
+                let (px, py, i) = (self.px(14.0), self.px(11.0), self.px(23.0));
+                let n = self.c.puts.len();
+                let own = md::words(name);
+                let r = self.words(if title.text.is_empty() { &own } else { title }, l.t3, true, c, l.t3 * 1.6, w - px * 2.0 - i);
+                let mut h = py + r.high();
+                self.sign(sign, 15.0, x + px, y + py, self.px(l.t3 * 1.6), c);
+                self.say(x + px + i, y + py, r, &title.links, "> ".into(), "\n");
+                if !v.is_empty() { h += self.px(3.0); h += self.blocks(v, x + px, y + h, w - px * 2.0); }
+                h += py;
+                self.c.puts.insert(n, Put::Fill { at: [x, y, w, h], round: self.px(l.r12), color: a(c, 0.09) });
+                h
+            }
+            Block::Fold(title, v) => {
+                let id = hash(b);
+                let open = self.w.figs.is_open(id);
+                let (high, i) = (self.px(l.h32), self.px(22.0));
+                let r = self.words(title, l.t3, true, t.ink, l.t3 * 1.6, w - i - self.px(12.0));
+                let h = r.high().max(high);
+                self.c.hits.push(Hit { at: [x - self.px(6.0), y, w + self.px(6.0), h], act: Act::Turn(id), hint: "", sign: None, over: t.over, round: self.px(l.r10), shy: false });
+                self.sign(if open { Sign::Down } else { Sign::Right }, 14.0, x, y, h, t.dim);
+                let up = (h - r.high()) / 2.0;
+                self.say(x + i, y + up, r, &title.links, String::new(), "\n\n");
+                if open && !v.is_empty() { let g = h + self.px(6.0); g + self.blocks(v, x + i, y + g, w - i) } else { h }
+            }
+            Block::Foot(n, v) => {
+                let (st, line) = (self.style(l.t4, false, false), l.t4 * 1.6);
+                let s = format!("{n}.");
+                let i = (self.wide(&s, st) + self.px(7.0)).min(w / 3.0);
+                let high = self.px(line);
+                self.label(&s, st, t.faint, x, y, high, i);
+                let r = self.words(v, l.t4, false, t.dim, line, w - i);
+                let h = r.high();
+                self.say(x + i, y, r, &v.links, format!("[^{n}]: "), "\n");
+                h
+            }
+            Block::Code { text, done, .. } if is_diagram(b) && *done && !self.w.figs.is_open(hash(b)) && let Now::Here(f) = self.w.figs.get(Draws::Diagram, text, self.w.drawn()) => {
+                let (head, pad) = (self.px(38.0), self.px(16.0));
+                // As large as its letters want it, unless there's less room.
+                let size = self.px(l.t3) / 14.0;
+                let size = size.min((w - pad * 2.0) / f.w).min(self.px(l.n.diagram) / f.h);
+                let (fw, fh) = ((f.w * size).round().max(1.0), (f.h * size).round().max(1.0));
+                let h = head + fh + pad;
+                self.c.puts.push(Put::Fill { at: [x, y, w, h], round: self.px(l.r14), color: t.code });
+                self.top("mermaid", text, x, y, w, Some((hash(b), "看源码")));
+                let q = [(x + (w - fw) / 2.0).round(), (y + head).round(), fw, fh];
+                self.c.hits.push(Hit { at: q, act: Act::Show(f.shot.file.clone()), hint: "查看大图", sign: None, over: [0; 4], round: self.px(l.r6), shy: false });
+                self.c.puts.push(Put::Shot { at: q, shot: f.shot.clone(), round: 0.0 });
+                h
+            }
+            Block::Code { lang, text, done } => {
+                let (head, px, st) = (self.px(38.0), self.px(16.0), self.style(l.t3, false, true));
                 let s = plain(text);
                 let shown = s.clone();
                 let f = mix(t.ink, t.accent, 0.45);
                 let spans = if s.len() > MOST { vec![Span::new(s.len(), st, t.ink)] } else { md::tint(lang, &s).into_iter().map(|(r, c)| Span::new(r.end, st, match c { Tint::Plain => t.ink, Tint::Word => t.link, Tint::Text => t.ok, Tint::Number => t.warn, Tint::Note => t.faint, Tint::Call => f })).collect() };
                 let r = Rich::new(self.w.p, s, spans, w - px * 2.0, rich::Set { high: self.px(l.t3 * 1.62), pad: 0.0, round: 0.0 });
-                let h = head + self.px(2.0) + r.high() + self.px(14.0);
-                self.c.puts.push(Put::Fill { at: [x, y, w, h], round: self.px(l.r14), color: t.code });
-                self.label(lang, small, t.faint, x + px, y, head, w / 2.0);
-                let (wide, bh, i) = (self.w.p.line("复制", small).width, self.px(28.0), self.px(13.0));
-                let bw = wide + i + self.px(23.0);
-                let b = [x + w - bw - self.px(5.0), y + self.px(5.0), bw, bh];
-                self.label("复制", small, t.faint, b[0] + i + self.px(14.0), y + self.px(5.0), bh, f32::MAX);
-                self.c.hits.push(Hit { at: b, act: Act::Copy(shown.into()), hint: "", sign: Some((Sign::Copy, [b[0] + self.px(9.0), b[1] + (bh - i) / 2.0, i, i], Some(t.faint), t.ink)), over: t.over, round: self.px((l.r14 - 5.0).max(0.0)), shy: false });
+                // A diagram that can't be drawn says why, and one that is can be seen again.
+                let now = if is_diagram(b) && *done { Some(self.w.figs.get(Draws::Diagram, text, self.w.drawn())) } else { None };
+                let n = self.c.puts.len();
+                let mut h = head + self.px(2.0) + r.high();
+                self.top(lang, &shown, x, y, w, matches!(now, Some(Now::Here(_))).then(|| (hash(b), "看图")));
                 self.text([x + px, y + head + self.px(2.0)], r, String::new(), "\n\n");
+                if let Some(Now::Bad(e)) = &now { h += self.px(6.0); h += self.why(e, x + px, y + h, w - px * 2.0); }
+                h += self.px(14.0);
+                self.c.puts.insert(n, Put::Fill { at: [x, y, w, h], round: self.px(l.r14), color: t.code });
                 h
             }
             Block::Table { head, rows, end } => self.table(head, rows, end, x, y, w),
@@ -612,6 +724,31 @@ impl Pen<'_, '_> {
                 at - self.px(8.0)
             }
         }
+    }
+    /// What's above a piece of code: what it's in, and what can be done with it.
+    fn top(&mut self, lang: &str, text: &str, x: f32, y: f32, w: f32, turn: Option<(u64, &str)>) {
+        let (t, l) = (self.w.tone, *self.w.look);
+        let small = self.style(l.t4, false, false);
+        self.label(lang, small, t.faint, x + self.px(16.0), y, self.px(38.0), w / 2.0);
+        let (bh, i) = (self.px(28.0), self.px(13.0));
+        let mut end = x + w - self.px(5.0);
+        let mut put = |name: &str, sign: Sign, act: Act| {
+            let bw = self.wide(name, small) + i + self.px(23.0);
+            let b = [end - bw, y + self.px(5.0), bw, bh];
+            self.label(name, small, t.faint, b[0] + i + self.px(14.0), b[1], bh, f32::MAX);
+            self.c.hits.push(Hit { at: b, act, hint: "", sign: Some((sign, [b[0] + self.px(9.0), b[1] + (bh - i) / 2.0, i, i], Some(t.faint), t.ink)), over: t.over, round: self.px((l.r14 - 5.0).max(0.0)), shy: false });
+            end -= bw + self.px(2.0);
+        };
+        put("复制", Sign::Copy, Act::Copy(text.into()));
+        if let Some((id, name)) = turn { put(name, if name == "看图" { Sign::Pic } else { Sign::Code }, Act::Turn(id)); }
+    }
+    /// Why something isn't drawn.
+    fn why(&mut self, e: &str, x: f32, y: f32, w: f32) -> f32 {
+        let (t, l) = (self.w.tone, *self.w.look);
+        let r = Rich::one(self.w.p, format!("画不出来：{}", plain(e)), self.style(l.t4, false, false), t.warn, w, self.px(l.t4 * 1.6));
+        let h = r.high();
+        self.text([x, y], r, String::new(), "\n\n");
+        h
     }
     /// Stands for a picture that isn't here: it's on the net, or there's none.
     fn absent(&mut self, name: &str, src: &str, x: f32, y: f32, w: f32) -> f32 {
@@ -722,7 +859,7 @@ impl Chunk {
             let r = snap(&rich.text, r.start)..snap(&rich.text, r.end);
             if r.is_empty() { continue; }
             if r.start == 0 && !out.is_empty() { *out += lead; }
-            *out += &rich.text[r.clone()];
+            *out += &rich.said(r.clone());
             if r.end == rich.text.len() { *out += next; }
         }
     }

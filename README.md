@@ -4,7 +4,7 @@
 
 只支持 Linux 的 Wayland 会话。需要先安装 LiteMiyu，并且添加过模型（`litemiyu config`）。
 
-现在能做的：对话、查看每一步、停止、排队、撤回、编辑和重新运行、显示图片、切换模型和思考强度、切换预设、附加文件和图片、重新打开以前的会话、置顶、改名、删除、多选、按项目归类。
+现在能做的：对话、查看每一步、停止、排队、撤回、编辑和重新运行、显示图片、公式和 mermaid 图、切换模型和思考强度、切换预设、附加文件和图片、重新打开以前的会话、置顶、改名、删除、多选、按项目归类。
 
 git、后台命令和子代理的列表、设置界面还没有。界面只有中文。
 
@@ -21,6 +21,12 @@ cd packaging && makepkg -si
 ```sh
 cargo build --release
 target/release/litemiyu-desktop
+```
+
+公式和 mermaid 图由另一个小程序 `figures` 画，需要时才启动，8 秒没有新的就退出。要看到它们，再编译一次，把它放在 `litemiyu-desktop` 旁边：
+
+```sh
+cd figures && cargo build --release
 ```
 
 清气的多行输入框还在分支 `area` 上。合并以前，在 `.cargo/config.toml` 里写它所在的目录：

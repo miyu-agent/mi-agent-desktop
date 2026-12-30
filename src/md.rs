@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
-pub struct Mark { pub bold: bool, pub code: bool, pub gone: bool, /** Which of the links, from 1. */ pub link: u16 }
+pub struct Mark { pub bold: bool, pub code: bool, pub gone: bool, /** What's in it is a formula, in TeX. */ pub math: bool, /** Which of the links, from 1. */ pub link: u16 }
 /// A text with marks on parts of it, in order and without gaps.
 #[derive(Clone, PartialEq, Debug, Default, Hash)]
 pub struct Words { pub text: String, pub marks: Vec<(Range<usize>, Mark)>, pub links: Vec<String> }
@@ -28,8 +28,13 @@ impl Words {
 }
 #[derive(Clone, PartialEq, Debug, Hash)]
 pub enum Sign { Dot, Number(u32), Box(bool) }
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum Call { Note, Tip, Important, Warning, Caution }
+impl Call {
+    fn read(s: &str) -> Option<Call> { Some(match &*s.to_ascii_uppercase() { "NOTE" | "INFO" | "ABSTRACT" | "SUMMARY" | "QUOTE" | "EXAMPLE" | "TODO" => Call::Note, "TIP" | "HINT" | "SUCCESS" | "DONE" => Call::Tip, "IMPORTANT" | "QUESTION" | "HELP" => Call::Important, "WARNING" | "ATTENTION" => Call::Warning, "CAUTION" | "DANGER" | "ERROR" | "FAILURE" | "BUG" => Call::Caution, _ => return None }) }
+}
 #[derive(Clone, PartialEq, Debug, Hash)]
-pub enum Block { Title(u8, Words), Text(Words), Code { lang: String, text: String }, List(Vec<(Sign, Vec<Block>)>), /** Pictures that stand by themselves: what each is of, and where it is. */ Pics(Vec<(String, String)>), Quote(Vec<Block>), Table { head: Vec<Words>, rows: Vec<Vec<Words>>, /** Which columns are at the right. */ end: Vec<bool> }, Line }
+pub enum Block { Title(u8, Words), Text(Words), Code { lang: String, text: String, /** Its end has been written. */ done: bool }, /** A formula by itself, in TeX. */ Math { text: String, done: bool }, /** What's told apart from the rest: which sort it is, and its title. */ Call(Call, Words, Vec<Block>), /** What's only shown once it's unfolded. */ Fold(Words, Vec<Block>), /** What a sign in the text refers to. */ Foot(String, Words), List(Vec<(Sign, Vec<Block>)>), /** Pictures that stand by themselves: what each is of, and where it is. */ Pics(Vec<(String, String)>), Quote(Vec<Block>), Table { head: Vec<Words>, rows: Vec<Vec<Words>>, /** Which columns are at the right. */ end: Vec<bool> }, Line }
 
 fn indent(l: &str) -> usize { l.bytes().take_while(|b| *b == b' ' || *b == b'\t').map(|b| if b == b'\t' { 4 } else { 1 }).sum() }
 /// Without so many columns of space in front.
@@ -71,8 +76,19 @@ fn blocks(v: &[&str], deep: u8) -> Vec<Block> {
         if let Some((f, lang)) = fence(l) {
             let by = indent(l);
             let end = v[i + 1..].iter().position(|l| fence(l).is_some_and(|(g, r)| g.len() >= f.len() && g[..1] == f[..1] && r.is_empty())).map_or(v.len(), |n| i + 1 + n);
-            out.push(Block::Code { lang: lang.split([' ', ',', '{']).next().unwrap_or_default().into(), text: v[i + 1..end].iter().map(|l| cut(l, by)).collect::<Vec<_>>().join("\n") });
+            out.push(Block::Code { lang: lang.split([' ', ',', '{']).next().unwrap_or_default().into(), text: v[i + 1..end].iter().map(|l| cut(l, by)).collect::<Vec<_>>().join("\n"), done: end < v.len() });
             i = end + 1;
+            continue;
+        }
+        if let Some((text, n, done)) = math(&v[i..]) { out.push(Block::Math { text, done }); i += n; continue; }
+        if deep < DEEP && let Some((t, inner, n)) = fold(&v[i..]) { out.push(Block::Fold(words(&t), blocks(&inner.iter().map(|l| &**l).collect::<Vec<_>>(), deep + 1))); i += n; continue; }
+        if l.trim() == "</details>" { i += 1; continue; }
+        if l.trim_start().starts_with("<!--") { i += v[i..].iter().position(|l| l.contains("-->")).map_or(v.len() - i, |n| n + 1); continue; }
+        if let Some((name, t)) = foot(l) {
+            let n = v[i + 1..].iter().take_while(|l| indent(l) >= 2 && !l.trim().is_empty()).count();
+            let t = std::iter::once(t).chain(v[i + 1..=i + n].iter().map(|l| l.trim())).collect::<Vec<_>>().join("\n");
+            out.push(Block::Foot(name.into(), words(&t)));
+            i += n + 1;
             continue;
         }
         if let Some((n, t)) = title(l) { out.push(Block::Title(n, words(t))); i += 1; continue; }
@@ -80,7 +96,8 @@ fn blocks(v: &[&str], deep: u8) -> Vec<Block> {
         if l.trim_start().starts_with('>') && deep < DEEP {
             let n = v[i..].iter().take_while(|l| l.trim_start().starts_with('>')).count();
             let inner: Vec<&str> = v[i..i + n].iter().map(|l| { let t = &l.trim_start()[1..]; t.strip_prefix(' ').unwrap_or(t) }).collect();
-            out.push(Block::Quote(blocks(&inner, deep + 1)));
+            let call = inner[0].trim().strip_prefix("[!").and_then(|s| s.split_once(']')).and_then(|(k, t)| Some((Call::read(k)?, t.trim_start_matches(['+', '-']).trim())));
+            out.push(if let Some((k, t)) = call { Block::Call(k, words(t), blocks(&inner[1..], deep + 1)) } else { Block::Quote(blocks(&inner, deep + 1)) });
             i += n;
             continue;
         }
@@ -114,7 +131,7 @@ fn blocks(v: &[&str], deep: u8) -> Vec<Block> {
             continue;
         }
         let mut n = 1;
-        while let Some(l) = v.get(i + n) { if l.trim().is_empty() || fence(l).is_some() || title(l).is_some() || is_line(l) || l.trim_start().starts_with('>') && deep < DEEP || item(l).is_some() && deep < DEEP { break; } n += 1; }
+        while let Some(l) = v.get(i + n) { if l.trim().is_empty() || fence(l).is_some() || title(l).is_some() || is_line(l) || l.trim_start().starts_with('>') && deep < DEEP || item(l).is_some() && deep < DEEP || math(&v[i + n..]).is_some() || foot(l).is_some() || l.trim_start().starts_with("<details") || l.trim() == "</details>" { break; } n += 1; }
         // People who write Chinese and English alike break lines where they want them.
         let t = v[i..i + n].iter().map(|l| l.trim()).collect::<Vec<_>>().join("\n");
         out.push(pics(&t).map_or_else(|| Block::Text(words(&t)), Block::Pics));
@@ -123,6 +140,48 @@ fn blocks(v: &[&str], deep: u8) -> Vec<Block> {
     out
 }
 
+/// A formula that has its lines to itself, how many those are, and whether its end is there.
+fn math(v: &[&str]) -> Option<(String, usize, bool)> {
+    let t = v[0].trim();
+    for (a, z) in [("$$", "$$"), ("\\[", "\\]")] {
+        let Some(r) = t.strip_prefix(a) else { continue };
+        if let Some(n) = r.find(z) { return r[n + z.len()..].trim().is_empty().then(|| (r[..n].trim().to_owned(), 1, true)).filter(|r| !r.0.is_empty()); }
+        let mut all = vec![r];
+        for (i, l) in v[1..].iter().enumerate() {
+            if let Some(n) = l.find(z) { if !l[n + z.len()..].trim().is_empty() { return None; } all.push(&l[..n]); return Some((all.join("\n").trim().into(), i + 2, true)); }
+            // It would have ended by now.
+            if i > 200 || fence(l).is_some() { return None; }
+            all.push(l);
+        }
+        return Some((all.join("\n").trim().into(), v.len(), false));
+    }
+    // An environment stands for itself.
+    let name = t.strip_prefix("\\begin{")?.split_once('}')?.0;
+    if !["equation", "align", "gather", "aligned", "cases", "matrix", "pmatrix", "bmatrix", "array", "split", "multline"].contains(&name.trim_end_matches('*')) { return None; }
+    let end = format!("\\end{{{name}}}");
+    let n = v.iter().take(200).position(|l| l.trim().ends_with(&end));
+    let to = n.map_or(v.len(), |n| n + 1);
+    Some((v[..to].join("\n").trim().into(), to, n.is_some()))
+}
+/// What's in `<details>`: its title, the lines, and how many it takes.
+fn fold(v: &[&str]) -> Option<(String, Vec<String>, usize)> {
+    let first = v[0].trim_start().strip_prefix("<details")?;
+    let first = &first[first.find('>')? + 1..];
+    let (mut deep, mut n, mut all) = (1, 1, String::from(first));
+    for l in &v[1..] {
+        n += 1;
+        deep += l.matches("<details").count() as i32 - l.matches("</details>").count() as i32;
+        all.push('\n');
+        if deep <= 0 { all += l.split("</details>").next().unwrap_or_default(); break; }
+        all += l;
+    }
+    if n == 1 { all = all.replace("</details>", ""); }
+    let (t, rest) = match (all.find("<summary>"), all.find("</summary>")) { (Some(a), Some(z)) if a < z => (all[a + 9..z].trim().to_owned(), format!("{}{}", &all[..a], &all[z + 10..])), (Some(a), _) => (all[a + 9..].trim().to_owned(), String::new()), _ => (String::new(), all) };
+    Some((if t.is_empty() { "详情".into() } else { t }, rest.lines().map(Into::into).collect(), n))
+}
+fn foot(l: &str) -> Option<(&str, &str)> { let (n, t) = l.trim_start().strip_prefix("[^")?.split_once("]:")?; (!n.is_empty() && n.len() < 40 && !n.contains([' ', ']', '['])).then(|| (n, t.trim())) }
+/// A number, or a name, as it stands above the line.
+fn above(s: &str) -> String { if s.bytes().all(|b| b.is_ascii_digit()) { s.bytes().map(|b| ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'][(b - b'0') as usize]).collect() } else { format!("[{s}]") } }
 /// The pictures in a paragraph, if there's nothing else in it.
 fn pics(s: &str) -> Option<Vec<(String, String)>> {
     let (mut v, mut t) = (vec![], s.trim());
@@ -141,6 +200,7 @@ fn inline(s: &str, m: Mark, w: &mut Words, deep: u8) {
     while i < b.len() {
         let rest = &s[i..];
         match b[i] {
+            b'\\' | b'$' if !m.code && let Some((t, n)) = formula(s, i, &mut open) => { flush!(); w.push(t, Mark { math: true, ..m }); i += n; from = i; continue; }
             b'\\' if b.get(i + 1).is_some_and(u8::is_ascii_punctuation) => { flush!(); from = i + 1; i += 2; continue; }
             b'`' => {
                 let n = rest.bytes().take_while(|b| *b == b'`').count();
@@ -189,6 +249,7 @@ fn inline(s: &str, m: Mark, w: &mut Words, deep: u8) {
                 continue;
             }
             b'!' if b.get(i + 1) == Some(&b'[') && link(&rest[1..]).is_some() => { flush!(); i += 1; from = i; continue; }
+            b'[' if rest.starts_with("[^") && let Some(n) = rest.bytes().take(42).position(|b| b == b']').filter(|n| *n > 2 && !rest[..*n].contains(' ') && !rest[*n..].starts_with("](")) => { flush!(); w.push(&above(&rest[2..n]), m); i += n + 1; from = i; continue; }
             b'[' if m.link == 0 && deep < DEEP && closes > i => if let Some((name, to, n)) = link(rest) {
                 flush!();
                 w.links.push(to.into());
@@ -197,6 +258,13 @@ fn inline(s: &str, m: Mark, w: &mut Words, deep: u8) {
                 from = i;
                 continue;
             },
+            b'<' if deep < DEEP && let Some((n, o)) = tag(rest, &mut open) => {
+                flush!();
+                if let Some((inner, name)) = o { inline(inner, match name { "kbd" | "code" => Mark { code: true, ..m }, "b" | "strong" | "mark" => Mark { bold: true, ..m }, "s" | "del" => Mark { gone: true, ..m }, _ => m }, w, deep + 1); }
+                i += n;
+                from = i;
+                continue;
+            }
             b'<' if m.link == 0 => if let Some(n) = rest.find('>').filter(|n| is_far(&rest[1..*n]) && !rest[..*n].contains(' ')) { flush!(); address(&rest[1..n], m, w); i += n + 1; from = i; continue; } else if let Some(n) = ["<br>", "<br/>", "<br />"].iter().find(|t| rest.starts_with(**t)) { flush!(); w.push("\n", m); i += n.len(); from = i; continue; },
             b'h' if m.link == 0 && is_far(rest) && !s[..i].chars().next_back().is_some_and(char::is_alphanumeric) => {
                 let n = rest.find(|c: char| c.is_whitespace() || !c.is_ascii() || matches!(c, '<' | '>' | '"' | '`' | '|')).unwrap_or(rest.len());
@@ -213,6 +281,38 @@ fn inline(s: &str, m: Mark, w: &mut Words, deep: u8) {
         i += rest.chars().next().map_or(1, char::len_utf8);
     }
     flush!();
+}
+/// A formula within a line that begins at this byte, and how long it is with its signs. What only looks like one, as amounts of money do, isn't.
+fn formula<'a>(s: &'a str, i: usize, open: &mut Vec<(u8, usize)>) -> Option<(&'a str, usize)> {
+    let r = &s[i..];
+    if let Some(t) = r.strip_prefix("\\(") { if open.contains(&(b'(', 1)) { return None; } let Some(n) = t.find("\\)") else { open.push((b'(', 1)); return None }; return Some((t[..n].trim(), n + 4)).filter(|t| !t.0.is_empty()); }
+    if !r.starts_with('$') || open.contains(&(b'$', 1)) { return None; }
+    let k = if r.starts_with("$$") { 2 } else { 1 };
+    let t = &r[k..];
+    if k == 1 && t.starts_with(|c: char| c.is_whitespace()) { return None; }
+    let mut at = 0;
+    loop {
+        let Some(n) = t[at..].find('$') else { open.push((b'$', 1)); return None };
+        let n = at + n;
+        if t[..n].ends_with('\\') { at = n + 1; continue; }
+        if k == 2 { return (t[n..].starts_with("$$") && n > 0).then(|| (t[..n].trim(), n + 4)); }
+        let ends = !t[..n].ends_with(|c: char| c.is_whitespace()) && !t[n + 1..].starts_with(|c: char| c.is_ascii_digit());
+        // Only formulas have so little Chinese in them: `$5 和 $6` is none.
+        return (n > 0 && ends && !t[..n].contains("\n\n") && !t[..n].contains('`') && (t[..n].is_ascii() || t[..n].contains('\\'))).then(|| (&t[..n], n + 2));
+    }
+}
+/// A tag of HTML that says something about what's in it: how long all of it is, with what's in it and its name. One that's by itself is only left out.
+fn tag<'a>(s: &'a str, open: &mut Vec<(u8, usize)>) -> Option<(usize, Option<(&'a str, &'a str)>)> {
+    const KNOWN: [&str; 18] = ["kbd", "code", "b", "strong", "mark", "s", "del", "i", "em", "u", "ins", "sub", "sup", "span", "small", "p", "div", "center"];
+    let r = s[1..].strip_prefix('/').unwrap_or(&s[1..]);
+    let name = &r[..r.find(|c: char| !c.is_ascii_alphanumeric())?];
+    let which = KNOWN.iter().position(|k| *k == name)?;
+    let end = s.bytes().take(300).position(|b| b == b'>')? + 1;
+    if s.starts_with("</") { return Some((end, None)); }
+    let close = format!("</{name}>");
+    let n = if open.contains(&(b'<', which)) { None } else { s[end..].find(&close) };
+    if n.is_none() { open.push((b'<', which)); }
+    Some(n.map_or((end, None), |n| (end + n + close.len(), Some((&s[end..end + n], name)))))
 }
 fn is_far(s: &str) -> bool { ["https://", "http://"].iter().any(|p| s.strip_prefix(p).is_some_and(|r| r.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '['))) }
 fn address(u: &str, m: Mark, w: &mut Words) { w.links.push(u.into()); let link = w.links.len().min(u16::MAX as usize) as u16; w.push(u, Mark { link, ..m }); }
@@ -276,10 +376,10 @@ pub fn tint(lang: &str, s: &str) -> Vec<(Range<usize>, Tint)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn plain(w: &Words) -> String { w.marks.iter().map(|(r, m)| { let t = &w.text[r.clone()]; let t = if m.code { format!("`{t}`") } else { t.into() }; let t = if m.bold { format!("<b>{t}</b>") } else { t }; let t = if m.gone { format!("<s>{t}</s>") } else { t }; if m.link > 0 { format!("<{}|{t}>", w.links[m.link as usize - 1]) } else { t } }).collect() }
+    fn plain(w: &Words) -> String { w.marks.iter().map(|(r, m)| { let t = &w.text[r.clone()]; let t = if m.code { format!("`{t}`") } else if m.math { format!("${t}$") } else { t.into() }; let t = if m.bold { format!("<b>{t}</b>") } else { t }; let t = if m.gone { format!("<s>{t}</s>") } else { t }; if m.link > 0 { format!("<{}|{t}>", w.links[m.link as usize - 1]) } else { t } }).collect() }
     fn show(v: &[Block]) -> String {
         v.iter().map(|b| match b {
-            Block::Title(n, w) => format!("h{n} {}", plain(w)), Block::Text(w) => plain(w).replace('\n', "/"), Block::Code { lang, text } => format!("code {lang}: {}", text.replace('\n', "/")), Block::Line => "---".into(),
+            Block::Title(n, w) => format!("h{n} {}", plain(w)), Block::Text(w) => plain(w).replace('\n', "/"), Block::Code { lang, text, done } => format!("code {lang}: {}{}", text.replace('\n', "/"), if *done { "" } else { "…" }), Block::Math { text, done } => format!("math {}{}", text.replace('\n', "/"), if *done { "" } else { "…" }), Block::Call(k, t, b) => format!("{k:?} {}: {}", plain(t), show(b)), Block::Fold(t, b) => format!("fold {}: {}", plain(t), show(b)), Block::Foot(n, t) => format!("foot {n}: {}", plain(t)), Block::Line => "---".into(),
             Block::List(v) => format!("[{}]", v.iter().map(|(s, b)| format!("{} {}", match s { Sign::Dot => "-".into(), Sign::Number(n) => format!("{n}."), Sign::Box(on) => if *on { "x" } else { "o" }.into() }, show(b))).collect::<Vec<_>>().join("; ")),
             Block::Pics(v) => format!("pics {v:?}"),
             Block::Quote(b) => format!("> {}", show(b)), Block::Table { head, rows, end } => format!("table {} / {} {end:?}", head.iter().map(plain).collect::<Vec<_>>().join(","), rows.iter().map(|r| r.iter().map(plain).collect::<Vec<_>>().join(",")).collect::<Vec<_>>().join(" / ")),
@@ -295,9 +395,36 @@ mod tests {
         is("![图](a.png", "![图](a.png");
     }
     #[test]
+    fn formulas() {
+        is("能量 $E = mc^2$，还有 \\(a_1\\)。", "能量 $E = mc^2$，还有 $a_1$。");
+        // Money isn't one, and one that isn't closed stays as it is.
+        is("要 $5 和 $6", "要 $5 和 $6");
+        is("$5 to $10", "$5 to $10");
+        is("写到 $x^", "写到 $x^");
+        is("`$a$` \\$b$", "`$a$` $b$");
+        is("**粗 $x$**", "<b>粗 </b><b>$x$</b>");
+        is("前\n$$\n\\frac{a}{b}\n$$\n后", "前 | math \\frac{a}{b} | 后");
+        is("$$ x $$", "math x");
+        is("$$\nx +", "math x +…");
+        is("\\[\na\n\\]", "math a");
+        is("\\begin{cases}\na\n\\end{cases}", "math \\begin{cases}/a/\\end{cases}");
+        is("- 一\n\n  $$x$$", "[- 一 | math x]");
+    }
+    #[test]
+    fn what_else_there_is() {
+        is("> [!NOTE]\n> 一", "Note : 一");
+        is("> [!warning] 小心\n> - 一", "Warning 小心: [- 一]");
+        is("> [!哪种]\n> 一", "> [!哪种]/一");
+        is("<details>\n<summary>更多 `a`</summary>\n\n- 一\n\n</details>\n后", "fold 更多 `a`: [- 一] | 后");
+        is("<details><summary>还没", "fold 还没: ");
+        is("说法[^1]和[^a]\n\n[^1]: 出处 *x*\n  接着\n[^a]: 二", "说法¹和[a] | foot 1: 出处 <b>x</b>\n接着 | foot a: 二");
+        is("按 <kbd>Ctrl</kbd>，H<sub>2</sub>O，a < b > c <unknown>", "按 `Ctrl`，H2O，a < b > c <unknown>");
+        is("<!-- 看不见\n的 -->\n一", "一");
+    }
+    #[test]
     fn long_texts_take_no_time() {
         let from = std::time::Instant::now();
-        for (s, n) in [("**a ", 60_000), ("[a ", 60_000), ("`a``b ", 60_000), ("*a _b ", 60_000), ("a|b\n", 60_000)] { read(&s.repeat(n / s.len())); }
+        for (s, n) in [("**a ", 60_000), ("[a ", 60_000), ("`a``b ", 60_000), ("*a _b ", 60_000), ("a|b\n", 60_000), ("$a ", 60_000), ("$$\n", 60_000), ("\\(a ", 60_000), ("<b>", 60_000), ("<details>\n", 60_000), ("[^", 60_000)] { read(&s.repeat(n / s.len())); }
         assert!(from.elapsed().as_secs_f32() < 2.0, "{:?}", from.elapsed());
         assert_eq!(read("## 学习 C#\n\n# 一 ##"), [Block::Title(2, words("学习 C#")), Block::Title(1, words("一"))]);
     }
@@ -305,7 +432,7 @@ mod tests {
     fn blocks_are_told_apart() {
         is("## 顺序\n\n第一段\n接着\n\n---\n\n第二段", "h2 顺序 | 第一段/接着 | --- | 第二段");
         is("说明：\n```rust ignore\nfn a() {}\n\n  b\n```\n后面", "说明： | code rust: fn a() {}//  b | 后面");
-        is("```\n还没写完\nx", "code : 还没写完/x");
+        is("```\n还没写完\nx", "code : 还没写完/x…");
         is("> 一\n> 二\n三", "> 一/二 | 三");
         is("| a | b |\n|---|--:|\n| `x|y` | 2 |\n| 3 \\| 4 |\n完", "table a,b / `x|y`,2 / 3 | 4 [false, true] | 完");
         is("", "");
@@ -341,7 +468,7 @@ mod tests {
     fn any_part_of_an_answer_can_be_read() {
         let s = "# 一\n\n**重** `码` [链](http://a) ~~x~~\n\n- 甲\n  1. 乙\n\n| a | b |\n|---|---|\n| 1 | **2** |\n\n```rust\nlet s = 'a: \"é\\\"\"; // 注\n```\n> 引\n";
         for i in (0..=s.len()).filter(|i| s.is_char_boundary(*i)) {
-            fn check(v: &[Block]) { for b in v { match b { Block::Text(w) | Block::Title(_, w) => { let mut at = 0; for (r, _) in &w.marks { assert_eq!(r.start, at); at = r.end; } assert_eq!(at, w.text.len()); } Block::List(l) => l.iter().for_each(|i| check(&i.1)), Block::Quote(q) => check(q), Block::Code { lang, text } => { let mut at = 0; for (r, _) in tint(lang, text) { assert_eq!(r.start, at); at = r.end; } assert_eq!(at, text.len()); } _ => {} } } }
+            fn check(v: &[Block]) { for b in v { match b { Block::Text(w) | Block::Title(_, w) => { let mut at = 0; for (r, _) in &w.marks { assert_eq!(r.start, at); at = r.end; } assert_eq!(at, w.text.len()); } Block::List(l) => l.iter().for_each(|i| check(&i.1)), Block::Quote(q) | Block::Call(_, _, q) | Block::Fold(_, q) => check(q), Block::Code { lang, text, .. } => { let mut at = 0; for (r, _) in tint(lang, text) { assert_eq!(r.start, at); at = r.end; } assert_eq!(at, text.len()); } _ => {} } } }
             check(&read(&s[..i]));
         }
     }

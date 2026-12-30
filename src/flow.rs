@@ -13,7 +13,8 @@ use qingqi::window::Cursor;
 use crate::bend::{Bend, STEP, ease};
 use crate::look::{Look, Set, Tone, a};
 use crate::page::{self, Act, Chunk, Fold, Put, Way};
-use crate::pics::{Pics, Seen as Shows};
+use crate::figs::Figs;
+use crate::pics::{Pics, Seen as Shows, Shot};
 use crate::rich::Rich;
 use crate::signs::{Sign, Signs, TURN, TURNS};
 use crate::say;
@@ -49,7 +50,7 @@ const FLIGHT: f32 = 0.34;
 #[derive(Clone, PartialEq)]
 struct Of { w: f32, k: f32, look: Look, tone: Tone, set: Set }
 
-pub struct View<'a> { pub p: &'a mut Painter, pub k: f32, /** In points. */ pub rect: [f32; 4], pub look: &'a Look, pub tone: &'a Tone, pub set: &'a Set, pub signs: &'a Signs, pub pics: &'a Pics, /** Where the session is. */ pub dir: &'a std::path::Path, /** The last turn is still going on. */ pub busy: bool, /** It waits before it tries again. */ pub waits: bool, pub pointer: Option<(f32, f32)>, /** Something covers it from here on down, in points. */ pub floor: f32 }
+pub struct View<'a> { pub p: &'a mut Painter, pub k: f32, /** In points. */ pub rect: [f32; 4], pub look: &'a Look, pub tone: &'a Tone, pub set: &'a Set, pub signs: &'a Signs, pub pics: &'a Pics, pub figs: &'a Figs, /** Where the session is. */ pub dir: &'a std::path::Path, /** The last turn is still going on. */ pub busy: bool, /** It waits before it tries again. */ pub waits: bool, pub pointer: Option<(f32, f32)>, /** Something covers it from here on down, in points. */ pub floor: f32 }
 
 pub struct Flow {
     sheets: HashMap<u32, Sheet>, of: Option<Of>, epoch: u32, pub scroll: Scroll,
@@ -109,6 +110,8 @@ impl Flow {
 
     /// All of it is laid out again, as something it depends on has changed.
     pub fn renew(&mut self) { self.epoch += 1; }
+    /// Looks at everything again, though what's the same stays as it is.
+    pub fn again(&mut self) { for o in self.sheets.values_mut().filter_map(|s| s.of.as_mut()) { o.0 = u32::MAX; } }
     /// Follows the newest from now on: up to where the answer begins, or all the way.
     pub fn follow(&mut self, all: bool) { (self.stick, self.hold, self.fresh, self.up, self.trip) = (true, !all, false, false, None); }
     /// Goes to a turn.
@@ -173,7 +176,7 @@ impl Flow {
             let (new, old) = (want.iter().find(|w| w.0 == key).map(|w| w.1), folds.get(&key).map(|f| &f.0));
             new.or(old.map(|f| f.end())).is_some_and(|f| f > 0.0) || qingqi::design::motion() && old.is_some_and(|f| f.now() > 0.0)
         };
-        s.chunks = page::turn(&mut Way { p: v.p, k: v.k, w: self.of.as_ref().unwrap().w, look: v.look, tone: v.tone, set: v.set, pics: v.pics, dir: v.dir }, t, last, live, v.waits && last, shown, &old);
+        s.chunks = page::turn(&mut Way { p: v.p, k: v.k, w: self.of.as_ref().unwrap().w, look: v.look, tone: v.tone, set: v.set, pics: v.pics, figs: v.figs, dir: v.dir }, t, last, live, v.waits && last, shown, &old);
         s.of = of;
         for (key, to, long, new) in want { let f = self.folds.entry(key).or_insert_with(|| (Bend::new(if new { to } else { 0.0 }, long), false)); if f.0.end() != to { f.0.lasts(long); f.0.go(to); f.1 = self.stick; } }
         // What comes while someone looks on comes gently.
@@ -384,6 +387,7 @@ impl Flow {
                 Put::Text { at, ord, rich, soft, .. } => {
                     let from = v.p.quads.len();
                     rich.paint(v.p, s.x + at[0], s.y + at[1], of(*ord, rich.text.len()), v.tone.select);
+                    for (i, q) in rich.put.borrow().iter() { figure(v, &rich.things()[*i].fig.shot, *q, next); }
                     if *soft && up { let c = a(v.tone.ink, 0.9); for g in v.p.quads[from..].iter_mut().filter(|g| g.color[..3] == c[..3]) { g.color[3] = g.color[3].max(c[3]); } }
                 }
                 Put::Label { at, line, style, color, soft } => v.p.text(line, *style, s.x + at[0], s.y + at[1], bright(*v.tone, *soft, *color)),
@@ -422,6 +426,8 @@ impl Flow {
                 }
                 Put::Fill { at, round, color } => { let q = on(*at); v.p.rect([q[0].round(), q[1].round(), q[2].round().max(1.0), q[3].round().max(1.0)], *round, a(*color, color[3] as f32 / 255.0 * s.back)); }
                 Put::Sign { at, sign, color } => { let i = v.signs.get(*sign, at[2].round() as u32); v.p.picture(&i, on(*at), *color); }
+                // A diagram has no edge of its own.
+                Put::Shot { at, shot, round } if *round == 0.0 => figure(v, shot, on(*at), next),
                 Put::Shot { at, shot, round } => {
                     let q = on(*at);
                     // It's only made once it can be seen.
@@ -626,16 +632,27 @@ fn within(sel: Ends, turn: usize, ord: u64, len: usize) -> Range<usize> {
     if r.start > r.end { 0..0 } else { r }
 }
 
+/// Something that's drawn in the colours of the text, right on what's behind it. Until it's there nothing is.
+fn figure(v: &mut View, s: &Shot, q: [f32; 4], next: &mut Option<Duration>) {
+    if q[1] >= v.p.clip[3] || q[1] + q[3] <= v.p.clip[1] { return; }
+    match v.pics.see(s, q[2], q[3], 0.0) {
+        Shows::Here(i, f, _) => { if f < 1.0 { sooner(next, Duration::ZERO); } v.p.picture(&i, q, [255, 255, 255, (f * 255.0) as u8]); }
+        Shows::Waits(Some(i)) => v.p.picture(&i, q, [255; 4]),
+        Shows::Waits(None) => {}
+        Shows::Bad => { let n = (18.0 * v.k).min(q[2]).min(q[3]); let i = v.signs.get(Sign::Pic, n.round() as u32); v.p.picture(&i, [q[0], q[1], n, n], v.tone.faint); }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::look::{Shade, look, tone};
     use crate::talk::{End, File, Kind, State, Step};
 
-    struct Place { p: Painter, look: Look, tone: Tone, set: Set, signs: Signs, pics: Pics, dir: std::path::PathBuf, flow: Flow, w: f32, h: f32, busy: bool }
+    struct Place { p: Painter, look: Look, tone: Tone, set: Set, signs: Signs, pics: Pics, figs: Figs, dir: std::path::PathBuf, flow: Flow, w: f32, h: f32, busy: bool }
     impl Place {
-        fn new() -> Self { qingqi::design::set_motion(false); let set = Set::default(); Place { p: Painter::new("sans-serif"), look: look(set.nums, 1.0), tone: tone(&qingqi::theme::load(), Shade::Dark), set, signs: Signs::default(), pics: Pics::new(None), dir: "/".into(), flow: Flow::default(), w: 700.0, h: 400.0, busy: false } }
-        fn view(&mut self) -> (View<'_>, &mut Flow) { (View { p: &mut self.p, k: 1.0, rect: [0.0, 0.0, self.w, self.h], look: &self.look, tone: &self.tone, set: &self.set, signs: &self.signs, pics: &self.pics, dir: &self.dir, busy: self.busy, waits: false, pointer: None, floor: f32::MAX }, &mut self.flow) }
+        fn new() -> Self { qingqi::design::set_motion(false); let set = Set::default(); Place { p: Painter::new("sans-serif"), look: look(set.nums, 1.0), tone: tone(&qingqi::theme::load(), Shade::Dark), set, signs: Signs::default(), pics: Pics::new(None), figs: Figs::new(None), dir: "/".into(), flow: Flow::default(), w: 700.0, h: 400.0, busy: false } }
+        fn view(&mut self) -> (View<'_>, &mut Flow) { (View { p: &mut self.p, k: 1.0, rect: [0.0, 0.0, self.w, self.h], look: &self.look, tone: &self.tone, set: &self.set, signs: &self.signs, pics: &self.pics, figs: &self.figs, dir: &self.dir, busy: self.busy, waits: false, pointer: None, floor: f32::MAX }, &mut self.flow) }
         fn draw(&mut self, t: &[Turn]) -> Option<Duration> { self.p.begin(self.w, self.h); let (mut v, f) = self.view(); f.draw(&mut v, t) }
         fn calm(&mut self, t: &[Turn]) { for _ in 0..200 { if self.draw(t).is_none_or(|d| d > Duration::ZERO) { return; } } panic!("never calm") }
         fn copy(&mut self, t: &[Turn]) -> String { let (mut v, f) = self.view(); f.copy(&mut v, t) }

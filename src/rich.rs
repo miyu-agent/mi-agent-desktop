@@ -1,21 +1,29 @@
 //! Text with several styles in it, set in lines: where each part goes, what's under a point, and what's selected. All of it in pixels.
 
 use std::ops::Range;
+use std::rc::Rc;
 
 use qingqi::area::{across, lines};
 use qingqi::el::Color;
 use qingqi::font::Style;
 use qingqi::paint::Painter;
 
+use crate::figs::Fig;
+
 /// How a part of it looks. It goes on up to a byte of the text, from where the one before it ended.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Span { pub to: u32, pub style: Style, pub color: Color, /** Behind it, with some room at both ends, unless nothing would be seen of it. */ pub back: Color, pub under: bool, pub gone: bool, /** Which link it is, from 1. */ pub link: u16 }
-impl Span { pub fn new(to: usize, style: Style, color: Color) -> Self { Span { to: to as u32, style, color, back: [0; 4], under: false, gone: false, link: 0 } } }
+pub struct Span { pub to: u32, pub style: Style, pub color: Color, /** Behind it, with some room at both ends, unless nothing would be seen of it. */ pub back: Color, pub under: bool, pub gone: bool, /** Which link it is, from 1. */ pub link: u16, /** Which thing stands there instead of letters, from 1. */ pub thing: u16 }
+impl Span { pub fn new(to: usize, style: Style, color: Color) -> Self { Span { to: to as u32, style, color, back: [0; 4], under: false, gone: false, link: 0, thing: 0 } } }
 /// The height of a line, the room beside what has something behind it, and how round that is.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Set { pub high: f32, pub pad: f32, pub round: f32 }
 
-pub struct Rich { pub text: Box<str>, spans: Vec<Span>, /** The first byte of each line, and the one after its last. */ rows: Vec<(u32, u32)>, set: Set, /** Of the widest line. */ pub wide: f32, /** Where links were painted, from its corner: a line, from where to where, and which. */ links: std::cell::RefCell<Vec<(usize, f32, f32, u16)>> }
+/// Something in a line that isn't text, as a formula: how wide it is, and how far it reaches above and below what letters stand on. The text has `THING` in its place, and `said` is what's copied.
+#[derive(Clone, Debug)]
+pub struct Thing { pub fig: Rc<Fig>, pub w: f32, pub up: f32, pub down: f32, pub said: Box<str> }
+pub const THING: char = '\u{fffc}';
+
+pub struct Rich { pub text: Box<str>, spans: Vec<Span>, /** The first byte of each line, and the one after its last. */ rows: Vec<(u32, u32)>, set: Set, things: Vec<Thing>, /** Where each line begins, how high it is and where its letters stand, if there's one that's higher than the others. */ tall: Vec<(f32, f32, f32)>, /** Where things were painted. */ pub put: std::cell::RefCell<Vec<(usize, [f32; 4])>>, /** Of the widest line. */ pub wide: f32, /** Where links were painted, from its corner: a line, from where to where, and which. */ links: std::cell::RefCell<Vec<(usize, f32, f32, u16)>> }
 
 /// Text without what can't be seen: colours of a terminal, and other such signs. What a carriage return wrote over isn't there any more. Tabs are spaces.
 pub fn plain(s: &str) -> String {
@@ -42,8 +50,9 @@ pub fn plain(s: &str) -> String {
 
 impl Rich {
     /// Sets it into lines that are at most this wide.
-    pub fn new(p: &mut Painter, text: String, spans: Vec<Span>, room: f32, set: Set) -> Self {
-        let mut r = Rich { text: text.into(), spans, rows: vec![], set, wide: 0.0, links: Default::default() };
+    pub fn new(p: &mut Painter, text: String, spans: Vec<Span>, room: f32, set: Set) -> Self { Rich::with(p, text, spans, vec![], room, set) }
+    pub fn with(p: &mut Painter, text: String, spans: Vec<Span>, things: Vec<Thing>, room: f32, set: Set) -> Self {
+        let mut r = Rich { text: text.into(), spans, rows: vec![], set, things, tall: vec![], put: Default::default(), wide: 0.0, links: Default::default() };
         let (mut at, mut stops, mut g) = (0, vec![], vec![]);
         for line in r.text.split('\n') {
             stops.clear();
@@ -51,6 +60,7 @@ impl Rich {
             let mut x = 0.0;
             for (part, s) in parts(&r.spans, at..end) {
                 g.clear();
+                if let Some(t) = r.thing(&s) { stops.push(((part.start - at) as u32, x)); x += t.w; continue; }
                 let pad = if s.back[3] > 0 { r.set.pad } else { 0.0 };
                 let wide = p.fonts.shape(&r.text[part.clone()], s.style, &mut g);
                 // Letters written from right to left come in another order.
@@ -66,12 +76,41 @@ impl Rich {
             for (i, a) in v.iter().enumerate() { r.wide = r.wide.max((v.get(i + 1).map_or(x, |b| far(*b)) - far(*a)).min(room)); }
             at = end + 1;
         }
+        r.rise(p);
         r
     }
+    fn thing(&self, s: &Span) -> Option<&Thing> { self.things.get((s.thing as usize).checked_sub(1)?) }
+    /// Makes room for things that are higher than a line.
+    fn rise(&mut self, p: &mut Painter) {
+        let Some(first) = self.spans.first().filter(|_| !self.things.is_empty()) else { return };
+        let (up, tall) = p.fonts.line(first.style);
+        let (high, base) = (self.set.high, up + (self.set.high - tall) / 2.0);
+        // Two that are high still don't touch.
+        let gap = high * 0.08;
+        let mut y = 0.0;
+        let v: Vec<_> = self.rows.iter().map(|(a, b)| {
+            let (mut above, mut below) = (base, high - base);
+            for (_, s) in parts(&self.spans, *a as usize..*b as usize) { if let Some(t) = self.thing(&s) { if t.up + gap > above { above = t.up + gap; } if t.down + gap > below { below = t.down + gap; } } }
+            let r = (y, (above + below).round(), above);
+            y += r.1;
+            r
+        }).collect();
+        if v.iter().any(|r| r.1 > high.round()) { self.tall = v; }
+    }
+    /// Where a line begins, how high it is, and where its letters stand in it if that's its own.
+    fn row(&self, n: usize) -> (f32, f32, Option<f32>) { self.tall.get(n).map_or((n as f32 * self.set.high, self.set.high, None), |r| (r.0, r.1, Some(r.2))) }
+    /// The line at a height, which may be past the last.
+    fn line_at(&self, y: f32) -> usize { if self.tall.is_empty() { (y / self.set.high).max(0.0) as usize } else { self.tall.partition_point(|r| r.0 + r.1 <= y) } }
+    /// What some of it is when it's copied.
+    pub fn said(&self, r: Range<usize>) -> String {
+        if self.things.is_empty() { return self.text[r].into(); }
+        parts(&self.spans, r).map(|(r, s)| self.thing(&s).map_or(&self.text[r], |t| &t.said)).collect()
+    }
+    pub fn things(&self) -> &[Thing] { &self.things }
     /// All in one style.
     pub fn one(p: &mut Painter, text: String, style: Style, color: Color, room: f32, high: f32) -> Self { let n = text.len(); Rich::new(p, text, vec![Span::new(n, style, color)], room, Set { high, pad: 0.0, round: 0.0 }) }
     pub fn rows(&self) -> usize { self.rows.len() }
-    pub fn high(&self) -> f32 { self.rows.len() as f32 * self.set.high }
+    pub fn high(&self) -> f32 { self.tall.last().map_or(self.rows.len() as f32 * self.set.high, |r| r.0 + r.1) }
     pub fn line(&self) -> f32 { self.set.high }
     /// Where a line begins in the text.
     pub fn begins(&self, n: usize) -> usize { self.rows[n].0 as usize }
@@ -81,16 +120,24 @@ impl Rich {
         let Some(first) = self.spans.first() else { return };
         let (up, tall) = p.fonts.line(first.style);
         let high = self.set.high;
-        let (a, z) = (((p.clip[1] - y) / high).floor().max(0.0) as usize, ((p.clip[3] - y) / high).ceil().max(0.0) as usize);
+        let (a, z) = (self.line_at(p.clip[1] - y), self.line_at(p.clip[3] - y) + 1);
         self.links.borrow_mut().clear();
+        self.put.borrow_mut().clear();
         for n in a..z.min(self.rows.len()) {
             let (from, to) = (self.rows[n].0 as usize, self.rows[n].1 as usize);
-            let (top, end) = ((y + n as f32 * high).round(), (y + (n + 1) as f32 * high).round());
-            let base = top + up + (high - tall) / 2.0;
+            let q = self.row(n);
+            let (top, end) = ((y + q.0).round(), (y + q.0 + q.1).round());
+            let base = top + q.2.unwrap_or(up + (high - tall) / 2.0);
             let mut at = x;
             let mut lit: Option<(f32, f32)> = None;
             let mut later = vec![];
             for (r, s) in parts(&self.spans, from..to) {
+                if let Some(t) = self.thing(&s) {
+                    if sel.start < r.end && sel.end > r.start { lit = Some((lit.map_or(at, |l| l.0), at + t.w)); }
+                    self.put.borrow_mut().push((s.thing as usize - 1, [at.round(), (base - t.up).round(), t.w.round(), (t.up + t.down).round()]));
+                    at += t.w;
+                    continue;
+                }
                 let l = p.line(&self.text[r.clone()], s.style);
                 let pad = if s.back[3] > 0 { self.set.pad } else { 0.0 };
                 if pad > 0.0 { p.rect([at.round(), (base - up - high * 0.03).round(), (l.width + pad * 2.0).round(), (tall + high * 0.06).round()], self.set.round, s.back); }
@@ -119,17 +166,18 @@ impl Rich {
     /// Whether a point from its corner is on it, and on which link of those that were painted, or 0.
     pub fn on(&self, x: f32, y: f32) -> Option<u16> {
         if x < -2.0 || x > self.wide + 2.0 || y < 0.0 || y >= self.high() { return None; }
-        let n = (y / self.set.high) as usize;
+        let n = self.line_at(y);
         Some(self.links.borrow().iter().find(|l| l.0 == n && x >= l.1 && x < l.2).map_or(0, |l| l.3))
     }
     /// The byte nearest to a point from its corner, and the link that's right there.
     pub fn at(&self, p: &mut Painter, x: f32, y: f32) -> (usize, u16) {
         if self.rows.is_empty() { return (0, 0); }
-        let n = ((y / self.set.high).max(0.0) as usize).min(self.rows.len() - 1);
+        let n = self.line_at(y).min(self.rows.len() - 1);
         let (from, to) = (self.rows[n].0 as usize, self.rows[n].1 as usize);
         let inside = y >= 0.0 && y < self.high();
         let (mut at, mut best, mut link) = (0.0, (f32::MAX, from), 0);
         for (r, s) in parts(&self.spans, from..to) {
+            if let Some(t) = self.thing(&s) { for (b, gx) in [(r.start, at), (r.end, at + t.w)] { let d = (gx - x).abs(); if d < best.0 { best = (d, b); } } at += t.w; continue; }
             let l = p.line(&self.text[r.clone()], s.style);
             let pad = if s.back[3] > 0 { self.set.pad } else { 0.0 };
             if inside && x >= at && x < at + l.width + pad * 2.0 { link = s.link; }
@@ -172,6 +220,22 @@ mod tests {
         // Whatever is hit is a place between letters, and the link only where it is.
         for y in 0..5 { for x in 0..24 { let (b, _) = r.at(&mut p, x as f32 * 5.0, y as f32 * 22.0 + 3.0); assert!(s.is_char_boundary(b)); } }
         assert_eq!((r.at(&mut p, 50.0, 5.0).1, r.at(&mut p, 2.0, 5.0), r.at(&mut p, 300.0, 1000.0).0), (1, (0, 0), s.len()));
+    }
+    #[test]
+    fn things_in_a_line_have_room() {
+        let mut p = painter();
+        let s = format!("一二{THING}三四五六七八九");
+        let shot = Rc::new(crate::pics::Shot { id: 1, file: "/f.svg".into(), w: 1, h: 1, any: true });
+        let thing = Thing { fig: Rc::new(Fig { shot, w: 1.0, h: 1.0, down: 0.0 }), w: 40.0, up: 30.0, down: 12.0, said: "$x$".into() };
+        let v = vec![Span::new(6, PLAIN, INK), Span { thing: 1, ..Span::new(9, PLAIN, INK) }, Span::new(s.len(), PLAIN, INK)];
+        let r = Rich::with(&mut p, s.clone(), v, vec![thing], 100.0, Set { high: 22.0, pad: 0.0, round: 0.0 });
+        // Only its own line is higher.
+        assert!(r.rows() == 2 && r.high() > 22.0 + 42.0 && r.high() < 22.0 + 52.0, "{} {}", r.rows(), r.high());
+        r.paint(&mut p, 0.0, 0.0, 0..s.len(), INK);
+        let q = r.put.borrow()[0].1;
+        assert!(q[2..] == [40.0, 42.0] && q[1] >= 0.0 && q[1] + q[3] <= r.high() - 22.0 + 0.5, "{q:?}");
+        assert_eq!((r.at(&mut p, q[0] + 5.0, 20.0).0, r.at(&mut p, q[0] + 35.0, 20.0).0, r.at(&mut p, 0.0, r.high() - 5.0).0 > 9), (6, 9, true));
+        assert_eq!((r.said(0..s.len()), r.said(3..9)), ("一二$x$三四五六七八九".into(), "二$x$".into()));
     }
     #[test]
     fn where_lines_begin() {

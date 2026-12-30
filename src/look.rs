@@ -28,6 +28,7 @@ keys! {
     thumb = "thumbnail-height", 0.0, 1000.0, 120.0, "时间线里的图片，没有点开时最高多少，0 为不显示";
     sent = "sent-picture-height", 40.0, 2000.0, 200.0, "发送的图片最高多少";
     picture = "picture-height", 40.0, 4000.0, 420.0, "回答里和点开以后的图片最高多少";
+    diagram = "diagram-height", 60.0, 4000.0, 600.0, "回答里的 mermaid 图最高多少，更高的缩小显示";
     composer = "composer-height", 60.0, 1000.0, 220.0, "输入框最高多少";
     fold = "fold-ms", 0.0, 2000.0, 360.0, "步骤收起和展开的时间，毫秒";
     frames = "answer-frames", 5.0, 240.0, 60.0, "回答逐步显示时每秒最多画几次";
@@ -111,6 +112,8 @@ pub struct Tone {
 }
 
 pub fn a(c: Color, by: f32) -> Color { [c[0], c[1], c[2], (by * 255.0).round() as u8] }
+/// What's seen of one over the other.
+pub fn over(a: Color, b: Color) -> Color { mix([a[0], a[1], a[2], 255], [b[0], b[1], b[2], 255], b[3] as f32 / 255.0) }
 pub fn mix(a: Color, b: Color, t: f32) -> Color { std::array::from_fn(|i| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * t).round() as u8) }
 fn light(c: Color) -> f32 { let f = |v: u8| { let v = v as f32 / 255.0; if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } }; 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]) }
 pub fn contrast(a: Color, b: Color) -> f32 { let (a, b) = (light(a), light(b)); (a.max(b) + 0.05) / (a.min(b) + 0.05) }
