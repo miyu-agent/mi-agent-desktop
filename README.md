@@ -29,7 +29,7 @@ qingqi-core = { path = "…/qingqi/crates/core" }
 |---|---|
 | Enter | 发送。AI 正在回答时先排队 |
 | Shift+Enter | 换行 |
-| Esc 两次 | 停止回答，排队的消息放回输入框 |
+| Esc 两次 | 中断回答，排队的消息放回输入框 |
 | `/` | 列出命令 |
 | Ctrl+N | 新建会话 |
 | Ctrl+K | 全部会话，可以搜索 |
