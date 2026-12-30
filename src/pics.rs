@@ -75,6 +75,8 @@ fn is_turned(b: &[u8]) -> bool {
     let Some(at) = four(4) else { return false };
     (0..two(at).unwrap_or(0) as usize).find_map(|n| { let e = at + 2 + n * 12; (two(e)? == 0x112).then(|| two(e + 8))? }).is_some_and(|v| (5..=8).contains(&v))
 }
+/// The picture in a file, as it is now. It's read for that, so a thread of its own is to ask.
+pub fn shot(p: &Path) -> Option<Shot> { let id = stamp(p); if id == 0 { None } else { look(p, id) } }
 fn look(p: &Path, id: u64) -> Option<Shot> {
     let mut b = vec![];
     std::fs::File::open(p).ok()?.take(1 << 20).read_to_end(&mut b).ok()?;
@@ -163,12 +165,14 @@ pub fn tidy() {
     for e in std::fs::read_dir(folder()).into_iter().flatten().flatten() { if old(&e.path()) { std::fs::remove_file(e.path()).ok(); } }
 }
 /// Keeps a picture that's only in memory in a file, which only the user can read.
-pub fn keep(b: &[u8]) -> Option<PathBuf> {
+pub fn keep(b: &[u8]) -> Option<PathBuf> { keep_as(b, "") }
+/// The same for one that was called so. What it is, is then known without looking into it for those kinds that can't be told.
+pub fn keep_as(b: &[u8], name: &str) -> Option<PathBuf> {
     use std::io::Write;
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     let mut h = DefaultHasher::new();
     b.hash(&mut h);
-    let end = match picture(b) { Some((k, ..)) => &k["image/".len()..], None if String::from_utf8_lossy(&b[..b.len().min(4096)]).contains("<svg") => "svg", None => return None };
+    let end = match picture(b) { Some((k, ..)) => &k["image/".len()..], None if String::from_utf8_lossy(&b[..b.len().min(4096)]).contains("<svg") => "svg", None => ["bmp", "avif", "ico", "jxl", "svgz"].into_iter().find(|e| b.len() > 200 && name.to_lowercase().ends_with(&format!(".{e}")))? };
     let d = folder();
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&d).ok()?;
     let p = d.join(format!("{:016x}.{end}", h.finish()));

@@ -15,6 +15,7 @@ use crate::look::{Look, Nums, Set, Tone, a, mix, over};
 use crate::md::{self, Block, Tint};
 use crate::pics::{Net, Pics, Shot, is_far};
 use crate::rich::{self, THING, Thing, Rich, Span, plain};
+use crate::sides::{FILES, PICS, Row, Seen, rows};
 use crate::signs::Sign;
 use crate::say::{self, SEP};
 use crate::git::How;
@@ -46,6 +47,8 @@ pub enum Put {
     Clock { at: [f32; 2], since: Instant, tail: String, style: Style, color: Color },
     /// The newest lines of something that's still being written. They move up as others come.
     Roll { at: [f32; 4], id: u64, rich: Rich },
+    /// The numbers of lines, which end at `at` across and begin there from above. For each: the row it's on, the number, and the line it is in the file as it is now, which is `file` unless it's what is being read.
+    Gutter { at: [f32; 2], high: f32, rows: usize, lines: Vec<(u32, u32, u32)>, file: Option<Rc<std::path::Path>>, style: Style, color: Color },
     /// Text in a place that scrolls. Which one it is outlasts what's laid out.
     Pane { at: [f32; 4], id: u64, ord: u64, rich: Rich },
 }
@@ -69,7 +72,7 @@ fn has_out(s: &Step, n: &Nums) -> bool { n.outs >= 1.0 && s.kind == Kind::Comman
 fn shows(s: &Step) -> bool { !s.pics.is_empty() && s.state == State::Done }
 /// Others may still follow these steps.
 pub fn goes_on(t: &Turn, part: usize, live: bool) -> bool { live && part + 1 == t.parts.len() || matches!(&t.parts[part], Part::Steps { v, .. } if v.iter().any(Step::is_on)) }
-pub struct Chunk { of: u64, /** Which part of the turn it's of. */ pub part: u32, /** Which of that part's. */ pub sub: u32, pub h: f32, pub puts: Vec<Put>, pub hits: Vec<Hit>, pub fold: Fold, /** Where the links of its texts lead to, with the text's number. */ links: Vec<(u64, Box<str>)>, /** An answer begins with it. */ pub answer: bool }
+pub struct Chunk { of: u64, /** Which part of the turn it's of. */ pub part: u32, /** Which of that part's. */ pub sub: u32, pub h: f32, pub puts: Vec<Put>, pub hits: Vec<Hit>, pub fold: Fold, /** Where the links of its texts lead to, with the text's number. */ links: Vec<(u64, Box<str>)>, /** An answer begins with it. */ pub answer: bool, /** It's a title, and an address calls it that. */ pub title: Option<Box<str>> }
 
 /// Everything that how things are laid out depends on.
 pub struct Way<'a> { /** They're only to be read: nothing can be taken back or asked again. */ pub plain: bool, pub p: &'a mut Painter, /** Pixels per point. */ pub k: f32, /** In pixels. */ pub w: f32, pub look: &'a Look, pub tone: &'a Tone, pub set: &'a Set, pub pics: &'a Pics, pub figs: &'a Figs, /** Where the session is. */ pub dir: &'a std::path::Path }
@@ -126,7 +129,7 @@ pub fn turn(w: &mut Way, t: &Turn, last: bool, live: bool, waits: bool, shown: i
         let same = |c: &Rc<Chunk>| c.of == of && c.part == part;
         let i = if old.get(next).is_some_and(same) { Some(next) } else { old.iter().position(same) };
         if let Some(i) = i && old[i].sub == sub { next = i + 1; out.push(old[i].clone()); return; }
-        let mut pen = Pen { w, c: Chunk { of, part, sub, h: 0.0, puts: vec![], hits: vec![], fold, links: vec![], answer: false }, ord: (part as u64) << 40 | (sub as u64) << 20 };
+        let mut pen = Pen { w, c: Chunk { of, part, sub, h: 0.0, puts: vec![], hits: vec![], fold, links: vec![], answer: false, title: None }, ord: (part as u64) << 40 | (sub as u64) << 20 };
         f(&mut pen);
         out.push(Rc::new(pen.c));
     };
@@ -651,7 +654,7 @@ impl Pen<'_, '_> {
         let how = f.change.as_ref().map(|c| c.how);
         // It's opened, or if there's more to how it has changed, that's shown.
         let diff = f.change.as_ref().is_some_and(|c| c.lines.is_some_and(|l| l != (0, 0)));
-        let act = if diff && (gone || how != Some(How::New) && !crate::panel::is_other(&f.path)) { Act::Diff(Some(n as u32)) } else { Act::File(f.path.clone()) };
+        let act = if diff && (gone || how != Some(How::New) && !crate::leaf::is_other(&f.path)) { Act::Diff(Some(n as u32)) } else { Act::File(f.path.clone()) };
         let hint = match &act { Act::Diff(_) => "看差异", _ => "打开" };
         if !gone || diff { self.c.hits.push(Hit { at: [0.0, y, w, high], act, hint, sign: None, over: t.over, round: self.px(l.r12), shy: false }); }
         let i = self.px(18.0);
@@ -692,6 +695,7 @@ impl Pen<'_, '_> {
 
     fn answer(&mut self, b: &Block, first: bool, last: bool) {
         self.c.answer = first;
+        if let Block::Title(_, w) = b { self.c.title = Some(crate::paths::slug(&w.text).into()); }
         // Above a title there's more room than below what's before it.
         let above = if first { 0.0 } else { match b { Block::Title(1..=2, _) => 9.0, Block::Title(..) => 7.0, _ => 0.0 } };
         let y = self.px(above);
@@ -854,19 +858,30 @@ impl Pen<'_, '_> {
                 h
             }
             Block::Code { lang, text, .. } if lang == "diff" || lang == "patch" || lang.starts_with(md::PATCH) => self.patch(lang, text, x, y, w),
+            Block::Code { lang, text, .. } if lang.starts_with(PICS) => self.pictures(&rows(text), x, y, w),
+            Block::Code { lang, text, .. } if lang.starts_with(FILES) => self.others(&rows(text), x, y, w),
             Block::Code { lang, text, done } => {
+                let (lang, lined) = lang.strip_prefix(md::LINED).map_or((&**lang, false), |l| (l, true));
                 let (head, px, st) = (self.px(38.0), self.px(16.0), self.style(l.t3, false, true));
                 let s = plain(text);
                 let shown = s.clone();
                 let f = mix(t.ink, t.accent, 0.45);
                 let spans = if s.len() > MOST { vec![Span::new(s.len(), st, t.ink)] } else { md::tint(lang, &s).into_iter().map(|(r, c)| Span::new(r.end, st, match c { Tint::Plain => t.ink, Tint::Word => t.link, Tint::Text => t.ok, Tint::Number => t.warn, Tint::Note => t.faint, Tint::Call => f })).collect() };
-                let r = Rich::new(self.w.p, s, spans, w - px * 2.0, rich::Set { high: self.px(l.t3 * 1.62), pad: 0.0, round: 0.0 });
+                let all = if lined { s.split('\n').count() } else { 0 };
+                let gutter = if lined { self.wide(&"0".repeat(all.to_string().len().max(2)), st) + self.px(6.0) } else { 0.0 };
+                let r = Rich::new(self.w.p, s, spans, w - px * 2.0 - gutter, rich::Set { high: self.px(l.t3 * 1.62), pad: 0.0, round: 0.0 });
                 // A diagram that can't be drawn says why, and one that is can be seen again.
                 let now = if is_diagram(b) && *done { Some(self.w.figs.get(Draws::Diagram, text, self.w.drawn())) } else { None };
                 let n = self.c.puts.len();
                 let mut h = head + self.px(2.0) + r.high();
+                if lined {
+                    // A line that's too long goes on in another row, without a number.
+                    let (mut lines, mut n) = (vec![(0, 1, 1)], 1);
+                    for i in 1..r.rows() { if r.text.as_bytes()[r.begins(i) - 1] == b'\n' { n += 1; lines.push((i as u32, n, n)); } }
+                    self.c.puts.push(Put::Gutter { at: [x + px + gutter - self.px(14.0), y + head + self.px(2.0)], high: r.line(), rows: r.rows(), lines, file: None, style: st, color: t.faint });
+                }
                 self.top(lang, &shown, x, y, w, matches!(now, Some(Now::Here(_))).then(|| (hash(b), "看图")));
-                self.text([x + px, y + head + self.px(2.0)], r, String::new(), "\n\n");
+                self.text([x + px + gutter, y + head + self.px(2.0)], r, String::new(), "\n\n");
                 if let Some(Now::Bad(e)) = &now { h += self.px(6.0); h += self.why(e, x + px, y + h, w - px * 2.0); }
                 h += self.px(14.0);
                 self.c.puts.insert(n, Put::Fill { at: [x, y, w, h], round: self.px(l.r14), color: t.code });
@@ -890,10 +905,11 @@ impl Pen<'_, '_> {
         let shown = s.clone();
         let s = s.trim_end_matches('\n').to_owned();
         // The number of each line: the one it has now, or had.
-        let mut lines: Vec<(usize, char, Option<u32>)> = vec![];
-        let (mut at, mut old, mut new) = (0, None, None);
+        let mut lines: Vec<(usize, char, Option<u32>, u32)> = vec![];
+        let (mut at, mut old, mut new) = (0, None, None::<u32>);
         for p in s.split('\n') {
             let c = p.chars().next().unwrap_or(' ');
+            let now = new.unwrap_or(1);
             let n = if let Some(h) = p.strip_prefix("@@ -") {
                 let one = |s: Option<&str>| s.and_then(|s| s.split([',', ' ']).next()?.parse::<u32>().ok());
                 (old, new) = (one(Some(h)), one(h.split_once(" +").map(|h| h.1)));
@@ -902,7 +918,7 @@ impl Pen<'_, '_> {
                 let up = |n: &mut Option<u32>| { let v = *n; if let Some(n) = n { *n += 1; } v };
                 match c { '-' => up(&mut old), '+' => up(&mut new), '\\' => None, _ => { up(&mut old); up(&mut new) } }
             };
-            lines.push((at, if p.starts_with("@@") { '@' } else if p.starts_with("+++ ") || p.starts_with("--- ") { ' ' } else { c }, n));
+            lines.push((at, if p.starts_with("@@") { '@' } else if p.starts_with("+++ ") || p.starts_with("--- ") { ' ' } else { c }, n, now.max(1)));
             at += p.len() + 1;
         }
         let most = lines.iter().filter_map(|l| l.2).max();
@@ -916,35 +932,121 @@ impl Pen<'_, '_> {
         // One ground for all lines beside each other that are of the same sort.
         let mut run: Option<(char, usize, usize)> = None;
         let mut grounds = vec![];
-        let mut k = 0;
+        let (mut k, mut numbers) = (0, vec![]);
         for n in 0..r.rows() {
             let b = r.begins(n);
             while k + 1 < lines.len() && lines[k + 1].0 <= b { k += 1; }
-            if lines[k].0 == b && let Some(v) = lines[k].2 {
-                let v = v.to_string();
-                let q = self.wide(&v, st);
-                self.label(&v, st, t.faint, x + px + gutter - self.px(12.0) - q, top + n as f32 * high, high, f32::MAX);
-            }
+            if lines[k].0 == b && let Some(v) = lines[k].2 { numbers.push((n as u32, v, lines[k].3)); }
             let c = lines[k].1;
             match &mut run { Some(u) if u.0 == c => u.2 = n + 1, _ => { grounds.extend(run.take()); run = Some((c, n, n + 1)); } }
         }
         grounds.extend(run);
-        let labels = self.c.puts.iter().rposition(|p| matches!(p, Put::Fill { .. })).unwrap_or(0) + 1;
         let fills: Vec<Put> = grounds.into_iter().filter_map(|(c, i, z)| Some(Put::Fill { at: [x, (top + i as f32 * high).round(), w, ((z - i) as f32 * high).round()], round: 0.0, color: match c { '+' => a(t.ok, 0.13), '-' => a(t.bad, 0.13), _ => return None } })).collect();
-        self.c.puts.splice(labels..labels, fills);
+        self.c.puts.extend(fills);
+        let rows = r.rows();
         let mut v = lang.split('\u{1f}').skip(1);
         let (name, add, del) = (v.next().unwrap_or_default().to_owned(), v.next().unwrap_or_default().to_owned(), v.next().unwrap_or_default().to_owned());
+        let file: Option<Rc<std::path::Path>> = v.next().filter(|p| !p.is_empty()).map(|p| std::path::Path::new(p).into());
+        if !numbers.is_empty() { self.c.puts.push(Put::Gutter { at: [x + px + gutter - self.px(12.0), top], high, rows, lines: numbers, file: file.clone(), style: st, color: t.faint }); }
         self.top("", &shown, x, y, w, None);
         let end = x + w - self.px(76.0);
         let nums = [(format!("+{add}"), t.ok, &add), (format!("−{del}"), t.bad, &del)];
         let room: f32 = nums.iter().filter(|n| !n.2.is_empty()).map(|n| self.wide(&n.0, small) + self.px(8.0)).sum();
         let name = if lang.contains('\u{1f}') { name } else { lang.into() };
-        let name = self.cut(&name, small, (end - x - px - room).max(self.px(40.0)), Cut::Path);
+        // It's known by its logo, and can be opened from here.
+        let i = if lang.contains('\u{1f}') && !name.is_empty() { self.logo(std::path::Path::new(name.rsplit(" → ").next().unwrap_or(&name)), 15.0, x + px, y, self.px(38.0), false); self.px(22.0) } else { 0.0 };
+        let name = self.cut(&name, small, (end - x - px - i - room).max(self.px(40.0)), Cut::Path);
+        if let Some(p) = file.filter(|_| i > 0.0) { let (b, wide) = (self.px(28.0), self.wide(&name, small)); self.c.hits.push(Hit { at: [x + px - self.px(6.0), y + self.px(5.0), i + wide + self.px(12.0), b], act: Act::File(p.to_path_buf()), hint: "打开这个文件", sign: None, over: t.over, round: self.px(l.r6), shy: false }); }
+        let x = x + i;
         let mut at = x + px + self.label(&name, small, if lang.contains('\u{1f}') { t.ink } else { t.faint }, x + px, y, self.px(38.0), f32::MAX);
         if !name.is_empty() { at += self.px(8.0); }
         for (s, c, _) in nums.iter().filter(|n| !n.2.is_empty()) { at += self.label(s, small, *c, at, y, self.px(38.0), f32::MAX) + self.px(8.0); }
-        self.text([x + px + gutter, top], r, String::new(), "\n\n");
+        self.text([x - i + px + gutter, top], r, String::new(), "\n\n");
         h
+    }
+    /// A picture in the middle of a place for it. Says whether there's one.
+    fn frame(&mut self, s: Option<&Rc<Shot>>, at: [f32; 4]) {
+        let (t, l) = (self.w.tone, *self.w.look);
+        let (round, pad) = (self.px(l.r10), self.px(6.0));
+        self.c.puts.push(Put::Fill { at, round, color: t.code });
+        let Some(s) = s else { self.sign(Sign::Pic, 18.0, at[0] + (at[2] - self.px(18.0)) / 2.0, at[1], at[3], t.faint); return };
+        let d = s.fit(at[2] - pad * 2.0, at[3] - pad * 2.0);
+        let q = [(at[0] + (at[2] - d.0) / 2.0).round(), (at[1] + (at[3] - d.1) / 2.0).round(), d.0, d.1];
+        self.c.hits.push(Hit { at, act: Act::Show(s.file.clone()), hint: "查看大图", sign: None, over: [0; 4], round, shy: false });
+        self.c.puts.push(Put::Shot { at: q, shot: s.clone(), round: self.px(l.r6) });
+    }
+    /// Pictures that differ. Those that are only on one side stand beside each other, and one that was there before has a row of its own, with how it was at the left.
+    fn pictures(&mut self, v: &[Row], x: f32, y: f32, w: f32) -> f32 {
+        let (t, l) = (self.w.tone, *self.w.look);
+        let (gap, line, small) = (self.px(12.0), self.px(l.t4 * 1.5), self.style(l.t4, false, false));
+        // How large the file is matters least.
+        let about = |p: &mut Self, word: &str, s: &Seen, room: f32| {
+            let mut v: Vec<String> = [word.to_owned(), s.shot.as_ref().filter(|s| !s.any).map_or(String::new(), |s| format!("{} × {}", s.w, s.h)), crate::paths::size(s.size)].into_iter().filter(|s| !s.is_empty()).collect();
+            while v.len() > 1 && p.wide(&v.join(SEP), small) > room { v.pop(); }
+            v.join(SEP)
+        };
+        let (two, one): (Vec<&Row>, Vec<&Row>) = v.iter().partition(|r| r.was.is_some() && r.is.is_some());
+        let mixed = !two.is_empty() || one.iter().any(|r| r.is.is_none());
+        let (new, gone): (Vec<&Row>, Vec<&Row>) = one.into_iter().partition(|r| r.is.is_some());
+        let mut h = 0.0;
+        let grid = |p: &mut Self, v: &[&Row], h: &mut f32| {
+            if v.is_empty() { return; }
+            let cols = (((w + gap) / (p.px(140.0) + gap)) as usize).clamp(1, v.len().max(2));
+            let wide = ((w - gap * (cols - 1) as f32) / cols as f32).floor().min(p.px(if v.len() == 1 { 420.0 } else { 260.0 }));
+            let high = (wide * 0.7).round();
+            for (n, r) in v.iter().enumerate() {
+                let at = [x + (n % cols) as f32 * (wide + gap), y + *h];
+                let s = r.is.as_ref().or(r.was.as_ref()).unwrap();
+                p.frame(s.shot.as_ref(), [at[0], at[1], wide, high]);
+                let name = p.cut(&r.name, small, wide, Cut::Path);
+                p.label(&name, small, t.ink, at[0], at[1] + high + p.px(5.0), line, f32::MAX);
+                let s = about(p, if !mixed { "" } else { r.how.map_or("", How::word) }, s, wide);
+                p.label(&s, small, t.faint, at[0], at[1] + high + p.px(5.0) + line, line, wide);
+                if n % cols == cols - 1 || n + 1 == v.len() { *h += high + p.px(5.0) + line * 2.0 + gap; }
+            }
+        };
+        grid(self, &new, &mut h);
+        for r in two {
+            let wide = ((w - gap) / 2.0).floor().min(self.px(420.0));
+            let high = (wide * 0.7).round();
+            let name = self.cut(&r.name, small, w - self.px(60.0), Cut::Path);
+            let e = self.label(&name, small, t.ink, x, y + h, line, f32::MAX);
+            self.label(r.how.map_or("", How::word), small, t.dim, x + e + self.px(8.0), y + h, line, f32::MAX);
+            h += line + self.px(5.0);
+            for (n, (word, s)) in [("之前", &r.was), ("现在", &r.is)].into_iter().enumerate() {
+                let (at, s) = (x + n as f32 * (wide + gap), s.as_ref().unwrap());
+                self.frame(s.shot.as_ref(), [at, y + h, wide, high]);
+                let s = about(self, word, s, wide);
+                self.label(&s, small, t.faint, at, y + h + high + self.px(5.0), line, wide);
+            }
+            h += high + self.px(5.0) + line + gap;
+        }
+        grid(self, &gone, &mut h);
+        (h - gap).max(0.0)
+    }
+    /// Files of which nothing can be compared: a line for each.
+    fn others(&mut self, v: &[Row], x: f32, y: f32, w: f32) -> f32 {
+        let (t, l) = (self.w.tone, *self.w.look);
+        let (pad, high, small, st) = (self.px(12.0), self.px(l.t3 * 1.5 + 11.0), self.style(l.t4, false, false), self.base());
+        let edge = self.px(4.0);
+        self.c.puts.push(Put::Fill { at: [x, y, w, high * v.len() as f32 + edge * 2.0], round: self.px(l.r14), color: t.code });
+        for (n, r) in v.iter().enumerate() {
+            let y = y + edge + n as f32 * high;
+            let gone = r.is.is_none() && r.was.is_some();
+            let p = std::path::Path::new(r.name.rsplit(" → ").next().unwrap_or(&r.name));
+            self.logo(p, 16.0, x + pad, y, high, gone);
+            if let Some(p) = &r.at { self.c.hits.push(Hit { at: [x + edge, y, w - edge * 2.0, high], act: Act::File(p.clone()), hint: "打开", sign: None, over: t.over, round: self.px(l.r10), shy: false }); }
+            let size = match (&r.was, &r.is) { (Some(a), Some(b)) if a.size != b.size => format!("{} → {}", crate::paths::size(a.size), crate::paths::size(b.size)), (_, Some(s)) | (Some(s), _) => crate::paths::size(s.size), _ => String::new() };
+            let sw = self.wide(&size, small);
+            self.label(&size, small, t.faint, x + w - pad - sw, y, high, f32::MAX);
+            let word = r.how.map_or("", How::word);
+            let ww = self.wide(word, small);
+            let from = x + pad + self.px(26.0);
+            let name = self.cut(&r.name, st, (x + w - pad - sw - ww - self.px(20.0) - from).max(self.px(40.0)), Cut::Path);
+            let e = self.label(&name, st, if gone { t.dim } else { t.ink }, from, y, high, f32::MAX);
+            if from + e + ww + self.px(16.0) < x + w - pad - sw { self.label(word, small, t.dim, from + e + self.px(8.0), y, high, f32::MAX); }
+        }
+        high * v.len() as f32 + edge * 2.0
     }
     /// What's above a piece of code: what it's in, and what can be done with it.
     fn top(&mut self, lang: &str, text: &str, x: f32, y: f32, w: f32, turn: Option<(u64, &str)>) {

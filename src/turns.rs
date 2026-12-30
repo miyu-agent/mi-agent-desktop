@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use crate::git::{Diff, File, How, done, listed, parse, say};
 use crate::paths::{is_shown, made};
+use crate::sides::One;
 
 /// Larger files aren't kept, nor is anything where more has changed or there's more in a folder without a repository.
 const LARGE: u64 = 4 << 20;
@@ -120,14 +121,14 @@ pub fn since(was: &Shot, stores: &Path) -> Option<(Shot, Vec<File>)> {
     let files = if tree == was.tree { vec![] } else { listed(&s.git(None, &["diff-tree", "-r", "-M", "-z", "--raw", "--numstat", "--no-ext-diff", "--no-textconv", &was.tree, &tree], None).ok()?) };
     Some((Shot { root: was.root.clone(), tree }, files))
 }
-/// How one of those files changed.
-pub fn diff(a: &Shot, b: &str, f: &File, stores: &Path) -> Diff {
-    let bad = || Diff { hunks: vec![], note: Some("差异已经清理") };
-    let Some(s) = Store::of(&a.root, stores).filter(|s| s.root == a.root) else { return bad() };
-    let mut v = vec!["diff", "--no-ext-diff", "--no-textconv", "-M", "--no-color", &a.tree, b, "--"];
-    v.extend(f.was.as_deref());
-    v.push(&f.path);
-    s.git(None, &v, None).map_or_else(|_| bad(), |o| parse(&String::from_utf8_lossy(&o[..o.len().min(2 << 20)])))
+impl Store {
+    /// How one file differs between two states.
+    fn diff(&self, a: &str, b: &str, f: &File) -> Diff {
+        let mut v = vec!["diff", "--no-ext-diff", "--no-textconv", "-M", "--no-color", a, b, "--"];
+        v.extend(f.was.as_deref());
+        v.push(&f.path);
+        self.git(None, &v, None).map_or_else(|_| Diff { hunks: vec![], note: Some("差异已经清理") }, |o| parse(&String::from_utf8_lossy(&o[..o.len().min(2 << 20)])))
+    }
 }
 /// Whether git would leave it alone, or it's too large to be kept: then nothing is known of how it changed.
 pub fn unknown(root: &Path, p: &Path) -> bool {
@@ -175,19 +176,56 @@ pub fn came(start: Option<&Start>, said: &str, done: &[String], dir: &Path, begu
     m.items.sort_by_key(|i| (i.size.is_none(), !is_shown(&i.path)));
     m
 }
-/// How files changed in a turn, as a text for the right: those of them, or that one.
+/// How files changed in a turn, as a text for the right: all of them, or that one.
 pub fn told(m: &Made, one: Option<usize>, stores: &Path) -> String {
-    let mut out = String::new();
     let Some((a, b)) = &m.trees else { return "差异没有保存。\n".into() };
-    for i in m.items.iter().enumerate().filter(|(n, _)| one.is_none_or(|o| o == *n)).map(|i| i.1).take(200) {
-        let Some(f) = &i.change else { continue };
-        out += &patch(f, &diff(a, b, f, stores), one.is_none());
-        if out.len() > 4 << 20 { out += "\n> 改动太多，只显示前面的。\n"; break; }
-    }
-    if out.is_empty() { "没有可以显示的差异。\n".into() } else { out }
+    let gone = "差异已经清理，只剩下行数。\n";
+    let Some(s) = Store::of(&a.root, stores).filter(|s| s.root == a.root && s.at.is_dir()) else { return gone.into() };
+    if s.git(None, &["cat-file", "-e", b], None).is_err() || s.git(None, &["cat-file", "-e", &a.tree], None).is_err() { return gone.into(); }
+    let items = || m.items.iter().enumerate().filter(|(n, _)| one.is_none_or(|o| o == *n)).map(|i| i.1);
+    let v: Vec<One> = items().filter_map(|i| Some(One::of(i.change.as_ref()?, &format!("{}:", a.tree), Some(&format!("{b}:"))))).collect();
+    let loose: Vec<(PathBuf, Option<u64>)> = items().filter(|i| i.change.is_none()).map(|i| (i.path.clone(), i.size)).collect();
+    let t = crate::sides::told(&v, &loose, &a.root, &|a, i| s.git(None, a, i), &|o| s.diff(&a.tree, b, &o.file), one.is_none());
+    if t.is_empty() { "没有可以显示的差异。\n".into() } else { t }
 }
-/// One of them, as a block of code that says what it is.
-pub fn patch(f: &File, d: &Diff, named: bool) -> String {
+/// All that several turns have changed, in their order: each file from how it was before the first of them that did, up to how it was after the last. That's what's left of it: a file that came and went isn't there, and neither is a line.
+pub fn sum(v: &[&Made], stores: &Path) -> (Made, String) {
+    let Some(root) = v.iter().rev().find_map(|m| Some(m.trees.as_ref()?.0.root.clone())) else { return (Made::default(), "差异没有保存。\n".into()) };
+    // Where each file is now, from which state on it's been changed, up to which, and what it was called then.
+    let mut all: Vec<(String, String, String, String)> = vec![];
+    let mut loose: Vec<(PathBuf, Option<u64>)> = vec![];
+    for m in v {
+        let trees = m.trees.as_ref().filter(|t| t.0.root == root);
+        for i in &m.items {
+            let (Some(f), Some((a, b))) = (&i.change, trees) else { if !loose.iter().any(|l| l.0 == i.path) { loose.push((i.path.clone(), i.size)); } continue };
+            let old = f.was.as_ref().filter(|_| f.how == How::Moved).unwrap_or(&f.path);
+            match all.iter_mut().find(|x| x.0 == *old) { Some(x) => (x.0, x.2) = (f.path.clone(), b.clone()), None => all.push((f.path.clone(), a.tree.clone(), b.clone(), old.clone())) }
+        }
+    }
+    let Some(s) = Store::of(&root, stores).filter(|s| s.root == root && s.at.is_dir()) else { return (Made::default(), "差异已经清理，只剩下行数。\n".into()) };
+    // Those between the same two states are compared at once.
+    let (mut ones, mut items, mut lost) = (vec![], vec![], false);
+    while let Some((_, a, b, _)) = all.first().cloned() {
+        let (these, rest): (Vec<_>, Vec<_>) = all.into_iter().partition(|x| x.1 == a && x.2 == b);
+        all = rest;
+        let mut c = vec!["diff-tree", "-r", "-M", "-z", "--raw", "--numstat", "--no-ext-diff", "--no-textconv", &a, &b, "--"];
+        // So many names are too long for a command.
+        let few = these.len() <= MANY / 4;
+        if few { for x in &these { c.push(&x.0); if x.3 != x.0 { c.push(&x.3); } } }
+        let Ok(o) = s.git(None, &c, None) else { lost = true; continue };
+        for f in listed(&o).into_iter().filter(|f| few || these.iter().any(|x| x.0 == f.path || x.3 == f.path)) { let path = root.join(&f.path); items.push(Item { size: std::fs::metadata(&path).ok().map(|m| m.len()), path, change: Some(f.clone()) }); ones.push((a.clone(), b.clone(), One::of(&f, &format!("{a}:"), Some(&format!("{b}:"))))); }
+    }
+    loose.retain(|l| !items.iter().any(|i| i.path == l.0));
+    let of: Vec<(String, String, File)> = ones.iter().map(|o| (o.0.clone(), o.1.clone(), o.2.file.clone())).collect();
+    let v: Vec<One> = ones.into_iter().map(|o| o.2).collect();
+    let mut t = crate::sides::told(&v, &loose, &root, &|a, i| s.git(None, a, i), &|o| of.iter().find(|x| x.2 == o.file).map_or_else(Diff::default, |x| s.diff(&x.0, &x.1, &o.file)), true);
+    if lost { t = format!("> 一部分差异已经清理，不在这里。\n\n{t}"); }
+    if t.is_empty() { t = "改过的文件都变回了原来的样子。\n".into(); }
+    items.extend(loose.into_iter().map(|(path, size)| Item { path, size, change: None }));
+    (Made { items, trees: None }, t)
+}
+/// One of them, as a block of code that says what it is, and where it is if it's still there.
+pub fn patch(f: &File, d: &Diff, named: bool, at: Option<&Path>) -> String {
     let mut s = String::new();
     for h in &d.hunks {
         let n = |c: char| h.lines.iter().filter(|l| l.0 == ' ' || l.0 == c).count();
@@ -200,7 +238,8 @@ pub fn patch(f: &File, d: &Diff, named: bool) -> String {
     if s.is_empty() { return if named { format!("`{name}`\n\n{note}") } else if note.is_empty() { "内容没有变化。\n".into() } else { note }; }
     let most = s.split(|c| c != '`').map(str::len).max().unwrap_or(0).max(2) + 1;
     let fence = "`".repeat(most);
-    format!("{fence}diff\u{1f}{name}\u{1f}{add}\u{1f}{del}\n{s}{fence}\n\n{note}")
+    let at = at.and_then(Path::to_str).filter(|p| !p.contains(['`', '\n', '\u{1f}'])).unwrap_or_default();
+    format!("{fence}diff\u{1f}{name}\u{1f}{add}\u{1f}{del}\u{1f}{at}\n{s}{fence}\n\n{note}")
 }
 
 /// What was found out is kept for when a session is opened again. A turn is known by its number, and by when the first thing in it was done, as numbers are given again.
@@ -269,9 +308,9 @@ mod tests {
     fn it_is_told_as_code() {
         let f = |how, lines| File { path: "a`b.rs".into(), was: None, how, fresh: false, lines };
         let d = parse("@@ -3,2 +3,2 @@ fn a()\n x\n-```\n+y\n");
-        assert_eq!(patch(&f(How::Changed, Some((1, 1))), &d, true), "````diff\u{1f}a'b.rs\u{1f}1\u{1f}1\n@@ -3,2 +3,2 @@ fn a()\n x\n-```\n+y\n````\n\n");
-        assert_eq!(patch(&f(How::New, None), &Diff { hunks: vec![], note: Some("不是文本文件") }, true), "`a'b.rs`\n\n> 不是文本文件\n\n");
-        let b = crate::md::read(&patch(&f(How::Changed, Some((1, 1))), &d, true));
+        assert_eq!(patch(&f(How::Changed, Some((1, 1))), &d, true, None), "````diff\u{1f}a'b.rs\u{1f}1\u{1f}1\u{1f}\n@@ -3,2 +3,2 @@ fn a()\n x\n-```\n+y\n````\n\n");
+        assert_eq!(patch(&f(How::New, None), &Diff { hunks: vec![], note: Some("不是文本文件") }, true, None), "`a'b.rs`\n\n> 不是文本文件\n\n");
+        let b = crate::md::read(&patch(&f(How::Changed, Some((1, 1))), &d, true, None));
         assert!(matches!(&b[..], [crate::md::Block::Code { lang, done: true, .. }] if lang.starts_with(crate::md::PATCH)));
     }
     #[test]
@@ -302,7 +341,7 @@ mod tests {
         sh(&a, "sed -i 's/二/2/' x.txt; echo more >> new.txt; printf 'a\\nb\\n' > sub/图.md; rm k; echo l > a.log; printf 'a\\0b' > bin; head -c 5000000 /dev/zero > large");
         let (n, v) = since(&s, &stores).unwrap();
         assert_eq!(said(&v), "Abin ?, Dk +0-1, Mnew.txt +1-0, Asub/图.md +2-0, Mx.txt +1-1");
-        let x = diff(&s, &n.tree, v.last().unwrap(), &stores);
+        let x = Store::of(&a, &stores).unwrap().diff(&s.tree, &n.tree, v.last().unwrap());
         assert_eq!(x.hunks[0].lines.iter().map(|l| format!("{}{}", l.0, l.2)).collect::<Vec<_>>(), [" 一", "-二", "+2", " 三", " 四"]);
         assert!(unknown(&a, &a.join("a.log")) && unknown(&a, &a.join("large")) && !unknown(&a, &a.join("x.txt")));
         // Nothing of the user's is touched.

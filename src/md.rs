@@ -68,8 +68,10 @@ fn is_rule(l: &str) -> bool { l.contains('-') && l.contains('|') && l.chars().al
 /// What's in a text. Lists and quotes hold others, though not for ever.
 pub fn read(s: &str) -> Vec<Block> { blocks(&s.lines().collect::<Vec<_>>(), 0) }
 const DEEP: u8 = 8;
-/// Code that begins with this says how a file has changed. Its name comes after that, and how many lines are new and gone.
+/// Code that begins with this says how a file has changed. Its name comes after that, how many lines are new and gone, and where it is.
 pub const PATCH: &str = "diff\u{1f}";
+/// This is all of a file, and its lines have numbers. What it's written in comes after that.
+pub const LINED: &str = "file\u{1f}";
 fn blocks(v: &[&str], deep: u8) -> Vec<Block> {
     let (mut out, mut i) = (vec![], 0);
     while i < v.len() {
@@ -78,7 +80,7 @@ fn blocks(v: &[&str], deep: u8) -> Vec<Block> {
         if let Some((f, lang)) = fence(l) {
             let by = indent(l);
             let end = v[i + 1..].iter().position(|l| fence(l).is_some_and(|(g, r)| g.len() >= f.len() && g[..1] == f[..1] && r.is_empty())).map_or(v.len(), |n| i + 1 + n);
-            out.push(Block::Code { lang: if lang.starts_with(PATCH) { lang.into() } else { lang.split([' ', ',', '{']).next().unwrap_or_default().into() }, text: v[i + 1..end].iter().map(|l| cut(l, by)).collect::<Vec<_>>().join("\n"), done: end < v.len() });
+            out.push(Block::Code { lang: if lang.contains('\u{1f}') { lang.into() } else { lang.split([' ', ',', '{']).next().unwrap_or_default().into() }, text: v[i + 1..end].iter().map(|l| cut(l, by)).collect::<Vec<_>>().join("\n"), done: end < v.len() });
             i = end + 1;
             continue;
         }

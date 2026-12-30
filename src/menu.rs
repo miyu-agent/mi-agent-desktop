@@ -20,7 +20,7 @@ use crate::say::{SEP, clock, count, part};
 type El = el::El<Do>;
 
 #[derive(Clone, PartialEq, Debug)]
-pub enum Cmd { Pin(String), Rename(String), CopyId(String), Delete(String), PinAll, DeleteAll, Model(String), Effort(String), Dir(String), OtherDir, Preset(String), /** It's written into the field. */ Slash(String), /** It's sent at once. */ Say(&'static str), Files, Copy, /** A picture itself. */ CopyPicture(PathBuf), SavePicture(PathBuf), Large(PathBuf), Outside(PathBuf), Link(String), All(/** Of the field, not of the conversation. */ bool), Paste, Show(String), CopyDir(String), NewIn(String), Project(String), StopTimer(String), /** What this program does itself, by its name. */ Own(&'static str), /** Goes to another branch, or begins one. */ Switch(String), NewBranch(String), /** All that isn't committed. */ Changes, Export }
+pub enum Cmd { /** Goes to a line of a file in the user's editor. */ Edit(std::path::PathBuf, u32), /** Goes where a link leads. */ Follow(String), Pin(String), Rename(String), CopyId(String), Delete(String), PinAll, DeleteAll, Model(String), Effort(String), Dir(String), OtherDir, Preset(String), /** It's written into the field. */ Slash(String), /** It's sent at once. */ Say(&'static str), Files, Copy, /** A picture itself. */ CopyPicture(PathBuf), SavePicture(PathBuf), Large(PathBuf), Outside(PathBuf), Link(String), All(/** Of the field, not of the conversation. */ bool), Paste, Show(String), CopyDir(String), NewIn(String), Project(String), StopTimer(String), /** What this program does itself, by its name. */ Own(&'static str), /** Goes to another branch, or begins one. */ Switch(String), NewBranch(String), /** All that isn't committed. */ Changes, Export }
 #[derive(Clone, PartialEq, Debug)]
 pub struct Entry { pub label: String, pub sign: Option<Sign>, /** At the right: a key, or what there is to say about it. */ pub key: String, /** It's one of several, and whether it's the one. */ pub tick: Option<bool>, pub bad: bool, pub off: bool, pub cmd: Cmd }
 #[derive(Clone, PartialEq, Debug)]
@@ -157,10 +157,12 @@ pub fn file(p: &Path) -> Vec<Row> {
 }
 pub fn link(u: &str) -> Vec<Row> {
     let mut v = vec![];
-    if ["https://", "http://", "mailto:"].iter().any(|p| u.starts_with(p)) { v.push(entry("打开链接", Sign::Web, Cmd::Link(u.into()))); }
-    v.push(entry("复制链接", Sign::Copy, Cmd::CopyDir(u.into())));
+    if crate::flow::is_net(u) { v.push(entry("打开链接", Sign::Web, Cmd::Link(u.into()))); } else if crate::paths::scheme(u).is_none() { v.push(entry("打开", Sign::File, Cmd::Follow(u.into()))); }
+    v.push(entry("复制地址", Sign::Copy, Cmd::CopyDir(u.into())));
     v
 }
+/// What can be done about a line of a file.
+pub fn line(p: std::path::PathBuf, n: u32) -> Vec<Row> { vec![Row::Line, with(entry("在编辑器中打开这一行", Sign::Pen, Cmd::Edit(p, n)), |e| e.key = format!("第 {n} 行"))] }
 /// What there is to know about a session, and what it has used.
 pub fn status(s: &Session) -> Vec<Row> {
     let pair = |a: &str, b: String| Row::Pair(a.into(), b);

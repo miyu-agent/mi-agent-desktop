@@ -11,6 +11,7 @@ use std::sync::mpsc;
 
 use qingqi::window::Waker;
 
+use crate::sides::One;
 use crate::talk::clean;
 
 /// More of a file than this isn't read, and more lines than this aren't shown.
@@ -28,7 +29,8 @@ const SUMS: usize = 40;
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum How { Changed, New, Gone, Moved, /** Both sides have changed it. */ Torn }
 impl How { /** In a word, on a mark beside the name. */ pub fn word(self) -> &'static str { match self { How::Changed => "修改", How::New => "新建", How::Gone => "删除", How::Moved => "改名", How::Torn => "冲突" } }
-    pub fn letter(self) -> &'static str { match self { How::Changed => "M", How::New => "A", How::Gone => "D", How::Moved => "R", How::Torn => "U" } } }
+    pub fn letter(self) -> &'static str { match self { How::Changed => "M", How::New => "A", How::Gone => "D", How::Moved => "R", How::Torn => "U" } }
+    pub fn of(l: &str) -> Option<How> { [How::Changed, How::New, How::Gone, How::Moved, How::Torn].into_iter().find(|h| h.letter() == l) } }
 #[derive(Clone, PartialEq, Debug, Hash)]
 pub struct File { pub path: String, /** What it was called. */ pub was: Option<String>, pub how: How, /** Git doesn't know it yet. */ pub fresh: bool, /** Lines that are new and gone, if it has lines. */ pub lines: Option<(u32, u32)> }
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)]
@@ -96,6 +98,8 @@ impl Git {
         let t = self.to.clone();
         std::thread::spawn(move || { t.send(f()).ok(); w.wake(); });
     }
+    /// Which commit something is from, for people.
+    pub fn told(r: &Repo, id: &str) -> String { let title = r.log.iter().find(|c| c.id == id).map_or("", |c| &c.title); format!("提交 {}{}{title}", &id[..id.len().min(7)], if title.is_empty() { "" } else { crate::say::SEP }) }
     pub fn repo(&self) -> Option<&Repo> { match &self.found { Some(Found::Repo(r)) => Some(r), _ => None } }
     /// Looks at this folder, and once more if it's looked at already, as something may have changed since it began.
     pub fn look(&mut self, dir: &str) {
@@ -189,21 +193,17 @@ fn secret(path: &str) -> bool {
     n == ".env" || n.starts_with(".env.") && !["example", "sample", "template"].iter().any(|e| n.ends_with(e)) || [".pem", ".key", ".p12", ".pfx", ".kdbx", ".keystore"].iter().any(|e| n.ends_with(e)) || n.starts_with("id_rsa") || n.starts_with("id_ed25519") || n.contains("secret") || n.contains("credential")
 }
 
-/// All that isn't committed, as a text for the right.
-pub fn told(r: &Repo) -> String {
-    let mut out = String::new();
+/// How some files differ on the side that's meant, as a text for the right. If that's in a commit, it's against the one before.
+pub fn told(root: &Path, v: &[File], of: &Of, named: bool) -> String {
+    let (was, is) = match &of.commit { Some(c) => (format!("{c}^:"), Some(format!("{c}:"))), None if of.staged => ("HEAD:".into(), Some(":".into())), None => (":".to_owned(), None) };
+    let v: Vec<One> = v.iter().map(|f| One::of(f, if f.how == How::Torn { "HEAD:" } else { &was }, is.as_deref())).collect();
+    crate::sides::told(&v, &[], root, &|a, i| git(root, true, a, i), &|o| diff(root, &o.file, &Of { path: o.file.path.clone(), ..of.clone() }), named)
+}
+/// All that isn't committed.
+pub fn all(r: &Repo) -> String {
     let parts = [("已暂存", true, &r.staged), ("冲突", false, &r.torn), ("没有暂存", false, &r.files)];
-    let named = parts.iter().filter(|p| !p.2.is_empty()).count() > 1;
-    let mut left = 200;
-    for (name, staged, files) in parts {
-        if named && !files.is_empty() { out += &format!("**{name}**\n\n"); }
-        for f in files {
-            if left == 0 || out.len() > MOST * 2 { return out + "\n> 改动太多，只显示前面的。\n"; }
-            left -= 1;
-            out += &crate::turns::patch(f, &diff(&r.root, f, &Of { commit: None, staged, path: f.path.clone() }), true);
-        }
-    }
-    out
+    let many = parts.iter().filter(|p| !p.2.is_empty()).count() > 1;
+    parts.iter().filter(|p| !p.2.is_empty()).map(|(name, staged, v)| format!("{}{}", if many { format!("## {name}\n\n") } else { String::new() }, told(&r.root, v, &Of { staged: *staged, ..Of::default() }, true))).collect()
 }
 /// What git writes, or what it says is wrong. `looks` is for what changes nothing: it takes no locks then, so that nobody else has to wait, and starts nothing that the repository names.
 pub fn git(root: &Path, looks: bool, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, String> { done(ask(root, looks, args), input).map(|o| o.0) }
@@ -426,7 +426,7 @@ fn count(p: &Path) -> Option<(u32, u32)> {
     if d[..d.len().min(8000)].contains(&0) { return None; }
     Some(((d.iter().filter(|b| **b == b'\n').count() + (d.last().is_some_and(|b| *b != b'\n')) as usize) as u32, 0))
 }
-fn inside(root: &Path, id: &str) -> Result<Vec<File>, String> {
+pub fn inside(root: &Path, id: &str) -> Result<Vec<File>, String> {
     let o = git(root, true, &["show", "--no-show-signature", "--no-ext-diff", "--no-textconv", "--diff-merges=first-parent", "--format=", "--raw", "--numstat", "-M", "-z", id], None)?;
     Ok(listed(&o))
 }
@@ -774,7 +774,7 @@ mod tests {
         assert_eq!((changed(d, &r.files[4], false).len(), changed(d, &r.files[3], false)), (2, vec![('-', 1, "k".into())]));
         assert!(secret("a/.env") && !secret("a/.env.example") && !secret("b/x.rs"));
         assert_eq!(Git::risky(&r.files), [".env"]);
-        assert!(told(&r).starts_with("**已暂存**\n\n`一 个.txt → 两 个.txt`"));
+        assert!(all(&r).starts_with("## 已暂存\n\n") && all(&r).contains("## 没有暂存") && all(&r).contains("一 个.txt → 两 个.txt"), "{}", all(&r));
     }
     #[test]
     fn both_sides_of_a_file() {

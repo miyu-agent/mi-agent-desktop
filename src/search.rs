@@ -96,6 +96,10 @@ fn turns(marks: &[(u64, Mark)]) -> Vec<u64> {
     }
     all
 }
+/// What a line does to turns.
+fn mark(kind: &str, v: &Value) -> Option<Mark> { match kind { "user" | "cut" => Some(Mark::Begin), "end" => Some(Mark::Over(v["reason"] != "restarted")), "compact" if v["trigger"] != "auto" => Some(Mark::Alone), _ => None } }
+/// The lines that were taken back, from one up to another, counted from 0. If one of the pairs is wrong, none counts.
+fn skipped(v: &Value) -> Vec<Range<u64>> { v["skip"].as_array().and_then(|s| s.iter().map(|p| match &p.as_array()?[..] { [a, b] => Some(a.as_u64()?..b.as_u64()?), _ => None }).collect()).unwrap_or_default() }
 /// Reads the rest of a line, or goes past it if it's too long. Whether it's all there.
 fn rest(f: &mut BufReader<std::fs::File>, line: &mut Vec<u8>) -> std::io::Result<bool> {
     if line.ends_with(b"\n") || f.by_ref().take(LONG).read_until(b'\n', line)? < LONG as usize || line.ends_with(b"\n") { return Ok(true); }
@@ -122,17 +126,10 @@ fn look(dir: &Path, ask: &Ask, gone: &dyn Fn() -> bool) -> Option<Hit> {
         // One that's too long isn't read, but it's still what it is.
         let Some(v) = (if rest(&mut f, &mut line).ok()? { serde_json::from_slice::<Value>(&line).ok() } else { Some(Value::Null) }) else { continue };
         match kind {
-            "user" | "cut" => marks.push((row, Mark::Begin)),
-            "end" => marks.push((row, Mark::Over(v["reason"] != "restarted"))),
-            "compact" if v["trigger"] != "auto" => marks.push((row, Mark::Alone)),
-            "withdraw" => {
-                // From one line up to another, counted from 0. If one of the pairs is wrong, none counts.
-                let pairs = v["skip"].as_array().and_then(|s| s.iter().map(|p| match &p.as_array()?[..] { [a, b] => Some(a.as_u64()?..b.as_u64()?), _ => None }).collect::<Option<Vec<_>>>());
-                for p in pairs.into_iter().flatten() { marks.retain(|m| !p.contains(&m.0)); hits.retain(|h: &(u64, bool, u64)| !p.contains(&h.0)); }
-            }
+            "withdraw" => for p in skipped(&v) { marks.retain(|m: &(u64, Mark)| !p.contains(&m.0)); hits.retain(|h: &(u64, bool, u64)| !p.contains(&h.0)); },
             "revert" => undone += 1,
             "unrevert" => undone = undone.saturating_sub(1),
-            _ => {}
+            _ => marks.extend(mark(kind, &v).map(|m| (row, m))),
         }
         let mine = kind == "user";
         if (mine || kind == "assistant") && said(mine, &v).is_some_and(|s| ask.fits(&fold(&s))) { hits.push((row, mine, f.stream_position().ok()? - line.len() as u64)); }
@@ -150,6 +147,38 @@ fn look(dir: &Path, ask: &Ask, gone: &dyn Fn() -> bool) -> Option<Hit> {
         return Some(Hit { session: dir.file_name()?.to_string_lossy().into_owned(), turn, mine, text, at, more: hits.len() as u32 });
     }
     None
+}
+
+/// A turn of a session: the number LiteMiyu gives it, when it began, in milliseconds since 1970 or 0, how the message begins, and whether commands were run.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Told { pub turn: i64, pub at: f64, pub said: String, pub did: bool }
+/// All turns of a session that weren't taken back, the first one first.
+pub fn outline(id: &str) -> Option<Vec<Told>> { if id.is_empty() || id.starts_with('.') || id.contains('/') { return None; } sketch(&crate::keep::litemiyu().join("data/sessions").join(id)) }
+fn sketch(dir: &Path) -> Option<Vec<Told>> {
+    let mut f = BufReader::with_capacity(BLOCK, open(&dir.join("log.jsonl"))?);
+    let (mut line, mut marks, mut told) = (vec![], vec![], Vec::<(u64, Told)>::new());
+    for row in 0u64.. {
+        line.clear();
+        line.shrink_to(BLOCK);
+        if f.by_ref().take(HEAD).read_until(b'\n', &mut line).ok()? == 0 { break; }
+        let name = line.strip_prefix(b"{\"k\":\"").and_then(|l| l.split(|b| *b == b'"').next()).unwrap_or_default();
+        let Some(&kind) = KINDS.iter().find(|k| k.as_bytes() == name) else {
+            if !line.ends_with(b"\n") { f.skip_until(b'\n').ok()?; }
+            continue;
+        };
+        let v = if rest(&mut f, &mut line).ok()? { serde_json::from_slice::<Value>(&line).unwrap_or_default() } else { Value::Null };
+        if let Some(m) = mark(kind, &v) { marks.push((row, m)); }
+        if kind == "withdraw" { for p in skipped(&v) { marks.retain(|m| !p.contains(&m.0)); told.retain(|t| !p.contains(&t.0)); } }
+        if matches!(kind, "user" | "assistant") {
+            let said = if kind == "user" { said(true, &v).map_or(String::new(), |s| flat(s.trim()).chars().take(AFTER).collect()) } else { String::new() };
+            told.push((row, Told { turn: 0, at: v["at"].as_f64().unwrap_or(0.0), said, did: v["calls"].as_array().is_some_and(|c| !c.is_empty()) }));
+        }
+    }
+    let turns = turns(&marks);
+    Some(turns.iter().enumerate().map(|(i, t)| {
+        let v = &told[told.partition_point(|x| x.0 < *t)..turns.get(i + 1).map_or(told.len(), |n| told.partition_point(|x| x.0 < *n))];
+        Told { turn: *t as i64 + 1, at: v.iter().map(|x| x.1.at).find(|a| *a > 0.0).unwrap_or(0.0), said: v.iter().find(|x| !x.1.said.is_empty()).map_or(String::new(), |x| x.1.said.clone()), did: v.iter().any(|x| x.1.did) }
+    }).collect())
 }
 
 /// What the thread and the window tell each other.
@@ -223,6 +252,16 @@ impl Drop for Search { fn drop(&mut self) { self.stop(); } }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn turns_are_told_in_short() {
+        let d = place("outline");
+        let l = [json!({"k":"user","text":"一\n二","at":10}), json!({"k":"assistant","calls":[{"id":"1"}],"at":20}), json!({"k":"tool","id":"1"}), json!({"k":"end","reason":"completed"}), json!({"k":"user","text":"取消的","at":30}), json!({"k":"end","reason":"completed"}), json!({"k":"withdraw","skip":[[4,6]]}), json!({"k":"user","text":"三","at":40}), json!({"k":"assistant","text":"好"}), json!({"k":"end","reason":"completed"})];
+        // `k` comes first in LiteMiyu's own lines.
+        std::fs::write(d.join("log.jsonl"), l.iter().map(|v| { let mut o = v.as_object().unwrap().clone(); let k = o.remove("k").unwrap(); let r = Value::from(o).to_string(); format!("{{\"k\":{k}{}{}\n", if r.len() > 2 { "," } else { "" }, &r[1..]) }).collect::<String>()).unwrap();
+        assert_eq!(sketch(&d).unwrap(), [Told { turn: 1, at: 10.0, said: "一 二".into(), did: true }, Told { turn: 8, at: 40.0, said: "三".into(), did: false }]);
+        assert!(sketch(&d.join("none")).is_none());
+        std::fs::remove_dir_all(d).unwrap();
+    }
     use serde_json::json;
     use std::time::{Duration, Instant};
     fn place(n: &str) -> PathBuf { let d = std::env::temp_dir().join(format!("lmd-search-{n}-{}", std::process::id())); std::fs::remove_dir_all(&d).ok(); std::fs::create_dir_all(&d).unwrap(); d }

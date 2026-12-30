@@ -47,7 +47,7 @@ impl Bit {
     fn new(sort: Sort, name: impl Into<String>, text: impl Into<String>) -> Self { Bit { sort, name: name.into(), text: text.into(), out: None, tokens: 0 } }
     fn weight(&self) -> f64 { if self.sort == Sort::Picture { 1000.0 } else { weigh(&self.text) + self.out.as_ref().map_or(0.0, |o| weigh(o)) + 6.0 } }
     pub fn page(&self) -> String {
-        let block = |t: &str| crate::panel::fenced(t, "", false);
+        let block = |t: &str| crate::leaf::fenced(t, "", false);
         match &self.out { Some(o) => format!("**参数**\n\n{}\n**结果**\n\n{}", block(&self.text), block(o)), None => block(&self.text) }
     }
     fn part(&self) -> u8 { match self.sort { Sort::Prompt => 1, Sort::Tools => 2, _ => 3 } }

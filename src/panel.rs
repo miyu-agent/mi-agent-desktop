@@ -1,7 +1,4 @@
-//! What's at the right: what goes on in the background, and a file that's looked at. Where there's no room beside the conversation, it lies over it.
-
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+//! What's at the right: what goes on in the background, the repository, what's in the context, and what's looked at. Where there's no room beside the conversation, it lies over it.
 
 use qingqi::el::{self, Cut, col, row, text};
 use qingqi::scroll::Scroll;
@@ -10,67 +7,23 @@ use crate::app::{App, Do, LEAST};
 use crate::bend::{Bend, mark};
 use crate::desk::{Goes, Job, Session};
 use crate::flow::Flow;
-use crate::keep::short;
-use crate::paths::among;
+use crate::leaf::{Go, Leaf, Past, TURNS};
 use crate::signs::Sign;
-use crate::talk::{From, Part, Turn, clean};
-use crate::turns::Made;
+use crate::talk::clean;
 use crate::view::{El, HEAD};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Tab { /** What isn't committed. */ Git, /** What was. */ Log, Tasks, /** What's in the context. */ Context, File }
+pub enum Tab { /** What isn't committed. */ Git, /** What was. */ Log, Tasks, /** What's in the context. */ Context, /** A file, or how some have changed. */ File }
 
-/// A file that's looked at, or something else that's read like one.
-pub struct Leaf { pub name: String, /** Where it is, if it's a file. */ pub file: Option<PathBuf>, pub holds: Holds, /** The turn that has changed it, and which of its files it is, or all of them. */ pub of: Option<(Arc<Made>, Option<usize>)>, /** That's how it has changed. */ pub differs: bool, /** Where it was opened from. */ pub back: Option<Tab> }
-pub enum Holds { Text(Vec<Turn>), Picture }
 pub struct Panel {
     pub tab: Tab, /** The command whose output is shown, and whether all those that are over are. */ pub open: Option<String>, pub all: bool,
     pub scroll: Scroll, /** It lies over the rest. */ pub over: bool, /** How far it's out, beside the conversation and over it. */ pub slide: Bend, pub drawer: Bend,
-    pub leaf: Option<Leaf>, pub flow: Flow,
+    /** What's looked at, what was before it and after it, with how far that was scrolled, and the page one came from to all that. */ pub leaf: Option<Leaf>, pub was: Vec<(Go, f32)>, pub next: Vec<(Go, f32)>, pub from: Option<Tab>, pub flow: Flow,
+    /** The turns that changed files while nothing is looked at, what they were read for, and what isn't there. So many of them are shown. */ pub past: Option<((String, usize), Vec<Past>, String)>, pub shown: usize,
 }
 impl Panel {
-    pub fn new(out: bool) -> Self { Panel { tab: Tab::Git, open: None, all: false, scroll: Scroll::default(), over: false, slide: Bend::new(out as u8 as f32, 0.24), drawer: Bend::new(0.0, 0.26), leaf: None, flow: Flow::default() } }
-    /// What a command wrote is shown from its end, and everything else from its beginning.
-    pub fn look(&mut self, l: Leaf) { self.flow = if l.differs || l.file.is_some() { Flow::read() } else { Flow::default() }; (self.tab, self.leaf) = (Tab::File, Some(l)); }
-    /// What was read is let go of.
-    pub fn shut(&mut self) { let to = self.leaf.take().and_then(|l| l.back).unwrap_or(Tab::Git); if self.tab == Tab::File { self.tab = to; } self.flow = Flow::default(); }
+    pub fn new(out: bool) -> Self { Panel { tab: Tab::Git, open: None, all: false, scroll: Scroll::default(), over: false, slide: Bend::new(out as u8 as f32, 0.24), drawer: Bend::new(0.0, 0.26), leaf: None, was: vec![], next: vec![], from: None, flow: Flow::default(), past: None, shown: TURNS } }
 }
-
-/// How much of a file is read, and how many of its lines are shown.
-const READS: usize = 512 << 10;
-const LINES: usize = 4000;
-const PICTURES: &str = " png jpg jpeg webp gif svg bmp avif ico tiff ";
-/// Those that say nothing here, or not all there is to them.
-const OUTSIDE: &str = " html htm xhtml pdf doc docx xls xlsx ppt pptx odt ods odp epub mp4 webm mkv mov avi mp3 wav ogg flac m4a opus zip gz xz zst tar 7z rar deb rpm iso ttf otf woff woff2 sqlite db desktop ";
-
-/// There's nothing of it to be read here.
-pub fn is_other(p: &Path) -> bool { among(p, OUTSIDE) || among(p, PICTURES) }
-/// What can be done with a file here.
-pub enum Read { Text(String), Picture, /** It's for another program. */ Outside }
-pub fn read(p: &Path) -> Read {
-    use std::io::Read as _;
-    if !p.is_file() || among(p, OUTSIDE) { return Read::Outside; }
-    if among(p, PICTURES) { return Read::Picture; }
-    let mut b = vec![];
-    if std::fs::File::open(p).and_then(|f| f.take(READS as u64 + 1).read_to_end(&mut b)).is_err() { return Read::Outside; }
-    let long = b.len() > READS;
-    b.truncate(READS);
-    // Half of a letter may be at the end.
-    let s = match std::str::from_utf8(&b) { Ok(s) => s, Err(e) if long && e.error_len().is_none() => std::str::from_utf8(&b[..e.valid_up_to()]).unwrap(), Err(_) => return Read::Outside };
-    if s.contains('\0') { return Read::Outside; }
-    Read::Text(if among(p, " md markdown ") && !long { s.into() } else { fenced(s, &p.extension().map_or(String::new(), |e| e.to_string_lossy().to_lowercase()), long) })
-}
-/// As a block of code, with the beginning of it only if there's too much.
-pub fn fenced(s: &str, of: &str, long: bool) -> String {
-    let mut most = 2;
-    let mut run = 0;
-    for c in s.chars() { if c == '`' { run += 1; most = most.max(run); } else { run = 0; } }
-    let fence = "`".repeat(most + 1);
-    let end = s.match_indices('\n').nth(LINES - 1).map_or(s.len(), |i| i.0);
-    let cut = long || end < s.len();
-    format!("{}{fence}{of}\n{}\n{fence}\n", if cut { format!("> 文件太长，只显示前 {} 行。\n\n", s[..end].lines().count()) } else { String::new() }, s[..end].trim_end_matches('\n'))
-}
-pub fn page(s: String) -> Holds { let mut t = Turn::new(From::Nobody); t.parts.push(Part::Say(s)); Holds::Text(vec![t]) }
 
 /// In which order they stand, and how far each is in: those that run come first, and what one of them has begun comes right after it. Of the commands that are over only the last is there unless `all` are wanted; how many aren't is said as well.
 fn order(v: &[Job], all: bool) -> (Vec<(usize, &Job)>, usize) {
@@ -95,11 +48,11 @@ impl App {
     pub fn panel(&self, w: f32, h: f32) -> El {
         let (l, t, n) = (&self.look, &self.tone, &self.panel);
         let runs = self.desk.root().map_or(0, |s| s.jobs);
-        let tab = |of: Tab, key: &str, s: String, act: Do| row().key(key).label(&*s).h(l.h32).px(9.0).center_y().radius((l.r10 - 2.0).max(0.0)).hover(t.over).on_press(act).child(self.t(s.as_str(), if n.tab == of { t.ink } else { t.dim }));
+        let tab = |of: Tab, key: &str, s: String, act: Do| row().key(key).label(&*s).h(l.h32).px(if w < 340.0 { 5.0 } else { 9.0 }).center_y().radius((l.r10 - 2.0).max(0.0)).hover(t.over).on_press(act).child(self.t(s.as_str(), if n.tab == of { t.ink } else { t.dim }));
         let on = match n.tab { Tab::Git => "tab-git", Tab::Log => "tab-log", Tab::Tasks => "tab-tasks", Tab::Context => "tab-ctx", Tab::File => "tab-file" };
         let tabs = row().child(mark("tabs", Some(on), (l.r10 - 2.0).max(0.0), t.pick)).child(tab(Tab::Git, "tab-git", match self.git.repo().map_or(0, |r| r.staged.len() + r.torn.len() + r.files.len()) { 0 => "改动".into(), n => format!("改动 {n}") }, Do::Tab(Tab::Git))).child(tab(Tab::Log, "tab-log", "提交".into(), Do::Tab(Tab::Log)).hint("提交记录"))
             .child(tab(Tab::Tasks, "tab-tasks", if runs > 0 { format!("后台 {runs}") } else { "后台".into() }, Do::Tab(Tab::Tasks))).child(tab(Tab::Context, "tab-ctx", "上下文".into(), Do::Tab(Tab::Context)))
-            .children(n.leaf.as_ref().map(|_| tab(Tab::File, "tab-file", "文件".into(), Do::Tab(Tab::File))));
+            .child(tab(Tab::File, "tab-file", "查看".into(), Do::Tab(Tab::File)).hint("文件和差异"));
         let head = row().w_full().h(HEAD).pl(12.0).pr(8.0).center_y().child(tabs).child(el::el().grow(1.0)).child(self.button(Sign::Aside, l.h38, l.r12, 17.0, "panel-shut", "收起右栏（Ctrl+Shift+B）", Do::Panel));
         let e = col().w(w).h(h).key("panel").on_press(Do::Nothing).child(head);
         match n.tab { Tab::Git => e.children(self.changes(h - HEAD)), Tab::Log => e.child(self.commits()), Tab::Tasks => e.child(self.tasks(w)), Tab::Context => e.child(self.context(w)), Tab::File => self.leaf(e, w, h) }
@@ -169,31 +122,6 @@ impl App {
         }
         row().w_full().pl(10.0).pb(6.0).child(e)
     }
-    fn leaf(&self, e: El, w: f32, h: f32) -> El {
-        let (l, t) = (&self.look, &self.tone);
-        let Some(f) = &self.panel.leaf else { return e };
-        let dir = f.file.as_ref().and_then(|p| p.parent()).map(|d| short(&d.to_string_lossy())).unwrap_or_default();
-        let b = |s: Sign, key: &str, hint: &str, act: Do| self.button(s, 30.0, l.r6, 15.0, key, hint, act);
-        let bar = row().w_full().h(46.0).pl(if f.back.is_some() { 8.0 } else { 18.0 }).pr(8.0).gap(2.0).center_y().children(f.back.map(|_| b(Sign::Left, "leaf-back", "返回", Do::Shut)))
-            .child(col().grow(1.0).child(text(f.name.as_str(), l.t3, t.ink).bold().cut(Cut::Middle)).children((!dir.is_empty()).then(|| text(dir, l.t4, t.dim).cut(Cut::Path))))
-            .children(f.file.as_ref().map(|p| b(Sign::Out, "leaf-out", "用默认程序打开", Do::Outside(p.clone()))))
-            .children(f.file.as_ref().and_then(|p| p.parent()).map(|d| b(Sign::Dir, "leaf-dir", "打开所在目录", Do::Outside(d.into()))))
-            .children(f.back.is_none().then(|| b(Sign::Close, "leaf-shut", "关闭", Do::Shut)));
-        // Both ways to look at it, if there's something to be seen in each.
-        let both = f.of.as_ref().and_then(|(m, n)| m.items.get((*n)?)).is_some_and(|i| i.size.is_some() && !among(&i.path, OUTSIDE) && i.change.as_ref().is_some_and(|c| c.lines.is_some_and(|l| l != (0, 0))));
-        let way = |on: bool, key: &str, s: &str| row().key(key).label(s).h(l.h32 - 4.0).px(12.0).center_y().radius((l.r10 - 2.0).max(0.0)).hover(if on { [0; 4] } else { t.over }).on_press(if on { Do::Nothing } else { Do::Flip }).child(self.small(s, if on { t.ink } else { t.dim }));
-        let e = e.child(bar).children(both.then(|| row().w_full().px(16.0).pb(10.0).child(row().padding(2.0).radius(l.r10).fill(t.soft).child(mark("ways", Some(if f.differs { "way-diff" } else { "way-file" }), (l.r10 - 2.0).max(0.0), t.pick)).child(way(f.differs, "way-diff", "差异")).child(way(!f.differs, "way-file", "内容")))));
-        match &f.holds {
-            Holds::Text(_) => e.child(el::el().key("leaf").w_full().grow(1.0)),
-            Holds::Picture => {
-                let p = f.file.as_deref().unwrap_or(Path::new(""));
-                e.child(col().w_full().grow(1.0).center().child(match self.pics.of(p) {
-                    Some(o) => { let (pw, ph) = o.fit((w - 32.0) * self.k, (h - HEAD - 46.0 - 32.0).max(40.0) * self.k); self.shot(&o, pw, ph, l.r10).key("leaf-pic").label("查看大图").hint("查看大图").on_press(Do::Show(p.into())) }
-                    None => self.t("这个文件已经不在了", t.dim),
-                }))
-            }
-        }
-    }
 }
 /// What a terminal would show of it: without colours, and only what a line that was written over held at last.
 pub fn told(s: &str) -> String {
@@ -210,8 +138,6 @@ pub fn told(s: &str) -> String {
     }
     clean(&out.split('\n').map(|l| l.trim_end_matches('\r').rsplit('\r').next().unwrap_or_default()).collect::<Vec<_>>().join("\n"))
 }
-/// The name of a file.
-pub fn name(p: &Path) -> String { p.file_name().map_or_else(|| p.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned()) }
 
 #[cfg(test)]
 mod tests {
@@ -228,20 +154,4 @@ mod tests {
     }
     #[test]
     fn output_is_read_like_in_a_terminal() { assert_eq!(told("\u{1b}[1;31m错\u{1b}[0m\r\n 1%\r 50%\r100%\n\u{1b}]0;x\u{7}好\u{1b}(B"), "错\n100%\n好"); }
-    #[test]
-    fn files_are_read_or_left_to_others() {
-        let d = std::env::temp_dir().join(format!("lmd-leaf-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
-        let of = |n: &str, b: &[u8]| { std::fs::write(d.join(n), b).unwrap(); match read(&d.join(n)) { Read::Text(s) => s, Read::Picture => "图".into(), Read::Outside => "外".into() } };
-        assert_eq!(of("a.md", "# 好\n".as_bytes()), "# 好\n");
-        assert_eq!(of("a.rs", b"let a = `x```;\n"), "````rs\nlet a = `x```;\n````\n");
-        assert_eq!([of("a.html", b"<p>"), of("a.png", b"x"), of("a.bin", b"a\0b"), of("b.txt", b"\xff\xfe")], ["外", "图", "外", "外"]);
-        assert!(matches!(read(&d), Read::Outside) && matches!(read(&d.join("none")), Read::Outside));
-        let long = "好\n".repeat(5000);
-        let s = of("long.txt", long.as_bytes());
-        assert!(s.starts_with("> 文件太长，只显示前 4000 行。") && s.lines().count() < 4010);
-        let s = of("wide.txt", "好".repeat(READS).as_bytes());
-        assert!(s.starts_with("> 文件太长") && s.len() < READS + 200);
-        std::fs::remove_dir_all(d).unwrap();
-    }
 }

@@ -120,6 +120,44 @@ pub fn open(with: &str, what: &std::ffi::OsStr) -> Result<(), String> {
     qingqi::apps::spawn(c.arg(what))
 }
 
+/// A place in a file: below a title, or a line.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Spot { Title(String), Line(u32) }
+/// How a title is written in an address: small, without signs, and with lines for spaces.
+pub fn slug(s: &str) -> String { s.trim().chars().filter_map(|c| if c == ' ' { Some('-') } else if c.is_alphanumeric() || matches!(c, '-' | '_') { Some(c) } else { None }).flat_map(char::to_lowercase).collect() }
+/// Without what stands for other letters in an address.
+fn decoded(s: &str) -> String { qingqi::from_uri(&format!("file:///{s}")).and_then(|p| p.to_str().map(|p| p[1..].to_owned())).unwrap_or_else(|| s.into()) }
+/// What a link is for that isn't about files, like `vscode`. A name with a number after it is a file and a line.
+pub fn scheme(u: &str) -> Option<&str> {
+    let (s, rest) = u.split_once(':')?;
+    let ok = s.len() > 1 && s.starts_with(|c: char| c.is_ascii_alphabetic()) && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-')) && !s.eq_ignore_ascii_case("file");
+    (ok && !rest.starts_with(|c: char| c.is_ascii_digit())).then_some(s)
+}
+/// A line at the end of an address: `L12`, or `L12-L20`.
+fn line(s: &str) -> Option<u32> { let s = s.strip_prefix(['L', 'l'])?; let n: String = s.chars().take_while(char::is_ascii_digit).collect(); if s[n.len()..].is_empty() || s[n.len()..].starts_with(['-', 'C']) { n.parse().ok() } else { None } }
+/// What a link leads to that isn't on the net, seen from a folder: files, in the order in which they're to be looked for, and the place in each. It may be written as in an address, or just as the file is called.
+pub fn aims(u: &str, dir: &Path) -> Vec<(PathBuf, Option<Spot>)> {
+    if scheme(u).is_some() { return vec![]; }
+    let near = |s: &str| if s.starts_with('/') { PathBuf::from(s) } else { full(s, dir) };
+    let mut v: Vec<(PathBuf, Option<Spot>)> = vec![];
+    let mut add = |s: &str, spot: Option<Spot>| if !s.is_empty() { for p in [near(s), near(&decoded(s))] { if !v.iter().any(|o| o.0 == p && o.1 == spot) { v.push((p, spot.clone())); } } };
+    let own = u.get(..5).filter(|s| s.eq_ignore_ascii_case("file:")).map(|_| { let r = &u[5..]; r.strip_prefix("//").map_or(r, |r| r.strip_prefix("localhost").unwrap_or(r)) });
+    let u = own.unwrap_or(u);
+    // `a.md#title`, and then `a.rs:12:3`.
+    let (path, place) = u.split_once('#').map_or((u, None), |(p, t)| (p, Some(line(t).map_or_else(|| Spot::Title(slug(&decoded(t))), Spot::Line))));
+    add(path, place.clone());
+    if place.is_some() { add(u, None); }
+    let mut cut = path;
+    let mut n = None;
+    for _ in 0..2 { if let Some((p, d)) = cut.rsplit_once(':') && let Ok(d) = d.parse::<u32>() { (cut, n) = (p, Some(d)); } }
+    if let Some(n) = n { add(cut, Some(Spot::Line(n))); }
+    if let Some((p, _)) = path.split_once('?') { add(p, place); }
+    v
+}
+
+/// As one would say it: without going up and down again.
+pub fn plainly(p: &Path) -> PathBuf { use std::path::Component::*; let mut o = PathBuf::new(); for c in p.components() { match c { ParentDir if matches!(o.components().next_back(), Some(Normal(_))) => { o.pop(); } CurDir => {} c => o.push(c) } } o }
+
 /// Files that a turn has named: some to look at, and others.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Named { pub shown: Vec<(PathBuf, u64)>, pub rest: Vec<(PathBuf, u64)> }
@@ -167,6 +205,22 @@ mod tests {
         assert!(found("").is_empty() && found("...").is_empty() && found(&"a/".repeat(LONG)).is_empty());
         assert_eq!(full("~/x", Path::new("/d")), qingqi::home().join("x"));
         assert_eq!([full("./x", Path::new("/d")), full("/x", Path::new("/d")), full("a/b", Path::new("/d"))], ["/d/x", "/x", "/d/a/b"].map(PathBuf::from));
+    }
+    #[test]
+    fn links_lead_to_files() {
+        let at = |u: &str| aims(u, Path::new("/d/e")).into_iter().map(|(p, s)| format!("{}{}", p.display(), match s { Some(Spot::Title(t)) => format!(" #{t}"), Some(Spot::Line(n)) => format!(" :{n}"), None => String::new() })).collect::<Vec<_>>();
+        assert_eq!(at("a.md"), ["/d/e/a.md"]);
+        assert_eq!(at("./b/%E5%9B%BE.png")[..], ["/d/e/b/%E5%9B%BE.png", "/d/e/b/图.png"]);
+        assert_eq!(at("/x/a%20b.md#%E4%B8%80-B")[..2], ["/x/a%20b.md #一-b", "/x/a b.md #一-b"]);
+        assert_eq!(at("file:///x/a.rs#L12-L20")[0], "/x/a.rs :12");
+        assert_eq!(at("file://localhost/x/y")[0], "/x/y");
+        assert_eq!(at("src/a.rs:12:3"), ["/d/e/src/a.rs:12:3", "/d/e/src/a.rs :12"]);
+        assert_eq!(at("main.rs:7")[1], "/d/e/main.rs :7");
+        assert_eq!(at("~/x")[0], qingqi::home().join("x").display().to_string());
+        assert_eq!(at("a.md?raw=1#一")[..].last().unwrap(), "/d/e/a.md #一");
+        assert_eq!(plainly(Path::new("/a/b/../c/./d")), Path::new("/a/c/d"));
+        assert!(at("vscode://file/x").is_empty() && at("javascript:alert(1)").is_empty() && at("").is_empty() && scheme("tel:-1") == Some("tel"));
+        assert_eq!([slug("一、怎么 用 it's (A_b)"), slug("C++ & Rust")], ["一怎么-用-its-a_b", "c--rust"]);
     }
     #[test]
     fn what_was_made_is_known() {

@@ -57,12 +57,12 @@ pub struct View<'a> { pub plain: bool, pub p: &'a mut Painter, pub k: f32, /** I
 pub struct Flow {
     /** Files that are named in what's seen, where they're looked for, and the one under the pointer. */ paths: Option<Rc<Paths>>, dir: PathBuf, named: Option<(u32, u64, usize)>,
     sheets: HashMap<u32, Sheet>, of: Option<Of>, epoch: u32, pub scroll: Scroll,
-    /** It stays with the newest. */ stick: bool, /** It begins with its beginning, and not with its end. */ first: bool, /** But not past the beginning of the answer. */ hold: bool, /** There's something new below. */ pub fresh: bool,
+    /** It stays with the newest. */ stick: bool, /** It begins so far from its beginning, in points, and not with its end. */ first: Option<f32>, /** It's to go to this place once that's laid out, and there was no such one. */ aim: Option<paths::Spot>, pub lost: bool, /** But not past the beginning of the answer. */ hold: bool, /** There's something new below. */ pub fresh: bool,
     /** The turn at the top, how far it's scrolled out, in pixels, and where everything was then, in points. */ anchor: Option<(u32, f32, f32)>, /** Where to go next. */ goal: Option<u32>, trip: Option<Trip>, flight: Option<Flight>, /** What's higher than this isn't all seen to open, in pixels. */ most: f32, /** Steps that would have been folded up while they were read: the turn and the part of it. */ pub kept: Vec<(u32, usize)>, up: bool, last: Option<Instant>, /** How fast it follows. */ speed: f32,
     /** What's open how far: the turn, the part of it, and which of that one's. Then whether its end stays where it is, and not its beginning. */ folds: HashMap<(u32, u32, u32), (Bend, bool)>, /** What has only just come, by turn, part and what of that. */ born: HashMap<(u32, u32, u32), Instant>, /** How long it takes to. */ comes: f32, rolls: HashMap<u64, Roll>, panes: HashMap<u64, Scroll>, seen: Vec<Seen>, rect: [f32; 4], k: f32,
     sel: Option<(Spot, Spot)>, held: Option<Held>, at: (f32, f32), since: Instant, moving: bool, /** What's lit: which part, and which of what can be pressed in it. */ lit: Option<(usize, Option<usize>)>,
 }
-impl Default for Flow { fn default() -> Self { Flow { paths: None, dir: PathBuf::new(), named: None, sheets: HashMap::new(), of: None, epoch: 0, scroll: Scroll::default(), stick: true, first: false, hold: false, fresh: false, anchor: None, goal: None, trip: None, flight: None, most: f32::MAX, kept: vec![], up: false, last: None, speed: 0.0, folds: HashMap::new(), born: HashMap::new(), comes: COMES, rolls: HashMap::new(), panes: HashMap::new(), seen: vec![], rect: [0.0; 4], k: 1.0, sel: None, held: None, at: (0.0, 0.0), since: Instant::now(), moving: false, lit: None } } }
+impl Default for Flow { fn default() -> Self { Flow { paths: None, dir: PathBuf::new(), named: None, sheets: HashMap::new(), of: None, epoch: 0, scroll: Scroll::default(), stick: true, first: None, aim: None, lost: false, hold: false, fresh: false, anchor: None, goal: None, trip: None, flight: None, most: f32::MAX, kept: vec![], up: false, last: None, speed: 0.0, folds: HashMap::new(), born: HashMap::new(), comes: COMES, rolls: HashMap::new(), panes: HashMap::new(), seen: vec![], rect: [0.0; 4], k: 1.0, sel: None, held: None, at: (0.0, 0.0), since: Instant::now(), moving: false, lit: None } } }
 
 /// The newest lines of something: how many there were, how far they still have to move up, and how fast they do.
 struct Roll { rows: usize, off: f32, speed: f32, last: Instant }
@@ -111,8 +111,26 @@ pub fn glow(v: &mut [qingqi::paint::Quad], x: f32, wide: f32, since: Instant, lo
 impl Flow {
     // ---------- Where it is ----------
 
-    /// One that's read from its beginning.
-    pub fn read() -> Flow { Flow { stick: false, first: true, ..Flow::default() } }
+    /// One that's read from its beginning, or from so far down.
+    pub fn read(at: f32) -> Flow { Flow { stick: false, first: Some(at), ..Flow::default() } }
+    /// Goes to a place in it.
+    pub fn aim(&mut self, s: paths::Spot) { self.aim = Some(s); self.stay(); }
+    /// How far down a place is, in pixels from where the first turn begins.
+    fn find(&self, turns: &[Turn], s: &paths::Spot) -> Option<f32> {
+        let (mut y, mut same) = (0.0, 0);
+        for t in turns {
+            for c in self.sheets.get(&t.key).into_iter().flat_map(|s| &s.chunks) {
+                match s {
+                    // The second one of the same name has a number after it.
+                    paths::Spot::Title(w) => if let Some(t) = &c.title { if **t == **w { return Some(y); } if w.strip_prefix(&**t).and_then(|r| r.strip_prefix('-')).and_then(|r| r.parse().ok()).is_some_and(|n: u32| { same += 1; same == n + 1 }) { return Some(y); } },
+                    paths::Spot::Line(n) => for p in &c.puts { if let Put::Gutter { at, high, lines, .. } = p && let Some(l) = lines.iter().find(|l| l.2 >= *n) { return Some(y + at[1] + (l.0 as f32 - 2.0).max(0.0) * high); } },
+                }
+                y += self.own(t.key, c);
+            }
+            y += BELOW * self.k;
+        }
+        None
+    }
 
     /// All of it is laid out again, as something it depends on has changed.
     pub fn renew(&mut self) { self.epoch += 1; }
@@ -271,10 +289,10 @@ impl Flow {
             (self.trip, self.goal) = (Some(Trip { key: turns[i].key, off: (self.scroll.at - to).clamp(-r[3] * FAR, r[3] * FAR), t: 0.0 }), None);
         }
         if let Some(t) = &mut self.trip { t.t += step / (TRIP * v.look.n.motion).max(0.001); if t.t >= 1.0 { self.goal = Some(t.key); self.trip = None; } self.moving = true; sooner(&mut next, Duration::ZERO); }
-        let first = std::mem::take(&mut self.first);
+        let first = self.first.take();
         for _ in 0..6 {
             let most = (place(&hs, n) + end - view).max(0.0);
-            at = if first { 0.0 } else if self.stick || self.anchor.is_none() { f32::MAX } else if let Some(i) = self.goal.and_then(find) { place(&hs, i) - top }
+            at = if let Some(f) = first { f * k } else if self.stick || self.anchor.is_none() { f32::MAX } else if let Some(i) = self.goal.and_then(find) { place(&hs, i) - top }
                 else if let Some((i, t)) = self.trip.as_ref().and_then(|t| Some((find(t.key)?, t))) { (place(&hs, i) - top).clamp(0.0, most) + t.off * k * (1.0 - glide(t.t)) }
                 else { let a = self.anchor.unwrap(); turns.iter().position(|t| t.key == a.0).map_or(self.scroll.at * k, |i| place(&hs, i) + a.1 + by * k) };
             let from = at.clamp(0.0, most);
@@ -311,6 +329,7 @@ impl Flow {
         self.scroll.view = r[3];
         self.scroll.total = total;
         let most = self.scroll.most();
+        if let Some(s) = self.aim.take() { match self.find(turns, &s) { Some(y) => at = y + top - 10.0 * k, None => self.lost = true } }
         if self.stick {
             let mut to = most;
             if self.hold && v.set.stops() && let Some(t) = turns.last() {
@@ -454,6 +473,13 @@ impl Flow {
                 }
                 Put::Spin { at, color } => { let (n, d) = turning(self.since); let i = v.signs.spin(n, at[2].round() as u32); v.p.picture(&i, on(*at), *color); if qingqi::design::motion() { sooner(next, d); } }
                 Put::Clock { at, since, tail, style, color } => { let l = v.p.line(&(say::clock(since.elapsed().as_secs()) + tail), *style); v.p.text(&l, *style, s.x + at[0], s.y + at[1], *color); sooner(next, Duration::from_millis(1000 - since.elapsed().as_millis() as u64 % 1000)); }
+                Put::Gutter { at, high, lines, style, color, .. } => {
+                    let (x, y, c) = (s.x + at[0], s.y + at[1], v.p.clip);
+                    let (up, tall) = v.p.fonts.line(*style);
+                    // Only those in sight are made.
+                    let from = lines.partition_point(|l| y + (l.0 + 1) as f32 * high <= c[1]);
+                    for l in lines[from..].iter().take_while(|l| y + l.0 as f32 * high < c[3]) { let n = v.p.line(&l.1.to_string(), *style); v.p.text(&n, *style, x - n.width, y + l.0 as f32 * high + (high - tall) / 2.0 + up, *color); }
+                }
                 Put::Pane { at, id, ord, rich } => {
                     let q = on(*at);
                     let o = self.panes.entry(*id).or_default();
@@ -518,6 +544,16 @@ impl Flow {
         let known = self.paths.as_ref()?;
         self.texts().filter(|t| inside(t.3, t.0.clip, x, y)).find_map(|(s, ord, rich, _, at)| rich.files_at(x - at[0], y - at[1]).into_iter().find_map(|i| { let p = paths::full(rich.file(i), &self.dir); if !known.is(&p) { return None; } let q = rich.below(i).into_iter().find(|q| x >= at[0] + q[0] - 1.0 && x <= at[0] + q[0] + q[2] + 1.0 && y <= at[1] + q[1] + 6.0 * self.k)?; let h = 18.0 * self.k; Some((p, (s.turn, ord, i), [at[0] + q[0], at[1] + q[1] - h, q[2], h])) }))
     }
+    /// Which line of a file is there, and of which one if it isn't the one that's read.
+    pub fn line(&self, x: f32, y: f32) -> Option<(u32, Option<PathBuf>)> {
+        let (x, y, w) = (x * self.k, y * self.k, self.of.as_ref()?.w);
+        self.seen.iter().filter(|s| x >= s.x && x < s.x + w && y >= s.clip[1] && y < s.clip[3]).find_map(|s| s.chunk.puts.iter().find_map(|p| {
+            let Put::Gutter { at, high, rows, lines, file, .. } = p else { return None };
+            let row = (y - s.y - at[1]) / high;
+            if row < 0.0 || row >= *rows as f32 { return None; }
+            lines[..lines.partition_point(|l| l.0 as f32 <= row)].last().map(|l| (l.2, file.as_ref().map(|f| f.to_path_buf())))
+        }))
+    }
     /// The link there: where it leads, and where it is in pixels.
     pub fn link(&self, x: f32, y: f32) -> Option<(&str, [f32; 4])> {
         let (x, y) = (x * self.k, y * self.k);
@@ -540,7 +576,7 @@ impl Flow {
     }
     /// What there is to say about what's there: a name for it, the words, and where it is in points.
     pub fn hint(&self, x: f32, y: f32) -> Option<(String, String, [f32; 4])> {
-        if let Some((u, q)) = self.link(x, y) { return Some((format!("flow-link-{u}"), shown(u), q.map(|v| v / self.k))); }
+        if let Some((u, q)) = self.link(x, y) { return Some((format!("flow-link-{u}"), if is_net(u) { shown(u) } else { near(u, &self.dir) }, q.map(|v| v / self.k))); }
         if let Some((p, id, q)) = self.file(x, y) { return Some((format!("flow-file-{id:?}"), crate::keep::short(&p.to_string_lossy()), q.map(|v| v / self.k))); }
         if let Some((s, h)) = self.hit(x * self.k, y * self.k).filter(|h| !h.1.hint.is_empty()) { let r = s.on(h.at); return Some((format!("flow-{}-{}-{:?}", s.turn, s.chunk.part, h.act), h.hint.into(), r.map(|v| v / self.k))); }
         None
@@ -692,6 +728,16 @@ fn names(v: &mut View, on: &Option<(u32, u64, usize)>, turn: u32, ord: u64, rich
         v.pics.paths.is(&paths::full(rich.file(i), v.dir));
         if *on == Some((turn, ord, i)) { for q in rich.below(i) { v.p.rect([(at[0] + q[0]).round(), (at[1] + q[1]).round(), q[2].round(), q[3]], 0.0, v.tone.link); } }
     }
+}
+/// Only a browser or a mail program is for that.
+pub fn is_net(u: &str) -> bool { ["https://", "http://", "mailto:"].iter().any(|p| u.starts_with(p)) }
+/// Which file a link opens, seen from a folder, and where in it.
+fn near(u: &str, dir: &std::path::Path) -> String {
+    if u.starts_with('#') { return "跳到这个标题".into(); }
+    // As it's written may be how it's called, but most of the time that's an address.
+    let v = paths::aims(u, dir);
+    let Some((p, s)) = v.iter().find(|a| a.1.is_some()).map(|a| &a.1).and_then(|s| v.iter().rev().find(|a| a.1 == *s)).or(v.get(1)).or(v.first()) else { return shown(u) };
+    format!("{}{}", crate::keep::short(&paths::plainly(p).to_string_lossy()), match s { Some(paths::Spot::Line(n)) => format!("，第 {n} 行"), Some(paths::Spot::Title(_)) => "，跳到标题".into(), None => String::new() })
 }
 /// Where a link leads, so that it can be seen before it's pressed. A name before the host only makes it look like another one.
 fn shown(u: &str) -> String {
