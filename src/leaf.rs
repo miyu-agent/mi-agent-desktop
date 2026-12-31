@@ -185,7 +185,7 @@ pub struct Leaf { pub go: Go, pub name: String, pub about: String, pub lines: Op
 pub enum Holds { Text(Vec<Turn>), Picture }
 /// How one comes to look at something: it's new, and there may be another page that one goes back to in the end. Or it's there instead of what was, or one goes back to it or forward.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Step { New(Option<Tab>), Same, Back, Forth }
+pub enum Step { New(Option<Tab>), Same, Back, Forth, /** Nobody asked for it: it was there when the session was left, and is where it was then. */ Again }
 /// So many are remembered to go back to.
 const TRAIL: usize = 50;
 impl Panel {
@@ -201,12 +201,13 @@ impl Panel {
             }
             Step::Same => {}
             Step::Back => { at = self.was.pop().map_or(0.0, |w| w.1); self.next.extend(was); }
-            Step::Forth => { at = self.next.pop().map_or(0.0, |w| w.1); self.was.extend(was); }
+            Step::Forth | Step::Again => { at = self.next.pop().map_or(0.0, |w| w.1); self.was.extend(was); }
         }
         // What a command wrote is shown from its end, and everything else from its beginning.
         self.flow = if matches!(l.go, Go::Output(_)) && at == 0.0 { Flow::default() } else { Flow::read(at) };
         if let Some(s) = spot.filter(|_| at == 0.0) { self.flow.aim(s); }
-        (self.tab, self.leaf) = (Tab::File, Some(l));
+        if step != Step::Again { self.tab = Tab::File; }
+        (self.leaf, self.lost) = (Some(l), None);
     }
     /// What one can go forth to once this is left for the list, and nothing if it's left for another page.
     pub fn left(&mut self) -> Vec<(Go, f32)> {
@@ -216,7 +217,7 @@ impl Panel {
         v
     }
     /// What was read is let go of.
-    pub fn shut(&mut self) { self.leaf = None; self.was.clear(); self.next.clear(); if let Some(t) = self.from.take() && self.tab == Tab::File && t != Tab::File { self.tab = t; self.scroll.to(0.0); } self.flow = Flow::default(); }
+    pub fn shut(&mut self) { (self.leaf, self.lost) = (None, None); self.was.clear(); self.next.clear(); if let Some(t) = self.from.take() && self.tab == Tab::File && t != Tab::File { self.tab = t; self.scroll.to(0.0); } self.flow = Flow::default(); }
 }
 
 /// How much of a file is read, and how many of its lines are shown.

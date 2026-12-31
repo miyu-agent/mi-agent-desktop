@@ -194,6 +194,7 @@ impl App {
         self.flow.renew();
         self.panel.flow.renew();
         (self.ctx, self.ctx_key, self.panel.past) = (None, None, None);
+        self.panel.fade();
         self.panel.bench.rest();
         self.git.anew();
         if self.is_reading() { if let Some(l) = &self.panel.leaf { self.visit(l.go.clone(), Step::Same); } } else { self.panel.shut(); }
@@ -1155,12 +1156,15 @@ impl App {
     pub fn visit(&mut self, go: Go, step: Step) {
         self.panel_follows();
         // A web page is best seen as one.
-        if let Go::File { path, .. } = &go && self.web.is_there() && self.has_panel() && crate::webview::is_page(path) && path.is_file() { let p = path.clone(); return self.web_file(&p); }
+        if let Go::File { path, .. } = &go && step != Step::Again && self.web.is_there() && self.has_panel() && crate::webview::is_page(path) && path.is_file() { let p = path.clone(); return self.web_file(&p); }
         self.asks += 1;
         // One goes on writing where one was. Escape closes it all the same.
         if step == Step::New(Some(Tab::File)) { self.focus = Focus::Say; }
         if let Go::Output(j) = &go {
-            let Some((o, n)) = self.desk.root().and_then(|s| Some((s.outs.get(j)?, s.tasks.iter().find(|t| t.id == *j)?))) else { return self.tell(tr("这条命令的输出已经不在了")) };
+            let Some((o, n)) = self.desk.root().and_then(|s| Some((s.outs.get(j)?, s.tasks.iter().find(|t| t.id == *j)?))) else {
+                if step == Step::Again { self.panel.lost = None; self.panel.next.pop(); return; }
+                return self.tell(tr("这条命令的输出已经不在了"));
+            };
             let text = format!("{}{}", if o.cut { tr("> 输出太长，只有末尾的部分。\n\n") } else { "" }, leaf::fenced(&panel::told(&o.text), "", false));
             let l = Leaf { name: if n.title.is_empty() { n.command.clone() } else { n.title.clone() }, about: tr("后台命令的输出").into(), lines: None, file: None, holds: leaf::page(text), go };
             return self.panel.look(l, step);
@@ -1643,11 +1647,11 @@ impl App {
                     Came::Here(g) => {
                         let g = *g;
                         self.panel.look(Leaf { go: g.go, name: g.name, about: g.about, lines: g.lines, file: g.file, holds: g.text.map_or(Holds::Picture, leaf::page) }, step);
-                        self.bring_out();
+                        if step != Step::Again { self.bring_out(); }
                     }
                     c => {
                         // One can't go there any more, but further.
-                        match step { Step::Back => { self.panel.was.pop(); } Step::Forth => { self.panel.next.pop(); } _ => {} }
+                        match step { Step::Back => { self.panel.was.pop(); } Step::Forth => { self.panel.next.pop(); } Step::Again => { self.panel.lost = None; self.panel.next.pop(); } _ => {} }
                         match c { Came::Outside(Ok(false)) => {} Came::Outside(Ok(true)) => self.tell(tr(RUNS)), Came::Outside(Err(e)) => self.tell(e), Came::None(p) => self.tell(tr!("找不到这个文件：{}", keep::short(&crate::paths::plainly(&p).to_string_lossy()))), Came::Here(_) => {} }
                     }
                 },
@@ -2182,6 +2186,13 @@ mod tests {
         assert_eq!((sees(&s), s.asks, s.panel.next.last().map(|n| n.1)), ((Tab::File, None, 1, 70.0), n + 2, Some(70.0)));
         s.panel.look(leaf("two"), Step::Forth);
         assert_eq!((sees(&s), s.panel.next.len()), ((Tab::File, Some("two".into()), 1, 70.0), 0));
+        // In another language all that was put away is made anew.
+        s.panel.past = Some((("a".into(), 0), None, String::new()));
+        to(&mut s, "c");
+        s.panel.fade();
+        to(&mut s, "a");
+        assert_eq!((sees(&s), s.panel.past.is_none(), s.panel.lost.is_some()), ((Tab::File, None, 1, 70.0), true, true));
+        s.panel.look(leaf("two"), Step::Again);
         // It's gone along with the session, and nobody who comes after it has it.
         to(&mut s, "b");
         s.desk.sessions.retain(|s| s.id != "a");
@@ -2205,6 +2216,33 @@ mod tests {
             if typed.is_empty() { s.drop(key, Side::Above, menu::attach(true)); } else { s.area.set(typed); s.send(); }
             let m = s.menu.as_ref().unwrap();
             assert_eq!((&m.from, m.side, m.at), (&menu::From::Button(key.into()), Side::Above, [r[0], r[1] - 6.0, r[2], r[3] + 12.0]), "{typed}");
+        }
+    }
+    /// Waits until something has come.
+    fn comes(s: &mut App) { for _ in 0..600 { if s.take() { return; } std::thread::sleep(Duration::from_millis(5)); } panic!("nothing came"); }
+    #[test]
+    fn what_comes_back_at_the_right_opens_nothing() {
+        for wide in [1300.0, 800.0] {
+            let mut s = talks();
+            s.sized(wide);
+            let f = std::env::temp_dir().join(format!("lmd-back-{wide}-{}.md", std::process::id()));
+            std::fs::write(&f, "一行").unwrap();
+            for id in ["b", "c", "d", "e", "f", "g", "h", "i"] { let mut n = Session::default(); (n.id, n.stage) = (id.into(), Stage::Open); s.desk.sessions.push(n); }
+            let to = |s: &mut App, id: &str| { s.turn_to(id); s.panel_follows(); };
+            to(&mut s, "a");
+            s.panel.look(Leaf { go: Go::File { path: f.clone(), spot: None, of: None }, name: "x".into(), about: String::new(), lines: None, file: None, holds: leaf::page("一行".into()) }, Step::New(Some(Tab::File)));
+            for id in ["b", "c", "d", "e", "f", "g", "h", "i"] { to(&mut s, id); }
+            (s.keep.panel, s.panel.over) = (false, false);
+            // It's left once more before that has been read again.
+            to(&mut s, "a"); to(&mut s, "b"); to(&mut s, "a");
+            comes(&mut s);
+            while s.panel.leaf.is_none() { comes(&mut s); }
+            assert_eq!((s.keep.panel, s.panel.over, s.has_out(), s.panel.next.len()), (false, false, false, 0), "{wide}");
+            // Whoever asks for it sees it.
+            s.visit(Go::File { path: f.clone(), spot: None, of: None }, Step::New(None));
+            comes(&mut s);
+            assert!(s.has_out(), "{wide}");
+            std::fs::remove_file(f).ok();
         }
     }
     #[test]

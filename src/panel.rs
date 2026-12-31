@@ -33,30 +33,34 @@ pub struct Panel {
     /** What's looked at, what was before it and after it, with how far that was scrolled, and the page one came from to all that. */ pub leaf: Option<Leaf>, pub was: Vec<(Go, f32)>, pub next: Vec<(Go, f32)>, pub from: Option<Tab>, pub flow: Flow,
     /** What a session has changed, what that was read for, and what's to be said of turns that nothing is known of. */ pub past: Option<((String, usize), Option<Past>, String)>,
     /** What the page about the repository has of its own. */ pub bench: Bench,
-    /** The session all but that is about, and what the others were left with, the one that was looked at last at the end. */ whose: Option<String>, kept: Vec<(String, Kept)>,
+    /** The session all but that is about, and what the others were left with, the one that was looked at last at the end. */ whose: Option<String>, kept: Vec<(String, Kept)>, /** What was looked at in it, until that has been got again. */ pub lost: Option<Go>,
 }
 /// What a session has at the right for itself. A page that's looked at is only kept for a few, and got again for the others.
 struct Kept { tab: Tab, open: Option<String>, flip: BTreeSet<String>, at: Option<String>, scroll: Scroll, leaf: Option<Leaf>, lost: Option<Go>, was: Vec<(Go, f32)>, next: Vec<(Go, f32)>, from: Option<Tab>, flow: Flow, past: Option<((String, usize), Option<Past>, String)> }
 impl Default for Kept { fn default() -> Self { Kept { tab: Tab::File, open: None, flip: BTreeSet::new(), at: None, scroll: Scroll::default(), leaf: None, lost: None, was: vec![], next: vec![], from: None, flow: Flow::default(), past: None } } }
+impl Kept {
+    /// Only what it was is kept, and where in it one was.
+    fn fade(&mut self) { if let Some(l) = self.leaf.take() { self.next.push((l.go.clone(), self.flow.down_to())); if self.tab == Tab::File { self.lost = Some(l.go); } } self.past = None; }
+}
 /// Of so many sessions what was looked at stays as it was.
 const PAGES: usize = 6;
 impl Panel {
-    pub fn new(out: bool) -> Self { Panel { tab: Tab::Tasks, open: None, flip: BTreeSet::new(), at: None, scroll: Scroll::default(), over: false, slide: Bend::new(out as u8 as f32, 0.24), drawer: Bend::new(0.0, 0.26), kind: Bend::new(0.0, 0.24), pulled: None, leaf: None, was: vec![], next: vec![], from: None, flow: Flow::default(), past: None, bench: Bench::default(), whose: None, kept: vec![] } }
+    pub fn new(out: bool) -> Self { Panel { tab: Tab::Tasks, open: None, flip: BTreeSet::new(), at: None, scroll: Scroll::default(), over: false, slide: Bend::new(out as u8 as f32, 0.24), drawer: Bend::new(0.0, 0.26), kind: Bend::new(0.0, 0.24), pulled: None, leaf: None, was: vec![], next: vec![], from: None, flow: Flow::default(), past: None, bench: Bench::default(), whose: None, kept: vec![], lost: None } }
     /// Puts away what's there for another session, and brings what that was left with. The page it was at has to be got again if that comes back.
-    fn turn(&mut self, id: Option<String>) -> Option<Go> {
+    fn turn(&mut self, id: Option<String>) {
         let mut k = id.as_ref().and_then(|id| self.kept.iter().position(|k| k.0 == *id)).map(|i| self.kept.remove(i).1).unwrap_or_default();
-        let lost = k.lost.take();
         self.exchange(&mut k);
         // What's drawn is made anew, from where it was.
         k.flow = Flow::read(k.flow.down_to());
         if let Some(was) = std::mem::replace(&mut self.whose, id) { self.kept.push((was, k)); }
-        if let Some(i) = self.kept.len().checked_sub(PAGES) { for (_, k) in &mut self.kept[..i] { if let Some(l) = k.leaf.take() { k.next.push((l.go.clone(), k.flow.down_to())); if k.tab == Tab::File { k.lost = Some(l.go); } } k.past = None; } }
-        lost
+        if let Some(i) = self.kept.len().checked_sub(PAGES) { for (_, k) in &mut self.kept[..i] { k.fade(); } }
     }
+    /// All that was put away is made anew when it comes back, as in another language.
+    pub fn fade(&mut self) { for (_, k) in &mut self.kept { k.fade(); } }
     fn exchange(&mut self, k: &mut Kept) {
         use std::mem::swap;
         swap(&mut self.tab, &mut k.tab); swap(&mut self.open, &mut k.open); swap(&mut self.flip, &mut k.flip); swap(&mut self.at, &mut k.at); swap(&mut self.scroll, &mut k.scroll); swap(&mut self.leaf, &mut k.leaf);
-        swap(&mut self.was, &mut k.was); swap(&mut self.next, &mut k.next); swap(&mut self.from, &mut k.from); swap(&mut self.flow, &mut k.flow); swap(&mut self.past, &mut k.past);
+        swap(&mut self.was, &mut k.was); swap(&mut self.next, &mut k.next); swap(&mut self.from, &mut k.from); swap(&mut self.flow, &mut k.flow); swap(&mut self.past, &mut k.past); swap(&mut self.lost, &mut k.lost);
     }
     /// The session is gone for good.
     pub fn forget(&mut self, id: &str) { self.kept.retain(|k| k.0 != id); }
@@ -74,10 +78,10 @@ impl App {
         if self.panel.whose == id { return; }
         // Whatever is still being got was for the other one.
         self.asks += 1;
-        let lost = self.panel.turn(id);
+        self.panel.turn(id);
         self.panel.kept.retain(|k| self.desk.get(&k.0).is_some());
         self.panel.kind.put((self.panel.tab == Tab::Web) as u8 as f32);
-        if let Some(go) = lost { self.visit(go, crate::leaf::Step::Forth); }
+        if let Some(go) = self.panel.lost.clone() { self.visit(go, crate::leaf::Step::Again); }
     }
     /// How wide the window is without what's at the left, or will be once that has gone where it goes.
     pub fn beside_side(&self, end: bool) -> f32 { self.size().0 - self.side_wide(end) }
