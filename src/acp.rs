@@ -107,8 +107,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lmd-acp-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("echo");
-        std::fs::write(&p, "#!/bin/sh\nread l; echo '{\"id\":1,\"result\":7}'; while read l; do :; done; sleep 0.05\n").unwrap();
-        std::fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        // Written by another program, as one that's started here meanwhile would hold it open for writing, and then it can't be run.
+        let made = std::process::Command::new("sh").args(["-c", "cat > \"$0\" && chmod +x \"$0\""]).arg(&p).stdin(std::process::Stdio::piped()).spawn().and_then(|mut c| { std::io::Write::write_all(&mut c.stdin.take().unwrap(), b"#!/bin/sh\nread l; echo '{\"id\":1,\"result\":7}'; while read l; do :; done; sleep 0.05\n")?; c.wait() });
+        assert!(made.unwrap().success());
         let mut l = Link::open(p.to_str().unwrap(), None, || {}).unwrap();
         assert_eq!(l.ask("x", json!({}), "mine"), 1);
         assert!(matches!(l.from.recv().unwrap(), Heard::Answer(1, Ok(v)) if v == 7));

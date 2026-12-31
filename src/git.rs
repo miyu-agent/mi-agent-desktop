@@ -84,7 +84,7 @@ pub struct Site { /** The folder that was looked at. */ pub dir: PathBuf, /** No
 
 /// Something whose changes can be shown: a file in a commit, as it's prepared for one, or as it is.
 #[derive(Clone, PartialEq, Eq, Hash, Debug, Default)]
-pub struct Of { pub commit: Option<String>, /** What's prepared, if it's in no commit. */ pub staged: bool, pub path: String }
+pub struct Of { pub commit: Option<String>, /** What's prepared, if it's in no commit, and what was put aside, if it's in one. */ pub staged: bool, pub path: String }
 #[derive(Clone, PartialEq, Debug)]
 pub struct Hunk { /** The line it begins at, and which one that was before. */ pub at: u32, pub old: u32, /** What it's in, like the name of a function. */ pub about: String, /** `+`, `-` or a space, the number of the line, and the line. */ pub lines: Vec<(char, u32, String)> }
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -1150,6 +1150,8 @@ fn stash(root: &Path, r: &Repo, text: &str) -> Result<String, String> {
 }
 /// Where it is in the list now, as git takes it.
 fn nth(root: &Path, id: &str) -> Result<String, String> { stashes(root).iter().position(|s| s.id == id).map(|i| format!("stash@{{{i}}}")).ok_or_else(|| tr("这个贮藏已经不在了").into()) }
+/// Where the files are that git didn't know when this was put aside, if there were any.
+pub fn fresh(root: &Path, id: &str) -> Option<String> { git(root, true, &["rev-parse", "--verify", "--quiet", &format!("{id}^3")], None).ok().map(|o| say(&o)) }
 /// Has back what was put aside. It's found out before whether that can be, and if it can't, nothing is touched and it's still there.
 fn unstash(root: &Path, id: &str, drop: bool) -> Result<String, String> {
     let no = |e: String| tr!("没有应用贮藏：{}", e);
@@ -1170,9 +1172,7 @@ fn unstash(root: &Path, id: &str, drop: bool) -> Result<String, String> {
     let v: Vec<&str> = was.files.iter().filter(|f| !f.fresh && come.contains(&f.path)).map(|f| &*f.path).collect();
     if !v.is_empty() { return Err(no(tr!("{} 的改动还没提交，和贮藏里的有冲突", some(&v)))); }
     let mut over = in_the_way(root, &come, &known);
-    // Files that git didn't know are in a commit of their own, if there were any.
-    let fresh = format!("{id}^3");
-    if git(root, true, &["rev-parse", "--verify", "--quiet", &fresh], None).is_ok() { over.extend(in_the_way(root, &list(&["ls-tree", "-r", "--name-only", "-z", &fresh])?, &HashSet::new())); }
+    if let Some(c) = fresh(root, id) { over.extend(in_the_way(root, &list(&["ls-tree", "-r", "--name-only", "-z", &c])?, &HashSet::new())); }
     if !over.is_empty() { return Err(no(tr!("{} 在这里已经有了，应用会盖掉它。先把它移开", some(&over)))); }
     // What was prepared is prepared again, if that doesn't get in the way of what is now.
     let index = was.staged.is_empty() && git(root, true, &["diff-tree", "--quiet", &format!("{id}^1"), &format!("{id}^2")], None).is_err();
@@ -1268,7 +1268,8 @@ fn tell(root: &Path, r: &Repo, op: &Op, stop: &Stop) -> Result<Vec<Did>, String>
             if r.upstream.is_none() && !r.remotes.iter().any(|m| m == "origin") { a.push(first); }
             afar(root, &a, stop).map_err(|e| if stop.asked() { tr("已取消获取").into() } else { tr!("没有获取：{}", astray(&e)) })?;
             let n = if r.upstream.is_some() && !r.unborn { many(root, &["HEAD..@{upstream}"]) } else { 0 };
-            said(if n > 0 { tr!("已获取，有 {} 个提交可以拉取", n) } else { tr("已获取").into() })
+            // Whoever asks for this wants to see how it is now, all of it.
+            changed(if n > 0 { tr!("已获取，有 {} 个提交可以拉取", n) } else { tr("已获取").into() })
         }
         Op::Undo(id) => {
             mine(root, &free(root).map_err(|e| tr!("没有撤销：{}", e))?, id, true)?;
@@ -1776,6 +1777,7 @@ mod tests {
         assert_eq!(ok(d, Op::Stash("-m 写到一半".into())), "已贮藏 3 个文件的更改");
         let v = at(d).stashes;
         assert_eq!((short(d), v.len(), &*v[0].said, &*v[0].on, text(d.join("k.log"))), ("?? in/".into(), 1, "-m 写到一半", "main", "l\n".into()));
+        assert_eq!((names(&inside(d, &v[0].id).unwrap()), names(&inside(d, &fresh(d, &v[0].id).unwrap()).unwrap())), ("Ma/x Dkeep".into(), "Anew".into()));
         assert_eq!(ok(d, Op::Unstash(first(d), true)), "已应用贮藏，并从列表里删除");
         assert_eq!((state(d), at(d).stashes.len()), (was, 0));
         // Without a word on it, and with others above it.

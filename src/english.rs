@@ -640,6 +640,8 @@ english! {
     "查看@kind" => "Viewed files",
     "收起右栏（Ctrl+Shift+B）" => "Hide right sidebar (Ctrl+Shift+B)",
     "打开网页" => "Open web page",
+    "贮藏{}{}" => "Stash{}{}",
+    "历史只显示当前分支" => "Show only this branch in history",
     "历史显示全部分支" => "Show all branches in history",
     "返回 Git（Esc）" => "Back to Git (Esc)",
     "返回后台（Esc）" => "Back to background tasks (Esc)",

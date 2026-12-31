@@ -56,7 +56,7 @@ pub enum Go {
     Fold(Group), All(Group, Deed), /** This one, or all that are chosen if it's one of them. */ One(Of, Deed), Open(Of),
     /** The large button, whatever it does now, and the menu beside it. */ Next, Ways, Way(Way), /** The last commit isn't changed after all. */ Unamend, /** From now on without asking. */ Always,
     More, Push, /** To the branch that it follows, though that's called something else. */ PushAside, /** As git is set up, or the other way. */ Pull(bool), Sync, Fetch, Undo, /** Asks for the branch that this one is to come after. */ Onto, Rebase(String),
-    /** Puts all changes aside, once a word is said on it. */ Stash, /** What was put aside, and one of these. */ Stashes, Stashed(String), Unstash(String, bool), Forget(String), /** What takes long is to stop. */ Cancel,
+    /** Puts all changes aside, once a word is said on it. */ Stash, /** What was put aside, and one of these. */ Stashes, Stashed(String), /** All that's in it. */ Aside(String), Unstash(String, bool), Forget(String), /** What takes long is to stop. */ Cancel,
     /** Every branch, or only the one that's checked out. */ Every(bool), /** Folds the history, or has it take all of the page. */ Low, Tall, Split,
     Unfold(String), /** Goes to a commit. */ To(String), Copy(String), /** A new branch from there. */ From(String), /** All that it changed. */ Whole(String),
 }
@@ -759,6 +759,7 @@ impl App {
             Go::Stash => { self.name = qingqi::edit::TextEdit::default(); let n = self.git.repo().map_or(0, |r| r.staged.iter().chain(&r.files).filter(|f| !f.is_nested()).map(|f| &f.path).collect::<HashSet<_>>().len()); let more = self.at_work(); if let Some(at) = self.site() { self.dialog = Some(Dialog::Stash(n, more, at)); } }
             Go::Stashes => self.pop_more("git-stashes"),
             Go::Stashed(id) => self.pop_more(&format!("git-stash {id}")),
+            Go::Aside(id) => self.act(Do::See(Of { commit: Some(id), staged: true, ..Of::default() }), w),
             Go::Unstash(id, drop) => self.git_do(Op::Unstash(id, drop)),
             Go::Forget(id) => if let Some(s) = self.git.repo().and_then(|r| r.stashes.iter().find(|s| s.id == id)) { let t = tr!("“{}”里的更改会丢掉，不能恢复。", cropped(&called(s), 60)); self.ask(tr("删除这个贮藏？"), t, tr("删除"), true, false, Op::Forget(id)); },
             Go::Sync => if let Some(r) = self.git.repo() {
@@ -883,11 +884,11 @@ fn ways(r: &Repo) -> Vec<Row> {
 /// There's something that could be put aside.
 fn stashable(r: &Repo) -> bool { r.held().is_none() && !r.unborn && r.staged.iter().chain(&r.files).any(|f| !f.is_nested()) }
 /// What the user has said of it, or where it's from.
-fn called(s: &Stash) -> String { if !s.said.is_empty() { s.said.clone() } else if s.on.is_empty() { tr("没有说明").into() } else { tr!("{} 上的更改", s.on) } }
+pub fn called(s: &Stash) -> String { if !s.said.is_empty() { s.said.clone() } else if s.on.is_empty() { tr("没有说明").into() } else { tr!("{} 上的更改", s.on) } }
 fn stashes(v: &[Stash]) -> Vec<Row> { if v.is_empty() { return vec![Row::Head(tr("没有贮藏").into())]; } v.iter().map(|s| with(entry(&called(s), Sign::Stash, Cmd::Do(Do::Git(Go::Stashed(s.id.clone())))), |e| e.key = crate::view::moment(s.at * 1000, false))).collect() }
 fn stashed(s: &Stash) -> Vec<Row> {
     let go = |t: &str, sign: Sign, g: Go| entry(t, sign, Cmd::Do(Do::Git(g)));
-    vec![Row::Head(called(s)), go(tr("查看更改"), Sign::Diff, Go::Whole(s.id.clone())), Row::Line, go(tr("应用"), Sign::Undo, Go::Unstash(s.id.clone(), false)), go(tr("应用并删除"), Sign::Undo, Go::Unstash(s.id.clone(), true)), with(go(tr("删除…"), Sign::Bin, Go::Forget(s.id.clone())), |e| e.bad = true)]
+    vec![Row::Head(called(s)), go(tr("查看更改"), Sign::Diff, Go::Aside(s.id.clone())), Row::Line, go(tr("应用"), Sign::Undo, Go::Unstash(s.id.clone(), false)), go(tr("应用并删除"), Sign::Undo, Go::Unstash(s.id.clone(), true)), with(go(tr("删除…"), Sign::Bin, Go::Forget(s.id.clone())), |e| e.bad = true)]
 }
 fn more(r: &Repo, wide: bool) -> Vec<Row> {
     let go = |s: &str, sign: Sign, g: Go, off: bool, key: String| with(entry(s, sign, Cmd::Do(Do::Git(g))), |e| { e.off = off; e.key = key; });
@@ -904,9 +905,7 @@ fn more(r: &Repo, wide: bool) -> Vec<Row> {
     if let Some(s) = r.stashes.first() { v.push(go(tr("应用最近的贮藏并删除"), Sign::Undo, Go::Unstash(s.id.clone(), true), held, String::new())); v.push(go(tr("贮藏列表…"), Sign::Lines, Go::Stashes, false, r.stashes.len().to_string())); }
     v.extend([
         Row::Line, with(entry(tr("查看全部更改"), Sign::Diff, Cmd::Do(Do::AllChanges)), |e| e.off = r.staged.is_empty() && r.files.is_empty()),
-        go(tr("全部暂存"), Sign::Plus, Go::All(Group::Files, Deed::Stage), held || r.files.is_empty(), String::new()), go(tr("全部取消暂存"), Sign::Minus, Go::All(Group::Staged, Deed::Unstage), held || r.staged.is_empty(), String::new()),
-        with(go(tr("放弃全部更改…"), Sign::Undo, Go::All(Group::Files, Deed::Drop), held || r.files.is_empty(), String::new()), |e| e.bad = true),
-        Row::Line, with(entry(tr("历史显示全部分支"), Sign::Branch, Cmd::Do(Do::Git(Go::Every(!wide)))), |e| e.tick = Some(wide)),
+        entry(if wide { tr("历史只显示当前分支") } else { tr("历史显示全部分支") }, Sign::Branch, Cmd::Do(Do::Git(Go::Every(!wide)))),
     ]);
     if let Some(g) = &r.other { v.insert(3, go(&tr!("直接推送到 {}…", g.said()), Sign::Send, Go::PushAside, held || r.ahead == 0, n(r.ahead))); }
     v

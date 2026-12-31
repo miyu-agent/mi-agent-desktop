@@ -720,7 +720,8 @@ impl App {
                 let g = Go::Git { root: r.root.clone(), file: Some(f), of, from };
                 let step = self.after_git(); self.visit(g, step);
             } else if let (Some(c), Some(r)) = (of.commit.clone().filter(|_| of.path.is_empty()), self.git.repo()) {
-                let g = Go::Git { root: r.root.clone(), file: None, from: Git::title(r, &c), of };
+                let from = r.stashes.iter().find(|s| of.staged && s.id == c).map_or_else(|| Git::title(r, &c), crate::changes::called);
+                let g = Go::Git { root: r.root.clone(), file: None, from, of };
                 let step = self.after_git(); self.visit(g, step);
             },
             Do::AllChanges => self.cmd(Cmd::Changes, w),

@@ -55,7 +55,7 @@ impl Go {
 }
 /// What a difference is of, for people: a commit with this title, or what isn't in one yet.
 fn stands(of: &Of, title: &str) -> String {
-    match &of.commit { Some(c) => tr!("提交 {}{}{}", &c[..c.len().min(7)], if title.is_empty() { "" } else { SEP }, title), None => if of.staged { tr("暂存的更改") } else { tr("未提交的改动") }.into() }
+    match &of.commit { Some(_) if of.staged => tr!("贮藏{}{}", SEP, title), Some(c) => tr!("提交 {}{}{}", &c[..c.len().min(7)], if title.is_empty() { "" } else { SEP }, title), None => if of.staged { tr("暂存的更改") } else { tr("未提交的改动") }.into() }
 }
 /// It's there now: what it's called, where it's from, how many lines are new and gone in all of it, where it is if it's a file, and its text, unless it's a picture.
 pub struct Got { pub go: Go, pub name: String, pub about: String, pub lines: Option<(u32, u32)>, pub file: Option<PathBuf>, pub text: Option<String> }
@@ -104,8 +104,11 @@ pub fn get(go: Go, with: &str) -> Came {
             with_lines(here(go, n, about, at, Some(if s.is_empty() { tr("无可显示的 Diff。\n").into() } else { s })), lines)
         }
         Go::Git { root, file: None, of, from } => {
-            let v = of.commit.as_ref().and_then(|c| crate::git::inside(root, c).ok()).unwrap_or_default();
-            let (n, about, s) = (tr!("{} 个文件的改动", v.len()), stands(of, from), crate::git::told(root, &v, of, true));
+            let within = |of: &Of| { let v = of.commit.as_ref().and_then(|c| crate::git::inside(root, c).ok()).unwrap_or_default(); let s = crate::git::told(root, &v, of, true); (v, s) };
+            let (mut v, mut s) = within(of);
+            // Files that git didn't know when they were put aside are in a commit of their own.
+            if of.staged && let Some(c) = crate::git::fresh(root, of.commit.as_deref().unwrap_or_default()) { let (w, t) = within(&Of { commit: Some(c), ..Of::default() }); v.extend(w); s += &t; }
+            let (n, about) = (tr!("{} 个文件的改动", v.len()), stands(of, from));
             with_lines(here(go, n, about, None, Some(if s.is_empty() { tr("无改动文件。\n").into() } else { s })), sum(&mut v.iter()))
         }
         Go::Changes(r) => { let (n, s) = (r.staged.len() + r.files.len(), crate::git::all(r)); let lines = sum(&mut r.staged.iter().chain(&r.files)); with_lines(here(go, tr!("{} 个文件的改动", n), tr("未提交的改动").into(), None, Some(s)), lines) }
