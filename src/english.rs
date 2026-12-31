@@ -141,7 +141,7 @@ english! {
     "粘贴；剪贴板中的图片作为附件" => "Paste; an image is attached",
     "撤销、恢复输入" => "Undo or redo typing",
     "全选、复制；没有选中时 Ctrl+C 清空输入框" => "Select all, copy; Ctrl+C clears the input if nothing is selected",
-    "删除一个词；输入框为空时关闭窗口" => "Delete a word, or close the window if there is no input",
+    "删除一个词；输入框为空时关闭右栏的标签页或文件" => "Delete a word, or close the tab or file at the right if there is no input",
     "上一个、下一个会话" => "Previous or next session",
     "右栏“查看”里后退、前进" => "Back or forward in the View tab",
     "收起、展开右栏" => "Hide or show the right sidebar",

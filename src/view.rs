@@ -585,7 +585,7 @@ impl App {
 }
 const KEYS: &[(&str, &str)] = &[
     ("Enter", zh!("发送；列表打开时执行选中项")), ("Shift+Enter Ctrl+J", zh!("换行")), ("Ctrl+Enter", zh!("命令运行时不等它结束，中断后立即发送")), ("Ctrl+S", zh!("暂存输入框里的内容，再按一次取回")), ("Tab", zh!("补全命令")), ("↑ ↓", zh!("在首行、末行时浏览输入历史")), ("Ctrl+R", zh!("输入历史列表")), ("Esc Esc", zh!("回答时中断，等待的消息退回输入框")),
-    ("Ctrl+N", zh!("新建会话")), ("Ctrl+K", zh!("搜索会话")), ("Ctrl+,", zh!("设置")), ("Ctrl+B", zh!("收起、展开左栏")), ("Ctrl+V", zh!("粘贴；剪贴板中的图片作为附件")), ("Ctrl+Z Ctrl+Y", zh!("撤销、恢复输入")), ("Ctrl+A Ctrl+C", zh!("全选、复制；没有选中时 Ctrl+C 清空输入框")), ("Ctrl+W", zh!("删除一个词；输入框为空时关闭窗口")), ("Alt+↑ Alt+↓", zh!("上一个、下一个会话")), ("Alt+← Alt+→", zh!("右栏“查看”里后退、前进")), ("Ctrl+Shift+B", zh!("收起、展开右栏")),
+    ("Ctrl+N", zh!("新建会话")), ("Ctrl+K", zh!("搜索会话")), ("Ctrl+,", zh!("设置")), ("Ctrl+B", zh!("收起、展开左栏")), ("Ctrl+V", zh!("粘贴；剪贴板中的图片作为附件")), ("Ctrl+Z Ctrl+Y", zh!("撤销、恢复输入")), ("Ctrl+A Ctrl+C", zh!("全选、复制；没有选中时 Ctrl+C 清空输入框")), ("Ctrl+W", zh!("删除一个词；输入框为空时关闭右栏的标签页或文件")), ("Alt+↑ Alt+↓", zh!("上一个、下一个会话")), ("Alt+← Alt+→", zh!("右栏“查看”里后退、前进")), ("Ctrl+Shift+B", zh!("收起、展开右栏")),
     ("PgUp PgDn", zh!("滚动正文")), ("Ctrl+Home", zh!("跳转到开头")), ("Ctrl+End", zh!("跳转到底部")), (zh!("Ctrl 点选"), zh!("在左栏和全部会话里多选")), (zh!("Shift 点选"), zh!("连着选一段")), ("Ctrl+Q", zh!("退出")),
 ];
 /// So far to the right is what's in a project.
