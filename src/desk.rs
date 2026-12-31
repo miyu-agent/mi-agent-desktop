@@ -791,7 +791,7 @@ impl Desk {
                 if u.set.is_some() && u.line.or((was == 0).then_some(100)).is_some_and(|l| u.used * 100 > u.size * l) { all.push(tr("已达到自动压缩线，下次请求前自动压缩").into()); }
                 self.news.push(News::Ran { id, typed, said: Ok(all.join("\n")) });
             }
-            (About::Window(id, typed), Err(e)) => self.news.push(News::Ran { id, typed, said: Err(e.text) }),
+            (About::Window(id, typed), Err(e)) => self.news.push(News::Ran { id, typed, said: Err(crate::say::range(&e.text).unwrap_or(e.text)) }),
             (About::Context(id), r) => self.news.push(News::Context(id, r.ok())),
             (About::Output(id, job), r) => if let Some(o) = self.get_mut(&id).and_then(|s| s.outs.get_mut(&job)) {
                 o.asked = false;
@@ -1247,7 +1247,8 @@ mod tests {
         // More is there than fits before it's packed.
         used(&mut d, 7000, json!(1_000_000));
         assert_eq!(told(&mut d, says(8000, json!(1_000_000), json!(8000))), "上下文窗口 8k（本会话设置，默认 1M）\n已达到自动压缩线，下次请求前自动压缩");
-        assert_eq!(told(&mut d, Err(Fault { code: -32602, text: "应为 0，或者 8000 到 100000000 的整数".into(), data: Value::Null })), "! 应为 0，或者 8000 到 100000000 的整数");
+        assert_eq!(told(&mut d, Err(Fault { code: -32602, text: "应为 0，或者 8000 到 100000000 的整数".into(), data: Value::Null })), "! 上下文窗口应为 0，或者 8k 到 100M");
+        assert_eq!(told(&mut d, Err(Fault { code: -32600, text: "正在压缩".into(), data: Value::Null })), "! 正在压缩");
         assert_eq!(d.get("n").unwrap().usage.set, Some(8000));
     }
     fn jobs(d: &mut Desk, works: bool, state: &str) {

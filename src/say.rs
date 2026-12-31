@@ -42,6 +42,11 @@ pub fn context(used: u64, size: u64) -> String { if size > 0 { format!("{}/{}({}
 pub fn window(set: Option<u64>, usual: Option<u64>) -> Option<String> { let n = count(set?); Some(match usual { Some(u) => tr!("{}（本会话设置，默认 {}）", n, count(u)), None => tr!("{}（本会话设置）", n) }) }
 /// The model's service has told that less fits than was set.
 pub fn smaller(set: Option<u64>, size: u64) -> Option<String> { (size > 0 && set.is_some_and(|n| size < n)).then(|| tr!("模型服务的实际窗口较小，为 {}", count(size))) }
+/// The same as mi's `应为 0，或者 8000 到 100000000 的整数`, with the numbers as they're written elsewhere.
+pub fn range(s: &str) -> Option<String> {
+    let n: Vec<u64> = s.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty()).map_while(|s| s.parse().ok()).collect();
+    if let [0, least, most] = n[..] { Some(tr!("上下文窗口应为 0，或者 {} 到 {}", count(least), count(most))) } else { None }
+}
 /// How many tokens somebody has written, as mi's terminal reads it: `200000`, `200k`, `1.5m`. 0 for `default`.
 pub fn meant(s: &str) -> Option<u64> {
     if s.eq_ignore_ascii_case("default") { return Some(0); }

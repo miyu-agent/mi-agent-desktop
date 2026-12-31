@@ -56,7 +56,7 @@ pub enum Page { Talk, All, Projects }
 pub enum Focus { Say, Find, /** What a commit is to say. */ Words, /** The files that aren't committed. */ Git, /** What goes on in the background. */ Tree, /** The files that turns have changed. */ Shelf, /** The browser page. */ Web }
 /// What a press does.
 #[derive(Clone, PartialEq, Debug)]
-pub enum Do { Nothing, Side, Veil, /** The edge of what's at the left, or at the right. */ Grip(bool), Look, New(Option<String>), Page(Page), /** Looks for a session, and goes to one that was found. */ Hunt, Found(String), Open(String), More(String), Project(String), AddProject, Say, Attach, Model, Send, Stop, Unsay(usize), Unfile(usize), Where, Preset, Usage, Bottom, Jump(u32), Filter(u8), Find, Name, No, Yes, Entry(usize), /** One in the menu beside that. */ Under(usize), Restart, Again, Timer, Unedit, Show(PathBuf), /** Opens it with the program that's for it. */ Outside(PathBuf), PinAll, DeleteAll, PickNone, /** What's looked for in a menu is written there. */ Seek, /** One of the list of what was typed. */ Said(usize), Unpick, /** What's at the right. */ Panel, Tab(Tab), /** What goes on in the background, wherever that's shown. */ Tasks, /** The output of a command. */ Peek(String), /** The conversation of a subagent, or the one it's from. */ Into(String), Halt(String), /** Shows what's below a row of the tree or in a folder of the list, or doesn't any more. */ Limb(String), Whole(String), Take(String), Shut, /** The branches there are. */ Branch, /** Something on the page about the repository. */ Git(crate::changes::Go), /** How one has changed. */ See(Of), AllChanges, Words, WriteWords, Init, /** Shows how a file has changed, or what's in it, and what a turn did, or all of them. */ Flip, /** What was looked at before, and after that. */ Back, Forth, /** A file of those listed. */ Past(usize), /** What all turns of the session did. */ Every, /** Every part of the context as it's sent, from this one on, or from the largest of a sort. */ Raw(usize), RawSort(Sort), /** In that window: another part, only one kind of them, one of the texts of a call, and what's shown to the clipboard. */ RawAt(usize), RawOnly(u8), RawPart(Option<ctx::Of>), RawCopy, /** A command, as if it had been typed. */ Order(&'static str), /** Something in the window for settings. */ Set(crate::settings::Press), /** Something on the browser page. */ Web(crate::webview::Act) }
+pub enum Do { Nothing, Side, Veil, /** The edge of what's at the left, or at the right. */ Grip(bool), Look, New(Option<String>), Page(Page), /** Looks for a session, and goes to one that was found. */ Hunt, Found(String), Open(String), More(String), Project(String), AddProject, Say, Attach, Model, Send, Stop, Unsay(usize), Unfile(usize), Where, Preset, Usage, Bottom, Jump(u32), Filter(u8), Find, Name, No, Yes, Entry(usize), /** One in the menu beside that. */ Under(usize), Restart, Again, Timer, Unedit, Show(PathBuf), /** Opens it with the program that's for it. */ Outside(PathBuf), PinAll, DeleteAll, PickNone, /** What's looked for in a menu is written there. */ Seek, /** Text in a menu that can be selected. */ Read, /** One of the list of what was typed. */ Said(usize), Unpick, /** What's at the right. */ Panel, Tab(Tab), /** What goes on in the background, wherever that's shown. */ Tasks, /** The output of a command. */ Peek(String), /** The conversation of a subagent, or the one it's from. */ Into(String), Halt(String), /** Shows what's below a row of the tree or in a folder of the list, or doesn't any more. */ Limb(String), Whole(String), Take(String), Shut, /** The branches there are. */ Branch, /** Something on the page about the repository. */ Git(crate::changes::Go), /** How one has changed. */ See(Of), AllChanges, Words, WriteWords, Init, /** Shows how a file has changed, or what's in it, and what a turn did, or all of them. */ Flip, /** What was looked at before, and after that. */ Back, Forth, /** A file of those listed. */ Past(usize), /** What all turns of the session did. */ Every, /** Every part of the context as it's sent, from this one on, or from the largest of a sort. */ Raw(usize), RawSort(Sort), /** In that window: another part, only one kind of them, one of the texts of a call, and what's shown to the clipboard. */ RawAt(usize), RawOnly(u8), RawPart(Option<ctx::Of>), RawCopy, /** A command, as if it had been typed. */ Order(&'static str), /** Something in the window for settings. */ Set(crate::settings::Press), /** Something on the browser page. */ Web(crate::webview::Act) }
 #[derive(Clone, PartialEq, Debug)]
 pub enum Dialog { Undo { id: String, turn: i64, turns: usize }, Redo { id: String, key: u32, turns: usize }, Delete(String), DeleteAll(Vec<String>), Rename(String), Costs { id: String, preset: String, text: String }, /** So many sessions are at work where the files will be others. */ Switch(Op, usize, Site), /** Something that git is only to do once it's been said what that means. It may be said to go without asking from then on. */ Git { title: String, about: String, yes: &'static str, bad: bool, always: bool, then: Op, /** Where it was asked about. */ at: Site }, /** A new branch from this commit. */ BranchAt(String, Site), /** Changes of so many files are to be put aside, and what else there is to say. */ Stash(usize, Option<String>, Site), /** What git had to say. */ Said(String), /** So many sessions are at work, or git still is. */ Quit(usize), Picture(PathBuf), /** Commands and keys. */ Help, /** Every part of the context. */ Raw, Settings, /** Sessions are looked for. */ Hunt }
 /// A message that's written anew: whose it is, and what was in the field before.
@@ -74,7 +74,7 @@ enum Ran { Yes, Theirs, No }
 enum In { Down { x: f32, y: f32, clicks: u32, extend: bool }, Drag(f32, f32), Up(f32, f32), Key(Key, Mods), /** From an input method. */ Write(String) }
 /// What the pointer has hold of, outside of the conversation.
 #[derive(Clone, PartialEq, Debug)]
-pub enum Held { Press(String), Field, Words, Flow, /** The conversation's text at the right. */ Leaf, /** The text of a part of the context. */ Raw, List(f32), Pages(f32), Find, Name, /** What's written in among the settings, in one line or in several. */ Set, SetArea, Seek, /** The bar of a list about the repository, and where it was taken. */ Bar(&'static str, f32), /** The edge between the changes and the history. */ Split(f32), /** The edge of what's at the left or at the right, and how far from it that was taken. */ Grip(bool, f32), /** The browser page. */ Web }
+pub enum Held { Press(String), Field, Words, /** The text in a menu. */ Read, Flow, /** The conversation's text at the right. */ Leaf, /** The text of a part of the context. */ Raw, List(f32), Pages(f32), Find, Name, /** What's written in among the settings, in one line or in several. */ Set, SetArea, Seek, /** The bar of a list about the repository, and where it was taken. */ Bar(&'static str, f32), /** The edge between the changes and the history. */ Split(f32), /** The edge of what's at the left or at the right, and how far from it that was taken. */ Grip(bool, f32), /** The browser page. */ Web }
 
 /// How the window is divided, in points.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -748,7 +748,7 @@ impl App {
             Do::Unfile(i) => if i < self.files.len() { self.files.remove(i); },
             Do::Where => { let (side, v) = match self.desk.current() { Some(s) => (Side::Above, menu::dir(&s.dir, &self.keep)), None => (Side::Below, menu::dirs(&self.at_home().0, &self.keep)) }; self.drop("where", side, v); }
             Do::Preset => self.presets(),
-            Do::Seek => {}
+            Do::Seek | Do::Read => {}
             Do::Said(i) => { if let Some(p) = &mut self.picker { p.at = i; } self.chosen(); }
             Do::Unpick => self.picker = None,
             Do::Timer => if let Some((id, t)) = self.desk.current().and_then(|s| Some((s.id.clone(), s.timer.clone()?))) { self.drop("timer", Side::Above, menu::timer(&id, &t)); },
@@ -972,6 +972,7 @@ impl App {
             match (&k, m.ctrl) {
                 (Key::Escape | Key::Left, _) if n.sub.as_ref().is_some_and(|s| k == Key::Escape || s.at_row.is_some()) => { n.shut(); w.redraw_popups(); return; }
                 (Key::Escape, _) => { self.menu = None; return; }
+                _ if n.text.is_some() && let Some(s) = n.reads(&k) => { if !s.is_empty() { w.copy_text(&s); } w.redraw_popups(); return w.redraw(); }
                 (Key::Up | Key::Down, _) if n.sub.as_ref().is_some_and(|s| s.at_row.is_some()) => { n.sub.as_mut().unwrap().step(if k == Key::Down { 1 } else { -1 }); w.redraw_popups(); return; }
                 (Key::Home | Key::End, _) if n.sub.as_ref().is_some_and(|s| s.at_row.is_some()) => { n.sub.as_mut().unwrap().end(k == Key::End); w.redraw_popups(); return; }
                 (Key::Enter | Key::Tab, false) if let Some(i) = n.sub.as_ref().and_then(|s| s.at_row) => return self.act(Do::Under(i), w),
@@ -1525,6 +1526,8 @@ impl App {
         let at = if m.sub.as_ref().is_some_and(|s| on(&self.shown_by, s.id)) { &self.shown_by } else if on(&self.shown, m.id) { &self.shown } else { return None };
         at.as_ref().map(|(_, r, e)| e.hit(x - r[0] + AROUND, y - r[1] + AROUND, &|e| e.action.is_some()))
     }
+    /// The text in the menu, and where a point of the window is there.
+    fn menu_text(&mut self, x: f32, y: f32) -> Option<(&mut Area, f32, f32)> { let (_, r, _) = self.shown.as_ref()?; let (x, y) = (x - r[0] + AROUND, y - r[1] + AROUND); Some((self.menu.as_mut()?.text.as_mut()?, x, y)) }
     fn on_flow(&self, x: f32, y: f32) -> bool { self.page == Page::Talk && matches!(self.shows(), Shows::Talk) && self.flow.has(x, y) && !self.covered(x, y) && self.mid.hit(x, y, &|e| e.action.is_some()).is_none() }
     fn covered(&self, x: f32, y: f32) -> bool { self.over.hit(x, y, &|e| e.action.is_some()).is_some() }
     /// It's in the text at the right.
@@ -1536,7 +1539,7 @@ impl App {
         let Some((x, y)) = self.mouse else { return !std::mem::take(&mut self.hot).is_empty() };
         let (hot, cursor, about) = if self.menu.is_some() {
             let e = self.in_menu(x, y).flatten();
-            (e.map(|e| e.key.clone()).unwrap_or_default(), if e.is_some_and(|e| matches!(e.action, Some(Do::Entry(_) | Do::Under(_)))) { Cursor::Pointer } else if e.is_some_and(|e| matches!(e.action, Some(Do::Seek))) { Cursor::Text } else { Cursor::Default }, None)
+            (e.map(|e| e.key.clone()).unwrap_or_default(), if e.is_some_and(|e| matches!(e.action, Some(Do::Entry(_) | Do::Under(_)))) { Cursor::Pointer } else if e.is_some_and(|e| matches!(e.action, Some(Do::Seek | Do::Read))) { Cursor::Text } else { Cursor::Default }, None)
         } else if let Some(f) = self.text_at(x, y) {
             (String::new(), f.cursor(x, y), f.hint(x, y).map(|(key, text, at)| About { key, text: text.into(), at, within: None }))
         } else {
@@ -1557,7 +1560,7 @@ impl App {
         self.toast = self.toast.take().filter(|_| b != Button::Left);
         if let Some(m) = &self.menu {
             let inside = self.in_menu(x, y);
-            if let Some(e) = inside { if b == Button::Left && let Some(a) = e.and_then(|e| e.action.clone()) { if a == Do::Seek { self.seek(x, clicks, extend); } else { self.act(a, w); } w.redraw_popups(); } return; }
+            if let Some(e) = inside { if b == Button::Left && let Some(a) = e.and_then(|e| e.action.clone()) { if a == Do::Seek { self.seek(x, clicks, extend); } else if a == Do::Read { self.held = Some(Held::Read); self.queue.push(In::Down { x, y, clicks, extend }); w.redraw(); } else { self.act(a, w); } w.redraw_popups(); } return; }
             // The button a menu came from only closes it.
             let from = m.from.clone();
             if b == Button::Left && let menu::From::Button(k) = &from && self.hit(x, y).is_some_and(|e| e.key == *k) { self.menu = None; return; }
@@ -1665,8 +1668,8 @@ impl App {
             for i in std::mem::take(&mut self.queue) { match i {
                 In::Key(k, m) => self.key(k, m, p, w),
                 In::Write(t) => self.write(&t, true),
-                In::Down { x, y, clicks, extend } => match self.held { Some(Held::Leaf) => self.panel.flow.down(p, (x, y), clicks, extend), Some(Held::Flow) | None if self.flow.has(x, y) => self.flow.down(p, (x, y), clicks, extend), Some(Held::Field) => self.area.down(p, x, y, clicks, extend), Some(Held::Words) => self.words.down(p, x, y, clicks, extend), Some(Held::SetArea) => if let Some(a) = self.sets_area() { a.down(p, x, y, clicks, extend); }, _ => {} },
-                In::Drag(x, y) => match self.held { Some(Held::Leaf) => { self.panel.flow.motion(p, x, y); } Some(Held::Flow) => { self.flow.motion(p, x, y); } Some(Held::Field) => self.area.drag(p, x, y), Some(Held::Words) => self.words.drag(p, x, y), Some(Held::SetArea) => if let Some(a) = self.sets_area() { a.drag(p, x, y); }, _ => {} },
+                In::Down { x, y, clicks, extend } => match self.held { Some(Held::Leaf) => self.panel.flow.down(p, (x, y), clicks, extend), Some(Held::Flow) | None if self.flow.has(x, y) => self.flow.down(p, (x, y), clicks, extend), Some(Held::Field) => self.area.down(p, x, y, clicks, extend), Some(Held::Words) => self.words.down(p, x, y, clicks, extend), Some(Held::Read) => if let Some((a, x, y)) = self.menu_text(x, y) { a.down(p, x, y, clicks, extend); w.redraw_popups(); }, Some(Held::SetArea) => if let Some(a) = self.sets_area() { a.down(p, x, y, clicks, extend); }, _ => {} },
+                In::Drag(x, y) => match self.held { Some(Held::Leaf) => { self.panel.flow.motion(p, x, y); } Some(Held::Flow) => { self.flow.motion(p, x, y); } Some(Held::Field) => self.area.drag(p, x, y), Some(Held::Words) => self.words.drag(p, x, y), Some(Held::Read) => if let Some((a, x, y)) = self.menu_text(x, y) { a.drag(p, x, y); w.redraw_popups(); }, Some(Held::SetArea) => if let Some(a) = self.sets_area() { a.drag(p, x, y); }, _ => {} },
                 In::Up(x, y) if self.held == Some(Held::Leaf) => { self.held = None; if let Some((_, a)) = self.panel.flow.up(x, y) { self.pressed_leaf(a, w); } }
                 In::Up(x, y) => { self.held = None; if let Some((t, a)) = self.flow.up(x, y) { self.pressed(t, a, w); } }
             } }
@@ -1798,7 +1801,7 @@ impl Program for App {
                 self.mouse = Some((x, y));
                 if self.flow.leaves(x, y) | self.panel.flow.leaves(x, y) { w.redraw(); }
                 match self.held {
-                    Some(Held::Flow | Held::Field | Held::Leaf | Held::Words | Held::SetArea) => { self.queue.push(In::Drag(x, y)); return w.redraw(); }
+                    Some(Held::Flow | Held::Field | Held::Leaf | Held::Words | Held::SetArea | Held::Read) => { self.queue.push(In::Drag(x, y)); return w.redraw(); }
                     Some(Held::Raw) => { self.raw.page.drag(x, y); return w.redraw(); }
                     Some(Held::Set) => { self.sets_drag(x); return w.redraw_briefly(); }
                     Some(Held::List(g)) => { if let Some(r) = self.rect("list") { self.list.drag(y - r[1], g); } return w.redraw(); }
@@ -1836,7 +1839,7 @@ impl Program for App {
                 self.mouse = Some((x, y));
                 if matches!(self.held, Some(Held::Grip(..) | Held::Split(_))) { self.save(); }
                 match self.held.clone() {
-                    Some(Held::Flow | Held::Field | Held::Leaf | Held::Words | Held::SetArea) => self.queue.push(In::Up(x, y)),
+                    Some(Held::Flow | Held::Field | Held::Leaf | Held::Words | Held::SetArea | Held::Read) => self.queue.push(In::Up(x, y)),
                     Some(Held::Press(k)) => { self.held = None; if let Some(a) = self.hit(x, y).filter(|e| e.key == k).and_then(|e| e.action.clone()) { let m = w.mods(); match a { Do::Open(id) if m.ctrl || m.shift => self.choose(&id, k.starts_with("a-"), m.shift), Do::See(of) if of.commit.is_none() && (m.ctrl || m.shift) => self.pick_file(of, m.shift), a => { if let Do::See(of) = &a && of.commit.is_none() { self.only_file(of); } self.act(a, w) } } } }
                     _ => { self.raw.page.up(); self.held = None; }
                 }
@@ -1844,6 +1847,8 @@ impl Program for App {
             Event::Scroll { dy, wheel, end, .. } => {
                 let Some((x, y)) = self.mouse else { return };
                 self.hint.enough();
+                let over = self.in_menu(x, y).flatten().is_some_and(|e| e.action == Some(Do::Read));
+                if over && let Some(a) = self.menu.as_mut().and_then(|m| m.text.as_mut()) { a.scroll.wheel(dy, wheel, end); return w.redraw(); }
                 if let Some(m) = &mut self.menu { let by = m.sub.as_mut().filter(|s| self.shown_by.as_ref().is_some_and(|(id, r, _)| *id == s.id && x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3])); by.map_or(&mut m.scroll, |s| &mut s.scroll).wheel(dy, wheel, end); return w.redraw(); }
                 if self.is_hunting() { self.hunt.scroll.wheel(dy, wheel, end); return w.redraw(); }
                 if self.in_sets() { self.sets_wheel((x, y), dy, wheel, end); return w.redraw(); }
@@ -2027,7 +2032,7 @@ impl Program for App {
         if let Some(m) = &mut self.menu { if !m.is_measured() { m.measure(p, k, &self.look, self.size.1); w.redraw_popups(); } if let Some(s) = m.sub.as_mut().filter(|s| !s.is_measured()) { s.measure(p, k, &self.look, self.size.1); w.redraw_popups(); } }
         // It may have come or gone just now.
         if self.menu.as_ref().filter(|m| m.from != menu::From::Words).map(|m| (m.id, m.sub.is_some())) != self.popped { w.redraw_popups(); }
-        if let Some(m) = &mut self.menu && (m.scroll.glide() | m.sub.as_mut().is_some_and(|s| s.scroll.glide())) { w.redraw_popups(); sooner(Duration::ZERO); }
+        if let Some(m) = &mut self.menu && (m.scroll.glide() | m.text.as_mut().is_some_and(|a| a.scroll.glide()) | m.sub.as_mut().is_some_and(|s| s.scroll.glide())) { w.redraw_popups(); sooner(Duration::ZERO); }
 
         if self.turns.get() && qingqi::design::motion() { sooner(turning(self.born).1); }
         if let Some((_, end)) = &self.toast { sooner(end.saturating_duration_since(Instant::now())); }
@@ -2077,6 +2082,7 @@ impl Program for App {
         if std::mem::take(&mut m.goes) { w.redraw_briefly(); }
         let from = p.quads.len();
         e.paint(p, k, &self.hot, false);
+        m.read(p, k, &e, &self.tone);
         if let Some(l) = e.find(&|e| e.key == "menu-rows") { crate::menu::fade(&mut p.quads[from..], l.rect.map(|v| v * k), m.more(), k); }
         // It's written in the menu, and the input method has to know where.
         if m.find.is_some() && let Some(f) = e.find(&|e| e.key == "menu-find").and_then(|e| e.field.as_ref()).filter(|f| f.focused) { let c = f.caret; w.set_ime(Some([c[0] - AROUND + place[0], c[1] - AROUND + place[1], c[2], c[3]])); }

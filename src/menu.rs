@@ -3,10 +3,12 @@
 use std::path::{Path, PathBuf};
 
 use qingqi::el::{self, Color, Cut, col, row, text};
+use qingqi::area::{Area, Ink, Set};
 use qingqi::edit::TextEdit;
 use qingqi::font::Style;
 use qingqi::paint::Painter;
 use qingqi::scroll::Scroll;
+use qingqi::keys::Key;
 use qingqi::window::Side;
 
 use crate::app::Do;
@@ -25,7 +27,7 @@ pub enum Cmd { /** Goes to a line of a file in the user's editor. */ Edit(std::p
 #[derive(Clone, PartialEq, Debug)]
 pub struct Entry { pub label: String, pub sign: Option<Sign>, /** At the right: a key, or what there is to say about it. */ pub key: String, /** It's one of several, and whether it's the one. */ pub tick: Option<bool>, pub bad: bool, pub off: bool, pub cmd: Cmd }
 #[derive(Clone, PartialEq, Debug)]
-pub enum Row { Do(Entry), Head(String), Line, Pair(String, String), Meter(f32, bool), /** Text in as many lines as it takes, once that's known. */ Words(String, usize) }
+pub enum Row { Do(Entry), Head(String), Line, Pair(String, String), Meter(f32, bool), /** Text, and how many lines of it are in sight, once that's known. */ Words(String, f32) }
 /// What a menu was opened by.
 #[derive(Clone, PartialEq, Debug)]
 pub enum From { /** The button with this key. */ Button(String), Place, /** What's being written. */ Words }
@@ -33,7 +35,7 @@ pub enum From { /** The button with this key. */ Button(String), Place, /** What
 /// What it is, and what there is to choose from, with the one that's chosen.
 pub type Foot = (&'static str, Vec<(String, bool, Cmd)>);
 
-pub struct Menu { /** Tells one from the next. */ pub id: u64, pub from: From, pub at: [f32; 4], pub side: Side, pub rows: Vec<Row>, /** What's chosen with the keys. */ pub at_row: Option<usize>, /** What's looked for, if that can be done in it. */ pub find: Option<TextEdit>, /** It's about neither models nor branches. */ pub plain: bool, /** What's always in sight below the rest: what it is, and the choices, which are in a menu beside it. */ pub foot: Option<Foot>, /** That one, once it's open. */ pub sub: Option<Box<Menu>>, /** This is such a one. */ under: bool, /** Others that it's as wide as if they were in it too, so that it stays as wide while something is looked for. */ pub also: Vec<Row>, /** Which list it is, one after the other: what's chosen doesn't slide from one to the next. */ list: u32, /** No more of the rows than this are in sight at once, in points. */ pub most: f32, /** What's chosen comes into sight step by step. */ rolls: bool, /** It has begun to. */ pub goes: bool, pub least: f32, pub size: Option<(f32, f32)>, pub scroll: Scroll, pub wanted: bool }
+pub struct Menu { /** Tells one from the next. */ pub id: u64, pub from: From, pub at: [f32; 4], pub side: Side, pub rows: Vec<Row>, /** The text among them, if there's one: all of it can be read and copied, and a long one goes up and down by itself. */ pub text: Option<Box<Area>>, /** What's chosen with the keys. */ pub at_row: Option<usize>, /** What's looked for, if that can be done in it. */ pub find: Option<TextEdit>, /** It's about neither models nor branches. */ pub plain: bool, /** What's always in sight below the rest: what it is, and the choices, which are in a menu beside it. */ pub foot: Option<Foot>, /** That one, once it's open. */ pub sub: Option<Box<Menu>>, /** This is such a one. */ under: bool, /** Others that it's as wide as if they were in it too, so that it stays as wide while something is looked for. */ pub also: Vec<Row>, /** Which list it is, one after the other: what's chosen doesn't slide from one to the next. */ list: u32, /** No more of the rows than this are in sight at once, in points. */ pub most: f32, /** What's chosen comes into sight step by step. */ rolls: bool, /** It has begun to. */ pub goes: bool, pub least: f32, pub size: Option<(f32, f32)>, pub scroll: Scroll, pub wanted: bool }
 
 pub fn entry(label: impl Into<String>, sign: Sign, cmd: Cmd) -> Row { Row::Do(Entry { label: label.into(), sign: Some(sign), key: String::new(), tick: None, bad: false, off: false, cmd }) }
 fn tick(label: impl Into<String>, on: bool, cmd: Cmd) -> Row { Row::Do(Entry { label: label.into(), sign: None, key: String::new(), tick: Some(on), bad: false, off: false, cmd }) }
@@ -82,7 +84,7 @@ pub fn presets(v: &[Preset], now: &str) -> Vec<Row> { v.iter().map(|p| tick(&p.n
 pub fn attach(said: bool) -> Vec<Row> { vec![entry(tr("添加附件…"), Sign::Clip, Cmd::Files), Row::Line, with(entry(tr("导出会话…"), Sign::Out, Cmd::Export), |e| e.off = !said)] }
 /// The branches there are, those that were used last first, and what's typed as a new one.
 pub fn branches(g: &Git, find: &str) -> Vec<Row> {
-    let r = match &g.found { Some(Found::Repo(r)) => r, Some(Found::Bad(e)) => return vec![Row::Head(e.lines().next().unwrap_or_default().into())], Some(Found::None) => return vec![Row::Head(tr("不是 Git 仓库").into())], None => return vec![Row::Head(tr("正在读取").into())] };
+    let r = match &g.found { Some(Found::Repo(r)) => r, Some(Found::Bad(e)) => return vec![Row::Words(e.trim().into(), 0.0)], Some(Found::None) => return vec![Row::Head(tr("不是 Git 仓库").into())], None => return vec![Row::Head(tr("正在读取").into())] };
     let f = find.trim();
     let has = |b: &&String| f.is_empty() || b.to_lowercase().contains(&f.to_lowercase());
     let mut v: Vec<Row> = r.branches.iter().filter(has).map(|b| tick(b, *b == r.branch, Cmd::Switch(b.clone()))).collect();
@@ -111,7 +113,7 @@ pub fn usage(s: &Session) -> Vec<Row> {
     let mut v = vec![pair(tr("上下文"), if u.size > 0 { tr!("{} / {}（{}）", count(u.used), count(u.size), part(u.used, u.size)) } else { count(u.used) })];
     if u.size > 0 { let p = u.used as f32 / u.size as f32; v.push(Row::Meter(p, p * 100.0 >= u.line.unwrap_or(80) as f32 * 0.875)); }
     if let Some(w) = crate::say::window(u.set, u.usual) { v.push(pair(tr("上下文窗口"), w)); } else if u.size == 0 && u.tells { v.push(pair(tr("上下文窗口"), tr("未知，可用 /context 200k 设置").into())); }
-    if let Some(s) = crate::say::smaller(u.set, u.size) { v.push(Row::Words(s, 0)); }
+    if let Some(s) = crate::say::smaller(u.set, u.size) { v.push(Row::Words(s, 0.0)); }
     let folds = if u.folds > 0 { tr!("已压缩或清空 {} 次", u.folds) } else { String::new() };
     let line = u.line.map(|l| tr!("到 {}% 自动压缩", l)).unwrap_or_default();
     let both = [folds, line].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(SEP);
@@ -129,7 +131,7 @@ pub fn usage(s: &Session) -> Vec<Row> {
 /// When, and what's to be done then.
 pub fn timer(id: &str, t: &Timer) -> Vec<Row> {
     let pair = |a: &str, b: String| Row::Pair(a.into(), b);
-    let mut v = vec![Row::Head(if t.once { tr("定时触发") } else { tr("循环") }.into()), Row::Words(if t.what.is_empty() { tr("由 AI 决定").into() } else { t.what.clone() }, 0), Row::Line];
+    let mut v = vec![Row::Head(if t.once { tr("定时触发") } else { tr("循环") }.into()), Row::Words(if t.what.is_empty() { tr("由 AI 决定").into() } else { t.what.clone() }, 0.0), Row::Line];
     v.push(pair(tr("下一次"), t.next.map_or(tr("未确定").into(), |n| crate::view::moment(n, true))));
     if !t.once { v.push(pair(tr("间隔"), t.every.map_or(tr("由 AI 决定").into(), |s| if s.is_multiple_of(3600) { format!("{}h", s / 3600) } else if s.is_multiple_of(60) { format!("{}m", s / 60) } else { clock(s) }))); v.push(pair(tr("已执行"), tr!("{} 次", t.count))); }
     v.extend([Row::Line, entry(if t.once { tr("停止定时触发") } else { tr("停止循环") }, Sign::Close, Cmd::StopTimer(id.into()))]);
@@ -218,7 +220,7 @@ const UNDER: u64 = 1 << 32;
 pub const APART: f32 = 4.0;
 fn beside(f: &Foot) -> Vec<Row> { f.1.iter().map(|(s, on, c)| tick(s, *on, c.clone())).collect() }
 impl Menu {
-    pub fn new(id: u64, from: From, at: [f32; 4], side: Side, rows: Vec<Row>) -> Menu { Menu { id, from, at, side, rows, at_row: None, find: None, plain: false, foot: None, sub: None, under: false, also: vec![], list: 0, most: 508.0, rolls: false, goes: false, least: 0.0, size: None, scroll: Scroll::default(), wanted: false } }
+    pub fn new(id: u64, from: From, at: [f32; 4], side: Side, rows: Vec<Row>) -> Menu { Menu { id, from, at, side, rows, text: None, at_row: None, find: None, plain: false, foot: None, sub: None, under: false, also: vec![], list: 0, most: 508.0, rolls: false, goes: false, least: 0.0, size: None, scroll: Scroll::default(), wanted: false } }
     /// What's looked for, if that can be done.
     fn sought(&self) -> &str { self.find.as_ref().map_or("", |f| &f.text) }
     /// The next one in this direction that can be chosen, around the ends.
@@ -274,11 +276,20 @@ impl Menu {
             Row::Do(e) => wide(p, &e.label, l.t3) + if e.key.is_empty() { 0.0 } else { 24.0 + wide(p, &e.key, l.t4) } + if e.sign.is_some() { 26.0 } else { 0.0 } + if e.tick.is_some() { 26.0 } else { 0.0 } + 20.0,
             Row::Head(s) => wide(p, s, l.t4) + 20.0,
             Row::Pair(a, b) => wide(p, a, l.t3) + wide(p, b, l.t3) + 20.0 + 32.0,
-            Row::Words(s, _) => s.lines().map(|s| wide(p, s, l.t3)).fold(0.0, f32::max).min(300.0) + 20.0,
+            Row::Words(s, _) => s.lines().map(|s| wide(p, s, l.t3)).fold(0.0, f32::max).min(360.0) + 20.0,
             _ => 0.0,
         }).chain(foot).fold(self.least, f32::max).ceil() + EDGE * 2.0;
         let w = self.size.map_or(w.clamp(if self.under { 120.0 } else { 180.0 }, if self.has_models() { MODELS } else { 420.0 }), |s| s.0);
-        for r in &mut self.rows { if let Row::Words(s, n) = r { *n = el::fit(p, s, Style { size: (l.t3 * k * 64.0) as i32, bold: false, mono: false }, (w - EDGE * 2.0 - 20.0) * k, Cut::Wrap(LINES)).len(); } }
+        for r in &mut self.rows { if let Row::Words(s, n) = r {
+            let a = self.text.get_or_insert_default();
+            // From its beginning.
+            if a.text() != s { a.set(s); a.edit.set_selection(0, 0); }
+            // No more of it at once than leaves the rest in sight, in half of the window.
+            let most = ((window / 2.0 - 180.0) / (l.t3 * 1.5)).floor().clamp(3.0, LINES);
+            let all = (a.fit(p, k, w - EDGE * 2.0 - 20.0, Set { size: l.t3, line: l.t3 * 1.5 }) / (l.t3 * 1.5)).round().max(1.0);
+            // Half a line more says that it goes on.
+            *n = if all > most { most + 0.5 } else { all };
+        } }
         if self.size.is_some() { return; }
         // Another model may have something below, and there's to be room for it.
         let foot = if self.has_models() { 1.0 + EDGE * 2.0 + l.h32 } else { self.tail(l) };
@@ -291,6 +302,38 @@ impl Menu {
         self.size = Some((w, h + more));
         self.scroll.fit(h, all);
         (self.wanted, self.rolls) = (true, false);
+    }
+    /// Paints the text into its place, once that's known.
+    pub fn read(&mut self, p: &mut Painter, k: f32, e: &El, t: &Tone) {
+        let (Some(a), Some(r)) = (&mut self.text, e.find(&|e| e.key == WORDS).map(|e| e.rect)) else { return };
+        let from = p.quads.len();
+        a.paint(p, r, &Ink { text: t.ink, hint: t.faint, select: t.select }, "");
+        // A line is as light as there's of it in sight, all of it alike.
+        let (at, line) = (a.scroll.at, r[3] / self.rows.iter().find_map(|r| if let Row::Words(_, n) = r { Some(*n) } else { None }).unwrap_or(1.0));
+        for q in &mut p.quads[from..] {
+            let top = (((q.rect[1] + q.rect[3] / 2.0) / k - r[1] + at) / line).floor() * line - at;
+            q.color[3] = (q.color[3] as f32 * (((top + line).min(r[3]) - top.max(0.0)) / line + 0.02).clamp(0.0, 1.0)) as u8;
+        }
+    }
+    /// What the keys do to the text in it, and what's to be copied then. None if they're for something else.
+    pub fn reads(&mut self, key: &Key) -> Option<String> {
+        let a = self.text.as_mut()?;
+        let (at, most, page) = (a.scroll.at, a.scroll.most(), (a.scroll.view - 20.0).max(20.0));
+        let to = match key {
+            Key::Command('c') => return Some(a.edit.selected().to_owned()),
+            Key::Command('a') => { a.edit.set_selection(0, usize::MAX); at }
+            // The lines below are chosen once there's no more of it.
+            Key::Down if self.at_row.is_none() && at < most - 0.5 => at + 60.0,
+            Key::Up if at > 0.5 => { self.at_row = None; at - 60.0 }
+            Key::Up | Key::Down => return None,
+            _ if most <= 0.5 => return None,
+            Key::PageDown => at + page, Key::PageUp => at - page,
+            Key::Home => at - 2.0 * most, Key::End => at + 2.0 * most,
+            _ => return None,
+        };
+        let by = to - at;
+        if by.abs() > 0.5 { if qingqi::design::motion() { a.scroll.wheel(by / 6.0, true, false) } else { a.scroll.to(at + by) } }
+        Some(String::new())
     }
     /// Whether there's more of the rows above and below what's in sight.
     pub fn more(&self) -> (bool, bool) { (self.scroll.at > 0.5, self.scroll.at < self.scroll.most() - 0.5) }
@@ -316,7 +359,7 @@ impl Menu {
             Row::Line => col().h(9.0).w_full().px(10.0).pt(4.0).child(el::el().h(1.0).w_full().fill(t.line)),
             Row::Head(s) => row().h(28.0).w_full().px(10.0).pt(4.0).center_y().child(say(s, l.t4, t.dim)),
             Row::Pair(a, b) => row().h(28.0).w_full().px(10.0).gap(12.0).center_y().child(say(a, l.t3, t.dim).grow(1.0)).child(text(b.as_str(), l.t3, t.ink)),
-            Row::Words(s, _) => col().h(row_high(r, l)).w_full().px(10.0).py(2.0).child(text(s.as_str(), l.t3, t.ink).cut(Cut::Wrap(LINES)).line(l.t3 * 1.5).w_full()),
+            Row::Words(s, _) => col().h(row_high(r, l)).w_full().px(10.0).py(2.0).child(col().key(WORDS).label(s.as_str()).w_full().grow(1.0).on_press(Do::Read)),
             Row::Meter(v, high) => col().h(18.0).w_full().px(10.0).pt(5.0).child(row().h(5.0).w_full().radius(2.5).fill(t.soft).child(el::el().h(5.0).w_full().grow(v.clamp(0.0, 1.0)).radius(2.5).fill(if *high { t.warn } else { t.dim })).child(el::el().h(5.0).grow(1.0 - v.clamp(0.0, 1.0)))),
             Row::Do(e) => {
                 let c = if e.off { [t.faint[0], t.faint[1], t.faint[2], t.faint[3] / 2] } else if e.bad { t.bad } else { t.ink };
@@ -340,9 +383,11 @@ impl Menu {
         e
     }
 }
-/// No more of what's to be done than this.
-const LINES: usize = 8;
-fn row_high(r: &Row, l: &Look) -> f32 { match r { Row::Do(_) => l.h32, Row::Head(_) | Row::Pair(..) => 28.0, Row::Line => 9.0, Row::Meter(..) => 18.0, Row::Words(_, n) => (*n).max(1) as f32 * l.t3 * 1.5 + 4.0 } }
+/// So much of a text is in sight at once.
+const LINES: f32 = 8.0;
+/// What the text is found by.
+pub const WORDS: &str = "menu-text";
+fn row_high(r: &Row, l: &Look) -> f32 { match r { Row::Do(_) => l.h32, Row::Head(_) | Row::Pair(..) => 28.0, Row::Line => 9.0, Row::Meter(..) => 18.0, Row::Words(_, n) => n.max(1.0) * l.t3 * 1.5 + 4.0 } }
 
 #[cfg(test)]
 mod tests {

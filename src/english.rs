@@ -228,6 +228,7 @@ english! {
     "查看或设置上下文窗口" => "Show or set the context window",
     "上下文窗口 {}" => "Context window {}",
     "上下文窗口未知" => "Context window unknown",
+    "上下文窗口应为 0，或者 {} 到 {}" => "The context window has to be 0, or {} to {}",
     "未知，可用 /context 200k 设置" => "Unknown; set it with /context 200k",
     "{}（本会话设置，默认 {}）" => "{} (set for this session; default {})",
     "{}（本会话设置）" => "{} (set for this session)",
