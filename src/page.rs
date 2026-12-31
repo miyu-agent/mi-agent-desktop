@@ -946,7 +946,7 @@ impl Pen<'_, '_> {
         let most = lines.iter().filter_map(|l| l.2).max();
         let digits = most.map_or(0.0, |n| self.wide(&"0".repeat(n.to_string().len().max(2)), st) + self.px(8.0));
         let sign = if lines.iter().any(|l| matches!(l.1, '+' | '-')) { self.wide("+", st) } else { 0.0 };
-        let gutter = digits + if sign > 0.0 { sign + self.px(8.0) } else { self.px(4.0) };
+        let gutter = digits + if sign > 0.0 { sign + self.px(12.0) } else { self.px(4.0) };
         let spans = if s.len() > MOST * 4 { vec![Span::new(s.len(), st, t.ink)] } else { lines.iter().enumerate().map(|(i, p)| Span::new(lines.get(i + 1).map_or(s.len(), |n| n.0), st, match p.1 { '@' => t.faint, '+' | '-' => t.ink, _ => mix(t.ink, t.dim, 0.5) })).collect() };
         let high = self.px(l.t4 * 1.62);
         let r = Rich::new(self.w.p, s, spans, w - px * 2.0 - gutter, rich::Set { high, pad: 0.0, round: 0.0 });

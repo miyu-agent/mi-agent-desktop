@@ -363,7 +363,7 @@ impl App {
             .child(col().w_full().h(top).child(row().h(l.t1 * 1.5 + 18.0).pb(14.0).pt(8.0).pl(12.0).center_y().child(text(tr("全部会话"), l.t1, t.ink).bold()))
                 .child(row().w_full().h(l.h38).px(12.0).radius(l.r12).center_y().fill(if used { t.used } else { t.soft }).key("find").on_press(Do::Find).child(field(&self.find, tr("搜索会话"), l.t3, t.ink, t.faint, t.select).key("find-text").w_full()))
                 .child(row().h(l.h32 + 28.0).pt(12.0).pb(12.0).child(row().h(l.h32 + 4.0).padding(2.0).radius(l.r10).fill(t.soft).child(mark("filter", Some(&format!("filter-{}", self.filter)), (l.r10 - 2.0).max(0.0), t.pick)).child(seg(0, tr("全部"))).child(seg(1, tr("运行中"))).child(seg(2, tr("未读"))).child(seg(3, tr("定时"))))));
-        if v.is_empty() { return col().w_full().grow(1.0).key("page").center_x().child(e.child(row().w_full().h(80.0).center().child(self.small(if !self.desk.listed { tr("正在读取") } else if self.desk.sessions.is_empty() { tr("还没有会话") } else { tr("无匹配项") }, t.faint)))); }
+        if v.is_empty() { return col().w_full().grow(1.0).key("page").center_x().child(e.child(row().w_full().h(80.0).center().child(self.small(if !self.desk.listed { tr("正在读取") } else if self.find.text.trim().is_empty() && self.desk.sessions.iter().all(|s| s.fresh) { tr("还没有会话") } else { tr("无匹配项") }, t.faint)))); }
         // Only those in sight are there.
         let from = (((self.pages.at - top) / ROW).floor().max(0.0) as usize).min(v.len());
         let to = (from + (h / ROW) as usize + 2).min(v.len());
