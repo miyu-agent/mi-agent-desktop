@@ -1,22 +1,27 @@
-//! What's looked at at the right: a file, how files differ, or something else that's read like one. It's remembered how one got there, so that one can go back. While nothing is open, the turns that changed files are listed.
+//! What's looked at at the right: a file, how files differ, or something else that's read like one. It's remembered how one got there, so that one can go back. While nothing is open, the files that turns have changed are listed.
 
+use std::collections::BTreeSet;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use qingqi::el::{self, Cut, col, row, text};
+use qingqi::keys::{Key, Mods};
+use qingqi::window::Window;
 
-use crate::app::{App, Do};
+use crate::app::{App, Do, Focus};
 use crate::bend::mark;
 use crate::flow::Flow;
 use crate::git::{File, How, Of, Repo};
 use crate::keep::short;
-use crate::panel::{Panel, Tab};
+use crate::look::Look;
+use crate::panel::{Panel, Tab, about};
 use crate::paths::{Spot, aims, among, likely};
 use crate::say::SEP;
 use crate::search::{Told, outline};
 use crate::signs::Sign;
 use crate::talk::{From, Part, Turn};
-use crate::turns::{self, Made};
+use crate::turns::{self, Left, Made};
 use crate::view::{El, HEAD, moment};
 use crate::words::tr;
 
@@ -25,8 +30,9 @@ use crate::words::tr;
 pub struct Whence { pub session: String, pub name: String, pub turn: Option<i64>, pub begun: f64 }
 impl Whence {
     fn said(&self) -> String {
+        if self.turn.is_none() && self.begun <= 0.0 { return tr("整个会话").into(); }
         let n = self.turn.and_then(|t| outline(&self.session)?.iter().position(|o| o.turn == t));
-        join([n.map(|n| tr!("第 {} 轮", n + 1)).unwrap_or_default(), if self.begun > 0.0 { moment(self.begun as i64, false) } else { String::new() }, self.name.clone()])
+        join([n.map(|n| tr!("第 {} 轮", n + 1)).unwrap_or_default(), if self.begun > 0.0 { moment(self.begun as i64, false) } else { String::new() }])
     }
 }
 fn join<const N: usize>(v: [String; N]) -> String { v.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(SEP) }
@@ -41,6 +47,9 @@ pub enum Go {
     /** How a file differs in the repository, and what the commit is called, if it's in one. Without a file it's all of that. */ Git { root: PathBuf, file: Option<File>, of: Of, from: String },
     /** All that isn't committed. */ Changes(Arc<Repo>),
     /** All that a command wrote. */ Output(String),
+}
+impl Go {
+    fn whence(&self) -> Option<&Whence> { match self { Go::File { of: Some((.., w)), .. } | Go::Turn { whence: w, .. } | Go::Session { whence: w, .. } => Some(w), _ => None } }
 }
 /// What a difference is of, for people: a commit with this title, or what isn't in one yet.
 fn stands(of: &Of, title: &str) -> String {
@@ -79,10 +88,10 @@ pub fn get(go: Go, with: &str) -> Came {
             with_lines(here(go, n, about, file, Some(s)), lines)
         }
         Go::Session { whence, goes, .. } => {
-            let (v, lost) = past(&whence.session, *goes);
-            let all: Vec<&Made> = v.iter().map(|p| &*p.made).collect();
-            let (m, s) = turns::sum(&all, &turns::stores());
-            let (n, about) = (tr!("{} 个文件的改动", m.items.len()), join([tr("整个会话").into(), if v.len() > 1 { tr!("{} 轮合在一起", v.len()) } else { tr!("{} 轮", v.len()) }, whence.name.clone()]));
+            let (v, _, lost) = matched_in(&whence.session, *goes);
+            let m = turns::sum(&v.iter().map(|p| &p.made).collect::<Vec<_>>(), &turns::stores()).made;
+            let s = if m.is_empty() && !v.is_empty() { tr("改过的文件都变回了原来的样子。\n").into() } else { turns::told(&m, None, &turns::stores()) };
+            let (n, about) = (tr!("{} 个文件的改动", m.items.len()), join([tr("整个会话").into(), if v.len() > 1 { tr!("{} 轮合在一起", v.len()) } else { tr!("{} 轮", v.len()) }]));
             with_lines(here(go, n, about, None, Some(if lost.is_empty() { s } else { format!("> {lost}\n\n{s}") })), m.lines())
         }
         Go::Git { root, file: Some(f), of, from } => {
@@ -102,18 +111,60 @@ pub fn get(go: Go, with: &str) -> Came {
     }
 }
 
-/// A turn that has changed files: which one it is, its own number, when it began, how its message begins, and the files.
+/// A turn that has changed files: its own number, when it began, and the files.
+struct Done { turn: i64, at: f64, made: Made }
+/// Files that have changed since something was asked for: what's left of it all by now, folder by folder, and those that came and went.
 #[derive(Clone, PartialEq, Debug)]
-pub struct Past { pub nth: usize, pub turn: i64, pub at: f64, pub said: String, pub made: Arc<Made> }
-/// All of them in a session, the first one first, and what's to be said of those that aren't there. If the last one still `goes` on, it's not missed.
-pub fn past(session: &str, goes: bool) -> (Vec<Past>, String) { let mut told = outline(session).unwrap_or_default(); if goes { told.pop(); } matched(told, turns::kept(session)) }
-fn matched(told: Vec<Told>, mut kept: std::collections::HashMap<i64, (f64, Made)>) -> (Vec<Past>, String) {
+pub struct Past { pub whence: Whence, pub made: Arc<Made>, gone: Vec<String>, dirs: Vec<Dir>, /** Not all is known of how many lines have changed. */ vague: bool }
+/// A folder, as it's called from the one that's worked in, and which of the files are in it.
+#[derive(Clone, PartialEq, Debug)]
+struct Dir { name: String, files: Range<usize> }
+impl Past {
+    fn of(v: &[&Made], whence: Whence, dir: &Path) -> Past {
+        let Left { made, gone, vague } = turns::sum(v, &turns::stores());
+        let gone = gone.iter().map(|g| g.strip_prefix(dir).map_or_else(|_| short(&g.to_string_lossy()), |g| g.to_string_lossy().into_owned())).collect();
+        Past { dirs: folders(&made, dir), made: Arc::new(made), whence, gone, vague }
+    }
+    /// A file that can be seen itself in the list.
+    fn is_seen(&self, i: usize) -> bool { let f = &self.made.items[i]; f.size.is_some() && among(&f.path, PICTURES) }
+    /// Which folder a file is in is said once: above those in it, or beside it where it's the only one everywhere.
+    fn is_flat(&self) -> bool { self.dirs.iter().all(|d| d.name.is_empty() || d.files.len() == 1 && !self.is_seen(d.files.start)) }
+}
+/// The folder that's worked in comes first, then those in it, and then all others.
+fn folders(m: &Made, dir: &Path) -> Vec<Dir> {
+    let mut v: Vec<(bool, Dir)> = vec![];
+    for (i, f) in m.items.iter().enumerate() {
+        let d = f.path.parent().unwrap_or(Path::new("/"));
+        let (far, name) = d.strip_prefix(dir).map_or_else(|_| (true, short(&d.to_string_lossy())), |d| (false, d.to_string_lossy().into_owned()));
+        match v.last_mut().filter(|l| l.1.name == name) { Some(l) => l.1.files.end = i + 1, None => v.push((far, Dir { name, files: i..i + 1 })) }
+    }
+    v.sort_by(|a, b| (a.0, &a.1.name).cmp(&(b.0, &b.1.name)));
+    v.into_iter().map(|d| d.1).collect()
+}
+fn matched_in(session: &str, goes: bool) -> (Vec<Done>, Option<i64>, String) {
+    let mut told = outline(session).unwrap_or_default();
+    // One that still goes on isn't missed.
+    if goes { told.pop(); }
+    let last = told.last().map(|t| t.turn);
+    let (v, lost) = matched(told, turns::kept(session));
+    (v, last, lost)
+}
+/// What the last turn of a session has changed, and what all of them have, and what's to be said of those that nothing is known of. There's nothing in it if none of them changed files.
+pub fn past(whence: Whence, goes: bool, dir: &Path) -> (Vec<Past>, String) {
+    let (v, last, lost) = matched_in(&whence.session, goes);
+    if v.is_empty() { return (vec![], lost); }
+    let of = |v: &[&Done], w: Whence| Past::of(&v.iter().map(|d| &d.made).collect::<Vec<_>>(), w, dir);
+    let one = v.last().filter(|d| Some(d.turn) == last);
+    let all = of(&v.iter().collect::<Vec<_>>(), whence.clone());
+    (vec![one.map_or_else(|| of(&[], whence.clone()), |d| of(&[d], Whence { turn: Some(d.turn), begun: d.at, ..whence.clone() })), all], lost)
+}
+fn matched(told: Vec<Told>, mut kept: std::collections::HashMap<i64, (f64, Made)>) -> (Vec<Done>, String) {
     let (mut out, mut lost) = (vec![], vec![]);
     for (i, t) in told.iter().enumerate() {
         // What was written down of one that was taken back may have the same number.
         let next = told.get(i + 1).map_or(f64::MAX, |n| if n.at > 0.0 { n.at } else { f64::MAX });
         match kept.remove(&t.turn).filter(|k| k.0 + 2000.0 >= t.at && k.0 <= next) {
-            Some((at, made)) => if !made.is_empty() { out.push(Past { nth: i + 1, turn: t.turn, at, said: t.said.clone(), made: Arc::new(made) }); },
+            Some((at, made)) => if !made.is_empty() { out.push(Done { turn: t.turn, at, made }); },
             None => if t.did { lost.push((i + 1).to_string()); },
         }
     }
@@ -152,7 +203,7 @@ impl Panel {
         (self.tab, self.leaf) = (Tab::File, Some(l));
     }
     /// What was read is let go of.
-    pub fn shut(&mut self) { self.leaf = None; self.was.clear(); self.next.clear(); if let Some(t) = self.from.take() && self.tab == Tab::File { self.tab = t; self.scroll.to(0.0); } self.flow = Flow::default(); }
+    pub fn shut(&mut self) { self.leaf = None; self.was.clear(); self.next.clear(); if let Some(t) = self.from.take() && self.tab == Tab::File && t != Tab::File { self.tab = t; self.scroll.to(0.0); } self.flow = Flow::default(); }
 }
 
 /// How much of a file is read, and how many of its lines are shown.
@@ -198,30 +249,78 @@ pub fn page(s: String) -> Holds { let mut t = Turn::new(From::Nobody); t.parts.p
 /// The name of a file.
 pub fn name(p: &Path) -> String { p.file_name().map_or_else(|| p.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned()) }
 
-/// So many files of a turn are listed, and so many turns at once.
-const FEW: usize = 6;
-pub const TURNS: usize = 40;
+/// How high a row of the list is, how far one in a folder is in, how high pictures are there, how wide they are at least, and what's between them.
+const HIGH: f32 = 32.0;
+const STEP: f32 = 18.0;
+const PIC: f32 = 64.0;
+const TILE: f32 = 88.0;
+const GAP: f32 = 8.0;
+/// Which of the two is listed at first: what the last turn did, or all of them.
+pub const TURNS: usize = 0;
+const ALL: usize = 1;
+
+/// A row of the list: a folder, a file by its place among all of them, some that are pictures, those that came and went, and one of those.
+#[derive(Clone, PartialEq, Debug)]
+enum Line<'a> { Dir(&'a Dir, bool), File { i: usize, deep: bool, dir: &'a str }, Pics(Vec<usize>, bool), Temp(bool), Gone(usize) }
+const TEMP: &str = "went";
+/// So many pictures are beside each other where the list is so wide.
+fn across(w: f32) -> usize { (((w - 32.0 - STEP + GAP) / (TILE + GAP)) as usize).max(2) }
+fn lines<'a>(p: &'a Past, flip: &BTreeSet<String>, across: usize) -> Vec<Line<'a>> {
+    let flat = p.is_flat();
+    let mut v = vec![];
+    for d in &p.dirs {
+        let named = !flat && !d.name.is_empty();
+        let open = !named || !flip.contains(&format!("dir-{}", d.name));
+        if named { v.push(Line::Dir(d, open)); }
+        if !open { continue; }
+        let (pics, rest): (Vec<usize>, Vec<usize>) = d.files.clone().partition(|i| p.is_seen(*i));
+        v.extend(rest.into_iter().map(|i| Line::File { i, deep: !flat, dir: if flat { &d.name } else { "" } }));
+        v.extend(pics.chunks(across).map(|c| Line::Pics(c.to_vec(), !flat)));
+    }
+    if !p.gone.is_empty() {
+        let open = flip.contains(TEMP);
+        v.push(Line::Temp(open));
+        if open { v.extend((0..p.gone.len()).map(Line::Gone)); }
+    }
+    v
+}
+impl Line<'_> {
+    /// What there is in it to go to.
+    fn keys(&self, p: &Past) -> Vec<String> {
+        let file = |i: &usize| format!("see-{}", p.made.items[*i].path.display());
+        match self { Line::Dir(d, _) => vec![format!("dir-{}", d.name)], Line::File { i, .. } => vec![file(i)], Line::Pics(v, _) => v.iter().map(file).collect(), Line::Temp(_) => vec![TEMP.into()], Line::Gone(i) => vec![format!("went-{i}")] }
+    }
+    fn high(&self, l: &Look) -> f32 { if matches!(self, Line::Pics(..)) { (PIC + l.t4 * 1.5 + 2.0 + GAP).round() } else { HIGH } }
+}
+/// How wide a number with a sign before it is at most.
+fn digits(n: u32, size: f32) -> f32 { ((n.checked_ilog10().unwrap_or(0) + 2) as f32 * size * 0.66).ceil() + 2.0 }
+/// How much room numbers need in all rows, so that they stand below each other.
+struct Cols { plus: f32, less: f32, all: f32 }
 
 impl App {
     /// How many lines are new and gone.
-    fn plus(&self, l: Option<(u32, u32)>) -> Vec<El> { let t = &self.tone; l.filter(|l| *l != (0, 0)).map_or(vec![], |(p, m)| vec![self.small(format!("+{p}"), if p > 0 { t.ok } else { t.faint }), self.small(format!("−{m}"), if m > 0 { t.bad } else { t.faint })]) }
-    /// Beside each other, with what's chosen marked.
-    fn ways(&self, v: [(&str, &str, bool, Do); 2]) -> El {
+    fn plus(&self, l: Option<(u32, u32)>) -> Vec<El> { let t = &self.tone; let (p, m) = l.unwrap_or_default(); [(p, format!("+{p}"), t.ok), (m, format!("−{m}"), t.bad)].into_iter().filter(|n| n.0 > 0).map(|(_, s, c)| self.small(s, c)).collect() }
+    fn ways(&self, v: [(&str, &str, bool, Do); 2]) -> El { row().w_full().px(16.0).pb(10.0).child(self.either(v)) }
+    /// Beside each other, with what's chosen marked. One that does nothing isn't there to be chosen.
+    fn either(&self, v: [(&str, &str, bool, Do); 2]) -> El {
         let (l, t) = (&self.look, &self.tone);
         let round = (l.r10 - 2.0).max(0.0);
         let on = v.iter().find(|w| w.2).map(|w| w.0);
-        let way = |(key, s, on, act): (&str, &str, bool, Do)| row().key(key).label(s).h(l.h32 - 4.0).px(12.0).center_y().radius(round).hover(if on { [0; 4] } else { t.over }).on_press(if on { Do::Nothing } else { act }).child(self.small(s, if on { t.ink } else { t.dim }));
-        row().w_full().px(16.0).pb(10.0).child(row().padding(2.0).radius(l.r10).fill(t.soft).child(mark("ways", on, round, t.pick)).children(v.map(way)))
+        let way = |(key, s, on, act): (&str, &str, bool, Do)| row().key(key).label(s).h(l.h32 - 4.0).px(10.0).center_y().radius(round).hover(if on || act == Do::Nothing { [0; 4] } else { t.over }).child(self.small(s, if on { t.ink } else if act == Do::Nothing { t.faint } else { t.dim })).on_press(if on { Do::Nothing } else { act });
+        row().padding(2.0).radius(l.r10).fill(t.soft).child(mark("ways", on, round, t.pick)).children(v.map(way))
     }
     pub fn leaf(&self, e: El, w: f32, h: f32) -> El {
         let (l, t, n) = (&self.look, &self.tone, &self.panel);
-        let Some(f) = &n.leaf else { return e.child(self.list()) };
+        let Some(f) = &n.leaf else { return self.list(e, w, h - HEAD) };
         let b = |s: Sign, key: &str, hint: &str, act: Do| self.button(s, 30.0, l.r6, 15.0, key, hint, act);
+        // Whose it is matters only while another one is shown.
+        let other = f.go.whence().filter(|w| self.desk.root().is_none_or(|s| s.id != w.session)).map_or(String::new(), |w| w.name.clone());
+        let about = join([f.about.clone(), other]);
         let back = !n.was.is_empty() || n.from.is_some();
         let bar = row().w_full().h(46.0).pl(if back || !n.next.is_empty() { 8.0 } else { 18.0 }).pr(8.0).gap(2.0).center_y().children(back.then(|| b(Sign::Left, "leaf-back", tr("返回（Alt+←）"), Do::Back)))
             .children((!n.next.is_empty()).then(|| b(Sign::Right, "leaf-next", tr("前进（Alt+→）"), Do::Forth)))
-            .child(col().grow(1.0).pl(if back { 4.0 } else { 0.0 }).child(row().w_full().gap(7.0).center_y().children(f.file.as_ref().map(|p| self.logo(&p.to_string_lossy(), 15.0))).child(text(f.name.as_str(), l.t3, t.ink).bold().cut(Cut::Middle)).children(self.plus(f.lines)))
-                .children((!f.about.is_empty()).then(|| text(f.about.as_str(), l.t4, t.dim).cut(if matches!(f.go, Go::File { .. }) { Cut::Path } else { Cut::End }))))
+            .child(col().grow(1.0).pl(if back { 4.0 } else { 0.0 }).child(row().w_full().gap(7.0).center_y().children(f.file.as_ref().map(|p| self.logo(&p.to_string_lossy(), 15.0))).child(text(f.name.as_str(), l.t3, t.ink).cut(Cut::Middle)).children(self.plus(f.lines)))
+                .children((!about.is_empty()).then(|| text(about, l.t4, t.dim).cut(if matches!(f.go, Go::File { .. }) { Cut::Path } else { Cut::End }))))
             .children(f.file.as_ref().map(|p| b(Sign::Out, "leaf-out", tr("用默认程序打开"), Do::Outside(p.clone()))))
             .children(f.file.as_ref().and_then(|p| p.parent()).map(|d| b(Sign::Dir, "leaf-dir", tr("打开所在目录"), Do::Outside(d.into()))))
             .child(b(Sign::Close, "leaf-shut", tr("关闭"), Do::Shut));
@@ -246,30 +345,164 @@ impl App {
             }
         }
     }
-    /// The turns that changed files, the last one first.
-    fn list(&self) -> El {
-        let (l, t) = (&self.look, &self.tone);
-        let e = col().w_full().grow(1.0).key("shelf").px(8.0).pb(14.0).scroll(self.panel.scroll.at);
-        let Some((_, v, lost)) = &self.panel.past else { return e.child(self.nothing(tr("正在读取"), None)) };
-        let lost = || (!lost.is_empty()).then(|| col().w_full().px(10.0).pt(12.0).child(text(lost.as_str(), l.t4, t.faint).cut(Cut::Wrap(8)).line(l.t4 * 1.5)));
-        if v.is_empty() { return e.child(self.nothing(tr("这个会话里还没有改动文件。点对话里的文件或链接，也在这里打开"), None)).children(lost()); }
-        let mut e = e.child(row().key("past-all").label(tr("这个会话的全部改动")).w_full().h(l.h34).px(10.0).gap(10.0).radius(l.r10).center_y().hover(t.over).on_press(Do::Every).child(self.sign(Sign::Diff, 15.0, t.dim)).child(self.t(tr("这个会话的全部改动"), t.ink).grow(1.0)).child(self.small(tr!("{} 轮", v.len()), t.faint)));
-        for (i, p) in v.iter().enumerate().rev().take(self.panel.shown) {
-            let m = &p.made;
-            e = e.child(el::el().h(8.0)).child(row().key(format!("past-{}", p.turn)).label(tr!("第 {} 轮", p.nth)).w_full().h(l.h34).px(10.0).gap(8.0).radius(l.r10).center_y().hover(t.over).on_press(Do::Past(i, None))
-                .child(self.t(tr!("第 {} 轮", p.nth), t.ink).bold()).child(self.small(moment(p.at as i64, false), t.dim)).child(self.small(p.said.as_str(), t.faint).grow(1.0)).children(if m.items.len() > 1 { self.plus(m.lines()) } else { vec![] }));
-            let few = if m.items.len() > FEW + 1 { FEW } else { m.items.len() };
-            for (j, f) in m.items.iter().take(few).enumerate() {
-                let how = f.change.as_ref().map(|c| c.how);
-                let dir = f.path.parent().map(|d| m.trees.as_ref().and_then(|t| d.strip_prefix(&t.0.root).ok()).map_or_else(|| short(&d.to_string_lossy()), |d| d.to_string_lossy().into_owned())).unwrap_or_default();
-                e = e.child(row().key(format!("pf-{}-{j}", p.turn)).label(name(&f.path)).w_full().h(30.0).px(10.0).gap(8.0).radius(l.r10).center_y().hover(t.over).on_press(Do::Past(i, Some(j)))
-                    .child(self.logo(&f.path.to_string_lossy(), 15.0)).child(row().grow(1.0).gap(7.0).center_y().child(text(name(&f.path), l.t3, if f.size.is_some() { t.ink } else { t.dim }).cut(Cut::Middle)).children((!dir.is_empty()).then(|| text(dir, l.t4, t.faint).cut(Cut::Path))))
-                    .children(how.filter(|h| *h != How::Changed).map(|h| self.small(h.word(), t.dim))).children(self.plus(f.change.as_ref().and_then(|c| c.lines))));
-            }
-            if few < m.items.len() { e = e.child(row().key(format!("pm-{}", p.turn)).label(tr("其他文件")).w_full().h(30.0).pl(33.0).pr(10.0).radius(l.r10).center_y().hover(t.over).on_press(Do::Past(i, None)).child(self.small(tr!("另外 {} 个文件", m.items.len() - few), t.dim))); }
+    /// Which of the two is listed. If the last turn did nothing, it's all of them.
+    fn listed(&self) -> Option<(usize, &Past)> {
+        let v = &self.panel.past.as_ref()?.1;
+        let n = if self.panel.shown == TURNS && !v.first()?.made.is_empty() { TURNS } else { ALL };
+        Some((n, v.get(n)?))
+    }
+    /// The files that turns have changed.
+    fn list(&self, e: El, w: f32, h: f32) -> El {
+        let t = &self.tone;
+        let Some((_, v, lost)) = &self.panel.past else { return e };
+        let lost = || (!lost.is_empty()).then(|| col().w_full().px(8.0).pt(12.0).child(text(lost.as_str(), self.look.t4, t.faint).cut(Cut::Wrap(8)).line(self.look.t4 * 1.5)));
+        let Some((of, p)) = self.listed() else { return e.child(self.nothing(tr("还没有改动文件\n改动的文件和打开的文件会显示在这里"), None)).child(col().w_full().px(8.0).children(lost())) };
+        let head = 46.0;
+        let e = e.child(self.about_all(of, p, v[TURNS].made.is_empty(), w).h(head));
+        let v = lines(p, &self.panel.flip, across(w));
+        let c = self.cols(p);
+        let (at, room) = (self.panel.scroll.at, h - head);
+        // Only those in sight are there, and only their pictures are read.
+        let (mut above, mut below, mut rows) = (0.0, 0.0, vec![]);
+        for x in &v {
+            let high = x.high(&self.look);
+            if above + below + high < at && rows.is_empty() { above += high; } else if above + rows.len() as f32 * HIGH > at + room { below += high; } else { rows.push(self.shelf_row(of, p, x, &c, w - 16.0).h(high)); }
         }
-        if v.len() > self.panel.shown { e = e.child(el::el().h(8.0)).child(row().key("past-more").label(tr("更早的")).w_full().h(l.h34).px(10.0).radius(l.r10).center_y().hover(t.over).on_press(Do::Earlier).child(self.small(tr!("显示更早的 {} 轮", v.len() - self.panel.shown), t.dim))); }
-        e.children(lost())
+        let mut s = col().w_full().grow(1.0).key("shelf").px(8.0).scroll(at);
+        if p.made.is_empty() { s = s.child(self.nothing(tr("改过的文件都变回了原来的样子"), None)); }
+        s = s.child(el::el().w_full().h(above)).children(rows).child(el::el().w_full().h(below));
+        e.child(s.children((of == ALL).then(lost).flatten()).child(el::el().h(14.0)))
+    }
+    /// Above the list: which of the two it is, what that comes to, and the way to all of it at once.
+    fn about_all(&self, of: usize, p: &Past, none: bool, w: f32) -> El {
+        let (l, t) = (&self.look, &self.tone);
+        let (one, all, whole) = (tr("最近一轮"), tr("整个会话"), tr("看全部差异"));
+        let either = self.either([("past-last", one, of == TURNS, if none { Do::Nothing } else { Do::Span(TURNS) }), ("past-all", all, of == ALL, Do::Span(ALL))]);
+        let (n, lines) = (tr!("{} 个文件", p.made.items.len()), p.made.lines().filter(|_| !p.vague));
+        // What there's room for: how many lines come before how many files, and a sign says as much as words.
+        let mut room = w - 16.0 - 8.0 - (about(one, l.t4) + about(all, l.t4) + 44.0) - 30.0 - 10.0;
+        let mut fits = |s: f32| { let on = room >= s; if on { room -= s; } on };
+        let lines = self.plus(lines.filter(|n| fits([n.0, n.1].iter().filter(|n| **n > 0).map(|n| digits(*n, l.t4) + 8.0).sum())));
+        let n = fits(about(&n, l.t4) + 10.0).then(|| self.small(n, t.dim));
+        let said = fits(about(whole, l.t4) + 22.0);
+        let act = if of == ALL { Do::Every } else { Do::Past(of, None) };
+        let see = if said { row().key("see-all").label(whole).h(30.0).px(8.0).gap(6.0).radius(l.r6).center_y().hover(t.over).on_press(act).child(self.sign(Sign::Diff, 15.0, t.dim)).child(self.small(whole, t.dim)) } else { self.button(Sign::Diff, 30.0, l.r6, 15.0, "see-all", whole, act) };
+        row().w_full().pl(16.0).pr(8.0).gap(8.0).center_y().child(either).child(el::el().grow(1.0)).children(n).children(lines).children((!p.made.is_empty()).then_some(see))
+    }
+    fn cols(&self, p: &Past) -> Cols {
+        let size = self.look.t4;
+        let mut c = Cols { plus: 0.0, less: 0.0, all: 0.0 };
+        for i in p.made.items.iter().enumerate().filter(|i| !p.is_seen(i.0)).map(|i| i.1) {
+            match i.change.as_ref().and_then(|c| c.lines) {
+                Some((a, b)) => { if a > 0 { c.plus = c.plus.max(digits(a, size)); } if b > 0 { c.less = c.less.max(digits(b, size)); } }
+                None => if let Some(n) = i.size { c.all = c.all.max(about(&crate::paths::size(n), size) * 1.1 + 2.0); },
+            }
+        }
+        c.all = c.all.max(c.plus + c.less);
+        c
+    }
+    /// New and gone lines, each below those of the row before.
+    fn counted(&self, n: Option<(u32, u32)>, c: &Cols) -> El {
+        let t = &self.tone;
+        let cell = |w: f32, s: String, ink| row().w(w).child(el::el().grow(1.0)).child(self.small(s, ink));
+        let (a, b) = n.unwrap_or_default();
+        row().w(c.all).child(el::el().grow(1.0)).children((c.plus > 0.0).then(|| cell(c.plus, if a > 0 { format!("+{a}") } else { String::new() }, t.ok))).children((c.less > 0.0).then(|| cell(c.less, if b > 0 { format!("−{b}") } else { String::new() }, t.bad)))
+    }
+    fn shelf_row(&self, of: usize, p: &Past, x: &Line, c: &Cols, w: f32) -> El {
+        let (l, t) = (&self.look, &self.tone);
+        let at = |k: &str, e: El| if self.focus == Focus::Shelf && self.panel.at.as_deref() == Some(k) { e.border(crate::look::a(t.ink, 0.3)) } else { e };
+        if let Line::Pics(v, deep) = x { return self.tiles(of, p, v, *deep, w, &at); }
+        let key = x.keys(p).remove(0);
+        let mut e = at(&key, row().key(&*key).w_full().px(8.0).radius(l.r6 + 2.0).center_y());
+        let turn = |open: bool| row().w(STEP).child(self.sign(if open { Sign::Down } else { Sign::Right }, 12.0, t.dim));
+        match x {
+            Line::Pics(..) => e,
+            Line::Dir(d, open) => {
+                let lines = p.made.items[d.files.clone()].iter().filter_map(|i| i.change.as_ref()?.lines).reduce(|a, b| (a.0 + b.0, a.1 + b.1));
+                e.label(&*d.name).hover(t.over).on_press(Do::Limb(key)).child(turn(*open)).child(row().grow(1.0).gap(8.0).center_y().child(text(d.name.as_str(), l.t3, t.dim).cut(Cut::Path)).children((d.files.len() > 1).then(|| self.small(d.files.len().to_string(), t.faint)))).children((!open).then(|| self.counted(lines, c)))
+            }
+            Line::Temp(open) => e.label(tr("展开")).hover(t.over).on_press(Do::Limb(key)).child(turn(*open)).child(self.small(tr!("已清理的临时文件 {} 个", p.gone.len()), t.dim).grow(1.0)),
+            Line::Gone(i) => e.child(el::el().w(STEP)).child(text(p.gone[*i].as_str(), l.t4, t.faint).cut(Cut::Path).grow(1.0)),
+            Line::File { i, deep, dir } => {
+                let f = &p.made.items[*i];
+                let n = name(&f.path);
+                let change = f.change.as_ref();
+                let ink = if f.size.is_some() { t.ink } else { t.dim };
+                if *deep { e = e.child(el::el().w(STEP)); }
+                // What it was called is only said as far as it was another name, or in another folder.
+                let was = change.filter(|c| c.how == How::Moved).and_then(|c| c.was.as_deref()).map(|w| { let (a, b) = (Path::new(w), Path::new(&change.unwrap().path)); if a.parent() == b.parent() { name(a) } else { w.to_owned() } });
+                let mut said = row().pl(8.0).pr(10.0).grow(1.0).gap(8.0).center_y().child(text(&*n, l.t3, ink).cut(Cut::Middle));
+                if let Some(w) = &was { said = said.child(text(format!("← {w}"), l.t4, t.dim).cut(Cut::Path)); }
+                if !dir.is_empty() { said = said.child(text(*dir, l.t4, t.dim).cut(Cut::Path)); }
+                let word = change.map(|c| c.how).filter(|h| *h != How::Changed).map(How::word);
+                e = e.label(&*n).hover(t.over).on_press(Do::Past(of, Some(*i))).child(self.logo(&f.path.to_string_lossy(), 16.0)).child(said).children(word.filter(|_| w > 240.0).map(|w| self.small(w, t.dim))).child(el::el().w(10.0));
+                e.child(match (change.and_then(|c| c.lines), f.size) { (None, Some(n)) => row().w(c.all).child(el::el().grow(1.0)).child(self.small(crate::paths::size(n), t.dim)), (n, _) => self.counted(n, c) })
+            }
+        }
+    }
+
+    /// Pictures beside each other, each with its name.
+    fn tiles(&self, of: usize, p: &Past, v: &[usize], deep: bool, w: f32, at: &dyn Fn(&str, El) -> El) -> El {
+        let (l, t) = (&self.look, &self.tone);
+        let n = across(w + 16.0) as f32;
+        let inside = if deep { STEP } else { 0.0 };
+        let one = ((w - 16.0 - inside + GAP) / n - GAP).floor();
+        row().w_full().pl(8.0 + inside).gap(GAP).children(v.iter().map(|i| {
+            let f = &p.made.items[*i];
+            let (n, key) = (name(&f.path), format!("see-{}", f.path.display()));
+            let said = join([n.clone(), f.change.as_ref().map(|c| c.how.word().to_owned()).unwrap_or_default(), f.size.map(crate::paths::size).unwrap_or_default()]);
+            let seen = match self.pics.of(&f.path) { Some(o) => { let (a, b) = o.fit(one * self.k, PIC * self.k); self.shot(&o, a, b, l.r6) } None => self.sign(Sign::Pic, 18.0, t.faint) };
+            col().w(one).gap(2.0).child(at(&key, row().key(&*key).label(&*n).hint(said).w(one).h(PIC).center().radius(l.r6).fill(t.code).hover(t.over).on_press(Do::Past(of, Some(*i))).child(seen))).child(row().w(one).center_x().child(text(n, l.t4, t.dim).cut(Cut::Middle)))
+        }))
+    }
+
+    /// Has the keys go through the list, if it's there.
+    pub fn shelf_in(&mut self) -> bool {
+        if self.panel.tab != Tab::File || !self.has_out() || self.panel.leaf.is_some() { return false; }
+        let Some((_, p)) = self.listed() else { return false };
+        let v = lines(p, &self.panel.flip, across(self.panel_wide()));
+        let Some(first) = v.iter().flat_map(|l| l.keys(p)).find(|k| Some(k) == self.panel.at.as_ref()).or_else(|| Some(v.first()?.keys(p).remove(0))) else { return false };
+        (self.panel.at, self.focus) = (Some(first), Focus::Shelf);
+        true
+    }
+    /// The keys are for the list, or for what was opened from there.
+    pub fn in_shelf(&self) -> bool { self.focus == Focus::Shelf && self.panel.tab == Tab::File && self.dialog.is_none() && self.picker.is_none() && self.has_out() && (self.panel.leaf.is_none() || self.panel.from == Some(Tab::File)) }
+    /// Shows what's in a folder, or doesn't any more.
+    pub fn shelf_turn(&mut self, key: &str) { let k = key.to_owned(); if !self.panel.flip.remove(&k) { self.panel.flip.insert(k); } (self.panel.at, self.focus) = (Some(key.into()), Focus::Shelf); }
+    /// What the keys do in there. False if that's for others.
+    pub fn shelf_key(&mut self, k: &Key, m: Mods, w: &mut Window) -> bool {
+        if m.ctrl || m.alt { return false; }
+        if self.panel.leaf.is_some() { if *k == Key::Escape { self.act(Do::Back, w); return true; } self.focus = Focus::Say; return false; }
+        let Some((of, p)) = self.listed() else { return false };
+        let v = lines(p, &self.panel.flip, across(self.panel_wide()));
+        if v.is_empty() { return false; }
+        // Which row it is, and which one in that if there are several.
+        let (i, j) = v.iter().enumerate().find_map(|(i, l)| Some((i, l.keys(p).iter().position(|k| Some(k) == self.panel.at.as_ref())?))).unwrap_or((0, 0));
+        let page = ((self.panel.scroll.view / HIGH) as usize).saturating_sub(1).max(1);
+        let (keys, open) = (v[i].keys(p), match v[i] { Line::Dir(_, o) | Line::Temp(o) => Some(o), _ => None });
+        let up = v[..i].iter().rposition(|l| matches!(l, Line::Dir(..) | Line::Temp(_)));
+        let (to, one) = match k {
+            Key::Up => (i.saturating_sub(1), j), Key::Down => (i + 1, if i + 1 < v.len() { j } else { 0 }), Key::Home => (0, 0), Key::End => (v.len(), usize::MAX), Key::PageUp => (i.saturating_sub(page), j), Key::PageDown => (i + page, j),
+            Key::Left if j > 0 => (i, j - 1),
+            Key::Right if j + 1 < keys.len() => (i, j + 1),
+            Key::Left if open.is_none() => (up.unwrap_or(i), 0),
+            Key::Right if open == Some(true) || matches!((&v[i], v.get(i + 1)), (Line::Pics(..), Some(Line::Pics(..)))) => (i + 1, 0),
+            Key::Left if open == Some(false) => (i, 0),
+            Key::Right if open.is_none() => (i, j),
+            Key::Left | Key::Right => { self.shelf_turn(&keys[0]); return true; }
+            Key::Enter => {
+                match &v[i] { Line::File { i, .. } => { let i = *i; self.act(Do::Past(of, Some(i)), w); } Line::Pics(v, _) => { let i = v[j]; self.act(Do::Past(of, Some(i)), w); } Line::Gone(_) => {} _ => self.shelf_turn(&keys[0]) }
+                self.focus = Focus::Shelf;
+                return true;
+            }
+            _ => { self.focus = Focus::Say; return *k == Key::Escape; }
+        };
+        let to = to.min(v.len() - 1);
+        let keys = v[to].keys(p);
+        let (y, high) = (v[..to].iter().map(|l| l.high(&self.look)).sum(), v[to].high(&self.look));
+        self.panel.at = Some(keys[one.min(keys.len() - 1)].clone());
+        self.panel.scroll.show(y, high, HIGH);
+        true
     }
 }
 
@@ -295,15 +528,28 @@ mod tests {
     #[test]
     fn a_turn_is_known_by_its_number_and_its_time() {
         let t = |turn, at, did| Told { turn, at, said: format!("问 {turn}"), did };
-        let made = |n: &str| Made { items: vec![turns::Item { path: n.into(), size: None, change: None }], trees: None };
+        let made = |n: &str| Made { items: vec![turns::Item { path: n.into(), size: None, change: None }], ..Made::default() };
         let told = || vec![t(1, 1000.0, true), t(6, 50_000.0, true), t(9, 0.0, true), t(12, 90_000.0, false), t(20, 120_000.0, true)];
         // The second has the number of one that was taken back, long before.
         let kept = || [(1, (1500.0, made("a"))), (6, (2000.0, made("b"))), (20, (121_000.0, made("c"))), (30, (1.0, made("d")))].into_iter().collect();
         let (v, lost) = matched(told(), kept());
-        assert_eq!(v.iter().map(|p| (p.nth, p.turn, &*p.said)).collect::<Vec<_>>(), [(1, 1, "问 1"), (5, 20, "问 20")]);
+        assert_eq!(v.iter().map(|p| p.turn).collect::<Vec<_>>(), [1, 20]);
         assert!(lost.starts_with("第 2、3 轮没有记录"), "{lost}");
         assert!(matched((1..20).map(|i| t(i, 0.0, true)).collect(), Default::default()).1.starts_with("第 1、2、3、4、5 等 19 轮没有记录"));
-        assert_eq!(matched(vec![], kept()), (vec![], String::new()));
+        let (v, lost) = matched(vec![], kept());
+        assert!(v.is_empty() && lost.is_empty());
+    }
+    #[test]
+    fn a_folder_is_named_once() {
+        let of = |v: &[&str], gone: &[&str]| { let made = Made { items: v.iter().map(|p| turns::Item { path: p.into(), size: Some(1), change: None }).collect(), ..Made::default() }; Past { dirs: folders(&made, Path::new("/w")), made: Arc::new(made), whence: Whence::default(), gone: gone.iter().map(|g| g.to_string()).collect(), vague: false } };
+        let said = |p: &Past, flip: &[&str]| lines(p, &flip.iter().map(|f| f.to_string()).collect(), 2).iter().map(|l| match l { Line::Dir(d, o) => format!("{}{}", if *o { "v " } else { "> " }, d.name), Line::File { i, deep, dir } => format!("{}{}{}", if *deep { "  " } else { "" }, name(&p.made.items[*i].path), if dir.is_empty() { String::new() } else { format!(" ({dir})") }), Line::Pics(v, _) => v.iter().map(|i| name(&p.made.items[*i].path)).collect::<Vec<_>>().join(" | "), Line::Temp(o) => format!("{} went", if *o { "v" } else { ">" }), Line::Gone(i) => format!("- {}", p.gone[*i]) }).collect::<Vec<_>>();
+        // Where no folder has more than one, there's no level for them.
+        assert_eq!(said(&of(&["/w/a", "/w/b", "/w/src/x"], &[]), &[]), ["a", "b", "x (src)"]);
+        // Pictures come after the others, beside each other.
+        assert_eq!(said(&of(&["/w/1.png", "/w/2.png", "/w/3.png", "/w/z", "/w/src/x.png"], &[]), &[]), ["  z", "1.png | 2.png", "3.png", "v src", "x.png"]);
+        let p = of(&["/etc/a", "/etc/b", "/w/z", "/w/src/x", "/w/src/y", "/w/src/app/m"], &["t"]);
+        assert_eq!(said(&p, &[]), ["  z", "v src", "  x", "  y", "v src/app", "  m", "v /etc", "  a", "  b", "> went"]);
+        assert_eq!(said(&p, &["dir-src", "dir-/etc", TEMP]), ["  z", "> src", "v src/app", "  m", "> /etc", "v went", "- t"]);
     }
     #[test]
     fn one_goes_back_the_way_one_came() {

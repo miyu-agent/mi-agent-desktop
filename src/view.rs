@@ -58,7 +58,7 @@ impl App {
         let l = &self.look;
         row().h(l.h36).px(14.0).gap(7.0).radius(l.r10).center_y().key(key).label(label).fill(self.tone.soft).hover(self.tone.over).press(self.tone.press).on_press(act).children(sign.map(|s| self.sign(s, 15.0, self.tone.ink))).child(self.t(label, self.tone.ink))
     }
-    pub fn main(&self, label: &str, key: &str, act: Do) -> El { let l = &self.look; row().h(l.h36).px(14.0).radius(l.r10).center_y().key(key).label(label).fill(self.tone.accent).hover(a(self.tone.on, 0.08)).press(a(self.tone.on, 0.15)).on_press(act).child(self.t(label, self.tone.on).bold()) }
+    pub fn main(&self, label: &str, key: &str, act: Do) -> El { let l = &self.look; row().h(l.h36).px(14.0).radius(l.r10).center_y().key(key).label(label).fill(self.tone.accent).hover(a(self.tone.on, 0.08)).press(a(self.tone.on, 0.15)).on_press(act).child(self.t(label, self.tone.on)) }
 
     // ---------- The sidebar ----------
 
@@ -383,7 +383,7 @@ impl App {
         for c in self.keep.projects.chunks(n) {
             e = e.child(row().w_full().gap(12.0).children(c.iter().map(|d| {
                 let v = self.desk.listed().filter(|s| s.dir == *d).count();
-                col().key(format!("p-{d}")).label(name(d)).w(one).h(l.t3 * 1.5 + l.t4 * 3.0 + 66.0).px(16.0).py(14.0).gap(4.0).radius(l.r14).fill(if self.at_row.as_ref() == Some(d) { t.pick } else { t.code }).hover(t.over).on_press(Do::Project(d.clone())).child(col().pb(4.0).child(self.sign(Sign::Dir, 19.0, t.dim))).child(self.t(name(d), t.ink).bold()).child(text(short(d), l.t4, t.dim).cut(Cut::Path)).child(self.small(tr!("{} 个会话", v), t.dim))
+                col().key(format!("p-{d}")).label(name(d)).w(one).h(l.t3 * 1.5 + l.t4 * 3.0 + 66.0).px(16.0).py(14.0).gap(4.0).radius(l.r14).fill(if self.at_row.as_ref() == Some(d) { t.pick } else { t.code }).hover(t.over).on_press(Do::Project(d.clone())).child(col().pb(4.0).child(self.sign(Sign::Dir, 19.0, t.dim))).child(self.t(name(d), t.ink)).child(text(short(d), l.t4, t.dim).cut(Cut::Path)).child(self.small(tr!("{} 个会话", v), t.dim))
             })));
         }
         col().w_full().grow(1.0).key("page").center_x().scroll(self.pages.at).child(e)
@@ -561,7 +561,7 @@ impl App {
         let mut e = col().key("dialog").w(w).padding(22.0).radius(l.r16).fill(t.menu).border(t.edge).shadow(40.0).on_press(Do::Nothing).child(text(title, l.t2, t.ink).bold().cut(Cut::Wrap(3)).w_full());
         if !about.is_empty() { e = e.child(text(about, l.t3, t.dim).cut(Cut::Wrap(12)).line(l.t3 * 1.5).w_full().pt(8.0)); }
         if let Dialog::Rename(_) | Dialog::BranchAt(_) = d { let hint = if matches!(d, Dialog::Rename(_)) { tr("标题") } else { tr("分支的名字") }; e = e.child(col().w_full().pt(12.0).child(row().w_full().h(l.h38).px(12.0).radius(l.r10).center_y().fill(t.used).key("name").on_press(Do::Name).child(field(&self.name, hint, l.t3, t.ink, t.faint, t.select).key("name-text").w_full()))); }
-        let go = if bad { row().h(l.h36).px(14.0).radius(l.r10).center_y().key("yes").label(yes).fill(t.soft).hover(t.over).press(t.press).on_press(Do::Yes).child(self.t(yes, t.bad).bold()) } else { self.main(yes, "yes", Do::Yes) };
+        let go = if bad { row().h(l.h36).px(14.0).radius(l.r10).center_y().key("yes").label(yes).fill(t.soft).hover(t.over).press(t.press).on_press(Do::Yes).child(self.t(yes, t.bad)) } else { self.main(yes, "yes", Do::Yes) };
         e = e.child(row().w_full().pt(16.0).gap(8.0).child(el::el().grow(1.0)).children((!matches!(d, Dialog::Said(_))).then(|| self.plain(tr("取消"), None, "no", Do::No))).children(matches!(d, Dialog::Git { always: true, .. }).then(|| self.plain(tr("总是这样"), None, "always", Do::Git(crate::changes::Go::Always)))).child(go));
         self.shaded(e)
     }

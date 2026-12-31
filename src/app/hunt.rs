@@ -12,6 +12,8 @@ use super::{App, Dialog, Do, Page, Shape};
 use crate::bend::mark;
 use crate::desk::Session;
 use crate::keep::short;
+use crate::look::a;
+use crate::panel::about;
 use crate::search::{Hit, Search};
 use crate::signs::Sign;
 use crate::view::{El, midnight, named, when};
@@ -112,7 +114,9 @@ impl App {
         let (l, t) = (&self.look, &self.tone);
         let Range { start, end } = h.at.clone();
         let one = |s: &str, c| text(s, l.t4, c).cut(Cut::End);
-        row().w_full().center_y().children((!h.mine).then(|| one(tr("AI："), t.faint))).child(one(&h.text[..start], t.dim)).child(one(&h.text[start..end], t.ink).bold()).child(one(&h.text[end..], t.dim).grow(1.0))
+        // A session is often called what was said first. Then it's of more use where it is.
+        if h.mine && let Some(s) = self.desk.get(&h.session) && !s.title.trim().is_empty() && h.text.starts_with(s.title.trim()) { return row().w_full().child(text(short(&s.dir), l.t4, t.dim).cut(Cut::Path)); }
+        row().w_full().center_y().children((!h.mine).then(|| one(tr("AI："), t.faint))).child(one(&h.text[..start], t.dim)).child(row().radius(3.0).fill(a(t.ink, 0.13)).child(one(&h.text[start..end], t.ink))).child(one(&h.text[end..], t.dim).grow(1.0))
     }
     pub fn hunt_view(&self, s: &Shape) -> El {
         let (l, t) = (&self.look, &self.tone);
@@ -127,7 +131,7 @@ impl App {
             let hit = self.hunt.hit(&s.id).filter(|_| !q.is_empty());
             let dir = || text(short(&s.dir), l.t4, t.dim).cut(Cut::Path);
             row().key(format!("h-{}", from + i)).label(&*title).w_full().h(ROW).px(12.0).gap(12.0).radius(l.r10).center_y().hover(t.over).on_press(Do::Found(s.id.clone()))
-                .child(col().grow(1.0).gap(1.0).child(row().w_full().gap(10.0).center_y().child(self.t(title, t.ink)).children(hit.is_some().then(|| row().grow(1.0).child(text(short(&s.dir), l.t4, t.faint).cut(Cut::Path)))))
+                .child(col().grow(1.0).gap(1.0).child(row().w_full().gap(10.0).center_y().child(self.t(&*title, t.ink)).children(hit.filter(|_| w - 150.0 - about(&title, l.t3) > 80.0).map(|_| row().grow(1.0).child(text(short(&s.dir), l.t4, t.faint).cut(Cut::Path)))))
                     .child(match hit { Some(h) => self.hunt_line(h), None => row().w_full().child(dir()) }))
                 .children(hit.filter(|h| h.more > 0).map(|h| self.small(tr!("另有 {} 条", h.more), t.faint))).child(self.small(when(s.at, day, year), t.faint))
         });

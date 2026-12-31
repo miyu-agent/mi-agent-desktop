@@ -50,10 +50,10 @@ mod settings_view;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page { Talk, All, Projects }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Focus { Say, Find, /** What a commit is to say. */ Words, /** The files that aren't committed. */ Git, /** What goes on in the background. */ Tree, /** The browser page. */ Web }
+pub enum Focus { Say, Find, /** What a commit is to say. */ Words, /** The files that aren't committed. */ Git, /** What goes on in the background. */ Tree, /** The files that turns have changed. */ Shelf, /** The browser page. */ Web }
 /// What a press does.
 #[derive(Clone, PartialEq, Debug)]
-pub enum Do { Nothing, Side, Veil, /** The edge of what's at the left, or at the right. */ Grip(bool), Look, New(Option<String>), Page(Page), /** Looks for a session, and goes to one that was found. */ Hunt, Found(String), Open(String), More(String), Project(String), AddProject, Say, Attach, Model, Send, Stop, Unsay(usize), Unfile(usize), Where, Preset, Usage, Bottom, Jump(u32), Filter(u8), Find, Name, No, Yes, Entry(usize, usize), Restart, Again, Timer, Unedit, Show(PathBuf), /** Opens it with the program that's for it. */ Outside(PathBuf), PinAll, DeleteAll, PickNone, /** What's looked for in a menu is written there. */ Seek, /** One of the list of what was typed. */ Said(usize), Unpick, /** What's at the right. */ Panel, Tab(Tab), /** What goes on in the background, wherever that's shown. */ Tasks, /** The output of a command. */ Peek(String), /** The conversation of a subagent, or the one it's from. */ Into(String), Halt(String), /** Shows what's below a row of the tree, or doesn't any more. */ Limb(String), Whole(String), Take(String), Shut, /** The branches there are. */ Branch, /** Something on the page about the repository. */ Git(crate::changes::Go), /** How one has changed. */ See(Of), AllChanges, Words, WriteWords, Init, /** Shows how a file has changed, or what's in it, and what a turn did, or all of them. */ Flip, /** What was looked at before, and after that. */ Back, Forth, /** What a turn of those listed changed: one file, or all. */ Past(usize, Option<usize>), /** What all of them did. */ Every, /** Lists more of them. */ Earlier, /** Every part of the context as it's sent, from this one on, or from the largest of a sort. */ Raw(usize), RawSort(Sort), /** In that window: another part, only one kind of them, one of the texts of a call, and what's shown to the clipboard. */ RawAt(usize), RawOnly(u8), RawPart(Option<ctx::Of>), RawCopy, /** A command, as if it had been typed. */ Order(&'static str), /** Something in the window for settings. */ Set(crate::settings::Press), /** Something on the browser page. */ Web(crate::webview::Act) }
+pub enum Do { Nothing, Side, Veil, /** The edge of what's at the left, or at the right. */ Grip(bool), Look, New(Option<String>), Page(Page), /** Looks for a session, and goes to one that was found. */ Hunt, Found(String), Open(String), More(String), Project(String), AddProject, Say, Attach, Model, Send, Stop, Unsay(usize), Unfile(usize), Where, Preset, Usage, Bottom, Jump(u32), Filter(u8), Find, Name, No, Yes, Entry(usize, usize), Restart, Again, Timer, Unedit, Show(PathBuf), /** Opens it with the program that's for it. */ Outside(PathBuf), PinAll, DeleteAll, PickNone, /** What's looked for in a menu is written there. */ Seek, /** One of the list of what was typed. */ Said(usize), Unpick, /** What's at the right. */ Panel, Tab(Tab), /** What goes on in the background, wherever that's shown. */ Tasks, /** The output of a command. */ Peek(String), /** The conversation of a subagent, or the one it's from. */ Into(String), Halt(String), /** Shows what's below a row of the tree or in a folder of the list, or doesn't any more. */ Limb(String), Whole(String), Take(String), Shut, /** The branches there are. */ Branch, /** Something on the page about the repository. */ Git(crate::changes::Go), /** How one has changed. */ See(Of), AllChanges, Words, WriteWords, Init, /** Shows how a file has changed, or what's in it, and what a turn did, or all of them. */ Flip, /** What was looked at before, and after that. */ Back, Forth, /** A file of those listed, or all of them, for the last turn or for all. */ Past(usize, Option<usize>), /** What all of them did. */ Every, /** Lists what the last turn did, or all of them. */ Span(usize), /** Every part of the context as it's sent, from this one on, or from the largest of a sort. */ Raw(usize), RawSort(Sort), /** In that window: another part, only one kind of them, one of the texts of a call, and what's shown to the clipboard. */ RawAt(usize), RawOnly(u8), RawPart(Option<ctx::Of>), RawCopy, /** A command, as if it had been typed. */ Order(&'static str), /** Something in the window for settings. */ Set(crate::settings::Press), /** Something on the browser page. */ Web(crate::webview::Act) }
 #[derive(Clone, PartialEq, Debug)]
 pub enum Dialog { Undo { id: String, turn: i64, turns: usize }, Redo { id: String, key: u32, turns: usize }, Delete(String), DeleteAll(Vec<String>), Rename(String), Costs { id: String, preset: String, text: String }, /** So many sessions are at work where the files will be others. */ Switch(Op, usize), /** Something that git is only to do once it's been said what that means. It may be said to go without asking from then on. */ Git { title: String, about: String, yes: &'static str, bad: bool, always: bool, then: Op }, /** A new branch from this commit. */ BranchAt(String), /** What git had to say. */ Said(String), /** So many sessions are at work. */ Quit(usize), Picture(PathBuf), /** Commands and keys. */ Help, /** Every part of the context. */ Raw, Settings, /** Sessions are looked for. */ Hunt }
 /// A message that's written anew: whose it is, and what was in the field before.
@@ -61,7 +61,7 @@ pub struct Edit { id: String, turn: i64, pub key: u32, before: Note }
 /// What left the field, and where its text began, in points. The turn that comes of it is newer than `key`.
 struct Leaves { from: [f32; 2], key: u32, at: Instant }
 use crate::head::Head;
-enum Msg { /** Something for the right: which time that was asked for, and how. */ Came(u32, Step, Came), /** The turns of a session that changed files, and what they were looked for for. */ Past((String, usize), Vec<Past>, String), Agent, Interface, /** What came of turns of this session. */ Made(String, Vec<(u32, Made)>), /** Which branch a folder is on. */ Head(String, Option<Head>), /** What was opened, or its folder. */ Opened(Result<bool, String>), /** For this session, or the one that isn't there yet. */ Files(Option<String>, Vec<Result<Added, String>>), Chosen(Pick, Result<Vec<PathBuf>, String>), Clip(Option<Formats>), /** Where something was saved, and what it's called. */ Saved(&'static str, Result<PathBuf, String>) }
+enum Msg { /** Something for the right: which time that was asked for, and how. */ Came(u32, Step, Came), /** The files that turns of a session have changed, and what they were looked for for. */ Past((String, usize), Vec<Past>, String), Agent, Interface, /** What came of turns of this session. */ Made(String, Vec<(u32, Made)>), /** Which branch a folder is on. */ Head(String, Option<Head>), /** What was opened, or its folder. */ Opened(Result<bool, String>), /** For this session, or the one that isn't there yet. */ Files(Option<String>, Vec<Result<Added, String>>), Chosen(Pick, Result<Vec<PathBuf>, String>), Clip(Option<Formats>), /** Where something was saved, and what it's called. */ Saved(&'static str, Result<PathBuf, String>) }
 /// What's saved: text, or a picture, which has another ground if it has none.
 enum What { Text(String), Picture(PathBuf, Option<[u8; 4]>) }
 /// What came of a command: it's done, it's nothing of ours, or there's no such thing.
@@ -581,7 +581,7 @@ impl App {
             Do::RawCopy => self.raw_copy(w),
             Do::Order(c) => self.cmd(Cmd::Say(c), w),
             Do::Peek(j) => { (self.panel.at, self.focus) = (Some(format!("job-{j}")), Focus::Tree); self.panel.open = if self.panel.open.as_ref() == Some(&j) { None } else { Some(j) } }
-            Do::Limb(k) => self.limb_turn(&k),
+            Do::Limb(k) => if self.panel.tab == Tab::File { self.shelf_turn(&k); } else { self.limb_turn(&k); },
             Do::Into(j) => { self.panel.at = Some(if j.is_empty() { crate::tree::MAIN.into() } else { format!("job-{j}") }); self.look_into(&j); }
             Do::Halt(j) => if let Some(id) = self.desk.root().map(|s| s.id.clone()) { self.desk.stop_job(&id, &j); },
             Do::Take(j) => if let Some(o) = self.desk.root().and_then(|s| s.outs.get(&j)) { let t = panel::told(&o.text); w.copy_text(&t); self.tell(tr!("已复制 {} 个字符", t.chars().count())); },
@@ -602,12 +602,13 @@ impl App {
             }
             Do::Back => match self.panel.was.last() { Some((g, _)) => { let g = g.clone(); self.visit(g, Step::Back); } None => self.act(Do::Shut, w) },
             Do::Forth => if let Some((g, _)) = self.panel.next.last() { let g = g.clone(); self.visit(g, Step::Forth); },
-            Do::Past(i, one) => if let Some(((id, _), v, _)) = &self.panel.past && let Some(p) = v.get(i) {
-                let whence = Whence { session: id.clone(), name: self.called(id), turn: Some(p.turn), begun: p.at };
-                self.show_file(p.made.clone(), one, whence, Step::New(Some(Tab::File)));
+            Do::Past(i, one) => if let Some(p) = self.panel.past.as_ref().and_then(|p| p.1.get(i)) {
+                if let Some(f) = one.and_then(|n| p.made.items.get(n)) { self.panel.at = Some(format!("see-{}", f.path.display())); }
+                let (made, whence) = (p.made.clone(), p.whence.clone());
+                self.show_file(made, one, whence, Step::New(Some(Tab::File)));
             },
             Do::Every => if let Some(s) = self.desk.root() { let g = Go::Session { goes: s.busy.is_some(), whence: Whence { session: s.id.clone(), name: self.called(&s.id), ..Whence::default() }, turn: None }; self.visit(g, Step::New(Some(Tab::File))); },
-            Do::Earlier => self.panel.shown += leaf::TURNS,
+            Do::Span(n) => { self.panel.shown = n; self.panel.scroll.to(0.0); }
             Do::Look => {
                 let to = if self.is_dark() { Shade::Light } else { Shade::Dark };
                 // The desktop's own colours, if they're like that.
@@ -876,7 +877,7 @@ impl App {
                 Key::Enter if matches!(d, Dialog::Git { then: Op::Push(g), .. } if g.astray) => return,
                 Key::Enter if !matches!(d, Dialog::Rename(_) | Dialog::BranchAt(_)) || self.name.preedit.is_empty() => return self.yes(w), _ => {} }
         } else {
-            if self.in_git() && self.git_key(&k, m, w) || self.in_tree() && self.tree_key(&k, m, w) { return; }
+            if self.in_git() && self.git_key(&k, m, w) || self.in_tree() && self.tree_key(&k, m, w) || self.in_shelf() && self.shelf_key(&k, m, w) { return; }
             match (&k, m.ctrl) {
                 (Key::Command(','), _) => return self.act(Do::Set(crate::settings::Press::Begin(crate::settings::Topic::Common)), w),
                 (Key::Command('n'), _) => return self.act(Do::New(None), w),
@@ -960,9 +961,9 @@ impl App {
     }
     fn edits(&mut self, p: &mut Painter, k: Key, m: Mods, w: &mut Window) {
         if let Key::Text(t) = &k { return self.write(t, true); }
-        // From an empty field one gets to what goes on in the background, and back to the session that it belongs to.
+        // From an empty field one gets to what's listed at the right, and back to the session that it belongs to.
         if self.focus == Focus::Say && !m.shift && !m.ctrl && !m.alt && self.area.edit.text.is_empty() && self.recall.is_none() {
-            if k == Key::Down && self.tree_in() { return; }
+            if k == Key::Down && (self.tree_in() || self.shelf_in()) { return; }
             if k == Key::Left && self.desk.current().is_some_and(|s| s.agent.is_some()) { return self.act(Do::Into(String::new()), w); }
         }
         match self.area.press(p, &k, m) { Did::Copy(s) | Did::Cut(s) => { w.copy_text(&s); self.wrote(); } Did::Paste => self.paste(w), Did::Typed => { self.recall = None; self.wrote(); } Did::No if matches!(k, Key::Up | Key::Down) && !m.shift && self.area.edit.range().is_empty() => { self.bring(k == Key::Up); } _ => {} }
@@ -1082,14 +1083,15 @@ impl App {
     }
     /// What the list at the right is about: the session, and how often there was something new in it.
     fn look_past(&mut self) {
-        if !self.has_out() || self.panel.tab != Tab::File || self.panel.leaf.is_some() { if self.panel.leaf.is_some() { self.panel.past = None; } return; }
+        if !self.has_out() || self.panel.tab != Tab::File || self.panel.leaf.is_some() { return; }
         let Some(s) = self.desk.root() else { return };
         let key = (s.id.clone(), self.made);
         if self.panel.past.as_ref().is_some_and(|p| p.0.0 != key.0) { self.panel.past = None; }
         if self.panel.past.as_ref().is_some_and(|p| p.0 == key) || self.listing.as_ref() == Some(&key) || !self.saves { return; }
         self.listing = Some(key.clone());
-        let (goes, t, w) = (s.busy.is_some(), self.to.clone(), self.waker.clone());
-        std::thread::spawn(move || { let (v, lost) = leaf::past(&key.0, goes); if t.send(Msg::Past(key, v, lost)).is_ok() { w.wake(); } });
+        let (goes, dir, whence) = (s.busy.is_some(), PathBuf::from(&s.dir), Whence { session: s.id.clone(), name: self.called(&s.id), ..Whence::default() });
+        let (t, w) = (self.to.clone(), self.waker.clone());
+        std::thread::spawn(move || { let (v, lost) = leaf::past(whence, goes, &dir); if t.send(Msg::Past(key, v, lost)).is_ok() { w.wake(); } });
     }
     /// Nothing is selected any more but what's on the browser page.
     pub fn web_leave(&mut self) { self.flow.clear(); self.panel.flow.clear(); }
@@ -1166,11 +1168,11 @@ impl App {
             let dir = PathBuf::from(&s.dir);
             let Some(t) = s.turns.iter_mut().find(|t| t.key == key) else { continue };
             t.made = Some(Made::default());
-            let (turn, (said, done, begun)) = (t.id, t.work());
+            let (turn, acts, (said, done, begun)) = (t.id, turns::acts(t), t.work());
             if begun <= 0.0 { continue; }
             let (t, w) = (self.to.clone(), self.waker.clone());
             std::thread::spawn(move || {
-                let m = turns::came(Some(&start), &said, &done, &dir, begun, &turns::stores());
+                let m = turns::came(Some((&start, acts)), &said, &done, &dir, begun, &turns::stores());
                 if let Some(turn) = turn && m.trees.is_some() { turns::keep(&id, turn, begun, &m); }
                 if t.send(Msg::Made(id, vec![(key, m)])).is_ok() { w.wake(); }
             });
@@ -1701,11 +1703,11 @@ impl Program for App {
             s.fit(h, all);
             glides |= s.at != was;
         }
-        if let Some((h, all)) = self.base.find(&|e| e.key == "tasks").map(|e| (e.rect[3], e.content)) { self.panel.scroll.fit(h, all); }
+        if let Some((h, all)) = self.base.find(&|e| e.key == "tasks" || e.key == "shelf").map(|e| (e.rect[3], e.content)) { self.panel.scroll.fit(h, all); }
         let first = p.quads.len();
         self.base.paint(p, k, if self.menu.is_some() { "" } else { &self.hot }, self.held.is_some());
         // What's cut off at the end of a list fades away towards it.
-        for (key, s) in [("list", &self.list), ("page", &self.pages), ("tasks", &self.panel.scroll), ("files", &self.panel.bench.files), ("log", &self.panel.bench.log)] { if let Some(r) = self.base.find(&|e| e.key == key).map(|e| e.rect) { menu::fade(&mut p.quads[first..], r.map(|v| v * k), (s.at > 0.5, s.at < s.most() - 0.5), k); } }
+        for (key, s) in [("list", &self.list), ("page", &self.pages), ("tasks", &self.panel.scroll), ("shelf", &self.panel.scroll), ("files", &self.panel.bench.files), ("log", &self.panel.bench.log)] { if let Some(r) = self.base.find(&|e| e.key == key).map(|e| e.rect) { menu::fade(&mut p.quads[first..], r.map(|v| v * k), (s.at > 0.5, s.at < s.most() - 0.5), k); } }
         let mut next: Option<Duration> = None;
         let mut sooner = |d: Duration| next = Some(next.map_or(d, |n| n.min(d)));
         if let Some(d) = peeps { sooner(d); }
@@ -1748,7 +1750,7 @@ impl Program for App {
         if let Some((h, all)) = mid.find(&|e| e.key == "tasks" || e.key == "shelf").map(|e| (e.rect[3], e.content)) { self.panel.scroll.fit(h, all); }
         let first = p.quads.len();
         mid.paint(p, k, if self.menu.is_some() { "" } else { &self.hot }, self.held.is_some());
-        for (key, s) in [("files", &self.panel.bench.files), ("log", &self.panel.bench.log)] { if let Some(r) = mid.find(&|e| e.key == key).map(|e| e.rect) { menu::fade(&mut p.quads[first..], r.map(|v| v * k), (s.at > 0.5, s.at < s.most() - 0.5), k); } }
+        for (key, s) in [("tasks", &self.panel.scroll), ("shelf", &self.panel.scroll), ("files", &self.panel.bench.files), ("log", &self.panel.bench.log)] { if let Some(r) = mid.find(&|e| e.key == key).map(|e| e.rect) { menu::fade(&mut p.quads[first..], r.map(|v| v * k), (s.at > 0.5, s.at < s.most() - 0.5), k); } }
         self.mid = mid;
         if let Some(d) = self.bench_drawn(p) { sooner(d); }
         for key in ["files", "log"] { if let Some(r) = self.rect(key) { let held = matches!(self.held, Some(Held::Bar(of, _)) if of == key); if let Some(d) = self.bar(p, r, key, held) { sooner(d); } } }
@@ -1876,19 +1878,19 @@ impl App {
     fn pulse(&self, p: &mut Painter, r: [f32; 4]) -> Option<Duration> {
         let s = self.desk.current()?;
         let (since, k, t) = (s.busy?, self.k, &self.tone);
-        let st = |bold| Style { size: (self.look.t3 * k * 64.0) as i32, bold, mono: false };
-        let line = p.line(&say::pulse(since.elapsed(), s.live().map_or(0, |t| t.key)), st(true));
-        let (x, y, (up, tall)) = ((r[0] + 14.0) * k, r[1] * k, p.fonts.line(st(true)));
+        let st = Style { size: (self.look.t3 * k * 64.0) as i32, bold: false, mono: false };
+        let line = p.line(&say::pulse(since.elapsed(), s.live().map_or(0, |t| t.key)), st);
+        let (x, y, (up, tall)) = ((r[0] + 14.0) * k, r[1] * k, p.fonts.line(st));
         let y = (y + ((r[3] - 8.0) * k - tall) / 2.0 + up).round();
         let from = p.quads.len();
-        p.text(&line, st(true), x.round(), y, t.dim);
+        p.text(&line, st, x.round(), y, t.dim);
         let moves = qingqi::design::motion();
         if moves { crate::flow::glow(&mut p.quads[from..], x, line.width, since, say::SWEEP.as_millis() as f32, t.dim, t.ink, line.width * 0.3); }
         let more = if let Some(r) = &s.retry { Some((r.clone(), t.warn)) } else { matches!(s.live().and_then(|t| t.parts.last()), Some(Part::Note { how: Tell::Busy, .. })).then(|| (tr("正在压缩上下文").into(), t.dim)) };
         if let Some((m, c)) = more {
             // The words before it change, and this doesn't jump about with them.
             let at = x + line.width.max(self.look.t3 * k * 7.0) + 12.0 * k;
-            if let Some(m) = qingqi::el::fit(p, &m, st(false), (r[0] + r[2] - 8.0) * k - at, qingqi::el::Cut::End).pop() { let l = p.line(&m, st(false)); p.text(&l, st(false), at.round(), y, c); }
+            if let Some(m) = qingqi::el::fit(p, &m, st, (r[0] + r[2] - 8.0) * k - at, qingqi::el::Cut::End).pop() { let l = p.line(&m, st); p.text(&l, st, at.round(), y, c); }
         }
         Some(if moves { crate::flow::FRAME } else { Duration::from_millis(1000 - since.elapsed().as_millis() as u64 % 1000) })
     }
