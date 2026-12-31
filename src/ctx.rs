@@ -374,7 +374,7 @@ impl Context {
 /// The log of a session, if it has one here.
 pub fn log(id: &str) -> Option<std::fs::File> {
     if id.is_empty() || id.starts_with('.') || id.contains('/') { return None; }
-    let p = crate::keep::litemiyu().join("data/sessions").join(id).join("log.jsonl");
+    let p = crate::agent::home().join("data/sessions").join(id).join("log.jsonl");
     // Nothing that would keep us waiting.
     std::fs::File::open(&p).ok().filter(|f| f.metadata().is_ok_and(|m| m.is_file() && m.len() < 256 << 20))
 }
@@ -522,6 +522,8 @@ mod tests {
         let of = |t: &str, turns: &[Turn]| whole(&json!({"request": {"messages": [{"role": "user", "content": t}]}}), turns).into_iter().map(|b| (b.name, b.text[0].1.lines().count())).collect::<Vec<_>>();
         let facts = [("本机", 2), ("个人资料", 3), ("环境", 3), ("工具用法", 2), ("全局记忆", 3), ("项目记忆", 3), ("技能", 2)].map(|(n, l)| (n.to_owned(), l));
         assert_eq!(of(&format!("{FACTS}- 改一改\n- 测试"), &[]), [&facts[..], &[("- 改一改".into(), 2)]].concat());
+        // It has called itself something else before, and logs from then are still there.
+        assert_eq!(of(&format!("{}- 改一改", FACTS.replace("LiteMiyu 0.1.0", "mi 2027.1.1")), &[]), [&facts[..], &[("- 改一改".into(), 1)]].concat());
         // Something that isn't known here yet, but what the user said is.
         let mut turns = vec![];
         crate::talk::take(&mut turns, &json!({"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "<env x> 是什么"}}), false);

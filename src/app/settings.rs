@@ -255,7 +255,7 @@ impl App {
             Press::Every(p) => s.every(p),
             Press::Again(l) => s.read(l, true),
             Press::Vendors => s.open(Sub::Vendors),
-            Press::File(false) => { let p = keep::litemiyu().join("config/config.toml"); if p.exists() { self.outside(p); } else { self.tell(tr!("{} 不存在", keep::short(&p.to_string_lossy()))); } }
+            Press::File(false) => { let p = crate::agent::home().join("config/config.toml"); if p.exists() { self.outside(p); } else { self.tell(tr!("{} 不存在", keep::short(&p.to_string_lossy()))); } }
             Press::File(true) => {
                 let p = keep::settings();
                 if !p.exists() && let Err(e) = p.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&p, look::reference())) { self.tell(tr!("无法保存：{}", e)); return; }

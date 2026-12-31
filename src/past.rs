@@ -19,7 +19,7 @@ pub struct Said { pub at: i64, pub text: String, pub turn: Option<i64> }
 
 /// Ours. LiteMiyu's own is only read.
 pub fn file() -> PathBuf { crate::keep::file().with_file_name("history.jsonl") }
-fn theirs() -> PathBuf { crate::keep::litemiyu().join("state/history.jsonl") }
+fn theirs() -> PathBuf { crate::agent::home().join("state/history.jsonl") }
 
 /// What one line holds. Half a line may be before it, if something ended while it wrote that.
 fn line(l: &str, of: Option<&str>) -> Option<Said> {

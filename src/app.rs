@@ -64,7 +64,7 @@ pub struct Edit { id: String, turn: i64, pub key: u32, before: Note }
 /// What left the field, and where its text began, in points. The turn that it has become, which it hasn't yet while there's no session for it.
 struct Leaves { from: [f32; 2], key: Option<u32> }
 use crate::head::Head;
-enum Msg { /** Something for the right: which time that was asked for, and how. */ Came(u32, Step, Came), /** The files that turns of a session have changed, and what they were looked for for. */ Past((String, usize), Option<Past>, String), Agent, Interface, /** What came of turns of this session. */ Made(String, Vec<(u32, Made)>), /** Which branch a folder is on. */ Head(String, Option<Head>), /** What was opened, or its folder. */ Opened(Result<bool, String>), /** For this session, or the one that isn't there yet. */ Files(Option<String>, Vec<Result<Added, String>>), Chosen(Pick, Result<Vec<PathBuf>, String>), Clip(Option<Formats>), /** Where something was saved, and what it's called. */ Saved(&'static str, Result<PathBuf, String>) }
+enum Msg { /** Something for the right: which time that was asked for, and how. */ Came(u32, Step, Came), /** The files that turns of a session have changed, and what they were looked for for. */ Past((String, usize), Option<Past>, String), Agent, /** Which program there is for that, and the how manieth time it was looked for. */ Found(u32, Result<String, String>), Interface, /** What came of turns of this session. */ Made(String, Vec<(u32, Made)>), /** Which branch a folder is on. */ Head(String, Option<Head>), /** What was opened, or its folder. */ Opened(Result<bool, String>), /** For this session, or the one that isn't there yet. */ Files(Option<String>, Vec<Result<Added, String>>), Chosen(Pick, Result<Vec<PathBuf>, String>), Clip(Option<Formats>), /** Where something was saved, and what it's called. */ Saved(&'static str, Result<PathBuf, String>) }
 /// What's saved: text, or a picture, which has another ground if it has none.
 enum What { Text(String), Picture(PathBuf, Option<[u8; 4]>) }
 /// What came of a command: it's done, it's nothing of ours, or there's no such thing.
@@ -97,7 +97,7 @@ pub struct App {
     /** What was there as the turns began that go on, by session. */ watch: HashMap<String, (u32, turns::Start)>, /** So often something was asked for at the right: only the last one counts. And whether the list there may be another by now, with what it's being read for. */ pub asks: u32, made: usize, listing: Option<(String, usize)>,
     /** What's in the context, as long as that's looked at, and what it was asked for. */ pub ctx: Option<Context>, /** The window for settings, as long as it's open. */ pub sets: Option<Box<Settings>>, ctx_key: Option<(String, u64, usize, bool)>, pub raw: Raw,
     /** What the portal knows our window by. */ handle: String,
-    /** What was last saved. */ saved: Keep, /** How long drawing it took. */ cost: Duration, waker: Waker, to: mpsc::Sender<Msg>, from: mpsc::Receiver<Msg>, saves: bool, /** Where LiteMiyu goes when the window does. */ left: Left,
+    /** What was last saved. */ saved: Keep, /** How long drawing it took. */ cost: Duration, /** Which program LiteMiyu is, once that was started, and how often it was. */ program: String, launches: u32, waker: Waker, to: mpsc::Sender<Msg>, from: mpsc::Receiver<Msg>, saves: bool, /** Where LiteMiyu goes when the window does. */ left: Left,
 }
 type Left = std::rc::Rc<std::cell::RefCell<Option<Desk>>>;
 impl Drop for App { fn drop(&mut self) { *self.left.borrow_mut() = Some(std::mem::take(&mut self.desk)); } }
@@ -153,7 +153,7 @@ impl App {
             flow: Flow::default(), list: Scroll::default(), pages: Scroll::default(), hot: String::new(), picked: vec![], anchor: None, menu: None, menus: 0, dialog: None, toast: None, dropping: false,
             first: None, preset: String::new(), since: Instant::now(), begun: Instant::now(), escape: None, panel: Panel::new(keep.panel), in_leaf: false, mid: qingqi::el::el(), mid_marks: Marks::default(), base: qingqi::el::el(), over: qingqi::el::el(), shown: None, shown_by: None, strays: None, popped: None, repop: false, hint: Hint::default(), mouse: None, held: None, queue: vec![], drawn: Instant::now(), size: (0.0, 0.0), focused: true, reads: HashMap::new(), adds: vec![], sends: false, listed: Instant::now(),
             opens: HashMap::new(), drawer: Bend::new(0.0, 0.26), dialog_in: Bend::new(0.0, 0.14), rail_in: Bend::new(0.0, 0.16), stops: Bend::new(0.0, 0.18), sends_now: Bend::new(0.0, 0.14), marks: Default::default(), lands: None, leaves: None, edit: None, fade: Fade::default(), menu_at: Instant::now(),
-            head: Default::default(), heeds: None, head_of: None, turns: Cell::new(false), comes: Cell::new(false), picker: None, recall: None, seeks: None, exports: None, clip: None, quits: false, opens_sets: false, git: Git::new(start.then(|| waker.clone())), hunt: hunt::Hunt::new(start.then(|| waker.clone())), words: Area::default(), begun_words: HashMap::new(), words_of: String::new(), stale: None, at_row: None, cleared: vec![], aside: None, watch: HashMap::new(), asks: 0, made: 0, listing: None, ctx: None, sets: None, ctx_key: None, raw: Raw::default(), handle: String::new(), help: Scroll::default(), saved: keep.clone(), cost: Duration::ZERO, waker, to, from, saves: start, left,
+            head: Default::default(), heeds: None, head_of: None, turns: Cell::new(false), comes: Cell::new(false), picker: None, recall: None, seeks: None, exports: None, clip: None, quits: false, opens_sets: false, git: Git::new(start.then(|| waker.clone())), hunt: hunt::Hunt::new(start.then(|| waker.clone())), words: Area::default(), begun_words: HashMap::new(), words_of: String::new(), stale: None, at_row: None, cleared: vec![], aside: None, watch: HashMap::new(), asks: 0, made: 0, listing: None, ctx: None, sets: None, ctx_key: None, raw: Raw::default(), handle: String::new(), help: Scroll::default(), saved: keep.clone(), cost: Duration::ZERO, program: String::new(), launches: 0, waker, to, from, saves: start, left,
         };
         s.git.wide = s.keep.every;
         s.motion_set(); s.pics.cards.allow(s.set.pages); s.measured(1.0);
@@ -203,15 +203,25 @@ impl App {
     fn announce(&self, id: &str) { if self.set.notify && !self.focused && let Some(s) = self.desk.get(id).filter(|s| s.agent.is_none()) { crate::notify::send(&s.title, if s.mark { tr("出错，未完成") } else { tr("回答完成") }); } }
     /// The AI of the next session may use the browser page, or not.
     fn lend(&mut self) { self.desk.servers = self.web.server().filter(|_| self.set.lends).into_iter().collect(); }
-    /// Starts LiteMiyu.
+    /// Starts LiteMiyu. Which program that is may have to be found out first, and nobody waits for that here.
     fn launch(&mut self) {
+        (self.since, self.begun) = (Instant::now(), Instant::now());
+        self.launches += 1;
+        if self.set.agent != crate::agent::AUTO { return self.run(self.set.agent.clone()); }
+        self.desk.awaits();
+        let (n, t, w) = (self.launches, self.to.clone(), self.waker.clone());
+        std::thread::spawn(move || if t.send(Msg::Found(n, crate::agent::find())).is_ok() { w.wake(); });
+    }
+    fn run(&mut self, program: String) {
         let (t, w) = (self.to.clone(), self.waker.clone());
         let d = qingqi::cache_dir().join("litemiyu-desktop");
         std::fs::create_dir_all(&d).ok();
         self.lend();
-        self.desk.start(&self.set.agent.clone(), log(&d.join("litemiyu.log")), self.set.nums.turns as u32, move || { t.send(Msg::Agent).ok(); w.wake(); });
-        (self.since, self.begun) = (Instant::now(), Instant::now());
+        self.desk.start(&program, log(&d.join("litemiyu.log")), self.set.nums.turns as u32, move || { t.send(Msg::Agent).ok(); w.wake(); });
+        (self.program, self.begun) = (program, Instant::now());
     }
+    /// By its name it's known where its files are, and some of its settings are only there.
+    fn named(&mut self) { if self.saves && self.desk.ready { let was = crate::agent::home(); crate::agent::is_called(&self.desk.name); if crate::agent::home() != was { self.reread(); } } }
     /// Starts it again if it isn't there, for something that needs it.
     fn revive(&mut self) { if self.desk.down.is_some() { self.launch(); } }
     /// Nothing can be asked of LiteMiyu now. It's started if it isn't there, and that's said.
@@ -703,8 +713,9 @@ impl App {
             Do::AllChanges => self.cmd(Cmd::Changes, w),
             Do::Words => self.focus = Focus::Words,
             Do::WriteWords => {
+                if self.program.is_empty() { self.is_off(); return; }
                 let model = self.desk.root().map_or(String::new(), |s| s.model.now.clone());
-                self.git_do(Op::Words { agent: self.set.agent.clone(), model });
+                self.git_do(Op::Words { agent: self.program.clone(), model });
             }
             Do::Init => self.git_do(Op::Init),
             Do::Branch => {
@@ -1643,7 +1654,8 @@ impl App {
         let mut any = false;
         while let Ok(m) = self.from.try_recv() {
             match m {
-                Msg::Agent => { if self.desk.hear() { any = true; self.news(); self.sets_can(); self.renew_menu(); }
+                Msg::Found(n, r) => if n == self.launches { match r { Ok(p) => self.run(p), Err(e) => self.desk.lacks(e) } }
+                Msg::Agent => { if self.desk.hear() { any = true; self.named(); self.news(); self.sets_can(); self.renew_menu(); }
                     // Once is an accident. If it goes on like that, someone has to look at it.
                     if self.desk.died && self.begun.elapsed() > STEADY { self.launch(); self.tell(tr("LiteMiyu 意外退出，已重新启动")); }
                     continue; }
@@ -1727,7 +1739,7 @@ fn log(p: &std::path::Path) -> Option<std::fs::File> {
 /// The user's settings, and what's wrong with them.
 fn settings() -> (Set, Vec<String>) {
     let (mut s, w) = std::fs::read_to_string(keep::settings()).map(|s| look::read(&s)).unwrap_or_default();
-    s.own = std::fs::read_to_string(keep::litemiyu().join("config/config.toml")).map(|s| look::Own::read(&s)).unwrap_or_default();
+    s.own = std::fs::read_to_string(crate::agent::home().join("config/config.toml")).map(|s| look::Own::read(&s)).unwrap_or_default();
     s.own.whole = s.whole.unwrap_or(s.own.whole);
     (s, w)
 }

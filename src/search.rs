@@ -153,7 +153,7 @@ fn look(dir: &Path, ask: &Ask, gone: &dyn Fn() -> bool) -> Option<Hit> {
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Told { pub turn: i64, pub at: f64, pub said: String, pub did: bool }
 /// All turns of a session that weren't taken back, the first one first.
-pub fn outline(id: &str) -> Option<Vec<Told>> { if id.is_empty() || id.starts_with('.') || id.contains('/') { return None; } sketch(&crate::keep::litemiyu().join("data/sessions").join(id)) }
+pub fn outline(id: &str) -> Option<Vec<Told>> { if id.is_empty() || id.starts_with('.') || id.contains('/') { return None; } sketch(&crate::agent::home().join("data/sessions").join(id)) }
 fn sketch(dir: &Path) -> Option<Vec<Told>> {
     let mut f = BufReader::with_capacity(BLOCK, open(&dir.join("log.jsonl"))?);
     let (mut line, mut marks, mut told) = (vec![], vec![], Vec::<(u64, Told)>::new());
@@ -205,14 +205,14 @@ pub fn is_cut(id: &str, title: &str, busy: bool) -> bool {
     if id.is_empty() || id.starts_with('.') || id.contains('/') { return false; }
     KNOWN.with_borrow_mut(|k| match k.get(id) {
         Some((t, b, is)) if t == title && *b == busy => *is,
-        _ => { let is = cut(&crate::keep::litemiyu().join("data/sessions").join(id), title); k.insert(id.into(), (title.into(), busy, is)); is }
+        _ => { let is = cut(&crate::agent::home().join("data/sessions").join(id), title); k.insert(id.into(), (title.into(), busy, is)); is }
     })
 }
 
 /// What the thread and the window tell each other.
 #[derive(Default)]
 struct Desk { want: Option<(Ask, Vec<String>)>, got: Vec<Hit>, busy: bool, /** There's a thread. */ runs: bool }
-struct Shared { desk: Mutex<Desk>, /** Counts the questions, so that the thread sees that it's no longer asked. */ round: AtomicU32, sessions: PathBuf, waker: Option<Waker> }
+struct Shared { desk: Mutex<Desk>, /** Counts the questions, so that the thread sees that it's no longer asked. */ round: AtomicU32, /** Where they are, if not where LiteMiyu has them by then. */ sessions: Option<PathBuf>, waker: Option<Waker> }
 impl Shared {
     fn wake(&self) { if let Some(w) = &self.waker { w.wake(); } }
     /// Until nothing more is asked.
@@ -227,10 +227,11 @@ impl Shared {
             let round = self.round.load(Ordering::Relaxed);
             drop(d);
             let gone = || self.round.load(Ordering::Relaxed) != round;
+            let at = self.sessions.clone().unwrap_or_else(|| crate::agent::home().join("data/sessions"));
             for id in ids {
                 if gone() { break; }
                 if id.is_empty() || id.starts_with('.') || id.contains('/') { continue; }
-                let Some(h) = look(&self.sessions.join(id), &ask, &gone) else { continue };
+                let Some(h) = look(&at.join(id), &ask, &gone) else { continue };
                 let mut d = self.desk.lock().unwrap();
                 if gone() { break; }
                 d.got.push(h);
@@ -243,8 +244,8 @@ impl Shared {
 
 pub struct Search { /** At most one of each session, in the order they were asked for. */ pub hits: Vec<Hit>, pub busy: bool, shared: Arc<Shared> }
 impl Search {
-    pub fn new(waker: Option<Waker>) -> Self { Search::at(crate::keep::litemiyu().join("data/sessions"), waker) }
-    fn at(sessions: PathBuf, waker: Option<Waker>) -> Self { Search { hits: vec![], busy: false, shared: Arc::new(Shared { desk: Default::default(), round: AtomicU32::new(0), sessions, waker }) } }
+    pub fn new(waker: Option<Waker>) -> Self { Search::at(None, waker) }
+    fn at(sessions: Option<PathBuf>, waker: Option<Waker>) -> Self { Search { hits: vec![], busy: false, shared: Arc::new(Shared { desk: Default::default(), round: AtomicU32::new(0), sessions, waker }) } }
     /// Looks for all the words of `q` in these sessions, the last used first. What was asked before is forgotten. Without a word there's nothing to look for.
     pub fn ask(&mut self, q: &str, sessions: Vec<String>) {
         self.stop();
@@ -414,7 +415,7 @@ mod tests {
         std::fs::write(d.join("f/log.jsonl"), &one).unwrap();
         std::fs::set_permissions(d.join("f/log.jsonl"), std::fs::Permissions::from_mode(0)).unwrap();
         std::fs::write(d.join("file"), &one).unwrap();
-        let mut f = Search::at(d.clone(), None);
+        let mut f = Search::at(Some(d.clone()), None);
         f.ask("词", ["none", "", "..", "../x", "/", ".", "link", "b", "c", "e", "f", "file", "a\0b", "a"].map(String::from).into());
         wait(&mut f);
         assert_eq!(f.hits.iter().map(|h| &h.session[..]).filter(|s| *s != "f" || unsafe { libc::geteuid() } != 0).collect::<Vec<_>>(), ["a"]);
@@ -439,7 +440,7 @@ mod tests {
         let d = place("ask");
         let ids: Vec<String> = (0..60).map(|i| format!("s{i}")).collect();
         for (i, id) in ids.iter().enumerate() { session(&d, id, &[&u(&format!("都有 {}", if i % 2 == 0 { "偶" } else { "奇" })), &a(&"字".repeat(5000))]); }
-        let mut s = Search::at(d.clone(), Some(Waker::idle()));
+        let mut s = Search::at(Some(d.clone()), Some(Waker::idle()));
         for _ in 0..50 { s.ask("奇", ids.clone()); assert!(s.busy && s.hits.is_empty()); }
         s.ask("偶 都", ids.clone());
         assert!(Arc::strong_count(&s.shared) <= 3);
@@ -476,7 +477,7 @@ mod tests {
         let peak = || std::fs::read_to_string("/proc/self/status").unwrap().lines().find_map(|l| l.strip_prefix("VmHWM:")?.trim().strip_suffix(" kB")?.parse::<u64>().ok()).unwrap();
         for q in ["的", "的", "e", "qzxvkj没有这个"] {
             std::fs::write("/proc/self/clear_refs", "5").ok();
-            let (mut s, before, t, mut first) = (Search::at(at.clone(), None), peak(), Instant::now(), None);
+            let (mut s, before, t, mut first) = (Search::at(Some(at.clone()), None), peak(), Instant::now(), None);
             s.ask(q, all.iter().map(|a| a.2.clone()).collect());
             while s.busy { if s.take() && first.is_none() { first = Some(t.elapsed()); } std::thread::sleep(Duration::from_micros(200)); }
             println!("{} sessions, {} messages, first {:.1} ms, all {:.1} ms, peak +{} kB", s.hits.len(), s.hits.iter().map(|h| h.more as usize + 1).sum::<usize>(), first.unwrap().as_secs_f64() * 1000.0, t.elapsed().as_secs_f64() * 1000.0, peak() - before);

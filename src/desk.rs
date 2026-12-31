@@ -104,11 +104,11 @@ pub struct Desk {
     #[cfg(test)] pub asks: Vec<(String, Value, Option<About>)>,
     /** The commands that LiteMiyu hasn't answered yet: where they were typed, and what. */ typed: Vec<(String, String)>,
     link: Option<Link<About>>, pub sessions: Vec<Session>, pub presets: Vec<Preset>, pub usual: String, pub limit: Limit, /** It can tell what's in a context. */ tells: bool, /** It can take in what's said in the middle of a turn. */ pub says: bool, /** All that it can do, as it says itself. */ pub can: Value,
-    /** Why nothing works, if that's so. */ pub down: Option<String>, /** It worked, and then ended by itself. */ pub died: bool, pub ready: bool, pub listed: bool, /** There's no model yet. */ pub bare: bool,
+    /** Why nothing works, if that's so. */ pub down: Option<String>, /** The program for it is still being looked for. */ seeks: bool, /** What it calls itself. */ pub name: String, /** It worked, and then ended by itself. */ pub died: bool, pub ready: bool, pub listed: bool, /** There's no model yet. */ pub bare: bool,
     /** A new session that nothing has been said in, and one that's on its way with the directory and preset it's for. */ pub fresh: Option<String>, coming: Option<(String, String)>, /** The one that's looked at. */ pub now: Option<String>,
     pub news: Vec<News>, /** What the AI can use besides LiteMiyu's own tools, for every session that's opened. */ pub servers: Vec<Value>, turns: u32, told: Vec<String>, /** One that's to be looked at as soon as it has been loaded. */ pub next: Option<String>,
 }
-impl Default for Desk { fn default() -> Self { Desk { #[cfg(test)] asks: vec![], typed: vec![], servers: vec![], link: None, sessions: vec![], presets: vec![], usual: String::new(), limit: Limit::default(), tells: false, says: false, can: Value::Null, down: None, died: false, ready: false, listed: false, bare: false, fresh: None, coming: None, now: None, news: vec![], turns: 12, told: vec![], next: None } } }
+impl Default for Desk { fn default() -> Self { Desk { #[cfg(test)] asks: vec![], typed: vec![], servers: vec![], link: None, sessions: vec![], presets: vec![], usual: String::new(), limit: Limit::default(), tells: false, says: false, can: Value::Null, down: None, seeks: false, name: String::new(), died: false, ready: false, listed: false, bare: false, fresh: None, coming: None, now: None, news: vec![], turns: 12, told: vec![], next: None } } }
 
 /// Seconds since 1970 of a time written like `2026-12-29T06:36:14.889Z`.
 pub fn time(s: &str) -> i64 {
@@ -132,9 +132,13 @@ impl Desk {
     /// Those that are something to show in a list: not the one that hasn't begun.
     pub fn listed(&self) -> impl Iterator<Item = &Session> { self.sessions.iter().filter(|s| !s.fresh && s.agent.is_none()) }
 
+    /// It's going to be started, once it's known which program that is. Until then nothing can be asked.
+    pub fn awaits(&mut self) { (self.link, self.down, self.died, self.ready, self.seeks) = (None, None, false, false, true); }
+    /// There's none.
+    pub fn lacks(&mut self, why: String) { (self.down, self.seeks) = (Some(why), false); }
     /// Starts LiteMiyu, or starts it again.
     pub fn start(&mut self, program: &str, log: Option<std::fs::File>, turns: u32, wake: impl Fn() + Send + 'static) {
-        (self.turns, self.down, self.died, self.ready) = (turns, None, false, false);
+        (self.turns, self.down, self.died, self.ready, self.seeks) = (turns, None, false, false, false);
         match Link::open(program, log, wake) {
             Ok(mut l) => { l.ask("initialize", json!({"protocolVersion": 1, "clientCapabilities": {"session": {"notices": {}, "compaction": {}}, "_meta": {"litemiyu": {}}}, "clientInfo": {"name": "litemiyu-desktop", "title": tr("LiteMiyu 桌面版"), "version": env!("CARGO_PKG_VERSION")}}), About::Hello); self.link = Some(l); }
             Err(e) => self.down = Some(e),
@@ -411,7 +415,7 @@ impl Desk {
     /// That has its answer.
     pub fn settled(&mut self, id: &str, typed: &str) { self.typed.retain(|t| !(t.0 == id && t.1 == typed)); }
     /// It isn't running, or not ready yet.
-    pub fn is_off(&self) -> bool { self.down.is_some() || self.link.is_some() && !self.ready }
+    pub fn is_off(&self) -> bool { self.down.is_some() || self.seeks || self.link.is_some() && !self.ready }
     /// The AI does something there, or one of its subagents does. A command in the background isn't that.
     pub fn works(&self, id: &str) -> bool { self.get(id).is_some_and(|s| s.busy.is_some() || s.tasks.iter().any(|j| j.agent && j.works && j.goes == Goes::Runs)) }
     /// Begins a loop in the middle of a turn, or ends one: that has no need to wait. False if this LiteMiyu can't.
@@ -587,7 +591,7 @@ impl Desk {
     fn answer(&mut self, a: About, r: Result<Value, Fault>) {
         match (a, r) {
             (About::Hello, Ok(v)) => {
-                self.ready = true;
+                (self.ready, self.name) = (true, str(&v["agentInfo"]["name"]).into());
                 let can = &v["agentCapabilities"]["_meta"]["litemiyu"];
                 self.tells = can["context"].is_u64();
                 // That it can use any at all is what it says there, not only those with an address.
@@ -847,6 +851,19 @@ fn window(u: &mut Use, v: &Value) { (u.size, u.set, u.usual, u.tells) = (v["wind
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn nothing_can_be_asked_while_the_program_is_looked_for() {
+        let mut d = desk();
+        d.awaits();
+        assert!(d.is_off() && d.down.is_none() && !d.ready && !d.died);
+        d.lacks("未找到程序 mi".into());
+        assert!(d.is_off() && d.down.as_deref() == Some("未找到程序 mi"));
+        d.awaits();
+        d.start("/none/mi", None, 1, || {});
+        assert_eq!((d.is_off(), d.down.as_deref()), (true, Some("未找到程序 /none/mi")));
+        // What it can do goes by what it says of that, whatever it's called.
+        for name in ["litemiyu", "mi-agent", "x"] { let mut d = Desk::default(); d.answer(About::Hello, Ok(json!({"agentInfo": {"name": name}, "agentCapabilities": {"_meta": {"litemiyu": {"say": 1}}}}))); assert_eq!((d.ready, d.says, &*d.name), (true, true, name)); }
+    }
     fn desk() -> Desk {
         let mut d = Desk::default();
         d.answer(About::Hello, Ok(json!({"agentCapabilities": {"_meta": {"litemiyu": {"picture": {"maxBytes": 9, "maxSide": 8}}}}})));

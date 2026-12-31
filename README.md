@@ -14,7 +14,7 @@
 cd packaging && makepkg -si
 ```
 
-装好以后，从程序菜单打开“LiteMiyu”，或者运行 `litemiyu-desktop`。它使用已经安装的 `litemiyu`，找不到时再看 `~/.local/bin`。清气要和这个目录放在一起，或者用 `QINGQI=目录` 指定。
+装好以后，从程序菜单打开“LiteMiyu”，或者运行 `litemiyu-desktop`。它先找 `mi`，再找 `litemiyu`，每个都先看 `PATH`，再看 `~/.local/bin`。名为 `mi` 的其他程序不会被使用。清气要和这个目录放在一起，或者用 `QINGQI=目录` 指定。
 
 ## 运行
 

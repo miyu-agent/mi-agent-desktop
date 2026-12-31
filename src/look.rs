@@ -55,7 +55,7 @@ impl Shade {
 /// What the user's file says.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Set { pub nums: Nums, pub shade: Shade, /** An answer that's higher than the window stops at its beginning, unless LiteMiyu's own settings are to say. */ pub stop: Option<bool>, /** Steps are folded up once the answer begins, just as that. */ pub tuck: Option<bool>, /** Thoughts are shown whole, just as that. */ pub whole: Option<bool>, /** The desktop is told once an answer is there. */ pub notify: bool, /** What LiteMiyu's terminal does. */ pub own: Own, /** The program behind all this. */ pub agent: String, /** The browser page's. */ pub web: crate::web::How, /** The pages that answers lead to are asked for what they're called. */ pub pages: bool, /** The AI may use that. */ pub lends: bool, /** Which language is spoken, if it isn't the desktop's. */ pub tongue: Option<Tongue> }
-impl Default for Set { fn default() -> Self { Set { nums: Nums::default(), shade: Shade::System, stop: None, tuck: None, whole: None, notify: false, own: Own::default(), agent: "litemiyu".into(), web: crate::web::How { program: "auto".into(), search: "auto".into(), args: String::new() }, pages: true, lends: true, tongue: None } } }
+impl Default for Set { fn default() -> Self { Set { nums: Nums::default(), shade: Shade::System, stop: None, tuck: None, whole: None, notify: false, own: Own::default(), agent: crate::agent::AUTO.into(), web: crate::web::How { program: "auto".into(), search: "auto".into(), args: String::new() }, pages: true, lends: true, tongue: None } } }
 
 impl Set {
     /// The language of the window by now, and its name in the file.
@@ -100,7 +100,7 @@ const WORDS: [(&str, &str, &str); 12] = [
     ("fold-steps", "litemiyu", zh!("回答开始以后把步骤收成一行：yes 收起，no 一直展开，litemiyu 照 LiteMiyu 的 tui.timeline_fold")),
     ("expand-thoughts", "litemiyu", zh!("时间线里直接显示思考的全文：yes 显示，no 只显示最后几行，litemiyu 照 LiteMiyu 的 tui.timeline_expand_thought")),
     ("notify", "no", zh!("回答完成时发桌面通知，只在窗口没有焦点时发：yes 发送，no 不发")),
-    ("agent", "litemiyu", zh!("LiteMiyu 的程序，可以写完整的路径")),
+    ("agent", "auto", zh!("LiteMiyu 的程序：auto 依次寻找 mi 和 litemiyu，也可以写程序的名称或者完整的路径")),
     ("browser", "auto", zh!("浏览器页用的 Chrome 或 Chromium：auto 自动寻找，off 不要这一页，也可以写程序的名称或者完整的路径")),
     ("link-titles", "yes", zh!("回答末尾的链接写出网页的标题和图标：yes 打开网页去取，不带登录信息，也不访问本机和内网的地址；no 只写网站的名称")),
     ("browser-ai", "yes", zh!("AI 可以操作浏览器页：yes 可以，no 不可以。从新会话开始生效")),

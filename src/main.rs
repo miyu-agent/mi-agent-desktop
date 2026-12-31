@@ -1,4 +1,5 @@
 mod acp;
+mod agent;
 mod app;
 mod bend;
 #[allow(dead_code)] // Until links are drawn with them.

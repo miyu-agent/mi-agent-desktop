@@ -767,6 +767,7 @@ english! {
     // acp
     "LiteMiyu 已退出" => "LiteMiyu has exited",
     "未找到程序 {}" => "Program {} not found",
+    "未找到 mi，{} 是其他程序" => "mi not found: {} is another program",
     "{} 无法启动：{}" => "{} can't be started: {}",
     // files
     "不支持的图片格式" => "Unsupported image format",
@@ -1009,7 +1010,7 @@ english! {
     "回答超过一屏时停在它的开头：yes 停下，no 一直跟到最后一行，litemiyu 照 LiteMiyu 的 tui.stop_at_answer_top" => "Stop at the start of a reply taller than the window: yes, no to follow it to the last line, or litemiyu to follow LiteMiyu's tui.stop_at_answer_top",
     "回答开始以后把步骤收成一行：yes 收起，no 一直展开，litemiyu 照 LiteMiyu 的 tui.timeline_fold" => "Fold the steps into one line once the reply starts: yes, no to leave them open, or litemiyu to follow LiteMiyu's tui.timeline_fold",
     "回答完成时发桌面通知，只在窗口没有焦点时发：yes 发送，no 不发" => "Desktop notification when a reply is finished and the window isn't focused: yes or no",
-    "LiteMiyu 的程序，可以写完整的路径" => "The LiteMiyu program, by name or full path",
+    "LiteMiyu 的程序：auto 依次寻找 mi 和 litemiyu，也可以写程序的名称或者完整的路径" => "The LiteMiyu program: auto to look for mi and then litemiyu, or a name or full path",
     "第 {} 行：应写成“名称 = 值”" => "line {}: must be name = value",
     "第 {} 行：{} 应为 system、zh 或 en" => "line {}: {} must be system, zh or en",
     "第 {} 行：{} 应为 system、dark 或 light" => "line {}: {} must be system, dark or light",

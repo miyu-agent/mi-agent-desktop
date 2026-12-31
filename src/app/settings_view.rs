@@ -88,7 +88,7 @@ impl App {
     pub(super) fn set_files(&self) -> [El; 2] {
         let (l, t) = (&self.look, &self.tone);
         let at = |p: std::path::PathBuf| tr!("打开 {}", keep::short(&p.to_string_lossy()));
-        [(tr("LiteMiyu 配置文件"), "file-lite", false, at(keep::litemiyu().join("config/config.toml"))), (tr("桌面版配置文件"), "file-own", true, at(keep::settings()))].map(|(label, key, own, hint)| row().hint(hint).key(key).label(label).w_full().h(28.0).px(IN).radius(l.r6 + 2.0).center_y().hover(t.over).on_press(Do::Set(Press::File(own))).child(self.small(label, t.faint)))
+        [(tr("LiteMiyu 配置文件"), "file-lite", false, at(crate::agent::home().join("config/config.toml"))), (tr("桌面版配置文件"), "file-own", true, at(keep::settings()))].map(|(label, key, own, hint)| row().hint(hint).key(key).label(label).w_full().h(28.0).px(IN).radius(l.r6 + 2.0).center_y().hover(t.over).on_press(Do::Set(Press::File(own))).child(self.small(label, t.faint)))
     }
     /// A page that's one piece, and scrolls.
     pub(super) fn set_whole(&self, set: &Settings, v: Vec<El>) -> El { col().key("set-page").w_full().px(OUT).pt(2.0).pb(20.0).scroll(set.scroll.at).children(v) }

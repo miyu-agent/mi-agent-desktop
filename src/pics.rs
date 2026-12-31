@@ -109,7 +109,8 @@ pub struct Pics { /** What's known of the pages that answers lead to. */ pub car
 /// Where what's fetched or pasted is, until it's no longer needed.
 pub fn folder() -> PathBuf { qingqi::cache_dir().join("litemiyu-desktop/pictures") }
 /// It's somewhere that means nothing to the user.
-pub fn is_ours(p: &Path) -> bool { p.starts_with(folder()) || p.starts_with(crate::keep::litemiyu()) }
+/// Its folder may be reached by both names, and what was written down before has the old one.
+pub fn is_ours(p: &Path) -> bool { p.starts_with(folder()) || p.starts_with(crate::agent::home()) || [".mi-agent", ".litemiyu"].iter().any(|d| p.starts_with(qingqi::home().join(d))) }
 /// A picture as a PNG, whatever it is. What's drawn is made as large as it's sharp on a screen, and one with nothing behind it gets `ground`.
 /// A process of its own makes it, as the libraries for that need much and aren't to be trusted.
 pub fn png(p: &Path, ground: Option<[u8; 4]>) -> Option<Vec<u8>> {
