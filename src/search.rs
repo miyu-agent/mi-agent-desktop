@@ -181,6 +181,34 @@ fn sketch(dir: &Path) -> Option<Vec<Told>> {
     }).collect())
 }
 
+/// Whether a session is called as what was said first in it begins, and more was said there. LiteMiyu takes so many characters of the first line, or what the user wants it to be called.
+fn cut(dir: &Path, title: &str) -> bool {
+    let mut s = vec![];
+    if open(&dir.join("meta.json")).is_none_or(|f| f.take(LONG).read_to_end(&mut s).is_err()) { return false; }
+    let Ok(v) = serde_json::from_slice::<Value>(&s) else { return false };
+    // With a name of its own it's called that.
+    if title.is_empty() || v["title"].as_str() != Some("") || v["preview"].as_str() != Some(title) { return false; }
+    let Some(f) = open(&dir.join("log.jsonl")) else { return false };
+    let (mut f, mut line) = (BufReader::with_capacity(BLOCK, f), vec![]);
+    loop {
+        line.clear();
+        match f.by_ref().take(HEAD).read_until(b'\n', &mut line) { Ok(n) if n > 0 => {} _ => return false }
+        if !line.starts_with(b"{\"k\":\"user\"") { if !line.ends_with(b"\n") && f.skip_until(b'\n').is_err() { return false; } continue; }
+        let Some(s) = rest(&mut f, &mut line).ok().filter(|all| *all).and_then(|_| serde_json::from_slice(&line).ok()).and_then(|v| said(true, &v)) else { continue };
+        return s.trim().lines().next().and_then(|l| l.strip_prefix(title)).is_some_and(|l| !l.trim().is_empty());
+    }
+}
+/// The same, looked up once for each title, and again when a turn begins or ends.
+pub fn is_cut(id: &str, title: &str, busy: bool) -> bool {
+    type Known = std::collections::HashMap<String, (String, bool, bool)>;
+    thread_local!(static KNOWN: std::cell::RefCell<Known> = Default::default());
+    if id.is_empty() || id.starts_with('.') || id.contains('/') { return false; }
+    KNOWN.with_borrow_mut(|k| match k.get(id) {
+        Some((t, b, is)) if t == title && *b == busy => *is,
+        _ => { let is = cut(&crate::keep::litemiyu().join("data/sessions").join(id), title); k.insert(id.into(), (title.into(), busy, is)); is }
+    })
+}
+
 /// What the thread and the window tell each other.
 #[derive(Default)]
 struct Desk { want: Option<(Ask, Vec<String>)>, got: Vec<Hit>, busy: bool, /** There's a thread. */ runs: bool }
@@ -252,6 +280,18 @@ impl Drop for Search { fn drop(&mut self) { self.stop(); } }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_title_that_was_cut_is_known() {
+        let d = std::env::temp_dir().join(format!("lmd-cut-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let put = |name: &str, title: &str, said: &str| {
+            std::fs::write(d.join("meta.json"), json!({"id": "x", "title": name, "preview": title}).to_string()).unwrap();
+            std::fs::write(d.join("log.jsonl"), format!("{}\n{}\n{}\n", r#"{"k":"model","model":"m"}"#, r#"{"k":"user","text":"x","job":"j"}"#, serde_json::to_string(&json!({"k": "user", "text": said})).unwrap())).unwrap();
+        };
+        for (name, title, said, is) in [("", "把列表", "  把列表改好\n再说", true), ("", "把列表", "把列表\n改好", false), ("", "把列表", "把列表 ", false), ("把列表", "把列表", "把列表改好", false), ("", "别的", "把列表改好", false)] { put(name, title, said); assert_eq!(cut(&d, title), is, "{name} {title} {said}"); }
+        assert!(!cut(&d, "把列"));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
     #[test]
     fn turns_are_told_in_short() {
         let d = place("outline");

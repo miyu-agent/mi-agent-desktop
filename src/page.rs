@@ -76,7 +76,7 @@ pub fn goes_on(t: &Turn, part: usize, live: bool) -> bool { live && part + 1 == 
 pub struct Chunk { of: u64, /** Which part of the turn it's of. */ pub part: u32, /** Which of that part's. */ pub sub: u32, pub h: f32, pub puts: Vec<Put>, pub hits: Vec<Hit>, pub fold: Fold, /** Where the links of its texts lead to, with the text's number. */ links: Vec<(u64, Box<str>)>, /** An answer begins with it. */ pub answer: bool, /** It's a title, and an address calls it that. */ pub title: Option<Box<str>> }
 
 /// Everything that how things are laid out depends on.
-pub struct Way<'a> { /** They're only to be read: nothing can be taken back or asked again. */ pub plain: bool, pub p: &'a mut Painter, /** Pixels per point. */ pub k: f32, /** In pixels. */ pub w: f32, pub look: &'a Look, pub tone: &'a Tone, pub set: &'a Set, pub pics: &'a Pics, pub figs: &'a Figs, /** Where the session is. */ pub dir: &'a std::path::Path }
+pub struct Way<'a> { /** They're only to be read: nothing can be taken back or asked again. */ pub plain: bool, pub p: &'a mut Painter, /** Pixels per point. */ pub k: f32, /** In pixels. */ pub w: f32, pub look: &'a Look, pub tone: &'a Tone, pub set: &'a Set, pub pics: &'a Pics, pub figs: &'a Figs, /** Where the session is. */ pub dir: &'a std::path::Path, /** Which files of the turn are only gone because earlier ones had made them. */ pub temp: &'a [usize] }
 impl Way<'_> {
     fn ink(&self) -> Ink { Ink { ink: self.tone.ink, view: self.tone.view, accent: self.tone.accent } }
     /// On the ground that code has.
@@ -136,7 +136,7 @@ pub fn turn(w: &mut Way, t: &Turn, last: bool, live: bool, waits: bool, shown: i
     };
     let mine = t.id.is_some() && !w.plain;
     match &t.from {
-        From::User { text, files } => put(w, 0, 0, hash(&(text, files.iter().map(|f| (&f.name, f.picture, f.src.as_ref().and_then(|p| w.pics.of(p)).map(|s| s.id))).collect::<Vec<_>>(), mine)), Fold::No, &mut |p| p.asked(text, files, mine)),
+        From::User { text, files } => put(w, 0, 0, hash(&(text, files.iter().map(|f| (&f.name, f.picture, f.src.as_ref().and_then(|p| w.pics.of(p)).map(|s| s.id))).collect::<Vec<_>>(), mine)), Fold::No, &mut |p| p.asked(text, files, mine, 0.0)),
         From::Woke(v) => for (i, s) in v.iter().enumerate() { came(w, &mut put, t, 0, i as u32, s, shown(usize::MAX, Fold::Note(i as u32))); },
         From::Nobody => {}
     }
@@ -144,7 +144,8 @@ pub fn turn(w: &mut Way, t: &Turn, last: bool, live: bool, waits: bool, shown: i
         let n = i as u32 + 1;
         match part {
             Part::Say(s) => { let v = md::read(s); let last = v.len(); for (j, b) in v.iter().enumerate() { put(w, n, j as u32, hash(&(b, j == 0, j + 1 == last, w.state(b))), Fold::No, &mut |p| p.answer(b, j == 0, j + 1 == last)); } }
-            Part::User(s, f) => put(w, n, 0, hash(&(2, s, f.iter().map(|f| (&f.name, f.src.as_ref().and_then(|p| w.pics.of(p)).map(|s| s.id))).collect::<Vec<_>>())), Fold::No, &mut |p| p.asked(s, f, false)),
+            // What was said meanwhile is as far below an answer that it cut off as below one that's over.
+            Part::User(s, f) => { let above = if i > 0 && !matches!(t.parts[i - 1], Part::User(..)) { 20.0 } else { 0.0 }; put(w, n, 0, hash(&(2, above as u8, s, f.iter().map(|f| (&f.name, f.src.as_ref().and_then(|p| w.pics.of(p)).map(|s| s.id))).collect::<Vec<_>>())), Fold::No, &mut |p| p.asked(s, f, false, above)) }
             Part::Note { how: Tell::Woke, text, .. } => came(w, &mut put, t, n, 0, text, shown(i, Fold::Note(0))),
             Part::Note { how, text, .. } => put(w, n, 0, hash(&(how, text)), Fold::No, &mut |p| p.note(*how, known(text))),
             Part::Steps { v, span: s, .. } => {
@@ -175,13 +176,30 @@ pub fn turn(w: &mut Way, t: &Turn, last: bool, live: bool, waits: bool, shown: i
         let again = last && !w.plain && matches!(t.from, From::User { .. });
         put(w, n, 1, hash(&(&f.class, &f.title, &f.about, again)), Fold::No, &mut |p| p.fail(&f.title, &f.about, again));
     }
-    if let Some(m) = t.made.as_ref().filter(|m| !m.is_empty()) { let open = w.figs.is_open(rest_of(t.key)); put(w, n, 3, hash(&(m, open)), Fold::No, &mut |p| p.made(m, t.key, open)); }
+    if let Some(m) = t.made.as_ref().filter(|m| !m.is_empty()) { let open = w.figs.is_open(rest_of(t.key)); put(w, n, 3, hash(&(m, open, w.temp)), Fold::No, &mut |p| p.made(m, t.key, open)); }
     if let Some(e) = t.end.as_ref().filter(|e| e.cut || !e.line.is_empty()) { let said = t.parts.iter().any(|p| matches!(p, Part::Say(_))); let again = mine && matches!(t.from, From::User { .. }); put(w, n, 2, hash(&(e.cut, &e.line, said, again)), Fold::No, &mut |p| p.end(&e.line, said, again)); }
     out
 }
 
+/// Without the space before what stands for the rest.
+fn trim(s: String) -> String { match s.strip_suffix('…') { Some(a) if a.ends_with(' ') => format!("{}…", a.trim_end()), _ => s } }
+/// The line below an answer, and what it is with ever less in it: how fast it was goes first, then who the model is from, how much it took, and how long.
+fn shorter(line: &str) -> Vec<String> {
+    let mut v: Vec<String> = line.split(SEP).map(Into::into).collect();
+    let mut out = vec![line.to_owned()];
+    if v.len() < 3 { return out; }
+    let mut say = |v: &[String]| { let s = v.join(SEP); if out.last() != Some(&s) { out.push(s); } };
+    if v.last().is_some_and(|s| s.ends_with("tok/s")) { v.pop(); say(&v); }
+    if let Some(n) = v[1].rfind('/') { v[1].drain(..=n); say(&v); }
+    while v.len() > 2 { v.pop(); say(&v); }
+    out
+}
 /// How many lines are new and gone, where there are some.
-fn counts(n: (u32, u32)) -> [String; 2] { [(n.0, '+'), (n.1, '−')].map(|(n, c)| if n > 0 { format!("{c}{n}") } else { String::new() }) }
+fn counts(n: (u32, u32), t: &Tone) -> Vec<(String, Color)> { [(n.0, '+', t.ok), (n.1, '−', t.bad)].into_iter().filter(|n| n.0 > 0).map(|(n, c, ink)| (format!("{c}{n}"), ink)).collect() }
+/// What's at the end of a file's row: how many lines, or how large it is if it has none.
+fn tail(f: &Item, t: &Tone) -> Vec<(String, Color)> { match (f.change.as_ref().and_then(|c| c.lines), f.size) { (Some(n), _) => counts(n, t), (None, Some(n)) => vec![(crate::paths::size(n), t.dim)], _ => vec![] } }
+/// What became of it. That it was changed is what's usual, and not said.
+fn word(f: &Item) -> &'static str { f.change.as_ref().map(|c| c.how).filter(|h| *h != How::Changed).map_or("", How::word) }
 /// By which the files that aren't shown at once are unfolded.
 fn rest_of(turn: u32) -> u64 { hash(&(turn, "made")) }
 /// So many cards are there at once.
@@ -204,10 +222,10 @@ impl Pen<'_, '_> {
     }
     fn wide(&mut self, s: &str, st: Style) -> f32 { self.w.p.line(s, st).width }
     /// As much of it as there's room for, in one line.
-    fn cut(&mut self, s: &str, st: Style, room: f32, how: Cut) -> String { fit(self.w.p, &s.replace('\n', " "), st, room, how).pop().unwrap_or_default() }
+    fn cut(&mut self, s: &str, st: Style, room: f32, how: Cut) -> String { trim(fit(self.w.p, &s.replace('\n', " "), st, room, how).pop().unwrap_or_default()) }
     /// A line that's cut to its room. Says how wide it is.
     fn label(&mut self, s: &str, st: Style, color: Color, x: f32, y: f32, high: f32, room: f32) -> f32 {
-        let s = fit(self.w.p, &s.replace('\n', " "), st, room, Cut::End).pop().unwrap_or_default();
+        let s = self.cut(s, st, room, Cut::End);
         let line = self.w.p.line(&s, st);
         let wide = line.width;
         let (up, tall) = self.w.p.fonts.line(st);
@@ -272,14 +290,14 @@ impl Pen<'_, '_> {
     fn of(&self, s: &Step) -> Vec<Rc<Shot>> { if shows(s) { s.pics.iter().filter_map(|p| self.w.pics.named(p, self.w.dir)).collect() } else { vec![] } }
 
     /// What the user wrote, at the right.
-    fn asked(&mut self, text: &str, files: &[File], known: bool) {
+    fn asked(&mut self, text: &str, files: &[File], known: bool, above: f32) {
         let (w, t, l) = (self.w.w, self.w.tone, *self.w.look);
         let most = (w * 0.78).min(self.px(620.0));
-        let mut y = 0.0;
+        let mut y = self.px(above);
         let (mut shots, mut rest) = (vec![], vec![]);
         for f in files { match f.src.as_ref().and_then(|p| self.w.pics.of(p)) { Some(s) => shots.push(s), None => rest.push(f) } }
         let files = rest;
-        if !shots.is_empty() { y += self.shots(&shots, w - most, 0.0, most, (self.px(360.0), self.px(l.n.sent)), true) + self.px(6.0); }
+        if !shots.is_empty() { y += self.shots(&shots, w - most, y, most, (self.px(360.0), self.px(l.n.sent)), true) + self.px(6.0); }
         if !files.is_empty() {
             let (high, pad, gap, i) = (self.px(32.0), self.px(10.0), self.px(6.0), self.px(14.0));
             // From the right, and on to another line when there's no more room.
@@ -374,7 +392,10 @@ impl Pen<'_, '_> {
             if room - x < self.px(20.0) { break; }
             // What it was for may be long, and the numbers after it are wanted.
             let rest: f32 = if n == 0 { line[1..].iter().map(|s| self.w.p.line(&format!("{SEP}{}", s.0), st).width).sum() } else { 0.0 };
-            let s = self.cut(&if n > 0 { format!("{SEP}{s}") } else { s.clone() }, st, (room - x - rest).max(self.px(60.0)), Cut::End);
+            // The point before what went wrong is like the others.
+            let apart = *bad && n > 0 && !line[n - 1].1;
+            if apart { x += self.wide(SEP, st); v.push((SEP.into(), st, quiet[1])); }
+            let s = self.cut(&if n > 0 && !apart { format!("{SEP}{s}") } else { s.clone() }, st, (room - x - rest).max(self.px(60.0)), Cut::End);
             x += self.wide(&s, st);
             v.push((s, st, if *bad { mix(t.bad, t.dim, 0.25) } else { quiet[(n > 0) as usize] }));
         }
@@ -595,59 +616,70 @@ impl Pen<'_, '_> {
         }
         self.c.h = y + high + self.px(6.0);
     }
-    /// The files that were written: a card with a line for each, and one for all of them.
+    /// The files that were written: a card with a line for each, in the order they have at the right, and one for all of them.
     fn made(&mut self, m: &Made, turn: u32, open: bool) {
         let (t, l) = (self.w.tone, *self.w.look);
         let (st, small) = (self.base(), self.style(l.t4, false, false));
-        let w = self.w.w.min(self.px(640.0));
+        let w = self.w.w;
         let (pad, row, b) = (self.px(12.0), self.px(l.t3 * 1.5 + 15.0).round(), self.px(28.0));
         let y0 = self.px(4.0);
         let mut y = y0;
         let mut later = vec![];
-        let many = m.items.len() > 1;
+        let temp = self.w.temp;
+        let all: Vec<usize> = crate::leaf::order(m, self.w.dir).into_iter().filter(|i| !temp.contains(i)).collect();
+        let many = all.len() > 1;
         // One more takes no more room than saying that there's one more.
-        let shown = if m.items.len() > CARDS + 1 && !open { CARDS } else { m.items.len().min(200) };
-        // New and gone lines have columns of their own, all the way down.
-        let all = m.lines().filter(|_| many);
+        let shown = if all.len() > CARDS + 1 && !open { CARDS } else { all.len().min(200) };
+        let end = w - pad;
+        // How wide what's at the end of a row is at most, and the words before that.
         let mut cols = [0f32; 2];
-        for n in m.items.iter().take(shown).filter_map(|i| i.change.as_ref()?.lines).chain(all) { for (i, s) in counts(n).into_iter().enumerate() { if !s.is_empty() { cols[i] = cols[i].max(self.wide(&s, small) + self.px(8.0)); } } }
+        for f in all[..shown].iter().map(|i| &m.items[*i]) { let (n, s) = (self.tail(&tail(f, t), small), self.wide(word(f), small)); cols = [cols[0].max(n), cols[1].max(s)]; }
         if many {
-            let word = if m.trees.is_some() { tr!("改动了 {} 个文件", m.items.len()) } else { tr!("写了 {} 个文件", m.items.len()) };
-            if m.trees.is_some() {
-                self.c.hits.push(Hit { at: [0.0, y, w, row], act: Act::Diff(None), hint: tr("在右栏看全部差异"), sign: None, over: t.over, round: self.px(l.r12), shy: false });
-                self.sign(Sign::Diff, 14.0, w - pad + self.px(4.0) - (b + self.px(14.0)) / 2.0, y, row, t.dim);
-            }
+            let word = if m.trees.is_some() { tr!("改动了 {} 个文件", all.len()) } else { tr!("写了 {} 个文件", all.len()) };
             self.label(&word, st, t.ink, pad, y, row, w * 0.6);
-            if let Some(n) = all { self.plus(n, cols, w - pad + self.px(4.0) - b, y, row); }
+            let lines = all.iter().filter_map(|i| m.items[*i].change.as_ref()?.lines).reduce(|a, b| (a.0 + b.0, a.1 + b.1)).map(|n| counts(n, t)).unwrap_or_default();
+            let n = self.ends(&lines, end, y, row);
+            if m.trees.is_some() {
+                let s = tr("看差异");
+                let bw = self.wide(s, small) + self.px(16.0);
+                let x = if n > 0.0 { end - n - self.px(6.0) - bw } else { end + self.px(8.0) - bw };
+                self.label(s, small, t.dim, x + self.px(8.0), y, row, f32::MAX);
+                self.c.hits.push(Hit { at: [x, y + (row - b) / 2.0, bw, b], act: Act::Diff(None), hint: tr("在右栏看全部差异"), sign: None, over: t.over, round: self.px(l.r6), shy: false });
+            }
             y += row;
             later.push(Put::Fill { at: [pad, y, w - pad * 2.0, self.px(1.0).round().max(1.0)], round: 0.0, color: t.line });
             y += self.px(4.0);
         }
-        for (n, f) in m.items.iter().take(shown).enumerate() { self.file(f, n, cols, w, y, row); y += row; }
-        if m.items.len() > CARDS + 1 {
-            let said = if open { tr("收起").into() } else { tr!("另外 {} 个文件", m.items.len() - CARDS) };
-            self.label(&said, small, t.dim, pad + self.px(28.0), y, row, f32::MAX);
+        for i in &all[..shown] { self.file(&m.items[*i], *i, cols, w, y, row); y += row; }
+        if all.len() > CARDS + 1 {
+            let said = if open { tr("收起").into() } else { tr!("另外 {} 个文件", all.len() - CARDS) };
+            self.label(&said, small, t.dim, pad + self.px(26.0), y, row, f32::MAX);
             let s = self.px(12.0);
-            self.c.hits.push(Hit { at: [0.0, y, w, row], act: Act::Turn(rest_of(turn)), hint: "", sign: Some((if open { Sign::Below } else { Sign::Right }, [pad + self.px(3.0), y + (row - s) / 2.0, s, s], Some(t.faint), t.ink)), over: t.over, round: self.px(l.r12), shy: false });
+            self.c.hits.push(Hit { at: [0.0, y, w, row], act: Act::Turn(rest_of(turn)), hint: "", sign: Some((if open { Sign::Below } else { Sign::Right }, [pad + self.px(2.0), y + (row - s) / 2.0, s, s], Some(t.faint), t.ink)), over: t.over, round: self.px(l.r12), shy: false });
             y += row;
         }
+        if !temp.is_empty() { self.label(&tr!("已清理的临时文件 {} 个", temp.len()), small, t.dim, if all.is_empty() { pad } else { pad + self.px(26.0) }, y, row, w - pad * 2.0); y += row; }
         if many { y += self.px(4.0); }
         let ground = Put::Fill { at: [0.0, y0, w, y - y0], round: self.px(l.r14), color: t.code };
         self.c.puts.splice(0..0, std::iter::once(ground).chain(later));
         self.c.h = y + self.px(6.0);
     }
-    /// How many lines are new and gone, each at the end of its column. The last one ends at `x`.
-    fn plus(&mut self, n: (u32, u32), cols: [f32; 2], x: f32, y: f32, high: f32) {
-        let (st, t) = (self.style(self.w.look.t4, false, false), self.w.tone);
-        let [a, b] = counts(n);
-        for (s, x, c) in [(a, x - cols[1], t.ok), (b, x, t.bad)] { if !s.is_empty() { let w = self.wide(&s, st); self.label(&s, st, c, x - w, y, high, f32::MAX); } }
+    /// How wide what's at the end of a row is.
+    fn tail(&mut self, v: &[(String, Color)], st: Style) -> f32 { v.iter().map(|s| self.wide(&s.0, st)).sum::<f32>() + self.px(6.0) * v.len().saturating_sub(1) as f32 }
+    /// Puts it there, up to `end`. Says how wide it is.
+    fn ends(&mut self, v: &[(String, Color)], end: f32, y: f32, high: f32) -> f32 {
+        let st = self.style(self.w.look.t4, false, false);
+        let all = self.tail(v, st);
+        let mut x = end - all;
+        for (s, c) in v { x += self.label(s, st, *c, x, y, high, f32::MAX) + self.px(6.0); }
+        all
     }
-    /// A file that a turn has written: what it is, how it changed and where it is.
+    /// A file that a turn has written: what it is and where, how it changed, and by how much. The numbers are its `n`th place among all, and `cols` is how much room the ends of the rows need.
     fn file(&mut self, f: &Item, n: usize, cols: [f32; 2], w: f32, y: f32, high: f32) {
         let (t, l) = (self.w.tone, *self.w.look);
         let (pad, st, small) = (self.px(12.0), self.base(), self.style(l.t4, false, false));
         let dir = self.w.dir.to_path_buf();
-        let place = f.path.parent().filter(|d| *d != dir).map(|d| d.strip_prefix(&dir).map_or_else(|_| crate::keep::short(&d.to_string_lossy()), |d| d.to_string_lossy().into_owned()));
+        let place = f.path.parent().filter(|d| *d != dir).map(|d| d.strip_prefix(&dir).map_or_else(|_| crate::keep::short(&d.to_string_lossy()), |d| d.to_string_lossy().into_owned())).unwrap_or_default();
         let name = f.path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
         let gone = f.size.is_none();
         let how = f.change.as_ref().map(|c| c.how);
@@ -658,30 +690,29 @@ impl Pen<'_, '_> {
         if !gone || diff { self.c.hits.push(Hit { at: [0.0, y, w, high], act, hint, sign: None, over: t.over, round: self.px(l.r12), shy: false }); }
         let i = self.px(16.0);
         self.logo(&f.path, 16.0, pad, y, high, gone);
-        let b = self.px(28.0);
-        let end = w - pad + self.px(4.0) - b;
-        if !gone { self.button(Sign::Dir, end, y + (high - b) / 2.0, Act::Place(f.path.clone()), tr("打开所在目录"), false); }
-        let mut stop = end;
-        if diff && let Some(lines) = f.change.as_ref().and_then(|c| c.lines) {
-            self.plus(lines, cols, end, y, high);
-            stop -= cols[0] + cols[1] + self.px(4.0);
-            self.c.hits.push(Hit { at: [stop, y + (high - b) / 2.0, end - stop + self.px(2.0), b], act: Act::Diff(Some(n as u32)), hint: tr("看差异"), sign: None, over: t.over, round: self.px(l.r6), shy: false });
-        }
+        let (b, end) = (self.px(28.0), w - pad);
+        let own = self.ends(&tail(f, t), end, y, high);
+        if diff { self.c.hits.push(Hit { at: [end - own - self.px(6.0), y + (high - b) / 2.0, own + self.px(12.0), b], act: Act::Diff(Some(n as u32)), hint: tr("看差异"), sign: None, over: t.over, round: self.px(l.r6), shy: false }); }
+        let mut stop = end - cols[0] - self.px(10.0);
+        let word = word(f);
+        let word_w = self.wide(word, small);
+        if !word.is_empty() { self.label(word, small, if how == Some(How::Torn) { t.bad } else { t.dim }, stop - word_w, y, high, f32::MAX); }
+        if cols[1] > 0.0 { stop -= cols[1] + self.px(6.0); }
+        stop -= b;
+        if !gone { self.button(Sign::Dir, stop, y + (high - b) / 2.0, Act::Place(f.path.clone()), tr("打开所在目录"), true); }
         let mut x = pad + i + self.px(10.0);
-        // What became of it, how large it is and where are all said in the same way. Only what still has to be done about it stands out.
-        let word = how.map(How::word).unwrap_or_default();
-        let about = [f.size.map(crate::paths::size), place].into_iter().flatten().collect::<Vec<_>>().join(SEP);
-        let about = [word, &about].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(SEP);
-        let about_w = self.wide(&about, small).min((stop - x) * 0.45);
-        let n = self.cut(&name, st, (stop - x - about_w - self.px(18.0)).max(self.px(56.0)), Cut::Middle);
+        let place_w = self.wide(&place, small).min((stop - x) * 0.45);
+        let n = self.cut(&name, st, (stop - x - place_w - self.px(18.0)).max(self.px(56.0)), Cut::Middle);
         x += self.label(&n, st, if gone { t.dim } else { t.ink }, x, y, high, f32::MAX) + self.px(10.0);
         let room = stop - x - self.px(8.0);
-        if room > self.px(24.0) { let s = self.cut(&about, small, room, Cut::End); self.label(&s, small, if how == Some(How::Torn) { t.bad } else { t.dim }, x, y, high, f32::MAX); }
+        if room > self.px(24.0) { let s = self.cut(&place, small, room, Cut::Path); self.label(&s, small, t.dim, x, y, high, f32::MAX); }
     }
     fn end(&mut self, line: &str, said: bool, again: bool) {
         let (t, st, high) = (self.w.tone, self.style(self.w.look.t4, false, false), self.px(28.0));
         let room = self.w.w - self.px(64.0);
-        let line = self.cut(if line.is_empty() { tr("已中断") } else { line }, st, room, Cut::End);
+        let line = if line.is_empty() { tr("已中断") } else { line };
+        // As many of its parts as there's room for, each of them whole.
+        let line = shorter(line).into_iter().find(|s| self.w.p.line(s, st).width <= room).unwrap_or_else(|| self.cut(line, st, room, Cut::End));
         let mut x = self.parts(&[(line, st, t.faint)], 0.0, high, false, "\n\n") + self.px(4.0);
         if said { self.button(Sign::Copy, x, 0.0, Act::CopyTurn, tr("复制回答"), false); x += high; }
         if again { self.button(Sign::Again, x, 0.0, Act::Redo, tr("重新运行"), false); }
@@ -877,7 +908,8 @@ impl Pen<'_, '_> {
                     for i in 1..r.rows() { if r.text.as_bytes()[r.begins(i) - 1] == b'\n' { n += 1; lines.push((i as u32, n, n)); } }
                     self.c.puts.push(Put::Gutter { at: [x + px + gutter - self.px(14.0), y + head + self.px(2.0)], high: r.line(), rows: r.rows(), lines, file: None, style: st, color: t.faint });
                 }
-                self.top(lang, &shown, x, y, w, matches!(now, Some(Now::Here(_))).then(|| (hash(b), true)));
+                // What kind of file it is stands above it already.
+                self.top(if lined { "" } else { lang }, &shown, x, y, w, matches!(now, Some(Now::Here(_))).then(|| (hash(b), true)));
                 self.text([x + px + gutter, y + head + self.px(2.0)], r, String::new(), "\n\n");
                 if let Some(Now::Bad(e)) = &now { h += self.px(6.0); h += self.why(e, x + px, y + h, w - px * 2.0); }
                 h += self.px(14.0);
@@ -1179,5 +1211,16 @@ impl Chunk {
             *out += &rich.said(r.clone());
             if r.end == rich.text.len() { *out += next; }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn whole_parts_go_first() {
+        assert_eq!(shorter("09:54 · magpie/deepseek/flash · 3.4s · 15.4k(C55%) · 448 tok/s"), ["09:54 · magpie/deepseek/flash · 3.4s · 15.4k(C55%) · 448 tok/s", "09:54 · magpie/deepseek/flash · 3.4s · 15.4k(C55%)", "09:54 · flash · 3.4s · 15.4k(C55%)", "09:54 · flash · 3.4s", "09:54 · flash"]);
+        assert_eq!((shorter("已中断"), shorter("a · b · c")), (vec!["已中断".to_owned()], vec!["a · b · c".to_owned(), "a · b".into()]));
+        assert_eq!(["ab …", "ab…", "ab ", "…"].map(|s| trim(s.into())), ["ab…", "ab…", "ab ", "…"]);
     }
 }

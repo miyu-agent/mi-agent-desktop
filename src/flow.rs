@@ -92,7 +92,7 @@ pub fn behind(clear: Option<f32>, t: &Tone) -> qingqi::el::Color {
     match clear { Some(l) if dark && l < 0.3 => [0xe6, 0xe8, 0xeb, 255], Some(l) if !dark && l > 0.78 => [0x3a, 0x40, 0x47, 255], _ => t.code }
 }
 /// Room between what's written and the sides, in points.
-fn side(w: f32) -> f32 { if w < 600.0 { 18.0 } else { 30.0 } }
+pub fn side(w: f32) -> f32 { if w < 600.0 { 18.0 } else { 30.0 } }
 const TOP: f32 = 16.0;
 const END: f32 = 26.0;
 const BELOW: f32 = 30.0;
@@ -171,7 +171,8 @@ impl Flow {
 
     // ---------- Laying it out ----------
 
-    fn lay(&mut self, v: &mut View, t: &Turn, last: bool) -> bool {
+    fn lay(&mut self, v: &mut View, turns: &[Turn], i: usize) -> bool {
+        let (t, last) = (&turns[i], i + 1 == turns.len());
         let of = Some((t.age, v.busy && last, v.waits && last, self.epoch, last));
         let s = self.sheets.entry(t.key).or_default();
         if s.of == of { return false; }
@@ -197,6 +198,7 @@ impl Flow {
             let open = t.is_wide(part, sub);
             if open || self.folds.contains_key(&key) { want.push((key, open as u8 as f32, long * 0.85, false)); }
         }
+        let temp = t.made.as_ref().map_or(vec![], |m| crate::turns::passing(turns[..i].iter().filter_map(|t| t.made.as_ref()), m));
         // What it was before, also when it has to be laid out anew.
         let was: Vec<(u32, u32)> = s.chunks.iter().map(|c| (c.part, c.sub)).collect();
         let known = s.of.is_some();
@@ -207,7 +209,7 @@ impl Flow {
             let (new, old) = (want.iter().find(|w| w.0 == key).map(|w| w.1), folds.get(&key).map(|f| &f.0));
             new.or(old.map(|f| f.end())).is_some_and(|f| f > 0.0) || qingqi::design::motion() && old.is_some_and(|f| f.now() > 0.0)
         };
-        s.chunks = page::turn(&mut Way { plain: v.plain, p: v.p, k: v.k, w: self.of.as_ref().unwrap().w, look: v.look, tone: v.tone, set: v.set, pics: v.pics, figs: v.figs, dir: v.dir }, t, last, live, v.waits && last, shown, &old);
+        s.chunks = page::turn(&mut Way { plain: v.plain, p: v.p, k: v.k, w: self.of.as_ref().unwrap().w, look: v.look, tone: v.tone, set: v.set, pics: v.pics, figs: v.figs, dir: v.dir, temp: &temp }, t, last, live, v.waits && last, shown, &old);
         s.of = of;
         for (key, to, long, new) in want { let f = self.folds.entry(key).or_insert_with(|| (Bend::new(if new { to } else { 0.0 }, long), false)); if f.0.end() != to { f.0.lasts(long); f.0.go(to); f.1 = self.stick; } }
         // What comes while someone looks on comes gently.
@@ -302,7 +304,7 @@ impl Flow {
             let (mut y, mut same) = (top, true);
             for (i, t) in turns.iter().enumerate() {
                 if y + hs[i] >= from - view * 0.3 && y <= from.max(most * self.stick as u8 as f32) + view * 1.3 || i + 1 == n {
-                    self.lay(v, t, i + 1 == n);
+                    self.lay(v, turns, i);
                     let h = self.high(t.key, k);
                     self.sheets.get_mut(&t.key).unwrap().h = h;
                     if (h - hs[i]).abs() > 0.01 { hs[i] = h; same = false; }
@@ -316,7 +318,7 @@ impl Flow {
         for (i, t) in turns.iter().enumerate().rev() {
             if self.sheets.get(&t.key).is_some_and(|s| s.of.is_some_and(|o| o.3 == self.epoch)) { continue; }
             if now.elapsed() > SPARE { sooner(&mut next, Duration::ZERO); break; }
-            self.lay(v, t, i + 1 == n);
+            self.lay(v, turns, i);
             let h = self.high(t.key, k);
             let s = self.sheets.get_mut(&t.key).unwrap();
             (s.h, s.chunks) = (h, vec![]);
@@ -498,7 +500,9 @@ impl Flow {
             for (j, h) in s.chunk.hits.iter().enumerate() {
                 let lit = lit == Some(j);
                 if lit && h.over[3] > 0 && h.sign.is_none() { v.p.rect(on(h.at), h.round, h.over); }
-                if h.shy && over.is_none() { continue; }
+                // In a list, only the row under the pointer has its button.
+                let near = |y: f32| !matches!(h.act, Act::Place(_)) || { let r = on(h.at); y >= r[1] - 4.0 * k && y < r[1] + r[3] + 4.0 * k };
+                if h.shy && !over.is_some_and(|o| near(o.1)) { continue; }
                 if let Some((sign, at, usual, over)) = &h.sign && let Some(c) = if lit { Some(*over) } else { *usual } { let i = v.signs.get(*sign, at[2].round() as u32); v.p.picture(&i, on(*at), c); }
             }
             if s.shown < 1.0 { for q in &mut v.p.quads[quads..] { q.color[3] = (q.color[3] as f32 * s.shown.powf(0.8)) as u8; } }
@@ -677,7 +681,7 @@ impl Flow {
         let Some((a, b)) = self.sel.and_then(|(a, b)| Some((order(a)?, order(b)?))).map(|(a, b)| (a.min(b), a.max(b))) else { return String::new() };
         let mut out = String::new();
         for (i, t) in turns.iter().enumerate().take(b.0 + 1).skip(a.0) {
-            self.lay(v, t, i + 1 == turns.len());
+            self.lay(v, turns, i);
             let mut c: Vec<&Rc<Chunk>> = self.sheets[&t.key].chunks.iter().filter(|c| self.open(t.key, c) * self.within(t.key, c) > 0.0).collect();
             c.sort_by_key(|c| c.part);
             for c in c { c.copy(|ord, len| within(Some((a, b)), i, ord, len), &mut out); }

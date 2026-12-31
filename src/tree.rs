@@ -151,17 +151,18 @@ impl App {
                 let doing = if j.agent { if j.goes == Goes::Done { String::new() } else { first(&j.said) } } else if runs { let c = first(&j.command); if c == title { String::new() } else { c } } else if j.goes == Goes::Done { String::new() } else { j.said.split(crate::say::SEP).skip(j.said.contains(crate::say::SEP) as usize).collect::<Vec<_>>().join(crate::say::SEP) };
                 let tokens = w >= 320.0 && j.tokens > 0;
                 // It isn't begun where there's no room for a word of it.
-                let room = w - inner - 41.0 - 12.0 - 26.0 - if tokens { TIME + TOKENS } else { 30.0 } - if *more > 0 { 24.0 } else { 0.0 };
+                let room = w - inner - 41.0 - 12.0 - 26.0 - if tokens { TIME + TOKENS } else { 30.0 } - if *more > 0 { 14.0 + about(&tr!("{} 个", more), l.t4) } else { 0.0 };
                 if about(&title, l.t3) > room { e = e.hint(title.clone()); }
                 let mut name = row().pl(8.0).grow(1.0).gap(8.0).center_y();
                 if x.deep > most { name = name.child(self.small(format!("{}›", x.deep), t.faint)); }
                 name = name.child(text(title.clone(), l.t3, if j.goes == Goes::Done { t.dim } else { t.ink }).cut(Cut::End));
                 if !doing.is_empty() && room - about(&title, l.t3) - 8.0 >= about(&doing, l.t4).min(64.0) { let d = text(doing, l.t4, t.dim).cut(Cut::End); name = name.child(if !j.agent && runs { d.mono() } else { d }); }
-                e = e.child(name).children((*more > 0).then(|| row().pl(6.0).child(self.small(format!("+{more}"), t.dim)))).child(el::el().w(8.0));
+                e = e.child(name).children((*more > 0).then(|| row().pl(6.0).child(self.small(tr!("{} 个", more), t.dim)))).child(el::el().w(8.0));
                 let cell = |w: f32, s: String| row().w(w).h(HIGH).center_y().child(el::el().grow(1.0)).child(self.small(s, t.dim));
                 if tokens { e = e.child(cell(TOKENS, crate::say::count(j.tokens))); }
                 let secs = if runs { ((crate::talk::now() as i64 - j.since).max(0) / 1000) as u64 } else { j.took / 1000 };
-                let time = crate::say::clock(secs);
+                // Less than a second is no time.
+                let time = if secs > 0 { crate::say::clock(secs) } else { String::new() };
                 e = e.child(if tokens { cell(TIME, time) } else { row().h(HIGH).center_y().child(self.small(time, t.dim)) });
                 let hot = [&key, &fold, &stop].iter().any(|k| **k == self.hot);
                 let waits = [tr("排队中"), tr("定时继续"), tr("等待回复")].iter().position(|w| j.said.starts_with(w));
@@ -170,8 +171,6 @@ impl App {
                     Goes::Runs if j.agent && waits == Some(2) => self.sign(Sign::Star, 14.0, t.warn),
                     Goes::Runs if j.agent && waits.is_some() => self.sign(Sign::Clock, 14.0, t.dim),
                     Goes::Runs if j.agent && !j.works => self.sign(Sign::Pause, 14.0, t.dim),
-                    // It only waits for what's below it, and that turns.
-                    Goes::Runs if j.agent && j.said.is_empty() => el::el(),
                     Goes::Runs => self.spin(14.0),
                     Goes::Done => self.sign(Sign::Tick, 14.0, t.faint), Goes::Failed => self.sign(Sign::Close, 13.0, t.bad), Goes::Stopped => self.sign(Sign::No, 13.0, t.dim),
                 }))
@@ -180,7 +179,7 @@ impl App {
             let What::Task { job: j, .. } = &x.what else { return e };
             if j.agent || self.panel.open.as_ref() != Some(&j.id) { return e; }
             let inner = at(deep + 1) + 9.0;
-            let mut c = col().w_full().child(e).child(row().w_full().pl(inner).pb(6.0).child(self.output(s, j, w - inner - 4.0)));
+            let mut c = col().w_full().child(e).child(row().w_full().pl(inner).pt(4.0).pb(6.0).child(self.output(s, j, w - inner - 4.0)));
             for i in 1..=deep { if go & 1 << i != 0 { c = c.child(el::el().pin(Some(at(i)), Some(HIGH), None, Some(0.0)).w(1.0).fill(rail)); } }
             c
         })

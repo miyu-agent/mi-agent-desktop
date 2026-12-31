@@ -107,7 +107,8 @@ pub fn time(s: &str) -> i64 {
     days * 86400 + h * 3600 + i * 60 + e
 }
 pub fn unix() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64) }
-fn title(s: &str) -> String { s.trim().lines().next().unwrap_or_default().chars().take(60).collect() }
+/// What it will be called until LiteMiyu says so: the beginning of what was said, as long as there.
+fn title(s: &str) -> String { let l = s.trim().lines().next().unwrap_or_default(); match l.char_indices().nth(50) { Some((n, _)) => format!("{}…", l[..n].trim_end()), None => l.into() } }
 
 impl Desk {
     pub fn get(&self, id: &str) -> Option<&Session> { self.sessions.iter().find(|s| s.id == id) }

@@ -16,7 +16,7 @@ use crate::look::a;
 use crate::panel::about;
 use crate::search::{Hit, Search};
 use crate::signs::Sign;
-use crate::view::{El, midnight, named, when};
+use crate::view::{El, midnight, when};
 use crate::words::tr;
 
 /// How high one of the list is, and so many are there before something is looked for.
@@ -127,18 +127,18 @@ impl App {
         let from = ((self.hunt.scroll.at / ROW) as usize).min(v.len());
         let to = (from + (room / ROW) as usize + 2).min(v.len());
         let rows = v[from..to].iter().enumerate().map(|(i, s)| {
-            let title = named(&s.title);
+            let title = self.titled(s);
             let hit = self.hunt.hit(&s.id).filter(|_| !q.is_empty());
             let dir = || text(short(&s.dir), l.t4, t.dim).cut(Cut::Path);
             row().key(format!("h-{}", from + i)).label(&*title).w_full().h(ROW).px(12.0).gap(12.0).radius(l.r10).center_y().hover(t.over).on_press(Do::Found(s.id.clone()))
                 .child(col().grow(1.0).gap(1.0).child(row().w_full().gap(10.0).center_y().child(self.t(&*title, t.ink)).children(hit.filter(|_| w - 150.0 - about(&title, l.t3) > 80.0).map(|_| row().grow(1.0).child(text(short(&s.dir), l.t4, t.faint).cut(Cut::Path)))))
                     .child(match hit { Some(h) => self.hunt_line(h), None => row().w_full().child(dir()) }))
-                .children(hit.filter(|h| h.more > 0).map(|h| self.small(tr!("另有 {} 条", h.more), t.faint))).child(self.small(when(s.at, day, year), t.faint))
+                .children(hit.filter(|h| h.more > 0).map(|h| self.small(tr!("另有 {} 处", h.more), t.faint))).child(self.small(when(s.at, day, year), t.faint))
         });
         let on = (from..to).contains(&self.hunt.at).then(|| format!("h-{}", self.hunt.at));
         let list = col().key("hunt-list").w_full().h(room.min(v.len() as f32 * ROW + 12.0)).px(6.0).py(6.0).scroll(self.hunt.scroll.at).child(mark("hunt", on.as_deref(), l.r10, t.pick)).child(el::el().h(from as f32 * ROW).w_full()).children(rows).child(el::el().h((v.len() - to) as f32 * ROW).w_full());
         let empty = v.is_empty().then(|| row().w_full().h(72.0).center().child(self.t(if self.hunt.search.busy || !self.desk.listed { tr("正在查找") } else if q.is_empty() { tr("还没有会话") } else { tr("没有找到") }, t.dim)));
-        let e = col().key("hunt").w(w).radius(l.r16).fill(t.menu).border(t.edge).shadow(40.0).on_press(Do::Nothing)
+        let e = col().key("hunt").w(w).radius(l.r16).fill(t.menu).border(t.edge).shadow(t.lift(40.0)).on_press(Do::Nothing)
             .child(row().w_full().h(self.hunt_head() - 1.0).px(16.0).gap(10.0).center_y().key("hunt-find").on_press(Do::Find).child(self.sign(Sign::Find, 16.0, t.dim)).child(field(&self.hunt.find, tr("搜索会话的标题、目录和说过的话"), l.t3, t.ink, t.faint, t.select).key("hunt-text").grow(1.0)).children((self.hunt.search.busy && !v.is_empty()).then(|| self.spin(14.0))))
             .child(el::el().w_full().h(1.0).fill(t.edge));
         let e = if let Some(m) = empty { e.child(m) } else { e.child(list) };

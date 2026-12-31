@@ -44,7 +44,8 @@ pub fn about(s: &str, size: f32) -> f32 { s.chars().map(|c| if c.is_ascii() { si
 impl App {
     /// How wide it is beside the conversation.
     pub fn panel_wide(&self) -> f32 { self.keep.wide.1.map_or(self.look.n.panel, f32::from).max(LEAST.1).min(if self.fits() { self.spare() } else { (self.size().0 - 48.0).max(200.0) }).round() }
-    pub fn panel(&self, w: f32, h: f32) -> El {
+    /// `over` is how far it is from the edges of the window: what's in it is as far down as it would be without that.
+    pub fn panel(&self, w: f32, h: f32, over: f32) -> El {
         let (l, t, n) = (&self.look, &self.tone, &self.panel);
         // How many there are is said where that's of use.
         let many = |of: Tab| match of { Tab::Tasks => self.desk.root().map_or(0, |s| s.at_work() as usize), Tab::Git => self.git.repo().map_or(0, |r| r.staged.len() + r.torn.len() + r.files.len()), _ => 0 };
@@ -60,8 +61,9 @@ impl App {
             let ink = if on { t.ink } else { t.dim };
             row().key(*key).label(word).hint(hint).h(l.h32).px(7.0).center_y().radius(round).hover(t.over).on_press(Do::Tab(*of)).child(self.sign(*sign, 16.0, ink)).children((all || on).then(|| row().pl(6.0).child(self.t(word, ink)))).children(n.map(|n| row().pl(5.0).child(self.small(n, if on { t.dim } else { t.faint }))))
         }));
-        let head = row().w_full().h(HEAD).pl(12.0).pr(8.0).center_y().child(tabs).child(el::el().grow(1.0)).child(self.button(Sign::Aside, l.h38, l.r12, 17.0, "panel-shut", tr("收起右栏（Ctrl+Shift+B）"), Do::Panel));
-        let e = col().w(w).h(h).key("panel").on_press(Do::Nothing).child(head);
+        let head = row().w_full().h(HEAD - 2.0 * over).pl(12.0).pr(8.0).center_y().child(tabs).child(el::el().grow(1.0)).child(self.button(Sign::Aside, l.h38, l.r12, 17.0, "panel-shut", tr("收起右栏（Ctrl+Shift+B）"), Do::Panel));
+        let e = col().w(w).h(h).key("panel").on_press(Do::Nothing).child(head).child(el::el().h(over));
+        let h = h + over;
         match n.tab { Tab::Git => e.child(self.changes(w, h - HEAD)), Tab::Tasks => e.child(self.tasks(w)), Tab::Context => e.child(self.context(w)), Tab::File => self.leaf(e, w, h), Tab::Web => e.child(self.web_page(w)) }
     }
     /// All of a command, and the end of what it wrote.

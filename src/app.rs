@@ -522,8 +522,8 @@ impl App {
         self.menu = (!rows.is_empty()).then(|| Menu::new(self.menus, from, at, side, rows));
         self.hint.enough();
     }
-    /// A menu above or below the button with this key.
-    pub fn drop(&mut self, key: &str, side: Side, rows: Vec<Row>) { if let Some(r) = self.rect(key) { self.pop(menu::From::Button(key.into()), [r[0], r[1] - 6.0, r[2], r[3] + 12.0], side, rows); } }
+    /// A menu above or below the button with this key. One of the field's, or of what's under it, is above all of that.
+    pub fn drop(&mut self, key: &str, side: Side, rows: Vec<Row>) { if let Some(r) = self.rect(key) { let top = self.rect("box").map(|b| b[1]).filter(|t| side == Side::Above && *t < r[1]).unwrap_or(r[1]); self.pop(menu::From::Button(key.into()), [r[0], top - 6.0, r[2], r[1] + r[3] - top + 12.0], side, rows); } }
     fn models(&mut self) {
         let Some(s) = self.desk.current().or(self.desk.fresh.as_deref().and_then(|f| self.desk.get(f))) else { return };
         let (rows, foot, long) = (menu::models(&s.model, ""), menu::efforts(&s.effort), menu::is_long(&s.model));

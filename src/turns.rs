@@ -321,8 +321,22 @@ pub fn sum(v: &[&Made], stores: &Path) -> Left {
     (out.made.items, out.made.each) = all.into_iter().unzip();
     out
 }
+/// Which files of a turn are only gone because turns before it had made them: work that was cleared away, by their numbers. One that was there before all of them isn't such a file.
+pub fn passing<'a>(before: impl Iterator<Item = &'a Made>, m: &Made) -> Vec<usize> {
+    let gone = |i: &Item| i.size.is_none() && i.change.as_ref().is_some_and(|c| c.how == How::Gone);
+    if !m.items.iter().any(gone) { return vec![]; }
+    // Whether each of them began here, by its name.
+    let mut own: HashMap<PathBuf, bool> = HashMap::new();
+    for i in before.flat_map(|b| &b.items) {
+        let Some(c) = &i.change else { own.entry(i.path.clone()).or_insert(false); continue };
+        let was = c.was.as_ref().filter(|_| c.how == How::Moved).and_then(|w| Some(i.path.ancestors().nth(Path::new(&c.path).components().count())?.join(w)));
+        let new = match was { Some(w) => *own.entry(w).or_insert(false), None => c.how == How::New };
+        own.entry(i.path.clone()).or_insert(new);
+    }
+    m.items.iter().enumerate().filter(|(_, i)| gone(i) && own.get(&i.path) == Some(&true)).map(|i| i.0).collect()
+}
 /// Folder by folder, and in each as people would sort: 2 comes before 10.
-fn in_order(a: &Path, b: &Path) -> std::cmp::Ordering {
+pub fn in_order(a: &Path, b: &Path) -> std::cmp::Ordering {
     let key = |p: &Path| {
         let name = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
         let mut v: Vec<(String, Option<u64>)> = vec![(String::new(), None)];
@@ -509,6 +523,16 @@ mod tests {
         sh(&b.dir, "rm six d2");
         let (left, gone, _) = b.left(&[&one, &two, &three, &four, &six]);
         assert!(!left.contains("six") && !left.contains("d2") && gone.contains("six") && gone.contains("d2"), "{left} | {gone}");
+    }
+    #[test]
+    fn what_was_only_there_for_a_while_is_told_from_the_rest() {
+        let made = |v: &[(&str, How, &str)]| Made { items: v.iter().map(|(p, how, was)| Item { path: Path::new("/w").join(p), size: (*how != How::Gone).then_some(1), change: Some(File { path: (*p).into(), was: Some(was.to_string()).filter(|w| !w.is_empty()), how: *how, fresh: false, lines: None }) }).collect(), ..Made::default() };
+        let one = made(&[("a/new", How::New, ""), ("old", How::Changed, ""), ("b/x", How::New, "")]);
+        let two = made(&[("b/y", How::Moved, "b/x"), ("mine", How::Gone, ""), ("moved", How::Moved, "was")]);
+        let back = made(&[("mine", How::New, "")]);
+        let last = made(&[("a/new", How::Gone, ""), ("b/y", How::Gone, ""), ("keeps", How::New, ""), ("mine", How::Gone, ""), ("moved", How::Gone, ""), ("old", How::Gone, ""), ("other", How::Gone, "")]);
+        assert_eq!(passing([&one, &two, &back].into_iter(), &last), [0, 1]);
+        assert!(passing([].into_iter(), &last).is_empty() && passing([&one].into_iter(), &back).is_empty());
     }
     #[test]
     fn files_are_in_order() {

@@ -120,8 +120,13 @@ pub struct Past { pub whence: Whence, pub made: Arc<Made>, gone: Vec<String>, di
 #[derive(Clone, PartialEq, Debug)]
 struct Dir { name: String, files: Range<usize> }
 impl Past {
-    fn of(v: &[&Made], whence: Whence, dir: &Path) -> Past {
-        let Left { made, gone, vague } = turns::sum(v, &turns::stores());
+    /// `v` is what's put together, and `before` what the turns before that did.
+    fn of(v: &[&Made], before: &[&Made], whence: Whence, dir: &Path) -> Past {
+        let Left { mut made, mut gone, vague } = turns::sum(v, &turns::stores());
+        // What an earlier turn had made and this one has cleared away came and went as well.
+        let temp = turns::passing(before.iter().copied(), &made);
+        for i in temp.into_iter().rev() { gone.push(made.items.remove(i).path); if i < made.each.len() { made.each.remove(i); } }
+        gone.sort_by(|a, b| turns::in_order(a, b));
         let gone = gone.iter().map(|g| g.strip_prefix(dir).map_or_else(|_| short(&g.to_string_lossy()), |g| g.to_string_lossy().into_owned())).collect();
         Past { dirs: folders(&made, dir), made: Arc::new(made), whence, gone, vague }
     }
@@ -141,6 +146,13 @@ fn folders(m: &Made, dir: &Path) -> Vec<Dir> {
     v.sort_by(|a, b| (a.0, &a.1.name).cmp(&(b.0, &b.1.name)));
     v.into_iter().map(|d| d.1).collect()
 }
+/// The files in the order they have in the list, by their numbers.
+pub fn order(m: &Made, dir: &Path) -> Vec<usize> {
+    let mut v: Vec<usize> = (0..m.items.len()).collect();
+    let of = |i: usize| { let f = &m.items[i]; let d = f.path.parent().unwrap_or(Path::new("/")); let (far, name) = d.strip_prefix(dir).map_or((true, d), |d| (false, d)); (far, name, f.size.is_some() && among(&f.path, PICTURES)) };
+    v.sort_by(|a, b| of(*a).cmp(&of(*b)).then_with(|| turns::in_order(&m.items[*a].path, &m.items[*b].path)));
+    v
+}
 fn matched_in(session: &str, goes: bool) -> (Vec<Done>, Option<i64>, String) {
     let mut told = outline(session).unwrap_or_default();
     // One that still goes on isn't missed.
@@ -149,14 +161,15 @@ fn matched_in(session: &str, goes: bool) -> (Vec<Done>, Option<i64>, String) {
     let (v, lost) = matched(told, turns::kept(session));
     (v, last, lost)
 }
+fn mades(v: &[Done]) -> Vec<&Made> { v.iter().map(|d| &d.made).collect() }
 /// What the last turn of a session has changed, and what all of them have, and what's to be said of those that nothing is known of. There's nothing in it if none of them changed files.
 pub fn past(whence: Whence, goes: bool, dir: &Path) -> (Vec<Past>, String) {
     let (v, last, lost) = matched_in(&whence.session, goes);
     if v.is_empty() { return (vec![], lost); }
-    let of = |v: &[&Done], w: Whence| Past::of(&v.iter().map(|d| &d.made).collect::<Vec<_>>(), w, dir);
-    let one = v.last().filter(|d| Some(d.turn) == last);
-    let all = of(&v.iter().collect::<Vec<_>>(), whence.clone());
-    (vec![one.map_or_else(|| of(&[], whence.clone()), |d| of(&[d], Whence { turn: Some(d.turn), begun: d.at, ..whence.clone() })), all], lost)
+    let of = |v: &[Done], before: &[Done], w: Whence| Past::of(&mades(v), &mades(before), w, dir);
+    let one = v.split_last().filter(|d| Some(d.0.turn) == last);
+    let all = of(&v, &[], whence.clone());
+    (vec![one.map_or_else(|| of(&[], &[], whence.clone()), |(d, before)| of(std::slice::from_ref(d), before, Whence { turn: Some(d.turn), begun: d.at, ..whence.clone() })), all], lost)
 }
 fn matched(told: Vec<Told>, mut kept: std::collections::HashMap<i64, (f64, Made)>) -> (Vec<Done>, String) {
     let (mut out, mut lost) = (vec![], vec![]);
@@ -294,15 +307,15 @@ impl Line<'_> {
     }
     fn high(&self, l: &Look) -> f32 { if matches!(self, Line::Pics(..)) { (PIC + l.t4 * 1.5 + 2.0 + GAP).round() } else { HIGH } }
 }
-/// How wide a number with a sign before it is at most.
+/// How wide a number with a sign before it is at most, and how wide two of them are beside each other.
 fn digits(n: u32, size: f32) -> f32 { ((n.checked_ilog10().unwrap_or(0) + 2) as f32 * size * 0.66).ceil() + 2.0 }
-/// How much room numbers need in all rows, so that they stand below each other.
-struct Cols { plus: f32, less: f32, all: f32 }
+fn wide((a, b): (u32, u32), size: f32) -> f32 { [a, b].iter().filter(|n| **n > 0).map(|n| digits(*n, size) + 6.0).sum::<f32>() - 6.0 }
 
 impl App {
     /// How many lines are new and gone.
     fn plus(&self, l: Option<(u32, u32)>) -> Vec<El> { let t = &self.tone; let (p, m) = l.unwrap_or_default(); [(p, format!("+{p}"), t.ok), (m, format!("−{m}"), t.bad)].into_iter().filter(|n| n.0 > 0).map(|(_, s, c)| self.small(s, c)).collect() }
-    fn ways(&self, v: [(&str, &str, bool, Do); 2]) -> El { row().w_full().px(16.0).pb(10.0).child(self.either(v)) }
+    /// It's in line with what's below it, and as far from that as from what's above.
+    fn ways(&self, w: f32, v: [(&str, &str, bool, Do); 2]) -> El { row().w_full().px(crate::flow::side(w)).pt(12.0).child(self.either(v)) }
     /// Beside each other, with what's chosen marked. One that does nothing isn't there to be chosen.
     fn either(&self, v: [(&str, &str, bool, Do); 2]) -> El {
         let (l, t) = (&self.look, &self.tone);
@@ -321,20 +334,21 @@ impl App {
         let back = !n.was.is_empty() || n.from.is_some();
         let bar = row().w_full().h(46.0).pl(if back || !n.next.is_empty() { 8.0 } else { 18.0 }).pr(8.0).gap(2.0).center_y().children(back.then(|| b(Sign::Left, "leaf-back", tr("返回（Alt+←）"), Do::Back)))
             .children((!n.next.is_empty()).then(|| b(Sign::Right, "leaf-next", tr("前进（Alt+→）"), Do::Forth)))
-            .child(col().grow(1.0).pl(if back { 4.0 } else { 0.0 }).child(row().w_full().gap(7.0).center_y().children(f.file.as_ref().map(|p| self.logo(&p.to_string_lossy(), 15.0))).child(text(f.name.as_str(), l.t3, t.ink).cut(Cut::Middle)).children(self.plus(f.lines)))
-                .children((!about.is_empty()).then(|| text(about, l.t4, t.dim).cut(if matches!(f.go, Go::File { .. }) { Cut::Path } else { Cut::End }))))
+            .child(col().grow(1.0).pl(if back { 4.0 } else { 0.0 }).pr(8.0).child(row().w_full().gap(7.0).center_y().children(f.file.as_ref().map(|p| self.logo(&p.to_string_lossy(), 15.0))).child(text(f.name.as_str(), l.t3, t.ink).cut(Cut::Middle)).children(self.plus(f.lines)))
+                .children((!about.is_empty()).then(|| row().w_full().pl(if f.file.is_some() { 22.0 } else { 0.0 }).child(text(about, l.t4, t.dim).cut(if matches!(f.go, Go::File { .. }) { Cut::Path } else { Cut::End })))))
             .children(f.file.as_ref().map(|p| b(Sign::Out, "leaf-out", tr("用默认程序打开"), Do::Outside(p.clone()))))
             .children(f.file.as_ref().and_then(|p| p.parent()).map(|d| b(Sign::Dir, "leaf-dir", tr("打开所在目录"), Do::Outside(d.into()))))
-            .child(b(Sign::Close, "leaf-shut", tr("关闭"), Do::Shut));
+            // Where the way back is the way out, one of them is enough.
+            .children((!back || !n.was.is_empty()).then(|| b(Sign::Close, "leaf-shut", tr("关闭"), Do::Shut)));
         // Both ways to look at it, if there's something to be seen in each, or how far it goes.
         let ways = match &f.go {
-            Go::File { of: Some((m, i, _)), .. } if m.items[*i].change.as_ref().is_some_and(crate::sides::One::shows) => Some(self.ways([("way-diff", tr("差异"), false, Do::Flip), ("way-file", tr("内容"), true, Do::Flip)])),
-            Go::Turn { made, one: Some(i), .. } if made.items[*i].size.is_some() && !among(&made.items[*i].path, OUTSIDE) => Some(self.ways([("way-diff", tr("差异"), true, Do::Flip), ("way-file", tr("内容"), false, Do::Flip)])),
-            Go::Turn { one: None, whence, .. } if !whence.session.is_empty() => Some(self.ways([("way-turn", tr("这一轮"), true, Do::Flip), ("way-all", tr("整个会话"), false, Do::Flip)])),
-            Go::Session { turn: Some(_), .. } => Some(self.ways([("way-turn", tr("这一轮"), false, Do::Flip), ("way-all", tr("整个会话"), true, Do::Flip)])),
+            Go::File { of: Some((m, i, _)), .. } if m.items[*i].change.as_ref().is_some_and(crate::sides::One::shows) => Some(self.ways(w, [("way-diff", tr("差异"), false, Do::Flip), ("way-file", tr("内容"), true, Do::Flip)])),
+            Go::Turn { made, one: Some(i), .. } if made.items[*i].size.is_some() && !among(&made.items[*i].path, OUTSIDE) => Some(self.ways(w, [("way-diff", tr("差异"), true, Do::Flip), ("way-file", tr("内容"), false, Do::Flip)])),
+            Go::Turn { one: None, whence, .. } if !whence.session.is_empty() => Some(self.ways(w, [("way-turn", tr("这一轮"), true, Do::Flip), ("way-all", tr("整个会话"), false, Do::Flip)])),
+            Go::Session { turn: Some(_), .. } => Some(self.ways(w, [("way-turn", tr("这一轮"), false, Do::Flip), ("way-all", tr("整个会话"), true, Do::Flip)])),
             _ => None,
         };
-        let low = ways.is_some() as u8 as f32 * (l.h32 + 10.0);
+        let low = ways.is_some() as u8 as f32 * (l.h32 + 12.0);
         let e = e.child(bar).children(ways);
         match &f.holds {
             Holds::Text(_) => e.child(el::el().key("leaf").w_full().grow(1.0)),
@@ -368,7 +382,7 @@ impl App {
         let (mut above, mut below, mut rows) = (0.0, 0.0, vec![]);
         for x in &v {
             let high = x.high(&self.look);
-            if above + below + high < at && rows.is_empty() { above += high; } else if above + rows.len() as f32 * HIGH > at + room { below += high; } else { rows.push(self.shelf_row(of, p, x, &c, w - 16.0).h(high)); }
+            if above + below + high < at && rows.is_empty() { above += high; } else if above + rows.len() as f32 * HIGH > at + room { below += high; } else { rows.push(self.shelf_row(of, p, x, c, w - 16.0).h(high)); }
         }
         let mut s = col().w_full().grow(1.0).key("shelf").px(8.0).scroll(at);
         if p.made.is_empty() { s = s.child(self.nothing(tr("改过的文件都变回了原来的样子"), None)); }
@@ -381,36 +395,33 @@ impl App {
         let (one, all, whole) = (tr("最近一轮"), tr("整个会话"), tr("看全部差异"));
         let either = self.either([("past-last", one, of == TURNS, if none { Do::Nothing } else { Do::Span(TURNS) }), ("past-all", all, of == ALL, Do::Span(ALL))]);
         let (n, lines) = (tr!("{} 个文件", p.made.items.len()), p.made.lines().filter(|_| !p.vague));
-        // What there's room for: how many lines come before how many files, and a sign says as much as words.
-        let mut room = w - 16.0 - 8.0 - (about(one, l.t4) + about(all, l.t4) + 44.0) - 30.0 - 10.0;
+        // What there's room for: how many lines come before how many files.
+        let see = tr("看差异");
+        let about = |s: &str| s.chars().map(|c| if c.is_ascii() { l.t4 * 0.52 } else { l.t4 }).sum::<f32>();
+        let mut room = w - 32.0 - (about(one) + about(all) + 44.0) - (about(see) + 16.0) - 10.0;
         let mut fits = |s: f32| { let on = room >= s; if on { room -= s; } on };
-        let lines = self.plus(lines.filter(|n| fits([n.0, n.1].iter().filter(|n| **n > 0).map(|n| digits(*n, l.t4) + 8.0).sum())));
-        let n = fits(about(&n, l.t4) + 10.0).then(|| self.small(n, t.dim));
-        let said = fits(about(whole, l.t4) + 22.0);
+        let lines = lines.filter(|n| *n != (0, 0) && fits(wide(*n, l.t4) + 6.0)).map(|n| self.counted(Some(n), 0.0));
+        let n = fits(about(&n) + 10.0).then(|| self.small(n, t.dim));
         let act = if of == ALL { Do::Every } else { Do::Past(of, None) };
-        let see = if said { row().key("see-all").label(whole).h(30.0).px(8.0).gap(6.0).radius(l.r6).center_y().hover(t.over).on_press(act).child(self.sign(Sign::Diff, 15.0, t.dim)).child(self.small(whole, t.dim)) } else { self.button(Sign::Diff, 30.0, l.r6, 15.0, "see-all", whole, act) };
-        row().w_full().pl(16.0).pr(8.0).gap(8.0).center_y().child(either).child(el::el().grow(1.0)).children(n).children(lines).children((!p.made.is_empty()).then_some(see))
+        let see = row().key("see-all").label(whole).hint(whole).h(28.0).px(8.0).radius(l.r6).center_y().hover(t.over).on_press(act).child(self.small(see, t.dim));
+        // The numbers end where those below do.
+        row().w_full().pl(16.0).pr(if lines.is_some() { 16.0 } else { 8.0 }).gap(6.0).center_y().child(either).child(el::el().grow(1.0)).children(n).children((!p.made.is_empty()).then_some(see)).children(lines)
     }
-    fn cols(&self, p: &Past) -> Cols {
+    /// How much room numbers need in all rows.
+    fn cols(&self, p: &Past) -> f32 {
         let size = self.look.t4;
-        let mut c = Cols { plus: 0.0, less: 0.0, all: 0.0 };
+        let mut c = 0f32;
         for i in p.made.items.iter().enumerate().filter(|i| !p.is_seen(i.0)).map(|i| i.1) {
             match i.change.as_ref().and_then(|c| c.lines) {
-                Some((a, b)) => { if a > 0 { c.plus = c.plus.max(digits(a, size)); } if b > 0 { c.less = c.less.max(digits(b, size)); } }
-                None => if let Some(n) = i.size { c.all = c.all.max(about(&crate::paths::size(n), size) * 1.1 + 2.0); },
+                Some(n) => c = c.max(wide(n, size)),
+                None => if let Some(n) = i.size { c = c.max(about(&crate::paths::size(n), size) * 1.1 + 2.0); },
             }
         }
-        c.all = c.all.max(c.plus + c.less);
         c
     }
-    /// New and gone lines, each below those of the row before.
-    fn counted(&self, n: Option<(u32, u32)>, c: &Cols) -> El {
-        let t = &self.tone;
-        let cell = |w: f32, s: String, ink| row().w(w).child(el::el().grow(1.0)).child(self.small(s, ink));
-        let (a, b) = n.unwrap_or_default();
-        row().w(c.all).child(el::el().grow(1.0)).children((c.plus > 0.0).then(|| cell(c.plus, if a > 0 { format!("+{a}") } else { String::new() }, t.ok))).children((c.less > 0.0).then(|| cell(c.less, if b > 0 { format!("−{b}") } else { String::new() }, t.bad)))
-    }
-    fn shelf_row(&self, of: usize, p: &Past, x: &Line, c: &Cols, w: f32) -> El {
+    /// New and gone lines, which end where those of the row before do.
+    fn counted(&self, n: Option<(u32, u32)>, room: f32) -> El { let e = row().gap(6.0).children(self.plus(n)); if room > 0.0 { row().w(room).child(el::el().grow(1.0)).child(e) } else { e } }
+    fn shelf_row(&self, of: usize, p: &Past, x: &Line, c: f32, w: f32) -> El {
         let (l, t) = (&self.look, &self.tone);
         let at = |k: &str, e: El| if self.focus == Focus::Shelf && self.panel.at.as_deref() == Some(k) { e.border(t.accent) } else { e };
         if let Line::Pics(v, deep) = x { return self.tiles(of, p, v, *deep, w, &at); }
@@ -434,11 +445,13 @@ impl App {
                 // What it was called is only said as far as it was another name, or in another folder.
                 let was = change.filter(|c| c.how == How::Moved).and_then(|c| c.was.as_deref()).map(|w| { let (a, b) = (Path::new(w), Path::new(&change.unwrap().path)); if a.parent() == b.parent() { name(a) } else { w.to_owned() } });
                 let mut said = row().pl(8.0).pr(10.0).grow(1.0).gap(8.0).center_y().child(text(&*n, l.t3, ink).cut(Cut::Middle));
-                if let Some(w) = &was { said = said.child(text(format!("← {w}"), l.t4, t.dim).cut(Cut::Path)); }
+                // Where there's no room for it, the pointer has it said.
+                if let Some(o) = &was && w <= 300.0 { e = e.hint(format!("← {o}")); }
+                if let Some(w) = was.as_ref().filter(|_| w > 300.0) { said = said.child(text(format!("← {w}"), l.t4, t.dim).cut(Cut::Path)); }
                 if !dir.is_empty() { said = said.child(text(*dir, l.t4, t.dim).cut(Cut::Path)); }
                 let word = change.map(|c| c.how).filter(|h| *h != How::Changed).map(How::word);
                 e = e.label(&*n).hover(t.over).on_press(Do::Past(of, Some(*i))).child(self.logo(&f.path.to_string_lossy(), 16.0)).child(said).children(word.filter(|_| w > 240.0).map(|w| self.small(w, t.dim))).child(el::el().w(10.0));
-                e.child(match (change.and_then(|c| c.lines), f.size) { (None, Some(n)) => row().w(c.all).child(el::el().grow(1.0)).child(self.small(crate::paths::size(n), t.dim)), (n, _) => self.counted(n, c) })
+                e.child(match (change.and_then(|c| c.lines), f.size) { (None, Some(n)) => row().w(c).child(el::el().grow(1.0)).child(self.small(crate::paths::size(n), t.dim)), (n, _) => self.counted(n, c) })
             }
         }
     }
@@ -552,6 +565,12 @@ mod tests {
         let p = of(&["/etc/a", "/etc/b", "/w/z", "/w/src/x", "/w/src/y", "/w/src/app/m"], &["t"]);
         assert_eq!(said(&p, &[]), ["  z", "v src", "  x", "  y", "v src/app", "  m", "v /etc", "  a", "  b", "> went"]);
         assert_eq!(said(&p, &["dir-src", "dir-/etc", TEMP]), ["  z", "> src", "v src/app", "  m", "> /etc", "v went", "- t"]);
+    }
+    #[test]
+    fn a_card_has_the_order_of_the_list() {
+        let v = ["/etc/a", "/w/src/app/m", "/w/src/9.png", "/w/src/x10", "/w/src/x2", "/w/z"];
+        let made = Made { items: v.iter().map(|p| turns::Item { path: p.into(), size: Some(1), change: None }).collect(), ..Made::default() };
+        assert_eq!(order(&made, Path::new("/w")), [5, 4, 3, 2, 1, 0]);
     }
     #[test]
     fn one_goes_back_the_way_one_came() {
