@@ -555,8 +555,8 @@ impl App {
         self.menu = (!rows.is_empty()).then(|| Menu::new(self.menus, from, at, side, rows));
         self.hint.enough();
     }
-    /// A menu above or below the button with this key. One of the field's, or of what's under it, is above all of that.
-    pub fn drop(&mut self, key: &str, side: Side, rows: Vec<Row>) { if let Some(r) = self.rect(key) { let top = self.rect("box").map(|b| b[1]).filter(|t| side == Side::Above && *t < r[1]).unwrap_or(r[1]); self.pop(menu::From::Button(key.into()), [r[0], top - 6.0, r[2], r[1] + r[3] - top + 12.0], side, rows); } }
+    /// A menu right above or below the button with this key. It may lie over the field.
+    pub fn drop(&mut self, key: &str, side: Side, rows: Vec<Row>) { if let Some(r) = self.rect(key) { self.pop(menu::From::Button(key.into()), [r[0], r[1] - 6.0, r[2], r[3] + 12.0], side, rows); } }
     fn models(&mut self) {
         let Some(s) = self.desk.current().or(self.desk.fresh.as_deref().and_then(|f| self.desk.get(f))) else { return };
         let (rows, foot, long) = (menu::models(&s.model, ""), menu::efforts(&s.effort), menu::is_long(&s.model));
@@ -2189,6 +2189,23 @@ mod tests {
         let mut n = Session::default(); (n.id, n.stage) = ("a".into(), Stage::Open); s.desk.sessions.push(n);
         to(&mut s, "a");
         assert_eq!(sees(&s), (Tab::File, None, 0, 0.0));
+    }
+    #[test]
+    fn a_menu_is_right_at_its_button() {
+        let (mut s, mut p) = (talks(), Painter::new("sans"));
+        let of = s.desk.get_mut("a").unwrap();
+        (of.dir, of.preset) = ("/home".into(), ("x".into(), "全部功能".into()));
+        (of.usage.used, of.usage.size) = (3000, 128000);
+        s.desk.presets = ["x", "y"].map(|id| crate::desk::Preset { id: id.into(), name: id.into() }).into();
+        let shape = s.shape(20.0);
+        s.base = s.frame(&mut p, &shape);
+        for (key, typed) in [("attach", ""), ("where", ""), ("preset", "/preset"), ("usage", "/status"), ("usage", "/context")] {
+            let r = s.rect(key).unwrap_or_else(|| panic!("{key}"));
+            s.menu = None;
+            if typed.is_empty() { s.drop(key, Side::Above, menu::attach(true)); } else { s.area.set(typed); s.send(); }
+            let m = s.menu.as_ref().unwrap();
+            assert_eq!((&m.from, m.side, m.at), (&menu::From::Button(key.into()), Side::Above, [r[0], r[1] - 6.0, r[2], r[3] + 12.0]), "{typed}");
+        }
     }
     #[test]
     fn the_window_is_held_by_its_top() {
