@@ -81,17 +81,17 @@ pub struct Recall { pub all: Vec<String>, pub at: usize, pub draft: String }
 /// How high what's chosen is below the list.
 pub const BELOW: f32 = 96.0;
 /// The list in which one of them is found.
-pub struct Picker { /** They're the messages of this session, and one is gone to. */ pub jump: bool, pub find: TextEdit, all: Vec<Said>, /** Those that fit, the newest last. */ pub rows: Vec<usize>, pub at: usize, pub scroll: Scroll, /** What's chosen is to be brought into sight. */ wanted: bool, /** Where it is, in points, and how high its list is. */ pub area: [f32; 4], pub list: f32 }
+pub struct Picker { /** They're the messages of this session, and one is gone to. */ pub jump: bool, pub find: TextEdit, all: Vec<Said>, /** Those that fit, the newest last. */ pub rows: Vec<usize>, pub at: usize, pub scroll: Scroll, /** What's chosen is to be brought into sight. */ wanted: bool, /** So often something else was looked for. */ pub turn: u32, /** Where it is, in points, and how high its list is. */ pub area: [f32; 4], pub list: f32 }
 impl Picker {
     /// `all` has the newest first.
-    pub fn new(jump: bool, all: Vec<Said>) -> Self { let mut p = Picker { jump, find: TextEdit::default(), all, rows: vec![], at: 0, scroll: Scroll::default(), wanted: true, area: [0.0; 4], list: 0.0 }; p.filter(); p }
+    pub fn new(jump: bool, all: Vec<Said>) -> Self { let mut p = Picker { turn: 0, jump, find: TextEdit::default(), all, rows: vec![], at: 0, scroll: Scroll::default(), wanted: true, area: [0.0; 4], list: 0.0 }; p.filter(); p }
     pub fn filter(&mut self) {
         let find = self.find.text.to_lowercase();
         let words: Vec<&str> = find.split_whitespace().collect();
         let fits = |s: &Said| { let mut n = s.text.len().min(1024); while !s.text.is_char_boundary(n) { n -= 1; } let t = s.text[..n].to_lowercase(); words.iter().all(|w| t.contains(w)) };
         self.rows = (0..self.all.len()).rev().filter(|i| fits(&self.all[*i])).collect();
         self.at = self.rows.len().saturating_sub(1);
-        self.wanted = true;
+        (self.wanted, self.turn) = (true, self.turn.wrapping_add(1));
     }
     pub fn step(&mut self, by: isize) { self.at = self.at.saturating_add_signed(by).min(self.rows.len().saturating_sub(1)); self.wanted = true; }
     /// Above the field, which is at `r`, as high as it needs to be and there's room for.

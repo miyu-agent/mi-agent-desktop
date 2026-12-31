@@ -14,6 +14,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering::Release};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use qingqi::edit::TextEdit;
 use qingqi::paint::{Apart, Bytes, Pixels};
@@ -106,13 +107,16 @@ pub struct Web {
     /** The pointer's shape, and where the link under it leads. */ pub cursor: String, pub over: String,
     /** Where text is written in the page, from its corner, and whether that's a secret. */ pub write: Option<([f32; 4], bool)>,
     pub asks: Option<Asks>, pub ai: Option<(String, Option<[f32; 2]>)>, pub halted: bool, pub failed: Option<String>,
-    pub at: At, pub address: TextEdit, pub reply: TextEdit, /** The size it was last told, whether it's seen, and how dark it is. */ fit: [f32; 3], sees: bool, dark: bool, pub news: Vec<News>,
+    pub at: At, pub address: TextEdit, pub reply: TextEdit, /** The size it was last told, whether it's seen, and how dark it is. */ fit: [f32; 3], /** Another one that isn't told yet, since when it's that, and since when it isn't the one that was told. */ fits: Option<([f32; 3], Instant, Instant)>, sees: bool, dark: bool, pub news: Vec<News>,
 }
+/// A size that stays as long as this is told, and one that changes all the while as often as that.
+const STAYS: Duration = Duration::from_millis(80);
+const GOES_ON: Duration = Duration::from_millis(400);
 /// Another text in a field, without anything to undo.
 fn put(e: &mut TextEdit, s: &str) { *e = TextEdit::upto(8000); e.insert(s); }
 impl Web {
     pub fn new(waker: Option<Waker>, how: How) -> Self {
-        Web { program: None, how, waker, link: None, door: None, calls: Arc::default(), tabs: vec![], on: 0, back: false, fwd: false, zoom: 1.0, frame: None, dense: 1.0, new: false, count: 0, cursor: String::new(), over: String::new(), write: None, asks: None, ai: None, halted: false, failed: None, at: At::Page, address: TextEdit::upto(8000), reply: TextEdit::upto(8000), fit: [0.0; 3], sees: true, dark: false, news: vec![] }
+        Web { program: None, how, waker, link: None, door: None, calls: Arc::default(), tabs: vec![], on: 0, back: false, fwd: false, zoom: 1.0, frame: None, dense: 1.0, new: false, count: 0, cursor: String::new(), over: String::new(), write: None, asks: None, ai: None, halted: false, failed: None, at: At::Page, address: TextEdit::upto(8000), reply: TextEdit::upto(8000), fit: [0.0; 3], fits: None, sees: true, dark: false, news: vec![] }
     }
     /// Looks for Chrome, and lets the AI in if it's there.
     pub fn begin(&mut self) { self.program = find(&self.how.program).filter(|_| helper().is_some()); if self.program.is_some() && self.door.is_none() { self.door = self.open_door(); } }
@@ -217,8 +221,19 @@ impl Web {
     }
     /// How much it's likely to have once it's shown.
     pub fn expect(&mut self, w: f32, h: f32, k: f32) { self.fit = [w, h, k]; }
-    /// How much room the page has, in points, and how many pixels one has.
-    pub fn fit(&mut self, w: f32, h: f32, k: f32) { if self.fit != [w, h, k] && w >= 1.0 && h >= 1.0 { self.fit = [w, h, k]; self.tell("fit", json!({ "w": w, "h": h, "k": k })); } }
+    /// How much room the page has, in points, and how many pixels one has. Every other size has the page laid out anew, so it's told once that stays, and now and then while it goes on changing. While it `moves` by itself it's soon where it goes, and only that is told.
+    pub fn fit(&mut self, w: f32, h: f32, k: f32, moves: bool) {
+        let (to, now) = ([w, h, k], Instant::now());
+        if self.fit == to || w < 1.0 || h < 1.0 { self.fits = None; return; }
+        if moves { self.fits = Some((to, now, now)); return; }
+        let since = self.fits.map_or(now, |f| f.2);
+        self.fits = Some(self.fits.filter(|f| f.0 == to).unwrap_or((to, now, since)));
+        if self.link.is_none() || self.due().is_some_and(|d| d.is_zero()) { (self.fit, self.fits) = (to, None); self.tell("fit", json!({ "w": w, "h": h, "k": k })); }
+    }
+    /// It isn't in sight, and no size is to be told.
+    pub fn unfit(&mut self) { self.fits = None; }
+    /// When a size is to be told that wasn't yet.
+    pub fn due(&self) -> Option<Duration> { self.fits.map(|(_, at, since)| (at + STAYS).min(since + GOES_ON).saturating_duration_since(Instant::now())) }
     pub fn see(&mut self, on: bool) { if self.sees != on { self.sees = on; self.tell("see", json!({ "on": on })); } }
     pub fn shade(&mut self, dark: bool) { if self.dark != dark { self.dark = dark; self.tell("dark", json!({ "on": dark })); } }
     /// The last frame is on the screen, so there may be another one.
@@ -311,6 +326,28 @@ mod tests {
         assert_eq!([of(None, &here), of(None, &d.join("gone")), of(None, &system("/usr/share/zoneinfo/PRC")), of(None, &system("/usr/share/zoneinfo/Asia/Hong_Kong"))], [false, false, true, false]);
         assert_eq!(engine("https://x/?q=%s"), "https://x/?q=%s");
         std::fs::remove_dir_all(&d).ok();
+    }
+    #[test]
+    fn a_size_is_told_once_it_stays() {
+        let mut w = web();
+        let (to, told) = channel();
+        w.link.as_mut().unwrap().to = to;
+        let sizes = || told.try_iter().map(|s| serde_json::from_str::<Value>(&s).unwrap()["w"].as_f64().unwrap() as u32).collect::<Vec<u32>>();
+        for i in 0..5 { w.fit(500.0 + i as f32, 400.0, 1.0, false); assert!(w.due().is_some_and(|d| d <= STAYS)); }
+        assert!(sizes().is_empty());
+        std::thread::sleep(STAYS);
+        w.fit(504.0, 400.0, 1.0, false);
+        assert_eq!((sizes(), w.due()), (vec![504], None));
+        // It never stays, and is told now and then. Where it was before, there's nothing to tell.
+        let from = Instant::now();
+        let mut i = 0.0;
+        while from.elapsed() < GOES_ON * 2 + STAYS { i += 1.0; w.fit(600.0 + i, 400.0, 1.0, false); std::thread::sleep(Duration::from_millis(10)); }
+        assert_eq!(sizes().len(), 2);
+        // On its way from one place to another it's not told at all.
+        for i in 0..12 { w.fit(300.0 + (i / 6) as f32, 400.0, 1.0, true); std::thread::sleep(Duration::from_millis(20)); }
+        assert!(sizes().is_empty());
+        w.fit(700.5, 400.0, 1.0, false); w.unfit();
+        assert_eq!(w.due(), None);
     }
     #[test]
     fn frames_are_given_back() {

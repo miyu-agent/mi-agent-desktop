@@ -26,7 +26,7 @@ pub enum Stage { /** Only its name is known. */ #[default] Shut, Opens, Open, /*
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Choice { pub now: String, /** Value, name, and what there is to say about it. */ pub all: Vec<(String, String, String)> }
 #[derive(Clone, PartialEq, Debug, Default)]
-pub struct Use { pub used: u64, pub size: u64, /** At how many percent it's packed. */ pub line: Option<u64>, /** What LiteMiyu itself shows of it. */ pub parts: Vec<String>, pub cost: String, pub total: u64, pub input: u64, pub output: u64, pub cached: u64, /** How often it was packed or cleared. */ pub folds: u64, pub bad: bool }
+pub struct Use { pub used: u64, /** The window that's really used, or 0 if nobody knows it. */ pub size: u64, /** What the user has set for this session, if anything, and what it would be without that. */ pub set: Option<u64>, pub usual: Option<u64>, /** LiteMiyu tells those two. */ pub tells: bool, /** At how many percent it's packed. */ pub line: Option<u64>, /** What LiteMiyu itself shows of it. */ pub parts: Vec<String>, pub cost: String, pub total: u64, pub input: u64, pub output: u64, pub cached: u64, /** How often it was packed or cleared. */ pub folds: u64, pub bad: bool }
 
 /// What's sent in place of a message that's taken back: the same once more, or this.
 enum Again { Same, With(Note) }
@@ -69,7 +69,8 @@ impl Session {
     fn is_idle(&self) -> bool { self.busy.is_none() && self.jobs == 0 && self.timer.is_none() && self.queue.is_empty() && self.handed.is_empty() }
     /// Something runs that has to be over before anything can be said.
     pub fn runs(&self) -> bool { self.live().is_some_and(|t| matches!(t.parts.last(), Some(Part::Steps { v, .. }) if v.iter().any(|s| s.is_run()))) }
-    fn is_command(&self, n: &Note) -> bool { n.files.is_empty() && self.commands.iter().any(|(c, _)| n.text.trim().strip_prefix('/').and_then(|t| t.strip_prefix(c.as_str())).is_some_and(|r| r.is_empty() || r.starts_with(char::is_whitespace))) }
+    /// LiteMiyu does something itself for this. Clearing takes nothing after it: with that it's a message.
+    fn is_command(&self, n: &Note) -> bool { n.files.is_empty() && self.commands.iter().any(|(c, _)| n.text.trim().strip_prefix('/').and_then(|t| t.strip_prefix(c.as_str())).is_some_and(|r| r.is_empty() || c != "clear" && r.starts_with(char::is_whitespace))) }
     /// All that waits to be said.
     pub fn waits(&self) -> impl Iterator<Item = &Note> { self.handed.iter().filter(|h| h.is_seen()).map(|h| &h.note).chain(&self.queue) }
     /// Turns that are over and whose files nobody has looked for yet: what tells about them.
@@ -85,10 +86,10 @@ impl Session {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Preset { pub id: String, pub name: String }
 
-enum About { Hello, List, /** Where, and with which preset. */ New(String, String), Load(String), More(String), Say(String, u32), /** Which session, what of it, and what that was before. */ Set(String, String, String), /** It's to be said in the middle of a turn there. */ Hand(String, u32), /** That's to be taken back. */ Back(String, u32), Undo(String), Rename(String), Delete(String), Presets, Preset(String, String), /** Only what went wrong matters. */ Aid, /** It says itself what came of it. */ Says, Stopped, Spoken(String), /** What goes on in this one in the background. */ Jobs(String), /** What one of those wrote. */ Output(String, String), /** This subagent is looked at. */ View(String), /** What's in the context of this one. */ Context(String), /** Something about settings, by its number. */ Config(u64), Nothing }
+enum About { Hello, List, /** Where, and with which preset. */ New(String, String), Load(String), More(String), Say(String, u32), /** Which session, what of it, and what that was before. */ Set(String, String, String), /** It's to be said in the middle of a turn there. */ Hand(String, u32), /** That's to be taken back. */ Back(String, u32), Undo(String), Rename(String), Delete(String), Presets, Preset(String, String), /** Only what went wrong matters. */ Aid, /** It says itself what came of it. */ Says, Stopped, Spoken(String), /** What goes on in this one in the background. */ Jobs(String), /** What one of those wrote. */ Output(String, String), /** This subagent is looked at. */ View(String), /** What's in the context of this one. */ Context(String), /** Something about settings, by its number. */ Config(u64), /** The window of this one was set, by what was typed. */ Window(String, String), Nothing }
 /// What whoever shows it should know.
 #[derive(Clone, PartialEq, Debug)]
-pub enum News { /** Say this for a moment. */ Tell(String), /** This session has ended a turn. */ Ended(String), /** Something was done in this one that may have changed files. */ Did(String), /** It has been opened, begun or loaded again: what was known of its turns means nothing now. */ Opened(String), /** This one is gone, and whether it was looked at. */ Gone(String, bool), /** There's no new session, though one was wanted. */ Unbegun, /** Its message is to be written again. */ Draft(String), /** Changing to this preset has a price, as is said here, with what can be done. */ Costs { session: String, preset: String, text: String }, /** What's in the context of this one, if that can be told. */ Context(String, Option<Value>), /** All sessions are known. */ Listed, /** What came of what was asked about settings. */ Config(u64, Result<Value, Fault>), /** What was said in this one: which turn, when, and the beginning of it. */ Spoken(String, Vec<(i64, i64, String)>) }
+pub enum News { /** Say this for a moment. */ Tell(String), /** This session has ended a turn. */ Ended(String), /** Something was done in this one that may have changed files. */ Did(String), /** It has been opened, begun or loaded again: what was known of its turns means nothing now. */ Opened(String), /** This one is gone, and whether it was looked at. */ Gone(String, bool), /** There's no new session, though one was wanted. */ Unbegun, /** Its message is to be written again. */ Draft(String), /** Changing to this preset has a price, as is said here, with what can be done. */ Costs { session: String, preset: String, text: String }, /** What's in the context of this one, if that can be told. */ Context(String, Option<Value>), /** All sessions are known. */ Listed, /** What was typed to set the window has done so, and what's to be said of that. Else why not. */ Window(Result<(String, String), String>), /** What came of what was asked about settings. */ Config(u64, Result<Value, Fault>), /** What was said in this one: which turn, when, and the beginning of it. */ Spoken(String, Vec<(i64, i64, String)>) }
 
 pub struct Desk {
     link: Option<Link<About>>, pub sessions: Vec<Session>, pub presets: Vec<Preset>, pub usual: String, pub limit: Limit, /** It can tell what's in a context. */ tells: bool, /** It can take in what's said in the middle of a turn. */ pub says: bool, /** All that it can do, as it says itself. */ pub can: Value,
@@ -355,6 +356,12 @@ impl Desk {
     pub fn stop_everything(&mut self, id: &str) { if let Some(s) = self.get_mut(id) && s.busy.is_some() { s.stops = true; } self.ask("_litemiyu/session/stop_all", json!({"sessionId": id}), About::Stopped); }
     /// All that was said in it, for a list of that. What isn't here yet is there as well.
     pub fn spoken(&mut self, id: &str) { self.ask("_litemiyu/session/spoken", json!({"sessionId": id}), About::Spoken(id.into())); }
+    /// Sets the window of a session to so many tokens, or with 0 to what it is without that. None if this LiteMiyu can't.
+    pub fn window(&mut self, id: &str, to: u64, typed: &str) -> Option<()> {
+        self.can["window"].as_u64().filter(|n| *n > 0)?;
+        self.ask("_litemiyu/session/window", json!({"sessionId": id, "window": to}), About::Window(id.into(), typed.into()));
+        Some(())
+    }
     pub fn stop_timer(&mut self, id: &str) { self.ask("_litemiyu/session/loop/stop", json!({"sessionId": id}), About::Says); }
 
     // ---------- What comes of it ----------
@@ -676,6 +683,17 @@ impl Desk {
             (About::Set(id, what, was), Err(e)) => { if let Some(s) = self.get_mut(&id) { (if what == "model" { &mut s.model } else { &mut s.effort }).now = was; } self.news.push(News::Tell(e.text)); }
             (About::Rename(_) | About::Preset(..) | About::Aid, Err(e)) => self.news.push(News::Tell(e.text)),
             (About::Jobs(id), Ok(v)) => self.jobs(&id, &v),
+            (About::Window(id, typed), Ok(v)) => {
+                let Some(s) = self.get_mut(&id) else { return };
+                let (was, u) = (s.usage.size, &mut s.usage);
+                window(u, &v);
+                let mut all = vec![if u.size == 0 { tr("上下文窗口未知").to_owned() } else { tr!("上下文窗口 {}", crate::say::window(u.set, u.usual).unwrap_or_else(|| crate::say::count(u.size))) }];
+                all.extend(crate::say::smaller(u.set, u.size));
+                // It has no line to tell where nothing is packed by itself, or where it didn't know how much fits.
+                if u.set.is_some() && u.line.or((was == 0).then_some(100)).is_some_and(|l| u.used * 100 > u.size * l) { all.push(tr("现在的内容放不下，下一次请求以前会自动压缩").into()); }
+                self.news.push(News::Window(Ok((typed, all.join("\n")))));
+            }
+            (About::Window(..), Err(e)) => self.news.push(News::Window(Err(e.text))),
             (About::Context(id), r) => self.news.push(News::Context(id, r.ok())),
             (About::Output(id, job), r) => if let Some(o) = self.get_mut(&id).and_then(|s| s.outs.get_mut(&job)) {
                 o.asked = false;
@@ -723,8 +741,11 @@ fn usage(s: &mut Session, u: &Value) {
     // Nothing is left for a moment when the first message is sent once more. The numbers don't go away for that.
     let used = c["used"].as_u64().or(u["used"].as_u64()).unwrap_or(0);
     let used = if used == 0 && s.busy.is_some() { s.usage.used } else { used };
-    s.usage = Use { used, size: c["window"].as_u64().unwrap_or(0), line: c["compactionLine"].as_u64(), parts: v["parts"].as_array().into_iter().flatten().filter_map(Value::as_str).map(Into::into).collect(), cost: str(&v["cost"]).into(), total: n("total"), input: n("input"), output: n("output"), cached: n("cacheRead"), folds: n("compactions"), bad: matches!(str(&c["state"]), "failed" | "over") };
+    s.usage = Use { used, line: c["compactionLine"].as_u64(), parts: v["parts"].as_array().into_iter().flatten().filter_map(Value::as_str).map(Into::into).collect(), cost: str(&v["cost"]).into(), total: n("total"), input: n("input"), output: n("output"), cached: n("cacheRead"), folds: n("compactions"), bad: matches!(str(&c["state"]), "failed" | "over"), ..Use::default() };
+    window(&mut s.usage, c);
 }
+/// How large the window is, as LiteMiyu tells it wherever it does.
+fn window(u: &mut Use, v: &Value) { (u.size, u.set, u.usual, u.tells) = (v["window"].as_u64().unwrap_or(0), v["set"].as_u64(), v["default"].as_u64(), v.get("set").is_some()); }
 
 #[cfg(test)]
 mod tests {
@@ -1020,7 +1041,33 @@ mod tests {
         d.told("session/update", json!({"sessionId": "zz", "update": {"sessionUpdate": "x"}}));
         d.told("foo", json!(null));
         update(&mut d, "n", json!({"sessionUpdate": "usage_update", "used": 5, "size": 10, "_meta": {"litemiyu": {"session": {"context": {"used": 5, "window": 10, "compactionLine": 80, "state": null}, "parts": ["Σ9(C50%)", "¥0.1"], "total": 9, "input": 8, "output": 1, "cacheRead": 4, "compactions": 2, "cost": "¥0.1"}}}}));
-        assert_eq!(d.get("n").unwrap().usage, Use { used: 5, size: 10, line: Some(80), parts: vec!["Σ9(C50%)".into(), "¥0.1".into()], cost: "¥0.1".into(), total: 9, input: 8, output: 1, cached: 4, folds: 2, bad: false });
+        assert_eq!(d.get("n").unwrap().usage, Use { used: 5, size: 10, line: Some(80), parts: vec!["Σ9(C50%)".into(), "¥0.1".into()], cost: "¥0.1".into(), total: 9, input: 8, output: 1, cached: 4, folds: 2, bad: false, ..Use::default() });
+    }
+    #[test]
+    fn a_session_has_a_window_of_its_own() {
+        let mut d = begun();
+        assert_eq!(d.window("n", 200_000, "/context 200k"), None);
+        d.can = json!({"window": 1});
+        assert_eq!(d.window("n", 200_000, "/context 200k"), Some(()));
+        let used = |d: &mut Desk, used: u64, window: Value| update(d, "n", json!({"sessionUpdate": "usage_update", "used": used, "size": 1, "_meta": {"litemiyu": {"session": {"context": {"used": used, "window": window, "default": 1_000_000, "set": null, "compactionLine": 80, "state": null}}}}}));
+        used(&mut d, 1000, json!(1_000_000));
+        let told = |d: &mut Desk, r: Result<Value, Fault>| { d.news.clear(); d.answer(About::Window("n".into(), "/context x".into()), r); match d.news.pop() { Some(News::Window(Ok((t, s)))) => { assert_eq!(t, "/context x"); s } Some(News::Window(Err(e))) => format!("! {e}"), n => panic!("{n:?}") } };
+        let says = |w: u64, usual: Value, set: Value| Ok(json!({"window": w, "default": usual, "set": set}));
+        assert_eq!(told(&mut d, says(200_000, json!(1_000_000), json!(200_000))), "上下文窗口 200k（本会话设置，默认 1M）");
+        let u = &d.get("n").unwrap().usage;
+        assert_eq!((u.size, u.set, u.usual, u.tells, u.used), (200_000, Some(200_000), Some(1_000_000), true, 1000));
+        // It may be set to just what it would be anyway, and nobody may know what that is.
+        assert_eq!(told(&mut d, says(1_000_000, json!(1_000_000), json!(1_000_000))), "上下文窗口 1M（本会话设置，默认 1M）");
+        assert_eq!(told(&mut d, says(64_000, json!(null), json!(64_000))), "上下文窗口 64k（本会话设置）");
+        assert_eq!(told(&mut d, says(1_000_000, json!(1_000_000), json!(null))), "上下文窗口 1M");
+        assert_eq!(told(&mut d, Ok(json!({"window": null, "default": null, "set": null}))), "上下文窗口未知");
+        // The model's service has told of a smaller one. That isn't the user's.
+        assert_eq!(told(&mut d, says(128_000, json!(1_000_000), json!(200_000))), "上下文窗口 200k（本会话设置，默认 1M）\n模型服务的实际窗口更小，只有 128k");
+        // More is there than fits before it's packed.
+        used(&mut d, 7000, json!(1_000_000));
+        assert_eq!(told(&mut d, says(8000, json!(1_000_000), json!(8000))), "上下文窗口 8k（本会话设置，默认 1M）\n现在的内容放不下，下一次请求以前会自动压缩");
+        assert_eq!(told(&mut d, Err(Fault { code: -32602, text: "应为 0，或者 8000 到 100000000 的整数".into(), data: Value::Null })), "! 应为 0，或者 8000 到 100000000 的整数");
+        assert_eq!(d.get("n").unwrap().usage.set, Some(8000));
     }
     fn jobs(d: &mut Desk, works: bool, state: &str) {
         d.told("_litemiyu/session/jobs", json!({"sessionId": "n", "running": {"commands": 1, "agents": 1}, "jobs": [

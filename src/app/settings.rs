@@ -171,15 +171,18 @@ impl App {
         };
         self.options(at).iter().position(|o| o.0 == now)
     }
+    /// How many there are depends on the user or on what's installed. However few they are now, they're always in a list.
+    pub(super) fn varies(at: &At) -> bool { match at { At::Lite(k) => k == "sessions.default", At::Own(n) => *n == "browser", _ => false } }
     /// They're beside each other, and not in a list.
     pub(super) fn beside_each(v: &[Choice]) -> bool { v.len() <= BESIDE_EACH && v.iter().map(|o| qingqi::area::wide(o.1.chars().next().unwrap_or(' ')) as usize * o.1.chars().count() + o.1.chars().count()).sum::<usize>() <= 36 }
     /// What's in the list of a button.
     fn sets_rows(&self, at: &At, find: &str) -> Vec<Row> {
         let Some(s) = &self.sets else { return vec![] };
         let models = matches!(at, At::Chat | At::Sight | At::Tier(_));
-        let c = if models { crate::desk::Choice { now: s.now(at), all: s.choices(at) } } else { let v = self.options(at); crate::desk::Choice { now: self.option(at).map_or(String::new(), |i| i.to_string()), all: v.into_iter().enumerate().map(|(i, o)| (i.to_string(), o.1, String::new())).collect() } };
-        menu::models(&c, find).into_iter().map(|r| match r {
+        let c = if models { crate::desk::Choice { now: s.now(at), all: s.choices(at) } } else { let v = self.options(at); crate::desk::Choice { now: self.option(at).map_or(String::new(), |i| i.to_string()), all: v.into_iter().enumerate().map(|(i, o)| (i.to_string(), o.1, String::new())).filter(|o| menu::bare(&o.1).contains(&menu::bare(find))).collect() } };
+        menu::models(&c, if models { find } else { "" }).into_iter().map(|r| match r {
             Row::Do(mut e) => { if let Cmd::Model(v) = &e.cmd { let v = if models { v.as_str().into() } else { v.parse::<usize>().ok().and_then(|i| self.options(at).into_iter().nth(i)).map_or(Value::Null, |o| o.0) }; e.cmd = Cmd::Set(Press::Put(at.clone(), v)); } Row::Do(e) }
+            Row::Head(_) if !models => Row::Head(tr("无匹配项").into()),
             r => r,
         }).collect()
     }
@@ -188,10 +191,11 @@ impl App {
     fn sets_pick(&mut self, at: At) {
         let rows = self.sets_rows(&at, "");
         let long = rows.len() > 12;
+        let plain = !matches!(at, At::Chat | At::Sight | At::Tier(_));
         let (key, wide) = (at.key(), self.rect(&at.key()).map_or(0.0, |r| r[2]));
         if let Some(s) = &mut self.sets { s.picks = Some(at); }
         self.drop(&key, Side::Below, rows);
-        if let Some(m) = &mut self.menu { (m.least, m.most) = (wide.max(if long { 260.0 } else { 0.0 }), self.look.h32 * 9.5); if long { m.find = Some(TextEdit::default()); } }
+        if let Some(m) = &mut self.menu { (m.least, m.most) = (wide.max(if long { 260.0 } else { 0.0 }), self.look.h32 * 9.5); if long { m.find = Some(TextEdit::default()); } m.plain = plain; }
     }
     /// Sets one. This program's own take effect at once, and the others once LiteMiyu has said so.
     fn sets_put(&mut self, at: At, v: Value) {
@@ -514,4 +518,20 @@ impl App {
     }
     /// It's been asked for so long that this has to be seen.
     pub(super) fn sets_waits(&self, a: &Ask) -> bool { self.sets.as_ref().and_then(|s| s.waits(a)).is_some_and(|t| t.elapsed() >= LATE) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn presets_are_in_a_list_however_few_there_are() {
+        let (mut s, at) = (crate::app::app(), At::Lite("sessions.default".into()));
+        let mut set = Settings::new(json!({"settings": 1}));
+        set.lite = Some(json!({"items": [{"key": "sessions.default", "value": "a", "default": "a", "choices": [{"value": "a", "label": "甲"}, {"value": "b", "label": "只读 1"}]}]}));
+        s.sets = Some(Box::new(set));
+        let says = |v: Vec<Row>| v.into_iter().map(|r| match r { Row::Do(e) => { assert!(matches!(e.cmd, Cmd::Set(Press::Put(..)))); e.label } Row::Head(h) => format!("[{h}]"), _ => String::new() }).collect::<Vec<_>>().join(" ");
+        assert!(App::varies(&at) && App::varies(&At::Own("browser")) && !App::varies(&At::Own("language")) && App::beside_each(&s.options(&at)));
+        // What's looked for is in the names, and not which one of the list it is.
+        assert_eq!((says(s.sets_rows(&at, "")), says(s.sets_rows(&at, "1")), says(s.sets_rows(&at, "0"))), ("甲 只读 1".into(), "只读 1".into(), "[无匹配项]".into()));
+    }
 }

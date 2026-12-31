@@ -196,7 +196,7 @@ impl App {
     pub(super) fn set_choice(&self, at: &At, w: f32) -> El {
         let (l, t) = (&self.look, &self.tone);
         let (v, now, key) = (self.options(at), self.option(at), at.key());
-        if !Self::beside_each(&v) || w < 440.0 { let label = now.and_then(|i| v.get(i)).map_or(tr("未设置"), |o| &o.1).to_owned(); return self.set_list(at, &label).w(200.0f32.min(w * 0.45)); }
+        if Self::varies(at) || !Self::beside_each(&v) || w < 440.0 { let label = now.and_then(|i| v.get(i)).map_or(tr("未设置"), |o| &o.1).to_owned(); return self.set_list(at, &label).w(200.0f32.min(w * 0.45)); }
         let seg = |i: usize| format!("seg-{key}-{i}");
         let round = (l.r10 - 2.0).max(0.0);
         row().key(&*key).padding(2.0).radius(l.r10).fill(t.soft).on_press(Do::Set(Press::Several(at.clone()))).child(mark(&key, now.map(seg).as_deref(), round, t.pick)).children(v.iter().enumerate().map(|(i, o)| row().key(seg(i)).label(&*o.1).h(l.h32 - 4.0).px(12.0).center().radius(round).hover(if now == Some(i) { [0; 4] } else { t.over }).on_press(Do::Set(Press::Put(at.clone(), o.0.clone()))).child(self.t(&*o.1, if now == Some(i) { t.ink } else { t.dim }))))

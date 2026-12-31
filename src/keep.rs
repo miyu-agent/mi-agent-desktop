@@ -7,8 +7,8 @@ use crate::words::tr;
 
 /// How git is shown and used, as chosen among the settings.
 #[derive(Clone, PartialEq, Debug)]
-pub struct Keep { pub side: bool, /** So is what's at the right. */ pub panel: bool, /** How wide the two are, if that was changed. */ pub wide: (Option<u16>, Option<u16>), /** How much of the page about the repository its history gets, by the thousand, if that was changed. */ pub log: Option<u16>, /** That's of every branch. */ pub every: bool, /** With nothing prepared, a commit takes everything without asking. */ pub takes: bool, /** Another look than the settings say, chosen with the button. */ pub shade: Option<Shade>, /** Where the last new session was. */ pub dir: String, pub projects: Vec<String>, /** Those of them whose sessions are shown. */ pub open: Vec<String>, pub pins: Vec<String>, pub unread: Vec<String>, /** Directories that sessions were begun in, the last one first. */ pub dirs: Vec<String> }
-impl Default for Keep { fn default() -> Self { Keep { side: true, panel: false, wide: (None, None), log: None, every: true, takes: false, shade: None, dir: String::new(), projects: vec![], open: vec![], pins: vec![], unread: vec![], dirs: vec![] } } }
+pub struct Keep { pub side: bool, /** So is what's at the right. */ pub panel: bool, /** How wide what's at the left is, if that was changed, and what's at the right as it was written before that was a share: it becomes one as soon as the window has a size. */ pub wide: (Option<u16>, Option<u16>), /** How much of the window, without what's at the left, the right gets by the ten thousand, if that was changed: for all that's there, and for the browser page. */ pub share: (Option<u16>, Option<u16>), /** How much of the page about the repository its history gets, by the thousand, if that was changed. */ pub log: Option<u16>, /** That's of every branch. */ pub every: bool, /** With nothing prepared, a commit takes everything without asking. */ pub takes: bool, /** Another look than the settings say, chosen with the button. */ pub shade: Option<Shade>, /** Where the last new session was. */ pub dir: String, pub projects: Vec<String>, /** Those of them whose sessions are shown. */ pub open: Vec<String>, pub pins: Vec<String>, pub unread: Vec<String>, /** Directories that sessions were begun in, the last one first. */ pub dirs: Vec<String> }
+impl Default for Keep { fn default() -> Self { Keep { side: true, panel: false, wide: (None, None), share: (None, None), log: None, every: true, takes: false, shade: None, dir: String::new(), projects: vec![], open: vec![], pins: vec![], unread: vec![], dirs: vec![] } } }
 
 /// One value per line. Paths can hold anything but a line break, and one with that isn't remembered.
 impl Keep {
@@ -16,7 +16,7 @@ impl Keep {
         let mut k = Keep::default();
         for l in s.lines() {
             let Some((a, b)) = l.split_once(' ') else { continue };
-            let list = match a { "project" => &mut k.projects, "open" => &mut k.open, "pin" => &mut k.pins, "unread" => &mut k.unread, "recent" => &mut k.dirs, "side" => { k.side = b != "no"; continue } "panel" => { k.panel = b == "yes"; continue } "side-width" => { k.wide.0 = b.parse().ok(); continue } "panel-width" => { k.wide.1 = b.parse().ok(); continue } "git-log" => { k.log = b.parse().ok(); continue } "git-log-all" => { k.every = b != "no"; continue } "git-stage-all" => { k.takes = b == "yes"; continue } "dir" => { k.dir = b.into(); continue } "colors" => { k.shade = Shade::ALL.iter().find(|s| s.1 == b).map(|s| s.0); continue } _ => continue };
+            let list = match a { "project" => &mut k.projects, "open" => &mut k.open, "pin" => &mut k.pins, "unread" => &mut k.unread, "recent" => &mut k.dirs, "side" => { k.side = b != "no"; continue } "panel" => { k.panel = b == "yes"; continue } "side-width" => { k.wide.0 = b.parse().ok(); continue } "panel-width" => { k.wide.1 = b.parse().ok(); continue } "panel-share" => { k.share.0 = b.parse().ok(); continue } "browser-share" => { k.share.1 = b.parse().ok(); continue } "git-log" => { k.log = b.parse().ok(); continue } "git-log-all" => { k.every = b != "no"; continue } "git-stage-all" => { k.takes = b == "yes"; continue } "dir" => { k.dir = b.into(); continue } "colors" => { k.shade = Shade::ALL.iter().find(|s| s.1 == b).map(|s| s.0); continue } _ => continue };
             if !b.is_empty() && !list.iter().any(|o| o == b) { list.push(b.into()); }
         }
         k
@@ -26,7 +26,7 @@ impl Keep {
         let mut s = format!("side {}\npanel {}\n", yes(self.side), yes(self.panel));
         let mut put = |k: &str, v: &str| if !v.is_empty() && !v.contains('\n') { s += &format!("{k} {v}\n"); };
         put("dir", &self.dir);
-        for (k, v) in [("side-width", self.wide.0), ("panel-width", self.wide.1), ("git-log", self.log)] { if let Some(v) = v { put(k, &v.to_string()); } }
+        for (k, v) in [("side-width", self.wide.0), ("panel-width", self.wide.1), ("panel-share", self.share.0), ("browser-share", self.share.1), ("git-log", self.log)] { if let Some(v) = v { put(k, &v.to_string()); } }
         if let Some(c) = self.shade { put("colors", c.name()); }
         if !self.every { put("git-log-all", "no"); }
         if self.takes { put("git-stage-all", "yes"); }
@@ -57,6 +57,8 @@ impl Keep {
         if self.panel == was.panel { self.panel = o.panel; }
         if self.wide.0 == was.wide.0 { self.wide.0 = o.wide.0; }
         if self.wide.1 == was.wide.1 { self.wide.1 = o.wide.1; }
+        if self.share.0 == was.share.0 { self.share.0 = o.share.0; }
+        if self.share.1 == was.share.1 { self.share.1 = o.share.1; }
         if self.shade == was.shade { self.shade = o.shade; }
         if self.log == was.log { self.log = o.log; }
         if self.every == was.every { self.every = o.every; }
@@ -88,7 +90,7 @@ mod tests {
     use super::*;
     #[test]
     fn comes_back_as_it_was() {
-        let mut k = Keep { side: false, log: Some(300), every: false, takes: true, shade: Some(Shade::Light), projects: vec!["/a b/c".into(), "/d".into()], pins: vec!["1".into(), "2".into()], unread: vec!["2".into()], ..Keep::default() };
+        let mut k = Keep { side: false, wide: (Some(260), None), share: (Some(3512), Some(6000)), log: Some(300), every: false, takes: true, shade: Some(Shade::Light), projects: vec!["/a b/c".into(), "/d".into()], pins: vec!["1".into(), "2".into()], unread: vec!["2".into()], ..Keep::default() };
         k.used("/x"); k.used("/y"); k.used("/x");
         assert_eq!((Keep::read(&k.text()), k.dirs.join(","), k.dir.as_str()), (k.clone(), "/x,/y".into(), "/x"));
         k.known(|p| p == "1");
@@ -107,8 +109,10 @@ mod tests {
         a.projects = v(&["/b", "/c"]);
         b.projects = v(&["/a", "/b", "/d"]);
         (b.side, b.pins) = (false, vec![]);
+        // Each has changed another of the two shares.
+        (a.share.0, b.share.1) = (Some(3000), Some(6000));
         a.join(&was, b);
-        assert_eq!((a.projects, a.side, a.pins), (v(&["/b", "/c", "/d"]), false, vec![]));
+        assert_eq!((a.projects, a.side, a.pins, a.share), (v(&["/b", "/c", "/d"]), false, vec![], (Some(3000), Some(6000))));
     }
     #[test]
     fn saved_in_one_go() {

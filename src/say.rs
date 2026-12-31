@@ -38,6 +38,21 @@ pub fn shares(v: &[u64], all: u64, of: u64) -> Vec<u64> {
 /// What there is in the context: `4.1k/128k(3.2%)`.
 pub fn context(used: u64, size: u64) -> String { if size > 0 { format!("{}/{}({})", count(used), count(size), part(used, size)) } else { count(used) } }
 
+/// What the user has set for a session, and what it would be without that.
+pub fn window(set: Option<u64>, usual: Option<u64>) -> Option<String> { let n = count(set?); Some(match usual { Some(u) => tr!("{}（本会话设置，默认 {}）", n, count(u)), None => tr!("{}（本会话设置）", n) }) }
+/// The model's service has told that less fits than was set.
+pub fn smaller(set: Option<u64>, size: u64) -> Option<String> { (size > 0 && set.is_some_and(|n| size < n)).then(|| tr!("模型服务的实际窗口更小，只有 {}", count(size))) }
+/// How many tokens somebody has written, as LiteMiyu's terminal reads it: `200000`, `200k`, `1.5m`. 0 for `default`.
+pub fn meant(s: &str) -> Option<u64> {
+    if s.eq_ignore_ascii_case("default") { return Some(0); }
+    let (n, unit) = match s.as_bytes().last()? { b'k' | b'K' => (&s[..s.len() - 1], 1000), b'm' | b'M' => (&s[..s.len() - 1], 1_000_000), _ => (s, 1) };
+    let (whole, part) = n.split_once('.').unwrap_or((n, "0"));
+    let all = |s: &str| (1..=12).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit());
+    if !all(whole) || !all(part) || unit == 1 && n.len() > whole.len() { return None; }
+    // That's what takes a setting back, which is written in another way here.
+    Some(whole.parse::<u64>().ok()? * unit + part.parse::<u64>().ok()? * unit / 10u64.pow(part.len() as u32)).filter(|n| *n > 0)
+}
+
 /// Between the parts of a line.
 pub const SEP: &str = " · ";
 
@@ -96,6 +111,11 @@ pub fn pulse(d: Duration, seed: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tokens_are_read_as_in_the_terminal() {
+        for (s, n) in [("200000", 200_000), ("200k", 200_000), ("12.5K", 12_500), ("1.5m", 1_500_000), ("1M", 1_000_000), ("0200000", 200_000), ("1.0005k", 1000), ("Default", 0)] { assert_eq!(meant(s), Some(n), "{s}"); }
+        for s in ["", "0", "0k", "-1", "k", ".5m", "1.m", "1.5", "200 k", "200kb", "二十万😀", "99999999999999999999", "off", "１００k", "1e6", "+9000"] { assert_eq!(meant(s), None, "{s}"); }
+    }
     use crate::words::{Tongue, set};
     fn step(kind: Kind, state: State) -> Step { Step { id: String::new(), kind, title: "看看".into(), told: false, about: String::new(), command: String::new(), text: String::new(), pics: vec![], state, since: None, took: Some(1.0), open: false } }
     fn line(v: &[Step], s: f32, zh: bool) -> String { set(if zh { Tongue::Zh } else { Tongue::En }); steps(v, s).into_iter().map(|p| p.0).collect::<Vec<_>>().join(SEP) }

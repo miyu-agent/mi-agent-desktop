@@ -29,8 +29,8 @@ pub const FIELD: [f32; 4] = [14.0, 12.0, 14.0, 6.0];
 /// How high something in the list of all sessions is.
 pub const ROW: f32 = 48.0;
 
-/// The conversation is at least this wide where something is beside it.
-pub const BESIDE: f32 = 480.0;
+/// The conversation is at least this wide where something is beside it. While the user pulls at the edge it may get narrower, down to the other.
+pub const BESIDE: (f32, f32) = (640.0, 480.0);
 /// How much of the room the folder and the branch get, by how much they want.
 fn share(room: f32, dir: f32, on: f32) -> (f32, f32) {
     /// Less of one says nothing.
@@ -499,7 +499,7 @@ impl App {
             Some(row().key(format!("said-{i}")).label(s.text.as_str()).w_full().h(high).px(10.0).gap(10.0).radius(l.r10).center_y().hover(t.over).on_press(Do::Said(i)).child(row().w(l.t4 * 6.4).child(self.small(when(s.at, day, year), t.faint))).child(self.t(s.text.trim().lines().next().unwrap_or_default(), if i == p.at { t.ink } else { t.dim }).grow(1.0)).children((more > 0).then(|| self.small(tr!("+{} 行", more), t.faint))))
         });
         let on = (from..to).contains(&p.at).then(|| format!("said-{}", p.at));
-        let list = col().key("said").h(p.list).grow(1.0).scroll(p.scroll.at).child(mark("picker", on.as_deref(), l.r10, t.pick)).child(el::el().h(from as f32 * high).w_full()).children(rows).child(el::el().h((p.rows.len() - to) as f32 * high).w_full());
+        let list = col().key("said").h(p.list).grow(1.0).scroll(p.scroll.at).child(mark(&format!("picker{}", p.turn), on.as_deref(), l.r10, t.pick)).child(el::el().h(from as f32 * high).w_full()).children(rows).child(el::el().h((p.rows.len() - to) as f32 * high).w_full());
         let list = if p.rows.is_empty() { col().h(p.list).grow(1.0).center().child(self.t(tr("无匹配项"), t.dim)) } else { list };
         let whole = |h: f32| { let line = l.t3 * 1.5; let n = ((h - 12.0) / line).max(1.0) as usize; col().h(h).px(12.0).py(6.0).children(p.now().map(|s| text(s.text.trim(), l.t3, t.ink).cut(Cut::Wrap(n)).line(line).w_full())) };
         let mut e = col().key("picker").pin(Some(x), Some(y), None, None).size(w, h).padding(6.0).radius(l.r16).fill(t.menu).border(t.edge).shadow(t.lift(28.0)).on_press(Do::Nothing);
