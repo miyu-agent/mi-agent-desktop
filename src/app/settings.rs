@@ -58,7 +58,7 @@ impl App {
     }
     /// mi has begun, or ended, and may be another one than before.
     pub(super) fn sets_can(&mut self) {
-        let can = if self.desk.ready { self.desk.can.clone() } else { Value::Null };
+        let can = if self.desk.ready && !self.desk.unmoved { self.desk.can.clone() } else { Value::Null };
         let Some(s) = &mut self.sets else { return };
         if s.can == can { return; }
         if s.shut { return self.sets_end(); }
@@ -211,7 +211,7 @@ impl App {
         if let Press::Begin(p) = a {
             (self.menu, self.picker, self.over_side, self.panel.over) = (None, None, false, false);
             self.unpeek();
-            let can = if self.desk.ready { self.desk.can.clone() } else { Value::Null };
+            let can = if self.desk.ready && !self.desk.unmoved { self.desk.can.clone() } else { Value::Null };
             let s = self.sets.get_or_insert_with(|| { let mut s = Settings::new(can); s.ground = ground(); Box::new(s) });
             s.shut = false;
             s.turn(p);

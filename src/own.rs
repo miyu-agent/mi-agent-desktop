@@ -18,15 +18,17 @@ const LIMIT: Duration = Duration::from_secs(1);
 
 fn state_dir() -> PathBuf { std::env::var_os("XDG_STATE_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| qingqi::home().join(".local/state")) }
 /// Where the folders of all programs are.
-fn bases() -> [PathBuf; 4] { [qingqi::config_dir(), qingqi::data_dir(), state_dir(), qingqi::cache_dir()] }
+fn bases() -> [PathBuf; 3] { [qingqi::config_dir(), qingqi::data_dir(), state_dir()] }
+/// What this program has made in its folder for caches. Whatever else is there belongs to somebody else and stays, so that folder isn't taken over as a whole.
+const CACHED: [&str; 5] = ["turns", "pictures", "cards", "interface", "titlebar"];
 /// The folder in there. It's the old one if that couldn't be taken over.
 fn within(base: &Path) -> PathBuf { let (new, old) = (base.join(NAME), base.join(WAS)); if !new.exists() && old.is_dir() { old } else { new } }
 /// They stay what they are for as long as the program runs.
-fn dir(n: usize) -> PathBuf { static ALL: OnceLock<[PathBuf; 4]> = OnceLock::new(); ALL.get_or_init(|| bases().map(|b| within(&b)))[n].clone() }
+fn dir(n: usize) -> PathBuf { static ALL: OnceLock<[PathBuf; 3]> = OnceLock::new(); ALL.get_or_init(|| bases().map(|b| within(&b)))[n].clone() }
 pub fn config() -> PathBuf { dir(0) }
 pub fn data() -> PathBuf { dir(1) }
 pub fn state() -> PathBuf { dir(2) }
-pub fn cache() -> PathBuf { dir(3) }
+pub fn cache() -> PathBuf { qingqi::cache_dir().join(NAME) }
 /// The same folder by its other name, which is still in what was written down before.
 pub fn by_both(p: &Path) -> [PathBuf; 2] { [NAME, WAS].map(|n| p.with_file_name(n)) }
 
@@ -44,38 +46,54 @@ fn renamed(k: &str) -> Option<String> { k.strip_prefix("LITEMIYU_DESKTOP_").filt
 pub struct Kept { pub at: PathBuf, why: String }
 impl Kept { pub fn said(&self) -> String { tr!("旧目录未能改名，继续使用 {}：{}", self.at.display(), self.why) } }
 /// Gives the old folders the new name, and leaves a link with the old one. To be done before anything asks where they are.
-pub fn take_over() -> Vec<Kept> { bases().iter().filter_map(|b| take(b, swap, LIMIT).err().map(|why| Kept { at: b.join(WAS), why: why.to_string() })).collect() }
-
-/// Whether this leads to itself: such a link is only there while two names are being exchanged, or if that was broken off.
-fn is_loop(new: &Path) -> bool { std::fs::read_link(new).is_ok_and(|t| t.as_os_str() == NAME) }
-fn is_there(new: &Path) -> bool { new.symlink_metadata().is_ok() && !is_loop(new) }
-/// One of them. `swap` exchanges two names at once, so that there's no moment without either, whoever looks and whenever this ends, and a program that still runs by the old name goes on with the same files.
-fn take(base: &Path, swap: impl Fn(&Path, &Path) -> io::Result<()>, limit: Duration) -> io::Result<()> {
-    let (new, old) = (base.join(NAME), base.join(WAS));
-    if is_there(&new) || !old.is_dir() {
-        // Without the old one there's nothing it could still become, and nothing could be put there.
-        if is_loop(&new) && !old.is_dir() { std::fs::remove_file(&new).ok(); }
-        return Ok(());
-    }
-    let lock = std::fs::File::open(base)?;
-    let end = Instant::now() + limit;
-    // SAFETY: it's open. It's let go of when it's closed.
-    while unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        if Instant::now() > end { return Err(io::ErrorKind::TimedOut.into()); }
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    // Another window may have done it by now.
-    if is_there(&new) { return Ok(()); }
-    let moved = if old.symlink_metadata()?.is_symlink() {
-        // The user has put it elsewhere, and that stays so.
-        Err(io::Error::other(tr("旧目录是链接")))
-    } else {
-        if !is_loop(&new) { symlink(NAME, &new)?; }
-        swap(&new, &old)
-    };
-    // It stays where it is then, and the new name leads there.
-    moved.or_else(|e| { if is_loop(&new) { std::fs::remove_file(&new)?; } symlink(WAS, &new)?; Err(e) })
+pub fn take_over() -> Vec<Kept> {
+    bases().iter().map(|b| Pair::folder(b)).chain(Pair::cached(&qingqi::cache_dir())).filter_map(|p| p.take(swap, LIMIT).err().map(|why| Kept { at: p.old, why: why.to_string() })).collect()
 }
+
+/// Something by its new name and by its old one, and what a link says that leads to either. Such a link is right in both places.
+struct Pair { new: PathBuf, old: PathBuf, to_new: PathBuf, to_old: PathBuf, /** Only a folder is taken over. */ folder: bool }
+impl Pair {
+    fn folder(base: &Path) -> Pair { Pair { new: base.join(NAME), old: base.join(WAS), to_new: NAME.into(), to_old: WAS.into(), folder: true } }
+    fn cached(base: &Path) -> Vec<Pair> { CACHED.iter().map(|n| { let (new, old) = (base.join(NAME).join(n), base.join(WAS).join(n)); Pair { to_new: new.clone(), to_old: old.clone(), new, old, folder: false } }).collect() }
+    fn leads(&self, to: &Path) -> bool { std::fs::read_link(&self.new).is_ok_and(|t| t == *to) }
+    /// Whether the new name leads to itself: that's only so while the two are being exchanged, or if that was broken off.
+    fn is_loop(&self) -> bool { self.leads(&self.to_new) }
+    fn is_there(&self) -> bool { self.new.symlink_metadata().is_ok() && !self.is_loop() }
+    fn was(&self) -> bool { if self.folder { self.old.is_dir() } else { self.old.exists() } }
+    /// `swap` exchanges two names at once, so that there's no moment without either, whoever looks and whenever this ends, and a program that still runs by the old name goes on with the same files.
+    fn take(&self, swap: impl Fn(&Path, &Path) -> io::Result<()>, limit: Duration) -> io::Result<()> {
+        if !self.was() {
+            // There's nothing the new name could still become or lead to, and with such a link nothing could be put there.
+            if self.is_loop() || self.leads(&self.to_old) { std::fs::remove_file(&self.new)?; }
+            return Ok(());
+        }
+        if self.is_there() { return Ok(()); }
+        let base = self.new.parent().unwrap();
+        std::fs::create_dir_all(base)?;
+        let lock = std::fs::File::open(base)?;
+        let end = Instant::now() + limit;
+        // SAFETY: it's open. It's let go of when it's closed.
+        while unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+            let e = io::Error::last_os_error();
+            // Only somebody else who has it lets go of it again. Some disks have no locks at all.
+            if !waits(&e) { return Err(e); }
+            if Instant::now() > end { return Err(io::ErrorKind::TimedOut.into()); }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        // Another window may have done it by now.
+        if self.is_there() { return Ok(()); }
+        let moved = if self.old.symlink_metadata()?.is_symlink() {
+            // The user has put it elsewhere, and that stays so.
+            Err(io::Error::other(tr("旧目录是链接")))
+        } else {
+            if !self.is_loop() { symlink(&self.to_new, &self.new)?; }
+            swap(&self.new, &self.old)
+        };
+        // It stays where it is then, and the new name leads there.
+        moved.or_else(|e| { if self.is_loop() { std::fs::remove_file(&self.new)?; } symlink(&self.to_old, &self.new)?; Err(e) })
+    }
+}
+fn waits(e: &io::Error) -> bool { e.kind() == io::ErrorKind::WouldBlock }
 fn swap(a: &Path, b: &Path) -> io::Result<()> {
     let c = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(io::Error::other);
     let (a, b) = (c(a)?, c(b)?);
@@ -98,7 +116,7 @@ mod tests {
         Tmp(d)
     }
     impl Tmp {
-        fn take(&self) -> io::Result<()> { take(&self.0, swap, Duration::from_millis(50)) }
+        fn take(&self) -> io::Result<()> { Pair::folder(&self.0).take(swap, Duration::from_millis(50)) }
         /// What's read by this name.
         fn of(&self, name: &str) -> String { fs::read_to_string(self.0.join(name).join("browser/Cookies")).unwrap_or_default() }
         fn link(&self, name: &str) -> Option<String> { fs::read_link(self.0.join(name)).ok().map(|p| p.to_string_lossy().into_owned()) }
@@ -120,7 +138,7 @@ mod tests {
         fs::remove_dir_all(t.0.join(WAS)).unwrap();
         t.take().unwrap();
         assert_eq!((fs::read_dir(&t.0).unwrap().count(), within(&t.0)), (0, t.0.join(NAME)));
-        take(&t.0.join("missing"), swap, LIMIT).unwrap();
+        Pair::folder(&t.0.join("missing")).take(swap, LIMIT).unwrap();
     }
     #[test]
     fn a_new_folder_that_is_there_leaves_the_old_one_alone() {
@@ -150,7 +168,7 @@ mod tests {
         // It's the top of another disk, or the disk can't exchange names.
         for no in [libc::EBUSY, libc::EXDEV, libc::EINVAL] {
             let t = tmp(&format!("no{no}"));
-            assert!(take(&t.0, |_, _| Err(io::Error::from_raw_os_error(no)), LIMIT).is_err());
+            assert!(Pair::folder(&t.0).take(|_, _| Err(io::Error::from_raw_os_error(no)), LIMIT).is_err());
             t.is_whole(NAME);
             assert_eq!(within(&t.0), t.0.join(NAME));
             t.take().unwrap();
@@ -185,7 +203,7 @@ mod tests {
     fn many_windows_at_once_do_it_once() {
         for n in 0..20 {
             let t = tmp(&format!("many{n}"));
-            let all: Vec<_> = (0..8).map(|_| { let d = t.0.clone(); std::thread::spawn(move || { take(&d, swap, Duration::from_secs(9)).unwrap(); fs::read_to_string(within(&d).join("browser/Cookies")).unwrap() }) }).collect();
+            let all: Vec<_> = (0..8).map(|_| { let d = t.0.clone(); std::thread::spawn(move || { Pair::folder(&d).take(swap, Duration::from_secs(9)).unwrap(); fs::read_to_string(within(&d).join("browser/Cookies")).unwrap() }) }).collect();
             for a in all { assert_eq!(a.join().unwrap(), "logged in"); }
             t.is_whole(WAS);
         }
@@ -213,6 +231,57 @@ mod tests {
         assert!(looks.join().unwrap() > 0);
         f.write_all(b"b").unwrap();
         assert_eq!(fs::read_to_string(t.0.join(NAME).join("log")).unwrap(), "ab");
+    }
+    #[test]
+    fn a_link_to_an_old_folder_that_is_gone_goes_too() {
+        // As when the old one couldn't be moved, and the user has deleted it since.
+        for old in [None, Some("gone")] {
+            let t = tmp("dead");
+            fs::remove_dir_all(t.0.join(WAS)).unwrap();
+            if let Some(o) = old { symlink(o, t.0.join(WAS)).unwrap(); }
+            symlink(WAS, t.0.join(NAME)).unwrap();
+            t.take().unwrap();
+            fs::create_dir_all(within(&t.0)).unwrap();
+            assert!(t.0.join(NAME).is_dir());
+        }
+        // One that leads anywhere else is the user's.
+        let t = tmp("dead-else");
+        fs::remove_dir_all(t.0.join(WAS)).unwrap();
+        symlink("elsewhere", t.0.join(NAME)).unwrap();
+        t.take().unwrap();
+        assert_eq!(t.link(NAME).unwrap(), "elsewhere");
+    }
+    #[test]
+    fn only_who_holds_a_lock_is_waited_for() { assert_eq!([libc::EWOULDBLOCK, libc::ENOLCK, libc::EOPNOTSUPP, libc::EBADF].map(|n| waits(&io::Error::from_raw_os_error(n))), [true, false, false, false]); }
+    #[test]
+    fn of_the_cache_only_what_is_our_own_is_taken() {
+        let t = tmp("cache");
+        let (new, old) = (t.0.join(NAME), t.0.join(WAS));
+        for d in ["turns", "pictures", "cards", "somebody/target"] { fs::create_dir_all(old.join(d)).unwrap(); fs::write(old.join(d).join("x"), d).unwrap(); }
+        for f in ["interface", "notes.txt"] { fs::write(old.join(f), f).unwrap(); }
+        // The toolkit may have been there before.
+        fs::create_dir(&new).unwrap();
+        fs::write(new.join("interface"), "newer").unwrap();
+        for _ in 0..2 { for p in Pair::cached(&t.0) { p.take(swap, LIMIT).unwrap(); } }
+        assert!(!old.is_symlink() && ["somebody", "notes.txt", "browser", "interface"].iter().all(|n| !old.join(n).is_symlink() && old.join(n).exists()));
+        let mut all: Vec<_> = fs::read_dir(&new).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        all.sort();
+        assert_eq!(all, ["cards", "interface", "pictures", "turns"]);
+        for d in ["turns", "pictures", "cards"] { assert!(!new.join(d).is_symlink() && old.join(d).is_symlink()); assert_eq!([&new, &old].map(|p| fs::read_to_string(p.join(d).join("x")).unwrap()), [d, d]); }
+        assert_eq!([&new, &old].map(|p| fs::read_to_string(p.join("interface")).unwrap()), ["newer", "interface"]);
+        // Where it can't be exchanged, it's used where it is. Broken off, it goes on.
+        let t = tmp("cache-stays");
+        for n in ["turns", "cards"] { fs::create_dir(t.0.join(WAS).join(n)).unwrap(); fs::write(t.0.join(WAS).join(n).join("x"), n).unwrap(); }
+        let all = Pair::cached(&t.0);
+        assert!(all[0].take(|_, _| Err(io::Error::from_raw_os_error(libc::EXDEV)), LIMIT).is_err());
+        symlink(&all[2].to_new, &all[2].new).unwrap();
+        for p in &all { p.take(swap, LIMIT).unwrap(); }
+        assert!(all[0].new.is_symlink() && !all[2].new.is_symlink() && all[2].old.is_symlink());
+        for (i, n) in [(0, "turns"), (2, "cards")] { assert_eq!(fs::read_to_string(all[i].new.join("x")).unwrap(), n); }
+        // With nothing of ours there not even a folder is made.
+        let t = tmp("cache-none");
+        for p in Pair::cached(&t.0) { p.take(swap, LIMIT).unwrap(); }
+        assert!(!t.0.join(NAME).exists());
     }
     #[test]
     fn variables_by_the_old_name() { assert_eq!(["LITEMIYU_DESKTOP_CPU", "LITEMIYU_HOME", "LITEMIYU_DESKTOP_", "MI_AGENT_DESKTOP_CPU"].map(renamed), [Some("MI_AGENT_DESKTOP_CPU".to_owned()), None, None, None]); }

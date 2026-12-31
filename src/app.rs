@@ -219,7 +219,20 @@ impl App {
         (self.program, self.begun) = (program, Instant::now());
     }
     /// By its name it's known where its files are, and some of its settings are only there.
-    fn named(&mut self) { if self.saves && self.desk.ready { let was = crate::agent::home(); crate::agent::is_called(&self.desk.name); if crate::agent::home() != was { self.reread(); } } }
+    fn named(&mut self) {
+        if !self.saves || !self.desk.ready { return; }
+        let was = (crate::agent::home(), self.desk.unmoved);
+        crate::agent::is_called(&self.desk.name);
+        self.desk.unmoved = crate::agent::is_unmoved();
+        if (crate::agent::home(), self.desk.unmoved) != was { self.desk.bare = false; self.reread(); }
+    }
+    /// This session isn't there, for whatever reason. What's remembered of it isn't touched.
+    fn lost(&mut self, id: &String, shown: bool) {
+        self.panel.forget(id);
+        if self.desk.next.as_ref() == Some(id) { self.desk.next = None; }
+        if shown { self.desk.now = None; self.flow = Flow::default(); self.fetch(); let (d, p) = self.at_home(); self.desk.begin(&d, &p); }
+        self.picked.retain(|p| p != id);
+    }
     /// Starts it again if it isn't there, for something that needs it.
     fn revive(&mut self) { if self.desk.down.is_some() { self.launch(); } }
     /// Nothing can be asked of mi now. It's started if it isn't there, and that's said.
@@ -545,7 +558,8 @@ impl App {
                 News::Ended(id) if now(self, &id) && { self.heads(true); false } => {}
                 News::Ended(id) => if !(now(self, &id) && self.page == Page::Talk && self.focused) && !self.keep.unread.contains(&id) && !now(self, &id) { self.keep.unread.push(id); self.save(); },
                 News::Opened(id) => if now(self, &id) { self.flow = Flow::default(); if self.edit.as_ref().is_some_and(|e| e.id == id) { self.unedit(); } } else if self.desk.fresh.as_ref() == Some(&id) && self.first.is_some() { self.begin(); },
-                News::Gone(id, shown) => { self.panel.forget(&id); if self.saves { turns::forget(&id); } if self.desk.next.as_ref() == Some(&id) { self.desk.next = None; } if shown { self.desk.now = None; self.flow = Flow::default(); self.fetch(); let (d, p) = self.at_home(); self.desk.begin(&d, &p); } self.picked.retain(|p| *p != id); self.keep.known(|k| k != id); self.save(); }
+                News::Gone(id, shown) => { if self.saves { turns::forget(&id); } self.keep.known(|k| k != id); self.save(); self.lost(&id, shown); }
+                News::Lost(id, shown) => self.lost(&id, shown),
                 // Whoever writes already has something else in mind.
                 News::Spoken(id, v) => if now(self, &id) && self.page == Page::Talk && self.dialog.is_none() && self.area.text().is_empty() {
                     let mut v: Vec<Said> = v.into_iter().map(|(turn, at, text)| Said { at, text, turn: Some(turn) }).collect();
@@ -557,10 +571,11 @@ impl App {
                 // While the window is open what it shows stays, and is asked for again after that.
                 News::Context(id, v) => if matches!(self.dialog, Some(Dialog::Raw)) { self.ctx_key = None; } else if self.ctx_key.as_ref().is_some_and(|k| k.0 == id) { self.ctx = self.take_apart(&id, v.as_ref()); },
                 News::Costs { session, preset, text } => self.dialog = Some(Dialog::Costs { id: session, preset, text }),
-                News::Listed => {
+                News::Listed(any) => {
                     let k = self.keep.clone();
                     let all: Vec<String> = self.desk.sessions.iter().map(|s| s.id.clone()).collect();
-                    self.keep.listed(|i| all.iter().any(|a| a == i));
+                    // Without any at all it's rather that they can't be found right now.
+                    if any { self.keep.listed(|i| all.iter().any(|a| a == i)); }
                     if k != self.keep { self.save(); }
                     if self.is_home() && self.desk.fresh.is_none() { let (d, p) = self.at_home(); self.desk.begin(&d, &p); }
                 }
@@ -2246,6 +2261,33 @@ mod tests {
         let mut n = Session::default(); (n.id, n.stage) = ("a".into(), Stage::Open); s.desk.sessions.push(n);
         to(&mut s, "a");
         assert_eq!(sees(&s), (Tab::File, None, 0, 0.0));
+    }
+    #[test]
+    fn only_what_the_user_deletes_is_forgotten() {
+        let mut s = talks();
+        (s.keep.pins, s.keep.unread) = (vec!["a".into(), "sub".into()], vec!["a".into()]);
+        s.desk.news.push(News::Lost("a".into(), true)); s.news();
+        assert_eq!((s.keep.pins.len(), s.keep.unread.len(), s.desk.now.as_ref()), (2, 1, None));
+        for i in ["a", "sub"] { s.desk.news.push(News::Gone(i.into(), false)); } s.news();
+        assert!(s.keep.pins.is_empty() && s.keep.unread.is_empty());
+    }
+    #[test]
+    fn an_empty_list_forgets_nothing() {
+        let mut s = app();
+        s.keep.unread = (0..150).map(|n| n.to_string()).collect();
+        s.desk.news.push(News::Listed(false)); s.news();
+        assert_eq!(s.keep.unread.len(), 150);
+        s.desk.news.push(News::Listed(true)); s.news();
+        assert_eq!((s.keep.unread.len(), &*s.keep.unread[0]), (100, "50"));
+    }
+    #[test]
+    fn data_that_is_not_moved_is_said_before_all_else() {
+        let mut s = app();
+        for bare in [true, false] { (s.desk.bare, s.desk.unmoved) = (bare, true); assert!(matches!(s.shows(), Shows::Unmoved) && !s.has_field()); }
+        s.desk.down = Some("x".into());
+        assert!(matches!(s.shows(), Shows::Down(_)));
+        (s.desk.down, s.desk.unmoved) = (None, false);
+        assert!(matches!(s.shows(), Shows::Home));
     }
     #[test]
     fn a_menu_is_right_at_its_button() {

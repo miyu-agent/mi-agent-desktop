@@ -15,6 +15,8 @@ use crate::words::tr;
 pub const AUTO: &str = "auto";
 /// So long one of that name has to say what it is.
 const LIMIT: Duration = Duration::from_secs(2);
+/// And so long all of them together.
+const TOTAL: Duration = Duration::from_secs(4);
 
 /// Every place that a program of this name could be started from, the first one first. What was put there by hand isn't found by programs that the desktop starts, on some systems.
 fn places(name: &str, path: Option<OsString>, home: &Path) -> Vec<PathBuf> {
@@ -25,26 +27,35 @@ fn places(name: &str, path: Option<OsString>, home: &Path) -> Vec<PathBuf> {
     }
     v
 }
-/// The program to start if nobody has chosen one. Others have a program called `mi` too, so each is asked what it is. That can take as long as [`LIMIT`], so it's not for the window's own thread.
-pub fn find() -> Result<String, String> { found(std::env::var_os("PATH"), &qingqi::home(), LIMIT) }
-fn found(path: Option<OsString>, home: &Path, limit: Duration) -> Result<String, String> {
+/// The program to start if nobody has chosen one. Others have a program called `mi` too, so each is asked what it is. That can take as long as [`TOTAL`], so it's not for the window's own thread.
+pub fn find() -> Result<String, String> { found(std::env::var_os("PATH"), &qingqi::home(), LIMIT, TOTAL) }
+fn found(path: Option<OsString>, home: &Path, limit: Duration, total: Duration) -> Result<String, String> {
     let all = places("mi", path.clone(), home);
+    let end = Instant::now() + total;
     // The same one may be in several places.
     let mut asked: Vec<PathBuf> = vec![];
     for p in &all {
         let real = p.canonicalize().unwrap_or(p.clone());
         if asked.contains(&real) { continue; }
-        if is_mi(p, limit) { return Ok(p.to_string_lossy().into_owned()); }
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() { break; }
+        if is_mi(p, limit.min(left)) { return Ok(p.to_string_lossy().into_owned()); }
         asked.push(real);
     }
     if let Some(p) = places("litemiyu", path, home).first() { return Ok(p.to_string_lossy().into_owned()); }
     Err(match all.first() { Some(p) => tr!("未找到 mi，{} 是其他程序", p.display()), None => tr!("未找到程序 {}", "mi") })
 }
-/// Whether this says that it's the one. It gets no window to open, no folder to write in, and no more time than this.
+fn set_up(c: &mut Command) {
+    qingqi::process::die_with_us(c);
+    c.arg("--version").current_dir("/").env_remove("WAYLAND_DISPLAY").env_remove("DISPLAY").process_group(0).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+}
+/// Whether this says that it's the one. The thread that asks stays until it's gone, and if the window is closed before that, it's ended with it.
+/// It gets no window to open, no folder to write in, and no more time than this.
 fn is_mi(p: &Path, limit: Duration) -> bool {
     let end = Instant::now() + limit;
-    let c = Command::new(p).arg("--version").current_dir("/").env_remove("WAYLAND_DISPLAY").env_remove("DISPLAY").process_group(0).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn();
-    let Ok(mut c) = c else { return false };
+    let mut c = Command::new(p);
+    set_up(&mut c);
+    let Ok(mut c) = c.spawn() else { return false };
     let (mut o, mut said, mut b) = (c.stdout.take().unwrap(), vec![], [0u8; 256]);
     // Only the first line counts, and that's short.
     while said.len() < b.len() && !said.contains(&b'\n') {
@@ -73,6 +84,14 @@ fn at(old: bool, var: impl Fn(&str) -> Option<OsString>, home: &Path) -> PathBuf
     told.map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home.join(if old { ".litemiyu" } else { ".mi-agent" }))
 }
 
+/// What the user has is still in the folder from before: that has a config, and the one that's used has none. It may have other things that mi makes by itself.
+pub fn is_unmoved() -> bool { unmoved(&home(), &qingqi::home()) }
+fn unmoved(used: &Path, home: &Path) -> bool {
+    // If it can't be known, it's taken to be there.
+    let has = |d: &Path, or: bool| d.join("config/config.toml").try_exists().unwrap_or(or);
+    used == home.join(".mi-agent") && !has(used, true) && has(&home.join(".litemiyu"), false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -91,7 +110,7 @@ mod tests {
         Tmp(d)
     }
     impl Tmp {
-        fn find(&self) -> Result<String, String> { let d = &self.0; found(Some(std::env::join_paths([d.join("a"), d.join("b")]).unwrap()), &d.join("home"), Duration::from_millis(700)).map(|p| p.strip_prefix(&format!("{}/", d.display())).unwrap().into()).map_err(|e| e.replace(&d.display().to_string(), "")) }
+        fn find(&self) -> Result<String, String> { let d = &self.0; found(Some(std::env::join_paths([d.join("a"), d.join("b")]).unwrap()), &d.join("home"), Duration::from_millis(700), Duration::from_millis(1500)).map(|p| p.strip_prefix(&format!("{}/", d.display())).unwrap().into()).map_err(|e| e.replace(&d.display().to_string(), "")) }
     }
     const MI: &str = "[ \"$1\" = --version ] && echo mi 2027.1.1";
     #[test]
@@ -125,6 +144,42 @@ mod tests {
         let works = |p: &str| std::fs::read_to_string(format!("/proc/{p}/stat")).is_ok_and(|s| !s.rsplit(')').next().unwrap().trim().starts_with(['Z', 'X']));
         for _ in 0..100 { if !pids.split_whitespace().any(works) { return; } std::thread::sleep(Duration::from_millis(10)); }
         panic!("still there: {pids}");
+    }
+    #[test]
+    fn many_that_never_answer_take_no_longer_together() {
+        let d = tmp("total", &[("a/mi", "exec sleep 61"), ("b/mi", "exec sleep 62"), ("home/.local/bin/mi", "exec sleep 63"), ("b/litemiyu", "")]);
+        let t = Instant::now();
+        assert_eq!(d.find().unwrap(), "b/litemiyu");
+        assert!(t.elapsed() < Duration::from_millis(1900), "{:?}", t.elapsed());
+    }
+    #[test]
+    fn what_is_asked_ends_with_whoever_asks() {
+        // The thread is what counts for the kernel, so one that ends while it asks is like the window that's closed.
+        let d = tmp("orphan", &[("mi", "echo $$ > \"$(dirname \"$0\")/pid\"; exec sleep 64")]);
+        let p = d.0.join("mi");
+        std::thread::spawn(move || { let mut c = Command::new(p); set_up(&mut c); std::mem::forget(c.spawn().unwrap()); std::thread::sleep(Duration::from_millis(300)); }).join().unwrap();
+        let pid: i32 = std::fs::read_to_string(d.0.join("pid")).unwrap().trim().parse().unwrap();
+        let mut end = 0;
+        // SAFETY: it's ours, and nobody has waited for it.
+        for _ in 0..100 { if unsafe { libc::waitpid(pid, &mut end, libc::WNOHANG) } == pid { assert!(libc::WIFSIGNALED(end)); return; } std::thread::sleep(Duration::from_millis(10)); }
+        unsafe { libc::kill(pid, libc::SIGKILL); libc::waitpid(pid, &mut end, 0); }
+        panic!("it goes on");
+    }
+    #[test]
+    fn what_has_not_been_moved_is_known() {
+        let d = tmp("unmoved", &[(".litemiyu/config/config.toml", ""), (".mi-agent/cache/models/x", "")]);
+        let (used, h) = (d.0.join(".mi-agent"), d.0.as_path());
+        assert!(unmoved(&used, h));
+        // Neither for the program from before, nor for a folder the user has said.
+        assert!(!unmoved(&d.0.join(".litemiyu"), h) && !unmoved(&d.0.join("else"), h));
+        std::fs::remove_dir_all(&used).unwrap();
+        assert!(unmoved(&used, h));
+        // Moved, with a link that's left behind.
+        std::fs::rename(d.0.join(".litemiyu"), &used).unwrap();
+        std::os::unix::fs::symlink(".mi-agent", d.0.join(".litemiyu")).unwrap();
+        assert!(!unmoved(&used, h));
+        let d = tmp("unmoved-new", &[("x", "")]);
+        assert!(!unmoved(&d.0.join(".mi-agent"), &d.0));
     }
     #[test]
     fn its_folder_is_where_it_looks_itself() {

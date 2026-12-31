@@ -117,6 +117,7 @@ impl App {
 
     /// Nothing on the page can be asked.
     pub(super) fn set_unknown(&self) -> Vec<El> {
+        if self.desk.ready && self.desk.unmoved { return vec![self.set_note(format!("{}{}{}", tr("数据尚未迁移"), tr("："), tr(crate::view::UNMOVED)))]; }
         if self.desk.ready { return vec![self.set_note(tr("当前版本的 mi 不支持在此修改，请更新。"))]; }
         if self.desk.down.is_none() { return vec![self.set_note(tr("mi 正在启动。"))]; }
         vec![self.set_note(tr("mi 未运行，无法读取设置。")), self.set_buttons([self.main(tr("重新启动"), "set-start", Do::Restart)])]
