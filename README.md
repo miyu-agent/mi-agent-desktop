@@ -56,7 +56,7 @@ qingqi-core = { path = "…/qingqi/crates/core" }
 | ↑、↓ | 输入框里前一条、后一条说过的话。先是刚清空的内容 |
 | Ctrl+C | 复制选中的文字。没有选中时清空输入框 |
 | Ctrl+S | 暂存输入框里的内容，再按一次取回 |
-| Ctrl+W、Alt+Backspace | 删除一个词。输入框为空时 Ctrl+W 关闭窗口 |
+| Ctrl+W、Alt+Backspace | 删除一个词。输入框为空时，Ctrl+W 关闭右栏里的标签页或者打开的文件 |
 | Ctrl+A、Ctrl+E | 全选，移到末尾 |
 | Alt+↑、Alt+↓ | 左栏里的上一个、下一个会话 |
 | Ctrl+N | 新建会话 |

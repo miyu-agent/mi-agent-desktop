@@ -147,6 +147,9 @@ fn marks(v: &[Ref]) -> Vec<(&Ref, bool)> {
     v.iter().filter(|r| r.kind != RefKind::Far || r.name.split_once('/').is_none_or(|f| !own.contains(&f.1))).map(|r| (r, r.kind != RefKind::Far && r.kind != RefKind::Tag && far(&r.name))).collect()
 }
 /// One letter for what has become of a file, as editors have it.
+/// How wide the letters are that say what became of a file, and their colours: the same wherever files are listed.
+pub const LETTER: f32 = 14.0;
+pub fn ink_of(h: How, t: &crate::look::Tone) -> Color { match h { How::New => mix(t.ok, t.dim, 0.35), How::Gone => mix(t.bad, t.dim, 0.35), How::Torn => t.bad, _ => t.dim } }
 fn letter(f: &File) -> &'static str { if f.fresh { "U" } else if f.how == How::Torn { "C" } else { f.how.letter() } }
 
 impl App {
@@ -170,8 +173,7 @@ impl App {
     /// The folder, if there's room for some of it after the name.
     fn folder<'a>(&self, name: &str, dir: &'a str, room: f32) -> &'a str { if crate::panel::about(name, self.look.t3) + 30.0 < room { dir } else { "" } }
     fn letter(&self, f: &File) -> El {
-        let t = &self.tone;
-        row().size(14.0, 20.0).center().child(text(letter(f), self.look.t4, if f.fresh { mix(t.ok, t.dim, 0.35) } else { match f.how { How::New => mix(t.ok, t.dim, 0.35), How::Gone => mix(t.bad, t.dim, 0.35), How::Torn => t.bad, _ => t.dim } }).mono())
+        row().size(LETTER, 20.0).center().child(text(letter(f), self.look.t4, ink_of(if f.fresh { How::New } else { f.how }, &self.tone)).mono())
     }
     /// A small button with a sign and a word.
     pub fn act_on(&self, s: Option<Sign>, word: impl Into<String>, key: &str, act: Do) -> El {
@@ -334,10 +336,9 @@ impl App {
     fn past(&self, r: &Repo, w: f32, h: f32) -> El {
         let (l, t, b) = (&self.look, &self.tone, &self.panel.bench);
         let (low, tall) = (h <= PAST, self.keep.log == Some(1000));
-        let seg = |on: bool, s: &str, hint: &str| row().key(if on { "log-every" } else { "log-own" }).label(s).hint(hint).h(22.0).px(8.0).center_y().radius(l.r6).fill(if self.git.wide == on { a(t.ink, 0.1) } else { [0; 4] }).hover(if self.git.wide == on { [0; 4] } else { t.over }).on_press(Do::Git(Go::Every(on))).child(self.small(s, if self.git.wide == on { t.ink } else { t.dim }));
         let mut head = row().w_full().h(PAST - 1.0).pl(8.0).pr(8.0).gap(4.0).center_y()
             .child(row().grow(1.0).child(row().key("log-fold").label(tr("历史")).hint(if low { tr("展开历史") } else { tr("收起历史") }).h(26.0).pl(6.0).pr(8.0).gap(4.0).radius(l.r6 + 2.0).center_y().hover(t.over).on_press(Do::Git(Go::Low)).child(self.sign(if low { Sign::Right } else { Sign::Below }, 12.0, t.faint)).child(self.t(tr("历史"), t.ink)).children((!r.log.is_empty()).then(|| self.small(format!(" {}{}", r.log.len(), if r.more { "+" } else { "" }), t.faint)))));
-        if !low { head = head.child(row().padding(2.0).radius(l.r6 + 2.0).fill(t.soft).child(seg(true, tr_as("全部分支", "tab"), tr("所有分支和标签的提交"))).child(seg(false, tr_as("当前分支", "tab"), tr("当前分支和它在远程的提交")))).child(self.button(if tall { Sign::Below } else { Sign::Up }, 26.0, l.r6, 13.0, "log-tall", if tall { tr("还原") } else { tr("历史占满整页") }, Do::Git(Go::Tall))); }
+        if !low { head = head.child(self.button(if tall { Sign::Below } else { Sign::Up }, 26.0, l.r6, 13.0, "log-tall", if tall { tr("还原") } else { tr("历史占满整页") }, Do::Git(Go::Tall))); }
         let on = self.hot == "git-split" || self.splits();
         let grip = row().key("git-split").pin(Some(0.0), Some(-5.0), Some(0.0), None).h(10.0).center_y().on_press(Do::Git(Go::Split)).child(el::el().w_full().h(if on { 2.0 } else { 0.0 }).fill(a(t.ink, 0.28)));
         let e = col().w_full().h(h).child(el::el().w_full().h(1.0).fill(t.line)).child(head);
@@ -727,7 +728,7 @@ impl App {
             Go::Unamend => { self.panel.bench.amend = None; self.words.set(""); }
             Go::Always => { self.keep.takes = true; self.save(); if let Some(Dialog::Git { then, at, .. }) = self.dialog.take() { self.git_at(at, then); } }
             Go::Ways => if let Some(r) = self.git.repo() { let v = ways(r); self.drop("git-ways", qingqi::window::Side::Below, v); },
-            Go::More => if let Some(r) = self.git.repo() { let v = more(r); self.drop("git-more", qingqi::window::Side::Below, v); },
+            Go::More => if let Some(r) = self.git.repo() { let v = more(r, self.git.wide); self.drop("git-more", qingqi::window::Side::Below, v); },
             Go::Cancel => if self.git.busy.is_some() && let Some(s) = self.git.cancel() { self.tell(s); },
             Go::Push | Go::PushAside | Go::Pull | Go::Sync | Go::Fetch | Go::Undo if self.is_busy() => {}
             Go::Push => match self.git.repo().map(|r| (r.pushes().map(|(n, g)| (n, g.clone())), r.upstream.clone(), r.stuck())) {
@@ -847,7 +848,7 @@ fn ways(r: &Repo) -> Vec<Row> {
     let why = if r.remotes.is_empty() { tr("没有远程仓库") } else { tr("不在分支上") };
     vec![with(go(tr("提交"), Sign::Tick, Way::Commit, false, ""), |e| e.key = "Ctrl+Enter".into()), go(tr("修补上次提交"), Sign::Pen, Way::Amend, last.is_none_or(|c| !c.here), if last.is_none() { tr("还没有提交") } else { tr("已经推送") }), Row::Line, go(tr("提交并推送…"), Sign::Send, Way::Push, far, why), go(tr("提交并同步…"), Sign::Sync, Way::Sync, far, why)]
 }
-fn more(r: &Repo) -> Vec<Row> {
+fn more(r: &Repo, wide: bool) -> Vec<Row> {
     let go = |s: &str, sign: Sign, g: Go, off: bool, key: String| with(entry(s, sign, Cmd::Do(Do::Git(g))), |e| { e.off = off; e.key = key; });
     let n = |n: u32| if n > 0 { n.to_string() } else { String::new() };
     let (send, last) = (r.pushes(), r.log.iter().find(|c| c.id == r.head));
@@ -857,6 +858,7 @@ fn more(r: &Repo) -> Vec<Row> {
         with(entry(tr("查看全部更改"), Sign::Diff, Cmd::Do(Do::AllChanges)), |e| e.off = r.staged.is_empty() && r.files.is_empty() && r.torn.is_empty()),
         go(tr("全部暂存"), Sign::Plus, Go::All(Group::Files, Deed::Stage), r.files.is_empty(), String::new()), go(tr("全部取消暂存"), Sign::Minus, Go::All(Group::Staged, Deed::Unstage), r.staged.is_empty(), String::new()),
         with(go(tr("放弃全部更改…"), Sign::Undo, Go::All(Group::Files, Deed::Drop), r.files.is_empty(), String::new()), |e| e.bad = true),
+        Row::Line, with(entry(tr("历史显示全部分支"), Sign::Branch, Cmd::Do(Do::Git(Go::Every(!wide)))), |e| (e.sign, e.tick) = (None, Some(wide))),
     ];
     if let Some(g) = &r.other { v.insert(2, go(&tr!("直接推送到 {}…", g.said()), Sign::Send, Go::PushAside, r.ahead == 0, n(r.ahead))); }
     v

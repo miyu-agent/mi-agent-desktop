@@ -394,11 +394,22 @@ impl Desk {
                         // What a turn took is said once it's over, when another may have begun.
                         let n = own(u)["turn"].as_i64();
                         let key = if what == "usage_update" && n.is_none() { s.ended } else { s.woke.or(s.asked.as_ref().map(|a| a.0)) };
-                        let i = if live { s.turns.iter().rposition(|t| n.is_some() && t.id == n).or_else(|| s.turns.iter().rposition(|t| Some(t.key) == key)) } else { None };
+                        // A command is no turn of LiteMiyu's: what comes of it has the number of whatever turn was before.
+                        let asked = s.asked.as_ref().filter(|a| live && s.is_command(&a.1)).map(|a| a.0);
+                        let note = &own(u)["notice"];
+                        if let Some(key) = asked && note.is_object() && !matches!(str(&note["result"]), "compacted" | "cleared" | "started" | "stopped") {
+                            // Nothing has become of it. That's said for a moment, and leaves nothing behind.
+                            if let Some(t) = s.turns.iter_mut().find(|t| t.key == key) { t.parts.clear(); t.touch(); }
+                            return self.news.push(News::Tell(str(&u["content"]["text"]).to_owned()));
+                        }
+                        let began = (live && what == "compaction_update").then(|| s.turns.iter().rposition(|t| t.has_note(str(&u["compactionId"])))).flatten();
+                        let its = asked.filter(|_| what == "compaction_update" || note.is_object()).and_then(|k| s.turns.iter().position(|t| t.key == k));
+                        let i = if let Some(i) = began.or(its) { Some(i) } else if live { s.turns.iter().rposition(|t| n.is_some() && t.id == n).or_else(|| s.turns.iter().rposition(|t| Some(t.key) == key)) } else { None };
                         let rest = i.map(|i| s.turns.split_off(i + 1)).unwrap_or_default();
                         // What was stopped is told of as failed.
-                        let own = (live && s.stops && u["status"] == "failed").then(|| { let mut u = u.clone(); u["stopped"] = true.into(); u });
-                        let any = talk::take(&mut s.turns, own.as_ref().unwrap_or(u), live);
+                        let mut other = (live && s.stops && u["status"] == "failed").then(|| { let mut u = u.clone(); u["stopped"] = true.into(); u });
+                        if began.or(its).is_some() && let Some(o) = other.get_or_insert_with(|| u.clone())["_meta"]["litemiyu"].as_object_mut() { o.remove("turn"); }
+                        let any = talk::take(&mut s.turns, other.as_ref().unwrap_or(u), live);
                         s.turns.extend(rest);
                         if any && live && s.retry.is_some() && what != "usage_update" { s.retry = None; }
                         if live && what == "tool_call_update" && matches!(str(&u["status"]), "completed" | "failed") { self.news.push(News::Did(id)); }
@@ -583,6 +594,8 @@ impl Desk {
                     if let Err(e) = &r { t.fail = Some(fail(&e.text, str(&e.data["class"]))); (bad, s.mark) = (true, true); if t.id.is_none() { s.lost = note; } }
                 }
                 over(s, key, cut);
+                // A command that nothing is to be seen of leaves no empty place.
+                if let Some(i) = i && r.is_ok() && s.turns[i].from == From::Nobody && s.turns[i].parts.is_empty() { s.turns.remove(i); }
                 self.after(&id, cut || bad);
                 self.list();
             }
@@ -895,6 +908,35 @@ mod tests {
         d.open("a");
         d.answer(About::Load("a".into()), Err(Fault { code: -32002, text: "会话不存在".into(), data: Value::Null }));
         assert!(d.get("a").is_none() && d.news.contains(&News::Gone("a".into(), true)));
+    }
+    #[test]
+    fn what_comes_of_a_command_is_where_it_was_given() {
+        let mut d = begun();
+        update(&mut d, "n", json!({"sessionUpdate": "available_commands_update", "availableCommands": [{"name": "compact", "description": ""}]}));
+        d.say("n", note("一"));
+        let key = d.get("n").unwrap().turns[0].key;
+        update(&mut d, "n", json!({"sessionUpdate": "agent_message_chunk", "content": {"text": "好"}, "_meta": {"litemiyu": {"turn": 5}}}));
+        d.answer(About::Say("n".into(), key), Ok(json!({"stopReason": "end_turn", "_meta": {"litemiyu": {"turn": 5}}})));
+        let end = |d: &mut Desk| { let key = d.get("n").unwrap().turns.last().unwrap().key; d.answer(About::Say("n".into(), key), Ok(json!({"stopReason": "end_turn"}))); };
+        let word = |r: &str, t: &str| json!({"sessionUpdate": "agent_message_chunk", "content": {"text": t}, "_meta": {"litemiyu": {"turn": 5, "notice": {"command": "compact", "result": r}}}});
+        // Nothing was done. That's said for a moment, and leaves neither words nor an empty place.
+        d.news.clear();
+        d.say("n", note("/compact"));
+        update(&mut d, "n", word("nothing_to_compact", "没有可压缩的内容"));
+        end(&mut d);
+        assert!(d.news.contains(&News::Tell("没有可压缩的内容".into())));
+        assert_eq!((d.get("n").unwrap().turns.len(), d.get("n").unwrap().turns[0].parts.len(), d.get("n").unwrap().busy.is_some()), (1, 1, false));
+        // It takes a while, and has another number in the end than at first.
+        d.say("n", note("/compact"));
+        let pack = |s: &str, turn: i64| json!({"sessionUpdate": "compaction_update", "compactionId": "c1", "status": s, "_meta": {"litemiyu": {"turn": turn, "before": 91000, "after": 40800}}});
+        update(&mut d, "n", pack("in_progress", 5));
+        assert_eq!((d.get("n").unwrap().turns.len(), d.get("n").unwrap().turns[0].parts.len(), d.get("n").unwrap().turns[1].parts.len()), (2, 1, 1));
+        update(&mut d, "n", pack("completed", 9));
+        update(&mut d, "n", word("compacted", "上下文已压缩：91k → 40.8k token"));
+        end(&mut d);
+        let s = d.get("n").unwrap();
+        assert_eq!((s.turns.len(), s.turns[0].parts.len()), (2, 1));
+        assert!(matches!(&s.turns[1].parts[..], [Part::Note { how: talk::Tell::Packed, text, .. }] if text == "上下文已压缩：91k → 40.8k token"), "{:?}", s.turns[1].parts);
     }
     #[test]
     fn a_message_waits_for_what_began_by_itself() {

@@ -10,6 +10,8 @@ use qingqi::el::{Color, Cut, fit};
 use qingqi::font::Style;
 use qingqi::paint::{Line, Painter};
 
+use crate::changes::{LETTER, ink_of};
+use crate::git::How;
 use crate::figs::{Figs, Ink, Kind as Draws, Now};
 use crate::look::{Look, Nums, Set, Tone, a, mix, over};
 use crate::md::{self, Block, Tint};
@@ -18,7 +20,6 @@ use crate::rich::{self, THING, Thing, Rich, Span, plain};
 use crate::sides::{FILES, PICS, Row, Seen, rows};
 use crate::signs::Sign;
 use crate::say::{self, SEP};
-use crate::git::How;
 use crate::talk::{File, From, Kind, Part, State, Step, Tell, Turn, span};
 use crate::turns::{Item, Made};
 use crate::words::{known, tr};
@@ -198,8 +199,6 @@ fn shorter(line: &str) -> Vec<String> {
 fn counts(n: (u32, u32), t: &Tone) -> Vec<(String, Color)> { [(n.0, '+', t.ok), (n.1, '−', t.bad)].into_iter().filter(|n| n.0 > 0).map(|(n, c, ink)| (format!("{c}{n}"), ink)).collect() }
 /// What's at the end of a file's row: how many lines, or how large it is if it has none.
 fn tail(f: &Item, t: &Tone) -> Vec<(String, Color)> { match (f.change.as_ref().and_then(|c| c.lines), f.size) { (Some(n), _) => counts(n, t), (None, Some(n)) => vec![(crate::paths::size(n), t.dim)], _ => vec![] } }
-/// What became of it. That it was changed is what's usual, and not said.
-fn word(f: &Item) -> &'static str { f.change.as_ref().map(|c| c.how).filter(|h| *h != How::Changed).map_or("", How::word) }
 /// By which the files that aren't shown at once are unfolded.
 fn rest_of(turn: u32) -> u64 { hash(&(turn, "made")) }
 /// So many cards are there at once.
@@ -631,18 +630,19 @@ impl Pen<'_, '_> {
         // One more takes no more room than saying that there's one more.
         let shown = if all.len() > CARDS + 1 && !open { CARDS } else { all.len().min(200) };
         let end = w - pad;
-        // How wide what's at the end of a row is at most, and the words before that.
+        // How wide what's at the end of a row is at most, and the letter after that.
         let mut cols = [0f32; 2];
-        for f in all[..shown].iter().map(|i| &m.items[*i]) { let (n, s) = (self.tail(&tail(f, t), small), self.wide(word(f), small)); cols = [cols[0].max(n), cols[1].max(s)]; }
+        for f in all[..shown].iter().map(|i| &m.items[*i]) { cols[0] = cols[0].max(self.tail(&tail(f, t), small)); if f.change.is_some() { cols[1] = self.px(LETTER + 8.0); } }
         if many {
             let word = if m.trees.is_some() { tr!("改动了 {} 个文件", all.len()) } else { tr!("写了 {} 个文件", all.len()) };
             self.label(&word, st, t.ink, pad, y, row, w * 0.6);
             let lines = all.iter().filter_map(|i| m.items[*i].change.as_ref()?.lines).reduce(|a, b| (a.0 + b.0, a.1 + b.1)).map(|n| counts(n, t)).unwrap_or_default();
+            let end = end - cols[1];
             let n = self.ends(&lines, end, y, row);
             if m.trees.is_some() {
                 let s = tr("看 Diff");
                 let bw = self.wide(s, small) + self.px(16.0);
-                let x = if n > 0.0 { end - n - self.px(6.0) - bw } else { end + self.px(8.0) - bw };
+                let x = if n > 0.0 { end - n - self.px(6.0) - bw } else { end + cols[1] + self.px(8.0) - bw };
                 self.label(s, small, t.dim, x + self.px(8.0), y, row, f32::MAX);
                 self.c.hits.push(Hit { at: [x, y + (row - b) / 2.0, bw, b], act: Act::Diff(None), hint: tr("在右栏看全部 Diff"), sign: None, over: t.over, round: self.px(l.r6), shy: false });
             }
@@ -683,23 +683,29 @@ impl Pen<'_, '_> {
         let name = f.path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
         let gone = f.size.is_none();
         let how = f.change.as_ref().map(|c| c.how);
-        // It's opened, or if there's more to how it has changed, that's shown.
-        let diff = f.change.as_ref().is_some_and(|c| c.lines.is_some_and(|l| l != (0, 0)));
-        let act = if diff && (gone || how != Some(How::New) && !crate::leaf::is_other(&f.path)) { Act::Diff(Some(n as u32)) } else { Act::File(f.path.clone()) };
-        let hint = match &act { Act::Diff(_) => tr("看 Diff"), _ => tr("打开") };
-        if !gone || diff { self.c.hits.push(Hit { at: [0.0, y, w, high], act, hint, sign: None, over: t.over, round: self.px(l.r12), shy: false }); }
+        // However it's come to, how it has changed is what's shown, if there's something to be seen of that.
+        let diff = f.change.as_ref().is_some_and(|c| c.lines.is_some_and(|l| l != (0, 0))) || !gone && crate::leaf::differs(f);
+        let act = Act::Diff(Some(n as u32));
+        let hint = if diff { tr("看 Diff") } else { tr("打开") };
+        if !gone || diff { self.c.hits.push(Hit { at: [0.0, y, w, high], act: act.clone(), hint, sign: None, over: t.over, round: self.px(l.r12), shy: false }); }
         let i = self.px(16.0);
         self.logo(&f.path, 16.0, pad, y, high, gone);
         let (b, end) = (self.px(28.0), w - pad);
-        let own = self.ends(&tail(f, t), end, y, high);
-        if diff { self.c.hits.push(Hit { at: [end - own - self.px(6.0), y + (high - b) / 2.0, own + self.px(12.0), b], act: Act::Diff(Some(n as u32)), hint: tr("看 Diff"), sign: None, over: t.over, round: self.px(l.r6), shy: false }); }
+        if let Some(h) = how {
+            let (c, st) = (self.px(LETTER), self.style(l.t4, false, true));
+            let s = h.letter();
+            let sw = self.wide(s, st);
+            self.label(s, st, ink_of(h, &t), end - (c + sw) / 2.0, y, high, f32::MAX);
+            // The letter stands for a word.
+            if !gone || diff { self.c.hits.push(Hit { at: [end - c - self.px(4.0), y + (high - b) / 2.0, c + self.px(8.0), b], act, hint: h.word(), sign: None, over: [0; 4], round: 0.0, shy: false }); }
+        }
+        let end = end - cols[1];
+        self.ends(&tail(f, t), end, y, high);
         let mut stop = end - cols[0] - self.px(10.0);
-        let word = word(f);
-        let word_w = self.wide(word, small);
-        if !word.is_empty() { self.label(word, small, if how == Some(How::Torn) { t.bad } else { t.dim }, stop - word_w, y, high, f32::MAX); }
-        if cols[1] > 0.0 { stop -= cols[1] + self.px(6.0); }
         stop -= b;
         if !gone { self.button(Sign::Dir, stop, y + (high - b) / 2.0, Act::Place(f.path.clone()), tr("打开所在目录"), true); }
+        // A web page is made to be looked at.
+        if !gone && crate::webview::is_page(&f.path) { stop -= b; self.button(Sign::Web, stop, y + (high - b) / 2.0, Act::File(f.path.clone()), tr("打开网页"), true); }
         let mut x = pad + i + self.px(10.0);
         let place_w = self.wide(&place, small).min((stop - x) * 0.45);
         let n = self.cut(&name, st, (stop - x - place_w - self.px(18.0)).max(self.px(56.0)), Cut::Middle);
@@ -1030,7 +1036,7 @@ impl Pen<'_, '_> {
                 p.frame(s.shot.as_ref(), [at[0], at[1], wide, high]);
                 let name = p.cut(&r.name, small, wide, Cut::Path);
                 p.label(&name, small, t.ink, at[0], at[1] + high + p.px(5.0), line, f32::MAX);
-                let s = about(p, if !mixed { "" } else { r.how.map_or("", How::word) }, s, wide);
+                let s = about(p, if !mixed { "" } else { r.how.map_or("", How::letter) }, s, wide);
                 p.label(&s, small, t.faint, at[0], at[1] + high + p.px(5.0) + line, line, wide);
                 if n % cols == cols - 1 || n + 1 == v.len() { *h += high + p.px(5.0) + line * 2.0 + gap; }
             }
@@ -1041,7 +1047,7 @@ impl Pen<'_, '_> {
             let high = (wide * 0.7).round();
             let name = self.cut(&r.name, small, w - self.px(60.0), Cut::Path);
             let e = self.label(&name, small, t.ink, x, y + h, line, f32::MAX);
-            self.label(r.how.map_or("", How::word), small, t.dim, x + e + self.px(8.0), y + h, line, f32::MAX);
+            self.label(r.how.map_or("", How::letter), small, t.dim, x + e + self.px(8.0), y + h, line, f32::MAX);
             h += line + self.px(5.0);
             for (n, (word, s)) in [(tr("之前"), &r.was), (tr("现在"), &r.is)].into_iter().enumerate() {
                 let (at, s) = (x + n as f32 * (wide + gap), s.as_ref().unwrap());
@@ -1068,13 +1074,13 @@ impl Pen<'_, '_> {
             if let Some(p) = &r.at { self.c.hits.push(Hit { at: [x + edge, y, w - edge * 2.0, high], act: Act::File(p.clone()), hint: tr("打开"), sign: None, over: t.over, round: self.px(l.r10), shy: false }); }
             let size = match (&r.was, &r.is) { (Some(a), Some(b)) if a.size != b.size => format!("{} → {}", crate::paths::size(a.size), crate::paths::size(b.size)), (_, Some(s)) | (Some(s), _) => crate::paths::size(s.size), _ => String::new() };
             let sw = self.wide(&size, small);
-            self.label(&size, small, t.faint, x + w - pad - sw, y, high, f32::MAX);
-            let word = r.how.map_or("", How::word);
-            let ww = self.wide(word, small);
+            let c = self.px(LETTER);
+            let end = x + w - pad - if r.how.is_some() { c + self.px(8.0) } else { 0.0 };
+            self.label(&size, small, t.faint, end - sw, y, high, f32::MAX);
+            if let Some(h) = r.how { let st = self.style(l.t4, false, true); let lw = self.wide(h.letter(), st); self.label(h.letter(), st, ink_of(h, &t), x + w - pad - (c + lw) / 2.0, y, high, f32::MAX); }
             let from = x + pad + self.px(26.0);
-            let name = self.cut(&r.name, st, (x + w - pad - sw - ww - self.px(20.0) - from).max(self.px(40.0)), Cut::Path);
-            let e = self.label(&name, st, if gone { t.dim } else { t.ink }, from, y, high, f32::MAX);
-            if from + e + ww + self.px(16.0) < x + w - pad - sw { self.label(word, small, t.dim, from + e + self.px(8.0), y, high, f32::MAX); }
+            let name = self.cut(&r.name, st, (end - sw - self.px(12.0) - from).max(self.px(40.0)), Cut::Path);
+            self.label(&name, st, if gone { t.dim } else { t.ink }, from, y, high, f32::MAX);
         }
         high * v.len() as f32 + edge * 2.0
     }

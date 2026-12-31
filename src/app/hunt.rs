@@ -172,6 +172,25 @@ mod tests {
         v.turns = turns.iter().map(|n| { let mut t = Turn::user("x", vec![]); t.id = Some(*n); t }).collect();
     }
     #[test]
+    fn a_key_closes_what_is_at_the_right_and_no_more() {
+        use crate::panel::Tab;
+        let mut s = app();
+        (s.size, s.keep.panel) = ((1500.0, 900.0), true);
+        s.desk.sessions = vec![session("a", "A", Stage::Open)];
+        s.desk.now = Some("a".into());
+        assert!(s.has_out());
+        // The page of the browser was only chosen, and nobody has pressed on it: the keys still go to the field.
+        (s.panel.tab, s.web.on, s.focus) = (Tab::Web, 7, crate::app::Focus::Say);
+        assert!(s.one_to_shut() == Some(Do::Web(crate::webview::Act::Close(7))));
+        s.web.on = 0;
+        assert!(s.one_to_shut().is_none());
+        for t in [Tab::Tasks, Tab::Git, Tab::Context, Tab::File] { s.panel.tab = t; assert!(s.one_to_shut().is_none()); }
+        s.panel.look(crate::leaf::Leaf { go: crate::leaf::Go::Output("x".into()), name: String::new(), about: String::new(), lines: None, file: None, holds: crate::leaf::Holds::Picture }, crate::leaf::Step::New(Some(Tab::File)));
+        assert!(s.one_to_shut() == Some(Do::Shut));
+        s.keep.panel = false;
+        assert!(s.one_to_shut().is_none());
+    }
+    #[test]
     fn goes_to_where_it_was_said_once_that_is_there() {
         for home in [false, true] { for late in [false, true] {
             let mut s = app();

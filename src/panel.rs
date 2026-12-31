@@ -10,7 +10,7 @@ use crate::bend::{Bend, mark};
 use crate::changes::Bench;
 use crate::desk::{Job, Session};
 use crate::flow::Flow;
-use crate::leaf::{Go, Leaf, Past, TURNS};
+use crate::leaf::{Go, Leaf, Past};
 use crate::signs::Sign;
 use crate::talk::clean;
 use crate::view::{El, HEAD};
@@ -31,11 +31,11 @@ pub struct Panel {
     pub tab: Tab, /** The command whose output is shown. */ pub open: Option<String>, /** The rows of the tree that are folded or open, other than they'd be by themselves, and the one the keys go from. */ pub flip: BTreeSet<String>, pub at: Option<String>,
     pub scroll: Scroll, /** It lies over the rest. */ pub over: bool, /** How far it's out, beside the conversation and over it. */ pub slide: Bend, pub drawer: Bend,
     /** What's looked at, what was before it and after it, with how far that was scrolled, and the page one came from to all that. */ pub leaf: Option<Leaf>, pub was: Vec<(Go, f32)>, pub next: Vec<(Go, f32)>, pub from: Option<Tab>, pub flow: Flow,
-    /** The turns that changed files while nothing is looked at, what they were read for, and what isn't there. So many of them are shown. */ pub past: Option<((String, usize), Vec<Past>, String)>, pub shown: usize,
+    /** What a session has changed, what that was read for, and what's to be said of turns that nothing is known of. */ pub past: Option<((String, usize), Option<Past>, String)>,
     /** What the page about the repository has of its own. */ pub bench: Bench,
 }
 impl Panel {
-    pub fn new(out: bool) -> Self { Panel { tab: Tab::Tasks, open: None, flip: BTreeSet::new(), at: None, scroll: Scroll::default(), over: false, slide: Bend::new(out as u8 as f32, 0.24), drawer: Bend::new(0.0, 0.26), leaf: None, was: vec![], next: vec![], from: None, flow: Flow::default(), past: None, shown: TURNS, bench: Bench::default() } }
+    pub fn new(out: bool) -> Self { Panel { tab: Tab::Tasks, open: None, flip: BTreeSet::new(), at: None, scroll: Scroll::default(), over: false, slide: Bend::new(out as u8 as f32, 0.24), drawer: Bend::new(0.0, 0.26), leaf: None, was: vec![], next: vec![], from: None, flow: Flow::default(), past: None, bench: Bench::default() } }
 }
 
 /// How wide a short text is, about: letters that fill a square, and others.

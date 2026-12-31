@@ -75,6 +75,7 @@ impl Turn {
     pub fn new(from: From) -> Self { Turn { key: key(), id: None, from, parts: vec![], end: None, fail: None, wide: vec![], made: None, age: 0 } }
     #[cfg(test)]
     pub fn user(text: &str, files: Vec<File>) -> Self { Turn::new(From::User { text: text.into(), files }) }
+    /** This is said in it. */ pub fn has_note(&self, id: &str) -> bool { !id.is_empty() && self.parts.iter().any(|p| matches!(p, Part::Note { id: i, .. } if i == id)) }
     pub fn touch(&mut self) { self.age += 1; }
     pub fn is_wide(&self, part: u32, sub: u32) -> bool { self.wide.contains(&(part, sub)) }
     /// Shows all of what came in there, or only a line of it.
