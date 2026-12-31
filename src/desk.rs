@@ -244,7 +244,12 @@ impl Desk {
         self.ask("_litemiyu/session/history", json!({"sessionId": id, "before": b, "turns": turns}), About::More(id.into()));
     }
     /// Says something. In the middle of a turn LiteMiyu puts it in as soon as that can be, and if it doesn't know how to, it's kept until the turn is over.
-    pub fn say(&mut self, id: &str, n: Note) { self.put(id, n, None); }
+    /// Says it there. The turn that this has begun, if it has at once.
+    pub fn say(&mut self, id: &str, n: Note) -> Option<u32> {
+        let was = self.get(id).and_then(|s| s.turns.last()).map(|t| t.key);
+        self.put(id, n, None);
+        self.get(id)?.turns.last().filter(|t| Some(t.key) != was && matches!(t.from, From::User { .. })).map(|t| t.key)
+    }
     /// The same, in the place of a turn that's there already.
     fn put(&mut self, id: &str, n: Note, at: Option<u32>) {
         if let Some((p, j)) = self.get(id).and_then(|s| s.agent.clone()) { return self.ask("_litemiyu/session/agents/say", json!({"sessionId": p, "job": j, "prompt": [{"type": "text", "text": n.text.trim()}]}), About::Aid); }
@@ -754,6 +759,18 @@ mod tests {
         // Another one goes when somewhere else is wanted.
         d.begin("/y", "");
         assert_eq!(d.coming, Some(("/y".into(), String::new())));
+    }
+    #[test]
+    fn only_what_is_said_at_once_is_told_of() {
+        let mut d = begun();
+        // Its turn, by which the field's text is known on its way there.
+        let key = d.say("n", note("一"));
+        assert_eq!(key, d.get("n").unwrap().turns.last().map(|t| t.key));
+        // This waits until that's done, a command is no turn of somebody's, and there's no such session.
+        assert_eq!([d.say("n", note("二")), d.say("nobody", note("三"))], [None; 2]);
+        d.get_mut("n").unwrap().queue.clear();
+        d.answer(About::Say("n".into(), key.unwrap()), Ok(json!({"stopReason": "end_turn"})));
+        assert!(d.get("n").unwrap().busy.is_none() && d.say("n", note("四")) > key);
     }
     #[test]
     fn what_waits_can_be_said_at_once() {

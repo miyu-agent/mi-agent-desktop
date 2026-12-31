@@ -59,8 +59,8 @@ pub enum Do { Nothing, Side, Veil, /** The edge of what's at the left, or at the
 pub enum Dialog { Undo { id: String, turn: i64, turns: usize }, Redo { id: String, key: u32, turns: usize }, Delete(String), DeleteAll(Vec<String>), Rename(String), Costs { id: String, preset: String, text: String }, /** So many sessions are at work where the files will be others. */ Switch(Op, usize, Site), /** Something that git is only to do once it's been said what that means. It may be said to go without asking from then on. */ Git { title: String, about: String, yes: &'static str, bad: bool, always: bool, then: Op, /** Where it was asked about. */ at: Site }, /** A new branch from this commit. */ BranchAt(String, Site), /** What git had to say. */ Said(String), /** So many sessions are at work, or git still is. */ Quit(usize), Picture(PathBuf), /** Commands and keys. */ Help, /** Every part of the context. */ Raw, Settings, /** Sessions are looked for. */ Hunt }
 /// A message that's written anew: whose it is, and what was in the field before.
 pub struct Edit { id: String, turn: i64, pub key: u32, before: Note }
-/// What left the field, and where its text began, in points. The turn that comes of it is newer than `key`.
-struct Leaves { from: [f32; 2], key: u32, at: Instant }
+/// What left the field, and where its text began, in points. The turn that it has become, which it hasn't yet while there's no session for it.
+struct Leaves { from: [f32; 2], key: Option<u32> }
 use crate::head::Head;
 enum Msg { /** Something for the right: which time that was asked for, and how. */ Came(u32, Step, Came), /** The files that turns of a session have changed, and what they were looked for for. */ Past((String, usize), Option<Past>, String), Agent, Interface, /** What came of turns of this session. */ Made(String, Vec<(u32, Made)>), /** Which branch a folder is on. */ Head(String, Option<Head>), /** What was opened, or its folder. */ Opened(Result<bool, String>), /** For this session, or the one that isn't there yet. */ Files(Option<String>, Vec<Result<Added, String>>), Chosen(Pick, Result<Vec<PathBuf>, String>), Clip(Option<Formats>), /** Where something was saved, and what it's called. */ Saved(&'static str, Result<PathBuf, String>) }
 /// What's saved: text, or a picture, which has another ground if it has none.
@@ -264,7 +264,7 @@ impl App {
         self.menu = None;
         self.stow();
         self.desk.open(id);
-        self.flow = Flow::default();
+        (self.flow, self.leaves) = (Flow::default(), None);
         self.fetch();
         if let Some(i) = self.keep.unread.iter().position(|u| u == id) { self.keep.unread.remove(i); self.save(); }
     }
@@ -272,7 +272,7 @@ impl App {
         (self.page, self.over_side, self.focus) = (Page::Talk, false, Focus::Say);
         self.desk.next = None;
         if let Some(d) = dir { self.keep.dir = d; self.save(); }
-        if !self.is_home() { self.stow(); self.desk.look_away(); self.flow = Flow::default(); self.fetch(); }
+        if !self.is_home() { self.stow(); self.desk.look_away(); (self.flow, self.leaves) = (Flow::default(), None); self.fetch(); }
         let (d, p) = self.at_home();
         self.desk.begin(&d, &p);
     }
@@ -292,14 +292,13 @@ impl App {
         if self.edit.is_some() && self.desk.current().is_some_and(|s| s.busy.is_some()) { return self.tell(tr(BUSY)); }
         self.remember(&n.text);
         let shown = !self.area.edit.text.trim().is_empty() || !self.files.is_empty();
-        if shown && let Some(r) = self.rect("text") {
-            self.leaves = Some(Leaves { from: [r[0], r[1] - self.area.scroll.at], key: self.desk.sessions.iter().flat_map(|s| &s.turns).map(|t| t.key).max().unwrap_or(0), at: Instant::now() });
-            if self.is_home() { self.lands = self.rect("box").map(|r| (r[1], Bend::new(0.0, 0.34 * self.set.nums.motion))); }
-        }
+        let from = self.rect("text").filter(|_| shown).map(|r| [r[0], r[1] - self.area.scroll.at]);
+        self.leaves = None;
+        if from.is_some() && self.is_home() { self.lands = self.rect("box").map(|r| (r[1], Bend::new(0.0, 0.34 * self.set.nums.motion))); }
         self.area.set("");
         self.files.clear();
         self.revive();
-        if self.is_home() { self.first = Some(n); self.begin(); return; }
+        if self.is_home() { (self.first, self.leaves) = (Some(n), from.map(|from| Leaves { from, key: None })); self.begin(); return; }
         let id = self.desk.now.clone().unwrap();
         if let Some(e) = self.edit.take() {
             // What was in the field before is still wanted.
@@ -308,7 +307,8 @@ impl App {
             self.desk.edit(&id, e.turn, n);
             return self.flow.follow(false);
         }
-        self.desk.say(&id, n);
+        // Only what's said at once goes there. What waits is shown above the field.
+        self.leaves = self.desk.say(&id, n).and_then(|k| Some(Leaves { from: from?, key: Some(k) }));
         self.flow.follow(false);
     }
     fn remember(&mut self, t: &str) { self.recall = None; self.cleared.clear(); if self.saves { past::add(&past::file(), t, self.desk.now.as_deref()).ok(); } }
@@ -434,7 +434,8 @@ impl App {
         let Some(id) = self.desk.fresh.clone() else { let (d, p) = self.at_home(); return self.desk.begin(&d, &p) };
         let Some(n) = self.first.take() else { return };
         let dir = self.desk.get(&id).map(|s| s.dir.clone()).unwrap_or_default();
-        self.desk.say(&id, n);
+        let made = self.desk.say(&id, n);
+        self.leaves = self.leaves.take().filter(|_| made.is_some()).map(|l| Leaves { key: made, ..l });
         self.desk.now = Some(id);
         self.flow = Flow::default();
         self.flow.follow(false);
@@ -1779,11 +1780,8 @@ impl Program for App {
             let floor = if self.lands.is_some() { self.rect("dock").map_or(f32::MAX, |r| r[1]) } else { f32::MAX };
             let clear = self.dialog.is_none() && self.menu.is_none() && !self.over_side;
             let mut v = View { plain: s.agent.is_some(), p, k, rect: r, look: &self.look, tone: &self.tone, set: &self.set, signs: &self.signs, pics: &self.pics, figs: &self.figs, dir: std::path::Path::new(&s.dir), busy: s.busy.is_some(), waits: s.retry.is_some(), pointer: self.mouse.filter(|_| clear), floor };
-            if let Some(l) = &self.leaves {
-                let new = s.turns.last().filter(|t| t.key > l.key && matches!(t.from, From::User { .. }));
-                if let Some(t) = new { self.flow.fly(t.key, l.from); }
-                if new.is_some() || l.at.elapsed() > Duration::from_secs(3) { self.leaves = None; }
-            }
+            // Only the turn that was said from the field just now, and only where that's looked at.
+            if let Some(Leaves { from, key: Some(k) }) = self.leaves { if s.turns.last().is_some_and(|t| t.key == k) { self.flow.fly(k, from); } self.leaves = None; }
             if let Some(d) = self.flow.draw(&mut v, &s.turns) { sooner(d); }
             self.pics.paths.look();
         }
@@ -1945,7 +1943,7 @@ impl App {
         if self.dialog.is_some() { self.dialog_in.go(1.0); } else { self.dialog_in.put(0.0); }
         if self.hot.starts_with("rail") { self.rail_in.go(1.0); } else { self.rail_in.put(0.0); }
         if self.lands.is_some() && matches!(self.shows(), Shows::Talk) && let Some((_, l)) = &mut self.lands { if l.end() == 0.0 { l.go(1.0); } else if !l.moving() { self.lands = None; } }
-        if self.lands.is_some() && self.leaves.as_ref().is_none_or(|l| l.at.elapsed() > Duration::from_secs(2)) && self.lands.as_ref().is_some_and(|l| l.1.end() == 0.0) { self.lands = None; }
+        if self.lands.is_some() && self.leaves.as_ref().is_none_or(|l| l.key.is_none() && self.first.is_none()) && self.lands.as_ref().is_some_and(|l| l.1.end() == 0.0) { self.lands = None; }
         let mut any = self.lands.is_some();
         for b in self.opens.values_mut().chain([&mut self.drawer, &mut self.pins, &mut self.panel.slide, &mut self.panel.drawer, &mut self.stops, &mut self.sends_now, &mut self.dialog_in, &mut self.rail_in]).chain(self.lands.as_mut().map(|l| &mut l.1)) { b.step(if m > 0.0 { dt / m } else { 1.0 }); any |= b.moving(); }
         any

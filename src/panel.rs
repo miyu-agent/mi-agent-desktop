@@ -21,7 +21,7 @@ pub enum Tab { Tasks, /** The repository: what isn't committed, and what was. */
 /// All there are, in their order, with a key, a sign, what they're called and what's said about them.
 const TABS: [(Tab, &str, Sign, &str, &str); 5] = [
     (Tab::Tasks, "tab-tasks", Sign::Shell, zh!("后台"), zh!("后台命令和子代理")),
-    (Tab::Git, "tab-git", Sign::Branch, zh!("Git"), zh!("Git：更改和历史")),
+    (Tab::Git, "tab-git", Sign::Git, zh!("Git"), zh!("Git：更改和历史")),
     (Tab::File, "tab-file", Sign::Eye, zh!("查看"), zh!("查看打开的文件和 Diff")),
     (Tab::Context, "tab-ctx", Sign::Stack, zh!("上下文"), zh!("上下文里有什么")),
     (Tab::Web, "tab-web", Sign::Web, zh!("浏览器"), zh!("浏览器，AI 也能操作")),
@@ -48,15 +48,15 @@ impl App {
     pub fn panel(&self, w: f32, h: f32, over: f32) -> El {
         let (l, t, n) = (&self.look, &self.tone, &self.panel);
         // How many there are is said where that's of use.
-        let many = |of: Tab| match of { Tab::Tasks => self.desk.root().map_or(0, |s| s.at_work() as usize), Tab::Git => self.git.repo().map_or(0, |r| r.staged.len() + r.torn.len() + r.files.len()), _ => 0 };
-        let count = |of: Tab| Some(many(of)).filter(|n| *n > 0).map(|n| if n > 999 { "999+".into() } else { n.to_string() });
+        let count = |of: Tab| (of == Tab::Tasks).then(|| self.desk.root().map_or(0, |s| s.at_work() as usize)).filter(|n| *n > 0).map(|n| if n > 999 { "999+".into() } else { n.to_string() });
         let one = |word: &str, n: &Option<String>| 14.0 + 16.0 + if word.is_empty() { 0.0 } else { 6.0 + about(word, l.t3) } + n.as_ref().map_or(0.0, |n| 5.0 + about(n, l.t4));
         // Where there isn't room for all of the words, only the one that's shown keeps its own.
         let tabs = || TABS.iter().filter(|t| t.0 != Tab::Web || self.web.is_there());
         let all = tabs().map(|t| one(tr(t.3), &count(t.0))).sum::<f32>() <= w - 12.0 - 8.0 - l.h38;
         let round = (l.r10 - 2.0).max(0.0);
         let tabs = row().child(mark("tabs", tabs().find(|t| t.0 == n.tab).map(|t| t.1), round, t.pick)).children(tabs().map(|(of, key, sign, word, hint)| {
-            let (word, hint) = (tr(word), tr(hint));
+            let changed = if *of == Tab::Git { self.git.repo().map_or(0, |r| r.staged.iter().chain(&r.torn).chain(&r.files).map(|f| &f.path).collect::<BTreeSet<_>>().len()) } else { 0 };
+            let (word, hint) = (tr(word), if changed > 0 { tr!("Git：{} 个文件有改动", changed) } else { tr(hint).into() });
             let (on, n) = (n.tab == *of, count(*of));
             let ink = if on { t.ink } else { t.dim };
             row().key(*key).label(word).hint(hint).h(l.h32).px(7.0).center_y().radius(round).hover(t.over).on_press(Do::Tab(*of)).child(self.sign(*sign, 16.0, ink)).children((all || on).then(|| row().pl(6.0).child(self.t(word, ink)))).children(n.map(|n| row().pl(5.0).child(self.small(n, if on { t.dim } else { t.faint }))))

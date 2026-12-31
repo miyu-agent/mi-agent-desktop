@@ -59,11 +59,11 @@ pub struct Flow {
     /** Files that are named in what's seen, where they're looked for, and the one under the pointer. */ paths: Option<Rc<Paths>>, dir: PathBuf, named: Option<(u32, u64, usize)>,
     sheets: HashMap<u32, Sheet>, of: Option<Of>, epoch: u32, pub scroll: Scroll,
     /** It stays with the newest. */ stick: bool, /** It begins so far from its beginning, in points, and not with its end. */ first: Option<f32>, /** It's to go to this place once that's laid out, and there was no such one. */ aim: Option<paths::Spot>, pub lost: bool, /** But not past the beginning of the answer. */ hold: bool, /** There's something new below. */ pub fresh: bool,
-    /** The turn at the top, how far it's scrolled out, in pixels, and where everything was then, in points. */ anchor: Option<(u32, f32, f32)>, /** Where to go next. */ goal: Option<u32>, trip: Option<Trip>, flight: Option<Flight>, /** What's higher than this isn't all seen to open, in pixels. */ most: f32, /** Steps that would have been folded up while they were read: the turn and the part of it. */ pub kept: Vec<(u32, usize)>, up: bool, last: Option<Instant>, /** How fast it follows. */ speed: f32,
+    /** The turn at the top, how far it's scrolled out, in pixels, and where everything was then, in points. */ anchor: Option<(u32, f32, f32)>, /** Where to go next. */ goal: Option<u32>, trip: Option<Trip>, flight: Option<Flight>, /** The last turn when this was first looked at. What's older than that has been there all along. */ newest: Option<u32>, /** What's higher than this isn't all seen to open, in pixels. */ most: f32, /** Steps that would have been folded up while they were read: the turn and the part of it. */ pub kept: Vec<(u32, usize)>, up: bool, last: Option<Instant>, /** How fast it follows. */ speed: f32,
     /** What's open how far: the turn, the part of it, and which of that one's. Then whether its end stays where it is, and not its beginning. */ folds: HashMap<(u32, u32, u32), (Bend, bool)>, /** What has only just come, by turn, part and what of that. */ born: HashMap<(u32, u32, u32), Instant>, /** How long it takes to. */ comes: f32, rolls: HashMap<u64, Roll>, panes: HashMap<u64, Scroll>, seen: Vec<Seen>, rect: [f32; 4], k: f32,
     sel: Option<(Spot, Spot)>, held: Option<Held>, at: (f32, f32), since: Instant, moving: bool, /** What's lit: which part, and which of what can be pressed in it. */ lit: Option<(usize, Option<usize>)>,
 }
-impl Default for Flow { fn default() -> Self { Flow { paths: None, dir: PathBuf::new(), named: None, sheets: HashMap::new(), of: None, epoch: 0, scroll: Scroll::default(), stick: true, first: None, aim: None, lost: false, hold: false, fresh: false, anchor: None, goal: None, trip: None, flight: None, most: f32::MAX, kept: vec![], up: false, last: None, speed: 0.0, folds: HashMap::new(), born: HashMap::new(), comes: COMES, rolls: HashMap::new(), panes: HashMap::new(), seen: vec![], rect: [0.0; 4], k: 1.0, sel: None, held: None, at: (0.0, 0.0), since: Instant::now(), moving: false, lit: None } } }
+impl Default for Flow { fn default() -> Self { Flow { paths: None, dir: PathBuf::new(), named: None, sheets: HashMap::new(), of: None, epoch: 0, scroll: Scroll::default(), stick: true, first: None, aim: None, lost: false, hold: false, fresh: false, anchor: None, goal: None, trip: None, flight: None, newest: None, most: f32::MAX, kept: vec![], up: false, last: None, speed: 0.0, folds: HashMap::new(), born: HashMap::new(), comes: COMES, rolls: HashMap::new(), panes: HashMap::new(), seen: vec![], rect: [0.0; 4], k: 1.0, sel: None, held: None, at: (0.0, 0.0), since: Instant::now(), moving: false, lit: None } } }
 
 /// The newest lines of something: how many there were, how far they still have to move up, and how fast they do.
 struct Roll { rows: usize, off: f32, speed: f32, last: Instant }
@@ -213,7 +213,7 @@ impl Flow {
         s.of = of;
         for (key, to, long, new) in want { let f = self.folds.entry(key).or_insert_with(|| (Bend::new(if new { to } else { 0.0 }, long), false)); if f.0.end() != to { f.0.lasts(long); f.0.go(to); f.1 = self.stick; } }
         // What comes while someone looks on comes gently.
-        if qingqi::design::motion() && last && (live || known) && self.last.is_some() && (known && !was.is_empty() || !known && self.sheets.len() > 1) {
+        if qingqi::design::motion() && last && (live || known) && self.last.is_some() && (known && !was.is_empty() || !known && self.newest.is_some_and(|n| t.key > n)) {
             let now = Instant::now();
             for c in self.sheets[&t.key].chunks.iter().filter(|c| c.fold != Fold::Steps || live) { if !matches!(c.fold, Fold::Body(_) | Fold::Shut(_) | Fold::Note(_)) && !was.contains(&(c.part, c.sub)) { self.born.insert((t.key, c.part, c.sub), now); } }
         }
@@ -255,6 +255,7 @@ impl Flow {
         let now = Instant::now();
         let dt = self.last.replace(now).map_or(0.016, |l| (now - l).as_secs_f32()).clamp(0.003, 0.04);
         let mut next = None;
+        self.newest.get_or_insert(turns.last().map_or(0, |t| t.key));
         let wide = r[2].min(v.look.n.column);
         let of = Of { w: ((wide - side(wide) * 2.0).max(60.0) * k).round(), k, look: *v.look, tone: *v.tone, set: v.set.clone() };
         let anew = self.of.as_ref() != Some(&of);

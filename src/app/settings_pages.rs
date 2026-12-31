@@ -73,6 +73,8 @@ impl App {
         let kind = s(&i["kind"]);
         let head = (label.as_str(), help.as_str(), all);
         let el = match kind {
+            // On or off, which it says in words.
+            "choice" if i["choices"].as_array().is_some_and(|c| c.iter().all(|c| matches!(s(&c["value"]), "true" | "false"))) => self.set_row(set, head, Some(&at), usual, self.set_switch(&at, &label, now == "true"), w),
             "choice" => self.set_row(set, head, Some(&at), usual, self.set_choice(&at, w), w),
             // On or off, for a LiteMiyu that has such ones.
             "switch" => self.set_row(set, head, Some(&at), usual, self.set_switch(&at, &label, now == true), w),
@@ -118,7 +120,7 @@ impl App {
             let now = set.now(&at);
             let tier = TIERS.iter().any(|t| t.0 == now);
             // It can't be chosen in the list, as LiteMiyu doesn't take it from here.
-            let help = if set.is_shared(&at) { tr("来自系统共用，修改后保存到 LiteMiyu 的配置") } else if tier && set.tiers.is_none() { tr("模型分级里的一档，改用别的模型以后不能在这里换回来") } else { help };
+            let help = if set.is_lost(&at) { if matches!(at, At::Tier(_)) { tr("默认模型还在用这一档，给它选一个模型，或者把默认模型换掉") } else { tr("这一档没有设置模型，要重新选择") } } else if set.is_shared(&at) { tr("来自系统共用，修改后保存到 LiteMiyu 的配置") } else if tier && set.tiers.is_none() { tr("模型分级里的一档，改用别的模型以后不能在这里换回来") } else { help };
             let usual = ((at != At::Chat || set.tiers.is_some()) && !now.is_empty() && !set.is_shared(&at)).then(|| tr("未设置").to_owned());
             Line { group: String::new(), words: format!("{label}\n{help}\n{now}"), el: self.set_row(set, (label, help, ""), Some(&at), usual, self.set_list(&at, &self.set_called(set, &now)).w(PICK.min(w * 0.5)), w) }
         }).collect()
@@ -126,6 +128,8 @@ impl App {
     /// What a chosen model is called. Of a tier, that's also the one that's behind it.
     fn set_called(&self, set: &Settings, id: &str) -> String {
         let Some(t) = TIERS.iter().find(|t| t.0 == id) else { return set.called(id) };
+        // LiteMiyu may tell which one that is. Else it's known from what can be chosen in a session.
+        if let Some(v) = &set.tiers { let m = &v[TIERS.iter().position(|o| o.0 == t.0).unwrap_or(0)]; return format!("@{}{}{}", tr(t.1), say::SEP, if m.is_empty() { tr("未设置").to_owned() } else { set.called(m) }); }
         let own = self.desk.sessions.iter().flat_map(|s| &s.model.all).find(|m| m.0 == id).map(|m| m.2.rsplit('/').next().unwrap_or_default().to_owned()).unwrap_or_default();
         format!("@{}{}", tr(t.1), if own.is_empty() { own } else { format!("{}{own}", say::SEP) })
     }

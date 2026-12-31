@@ -153,7 +153,8 @@ impl App {
                 .child(nav(Sign::Dir, tr("项目"), "", "nav-projects", self.page == Page::Projects, Do::Page(Page::Projects))))
             .child(col().w_full().grow(1.0).key("list").px(8.0).pb(14.0).scroll(self.list.at).children(v))
             .children((!self.picked.is_empty() && self.page != Page::All).then(|| row().w_full().px(8.0).child(self.several())))
-            .child(row().w_full().h(l.h38 + 16.0).px(8.0).center_y().child(el::el().grow(1.0)).child(self.button(Sign::Gear, l.h38, l.r12, 17.0, "settings", tr("设置（Ctrl+,）"), Do::Set(Press::Begin(Topic::Common)))).child(self.button(if dark { Sign::Sun } else { Sign::Moon }, l.h38, l.r12, 17.0, "look", if dark { tr("换成浅色") } else { tr("换成深色") }, Do::Look)))
+            // As near to each other as the tabs of the panel are.
+            .child(row().w_full().h(l.h38 + 16.0).px(12.0).center_y().child(el::el().grow(1.0)).child(self.button(Sign::Gear, 30.0, l.r10 - 2.0, 17.0, "settings", tr("设置（Ctrl+,）"), Do::Set(Press::Begin(Topic::Common)))).child(self.button(if dark { Sign::Sun } else { Sign::Moon }, 30.0, l.r10 - 2.0, 17.0, "look", if dark { tr("换成浅色") } else { tr("换成深色") }, Do::Look)))
     }
 
     // ---------- The line at the top ----------

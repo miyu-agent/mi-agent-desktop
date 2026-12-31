@@ -59,13 +59,27 @@ fn title(l: &str) -> Option<(u8, &str)> { let t = l.trim_start(); let n = t.byte
 fn cells(l: &str) -> Vec<String> {
     let t = l.trim();
     let t = t.strip_prefix('|').unwrap_or(t);
-    let (mut out, mut one, mut code) = (vec![], String::new(), false);
-    let mut it = t.chars().peekable();
-    while let Some(c) = it.next() { match c { '\\' if it.peek() == Some(&'|') => { one.push('|'); it.next(); } '`' => { code ^= true; one.push(c); } '|' if !code => out.push(std::mem::take(&mut one)), _ => one.push(c) } }
+    let (mut out, mut one, mut i) = (vec![], String::new(), 0);
+    let ticks = |s: &str| s.bytes().take_while(|b| *b == b'`').count();
+    while let Some(c) = t[i..].chars().next() {
+        let r = &t[i..];
+        // A line in code is part of that, but only where the code has an end.
+        let code = if c == '`' { let n = ticks(r); let mut at = n; loop { match r[at..].find('`') { Some(x) => { at += x; let m = ticks(&r[at..]); at += m; if m == n { break Some(at); } } None => break None } } } else { None };
+        i += match (code, c) {
+            (Some(n), _) => { one.push_str(&r[..n].replace("\\|", "|")); n }
+            (None, '`') => { let n = ticks(r); one.push_str(&r[..n]); n }
+            (None, '\\') if r[1..].starts_with('|') => { one.push('|'); 2 }
+            (None, '\\') => { let n = 1 + r[1..].chars().next().map_or(0, char::len_utf8); one.push_str(&r[..n]); n }
+            (None, '|') => { out.push(std::mem::take(&mut one)); 1 }
+            _ => { one.push(c); c.len_utf8() }
+        };
+    }
     if !one.trim().is_empty() { out.push(one); }
     out.iter().map(|s| s.trim().to_owned()).collect()
 }
-fn is_rule(l: &str) -> bool { l.contains('-') && l.contains('|') && l.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t')) }
+fn is_rule(l: &str) -> bool { l.contains('|') && { let v = cells(l); !v.is_empty() && v.iter().all(|c| { let c = c.strip_prefix(':').unwrap_or(c); let c = c.strip_suffix(':').unwrap_or(c); !c.is_empty() && c.bytes().all(|b| b == b'-') }) } }
+/// A table begins here, which it can right under a line of text too.
+fn is_table(v: &[&str]) -> bool { v[0].contains('|') && v.get(1).is_some_and(|r| is_rule(r)) }
 
 /// What's in a text. Lists and quotes hold others, though not for ever.
 pub fn read(s: &str) -> Vec<Block> { blocks(&s.lines().collect::<Vec<_>>(), 0) }
@@ -107,9 +121,9 @@ fn blocks(v: &[&str], deep: u8) -> Vec<Block> {
             i += n;
             continue;
         }
-        if l.contains('|') && v.get(i + 1).is_some_and(|r| is_rule(r)) {
+        if is_table(&v[i..]) {
             let end: Vec<bool> = cells(v[i + 1]).iter().map(|c| c.ends_with(':') && !c.starts_with(':')).collect();
-            let n = v[i + 2..].iter().take_while(|l| l.contains('|')).count();
+            let n = v[i + 2..].iter().take_while(|l| l.contains('|') && (l.trim_start().starts_with('|') || item(l).is_none() && title(l).is_none() && fence(l).is_none() && !l.trim_start().starts_with('>'))).count();
             out.push(Block::Table { head: cells(l).iter().map(|c| words(c)).collect(), rows: v[i + 2..i + 2 + n].iter().map(|l| cells(l).iter().map(|c| words(c)).collect()).collect(), end });
             i += 2 + n;
             continue;
@@ -123,7 +137,7 @@ fn blocks(v: &[&str], deep: u8) -> Vec<Block> {
                 while let Some(l) = v.get(i) {
                     let empty = l.trim().is_empty();
                     // After an empty line only what's indented still belongs to it.
-                    let on = if empty { v[i + 1..].iter().find(|l| !l.trim().is_empty()).is_some_and(|l| indent(l) >= by.min(base + 2)) } else if indent(l) >= by.min(base + 2) { true } else { !v[i - 1].trim().is_empty() && item(l).is_none() && title(l).is_none() && fence(l).is_none() && !l.trim_start().starts_with('>') && !is_line(l) };
+                    let on = if empty { v[i + 1..].iter().find(|l| !l.trim().is_empty()).is_some_and(|l| indent(l) >= by.min(base + 2)) } else if indent(l) >= by.min(base + 2) { true } else { !v[i - 1].trim().is_empty() && item(l).is_none() && title(l).is_none() && fence(l).is_none() && !l.trim_start().starts_with('>') && !is_line(l) && !is_table(&v[i..]) };
                     if !on { break; }
                     inner.push(cut(l, by));
                     i += 1;
@@ -137,7 +151,7 @@ fn blocks(v: &[&str], deep: u8) -> Vec<Block> {
             continue;
         }
         let mut n = 1;
-        while let Some(l) = v.get(i + n) { if l.trim().is_empty() || fence(l).is_some() || title(l).is_some() || is_line(l) || l.trim_start().starts_with('>') && deep < DEEP || item(l).is_some() && deep < DEEP || math(&v[i + n..]).is_some() || foot(l).is_some() || l.trim_start().starts_with("<details") || l.trim() == "</details>" { break; } n += 1; }
+        while let Some(l) = v.get(i + n) { if l.trim().is_empty() || fence(l).is_some() || title(l).is_some() || is_line(l) || l.trim_start().starts_with('>') && deep < DEEP || item(l).is_some() && deep < DEEP || math(&v[i + n..]).is_some() || foot(l).is_some() || is_table(&v[i + n..]) || l.trim_start().starts_with("<details") || l.trim() == "</details>" { break; } n += 1; }
         // People who write Chinese and English alike break lines where they want them.
         let t = v[i..i + n].iter().map(|l| l.trim()).collect::<Vec<_>>().join("\n");
         out.push(pics(&t).map_or_else(|| Block::Text(words(&t)), Block::Pics));
@@ -446,6 +460,20 @@ mod tests {
         is("| a | b |\n|---|--:|\n| `x|y` | 2 |\n| 3 \\| 4 |\n完", "table a,b / `x|y`,2 / 3 | 4 [false, true] | 完");
         is("", "");
         is("#不是标题\n# ", "#不是标题 | h1 ");
+    }
+    #[test]
+    fn a_table_can_be_right_under_a_text() {
+        is("**删掉**\n| 项 | 说明 |\n|----|------|\n| `nest/`（4 文件） | 残留 |\n| `jk/{p1,p2}.jpg` | 图；不欠 commit |\n\n**留下**", "<b>删掉</b> | table 项,说明 / `nest/`（4 文件）,残留 / `jk/{p1,p2}.jpg`,图；不欠 commit [false, false] | <b>留下</b>");
+        is("一\n二\na | b\n--- | :-:\n1 | 2\n后面", "一/二 | table a,b / 1,2 [false, false] | 后面");
+        is("- 项：\n  | a | b |\n  |---|---|\n  | 1 | 2 |\n- 下一项", "[- 项： | table a,b / 1,2 [false, false]; - 下一项]");
+        is("- 项：\n| a | b |\n|---|---|\n| 1 | 2 |", "[- 项：] | table a,b / 1,2 [false, false]");
+        is("> 说明\n> | a | b |\n> |---|---|\n> | 1 | 2 |\n>\n> 完", "> 说明 | table a,b / 1,2 [false, false] | 完");
+        is("| a | b |\n|---|---|\n| 1 | 2 |\n- x | y\n# 三 | 四", "table a,b / 1,2 [false, false] | [- x | y] | h1 三 | 四");
+        // What's in a cell: signs that stand for themselves, code with lines in it, code without an end.
+        is("| a | b |\n|---|---|\n| C:\\dir\\ | `a \\| b` |\n| ``x`|y`` | 一个 ` 而已 |\n| \\` | | \n| 只有一格 |", "table a,b / C:\\dir\\,`a | b` / `x`|y`,一个 ` 而已 / `, / 只有一格 [false, false]");
+        // Neither of these is one.
+        is("a | b\n接着", "a | b/接着");
+        is("a | b\n| - x |", "a | b/| - x |");
     }
     #[test]
     fn lists_hold_lists() {

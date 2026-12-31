@@ -154,7 +154,8 @@ impl App {
         let (l, t) = (&self.look, &self.tone);
         let (label, help, more) = name;
         let mut said = col().child(text(label, l.t3, t.ink).cut(Cut::Middle));
-        if !help.is_empty() { said = said.child(text(help, l.t4, t.faint).cut(Cut::End).w_full().pt(1.0)); }
+        let lost = at.is_some_and(|a| set.is_lost(a));
+        if !help.is_empty() { said = said.child(text(help, l.t4, if lost { t.warn } else { t.faint }).cut(Cut::End).w_full().pt(1.0)); }
         if let Some((_, e)) = at.and_then(|a| set.came(&Ask::Put(a.clone()))) { said = said.child(self.set_bad(e, false).pt(2.0)); }
         let mut right = row().gap(4.0).center_y();
         if at.is_some_and(|a| self.sets_waits(&Ask::Put(a.clone()))) { right = right.child(self.spin(14.0)); }

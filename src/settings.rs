@@ -162,7 +162,7 @@ impl Settings {
     /// The pages that there are.
     pub fn pages(&self) -> impl Iterator<Item = &'static (Topic, Sign, &'static str)> { TOPICS.iter().filter(|p| !self.is_lone(p.0)) }
     /// All of LiteMiyu's own that it tells of.
-    pub fn items(&self) -> impl Iterator<Item = &Value> { self.lite.iter().flat_map(|l| l["items"].as_array().into_iter().flatten()) }
+    pub fn items(&self) -> impl Iterator<Item = &Value> { self.lite.iter().flat_map(|l| l["items"].as_array().into_iter().flatten()).filter(|i| !str(&i["key"]).starts_with("tui.")) }
     /// The parts of the page about models. LiteMiyu may not tell of its tiers.
     pub fn tabs(&self) -> usize { if self.tiers.is_some() { 3 } else { 2 } }
 
@@ -202,6 +202,8 @@ impl Settings {
     /// Has LiteMiyu set this. It's shown as if that were done, and as it was again if LiteMiyu says no.
     pub fn put(&mut self, at: At, v: Value) {
         if let At::Unit(k) = &at { return self.count_in(k.clone(), said(&v)); }
+        // LiteMiyu has some that are on or off in words.
+        let v = if let At::Lite(k) = &at && v.is_boolean() && self.item(k).is_some_and(|i| i["default"].is_string()) { v.to_string().into() } else { v };
         // A key isn't kept.
         if !matches!(at, At::Provider(_, Of::Key)) { self.hopes.insert(at.clone(), v.clone()); }
         if let At::Provider(_, Of::Key) = &at { if let Some(e) = self.edits.get_mut(&at) { *e = TextEdit::default().secure(); } } else if let Some(t) = self.areas.get(&at).map(|a| a.text()).or(self.edits.get(&at).map(|e| e.text.as_str())) { self.sent.insert(at.clone(), t.into()); }
@@ -325,8 +327,19 @@ impl Settings {
     /// Takes the answer to what was asked. False if nobody waits for it any more.
     pub fn take(&mut self, n: u64, r: Result<Value, Fault>) -> bool {
         let Some((a, _)) = self.asked.remove(&n) else { return false };
-        if let Ask::Put(at) = &a && self.waits(&a).is_none() && !self.wants.iter().any(|w| w.0 == a) { self.hopes.remove(at); }
-        let v = match r { Ok(v) => v, Err(e) => { self.failed(a, e); return true } };
+        let mut kept = None;
+        if let Ask::Put(at) = &a && self.waits(&a).is_none() && !self.wants.iter().any(|w| w.0 == a) { kept = self.hopes.remove(at); }
+        let v = match r { Ok(v) => v, Err(mut e) => {
+            // What was chosen stays there with what's wrong, so that it's plain that it isn't saved.
+            if let Ask::Put(at @ (At::Chat | At::Sight | At::Tier(_))) = &a {
+                e.text = if e.data["reason"] == "tier_unset" { tr!("没有保存：{}，先到模型分级里选", e.text) } else { tr!("没有保存：{}", e.text) };
+                // What's known of the tiers here isn't so any more.
+                if e.data["reason"] == "tier_unset" { self.read(List::Providers, true); }
+                if let Some(v) = kept { self.hopes.entry(at.clone()).or_insert(v); }
+            }
+            self.failed(a, e);
+            return true;
+        } };
         match a {
             Ask::List(l) => match l {
                 List::Lite => self.lite = Some(v),
@@ -417,6 +430,12 @@ impl Settings {
         self.tiers = (self.can["models"].as_u64().unwrap_or(0) > 2).then(|| TIERS.map(|t| said(&v[&t.0[1..]])));
         self.shared = v["shared"].as_array().into_iter().flatten().map(said).collect();
     }
+    /// It stands for a tier that has no model any more, or is that tier, and nobody can talk until that's mended.
+    pub fn is_lost(&self, at: &At) -> bool {
+        let Some(t) = &self.tiers else { return false };
+        let bare = |of: &str| TIERS.iter().zip(t).any(|(n, m)| n.0 == of && m.is_empty());
+        match at { At::Chat => bare(&self.now(at)), At::Sight => bare(&self.now(at)), At::Tier(i) => self.now(at).is_empty() && t[*i].is_empty() && [&self.chat, &self.sight].iter().any(|c| **c == TIERS[*i].0), _ => false }
+    }
     /// Whether this chosen model is one that's shared with other programs, and so can't be cleared here.
     pub fn is_shared(&self, at: &At) -> bool { let of = match at { At::Chat => "chat", At::Sight => "vision", At::Tier(i) => &TIERS[*i].0[1..], _ => return false }; self.shared.iter().any(|s| s == of) }
     fn preset_changed(&mut self, v: &Value) { self.set_item(v["setting"].clone()); self.again = true; self.read(List::Presets, true); }
@@ -467,7 +486,9 @@ impl Settings {
         self.read_page(p, false);
     }
     /// How high it is isn't known yet, so what it may be scrolled to isn't either.
-    fn arrive(&mut self, at: f32) { self.came.retain(|c| !matches!(c.0, Ask::Test(..) | Ask::Refresh(_) | Ask::Put(_))); self.leave(); self.scroll.fit(self.scroll.view, f32::MAX); self.scroll.to(at); }
+    fn arrive(&mut self, at: f32) { self.unhope(); self.came.retain(|c| !matches!(c.0, Ask::Test(..) | Ask::Refresh(_) | Ask::Put(_))); self.leave(); self.scroll.fit(self.scroll.view, f32::MAX); self.scroll.to(at); }
+    /// What wasn't saved is let go of.
+    fn unhope(&mut self) { for a in [At::Chat, At::Sight, At::Tier(0), At::Tier(1), At::Tier(2)] { if self.waits(&Ask::Put(a.clone())).is_none() && !self.wants.iter().any(|w| w.0 == Ask::Put(a.clone())) { self.hopes.remove(&a); } } }
     /// What's looked for in all of them.
     pub fn sought(&self) -> &str { self.edits.get(&At::All).map_or("", |e| e.text.trim()) }
     /// What's in a field when nobody has written there.
@@ -686,11 +707,22 @@ mod tests {
         assert_eq!([At::Chat, At::Sight, At::Tier(1)].map(|a| of(&s, a)), ["@flagship @lite relay/a relay/b relay/c", "@flagship relay/a", "relay/a relay/b relay/c"]);
         s.put(At::Tier(1), "relay/c".into());
         answer(&mut s, |_, p| { assert_eq!(p, &json!({"normal": "relay/c"})); Err(fault("normal", "应为列表中的模型")) });
-        assert_eq!((now(&s).as_str(), s.came(&Ask::Put(At::Tier(1)))), ("@lite  relay/a  relay/b*", Some((false, "应为列表中的模型"))));
+        assert_eq!((now(&s).as_str(), s.came(&Ask::Put(At::Tier(1)))), ("@lite  relay/a relay/c relay/b*", Some((false, "没有保存：应为列表中的模型"))));
+        s.turn(Topic::Common);
+        s.turn(Topic::Models);
+        s.wants.clear();
+        assert_eq!((now(&s).as_str(), s.came(&Ask::Put(At::Tier(1)))), ("@lite  relay/a  relay/b*", None));
         // Once it's cleared here, what's shared is in the same answer.
         s.put(At::Tier(0), Value::Null);
         answer(&mut s, |_, p| { assert_eq!(p, &json!({"flagship": null})); Ok(json!({"chat": "@lite", "vision": null, "flagship": "relay/c", "normal": null, "lite": "relay/b", "shared": ["flagship", "lite"]})) });
         assert_eq!((now(&s).as_str(), s.wants.len()), ("@lite  relay/c*  relay/b*", 0));
+        // A tier that's cleared while something stands for it.
+        s.put(At::Tier(2), Value::Null);
+        answer(&mut s, |_, _| Ok(json!({"chat": "@lite", "vision": null, "flagship": "relay/c", "normal": null, "lite": null, "shared": ["flagship"]})));
+        assert_eq!([At::Chat, At::Sight, At::Tier(0), At::Tier(1), At::Tier(2)].map(|a| s.is_lost(&a)), [true, false, false, false, true]);
+        s.put(At::Sight, "@normal".into());
+        answer(&mut s, |m, _| if m == "_litemiyu/providers/list" { Ok(list.clone()) } else { Err(Fault { code: -32602, text: "@普通 未设置模型".into(), data: json!({"field": "vision", "reason": "tier_unset"}) }) });
+        assert_eq!((s.now(&At::Sight).as_str(), s.came(&Ask::Put(At::Sight))), ("@normal", Some((false, "没有保存：@普通 未设置模型，先到模型分级里选"))));
     }
     #[test]
     fn a_preset_can_begin_like_another_one() {
