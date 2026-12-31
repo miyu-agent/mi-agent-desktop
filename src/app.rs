@@ -1564,7 +1564,7 @@ impl App {
         self.arrive();
         self.stay();
         // Nothing else has to come for these, so they don't wait for the queue.
-        let late = (self.flow.late(), self.panel.flow.late());
+        let late = (self.flow.back(), self.panel.flow.back());
         // What's typed meanwhile is for the one that's to be there in a moment.
         if self.desk.next.is_some() { return; }
         if let Some((t, a)) = late.0 { self.pressed(t, a, w); }

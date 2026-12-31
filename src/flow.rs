@@ -65,19 +65,21 @@ struct Pin { turn: u32, into: f32, said: String, at: [f32; 4] }
 const PIN: f32 = 34.0;
 const ROOM: f32 = PIN + 10.0;
 /// So long after a press on text it isn't the first of two any more.
-const ONCE: Duration = Duration::from_millis(280);
+const ONCE: Duration = Duration::from_millis(500);
 
 pub struct Flow {
     pin: Option<Pin>, /** It's under the pointer. */ pin_lit: bool, /** Where the link under the pointer is. */ on_link: Option<[f32; 4]>, /** It stays where the answer begins. */ halts: bool, cards: Option<Cards>,
-    /** What was just opened, which is to be seen as far as there's room, and in how many frames it has to be laid out. */ shows: Option<(u32, Act, u32)>, /** What a press does unless another one follows. */ soon: Option<(Instant, u32, Act)>,
+    /** What was just opened, which is to be seen as far as there's room, and in how many frames it has to be laid out. */ shows: Option<(u32, Act, u32)>, /** What the last press on some text did, and how all was before it. */ was: Option<Was>, /** That's to be done once more, so that all is as it was. */ again: Option<Was>, /** It has been. */ done: Option<Was>, /** What's opened or closed is so at once. */ snaps: bool,
     /** Files that are named in what's seen, where they're looked for, and the one under the pointer. */ paths: Option<Rc<Paths>>, dir: PathBuf, named: Option<(u32, u64, usize)>,
     sheets: HashMap<u32, Sheet>, of: Option<Of>, epoch: u32, pub scroll: Scroll,
     /** It stays with the newest. */ stick: bool, /** It begins so far from its beginning, in points, and not with its end. */ first: Option<f32>, /** It's to go to this place once that's laid out, and there was no such one. */ aim: Option<paths::Spot>, pub lost: bool, /** But not past the beginning of the answer. */ hold: bool, /** There's something new below. */ pub fresh: bool,
     /** The turn at the top, how far it's scrolled out, in pixels, and where everything was then, in points. */ anchor: Option<(u32, f32, f32)>, /** Where to go next. */ goal: Option<(u32, f32)>, /** What was just gone to within a turn: that, its part and which of it, from where to where in there, and since when. */ found: Option<(u32, (u32, u32), [f32; 2], Instant)>, trip: Option<Trip>, flight: Option<Flight>, /** The last turn when this was first looked at. What's older than that has been there all along. */ newest: Option<u32>, /** What's higher than this isn't all seen to open, in pixels. */ most: f32, /** Steps that would have been folded up while they were read: the turn and the part of it. */ pub kept: Vec<(u32, usize)>, up: bool, last: Option<Instant>, /** How fast it follows. */ speed: f32,
     /** What's open how far: the turn, the part of it, and which of that one's. Then whether its end stays where it is, and not its beginning. */ folds: HashMap<(u32, u32, u32), (Bend, bool)>, /** What has only just come, by turn, part and what of that. */ born: HashMap<(u32, u32, u32), Instant>, /** How long it takes to. */ comes: f32, rolls: HashMap<u64, Roll>, panes: HashMap<u64, Scroll>, seen: Vec<Seen>, rect: [f32; 4], k: f32,
-    sel: Option<(Spot, Spot)>, held: Option<Held>, /** Where the button went down, until the pointer has left that. */ from: Option<(f32, f32)>, /** When a press did something late. */ turned: Option<Instant>, /** The newest turn, and how it was when it was last looked at. */ news: Option<(u32, u32)>, at: (f32, f32), since: Instant, moving: bool, /** What's lit: which part, and which of what can be pressed in it. */ lit: Option<(usize, Option<usize>)>,
+    sel: Option<(Spot, Spot)>, held: Option<Held>, /** Where the button went down, until the pointer has left that. */ from: Option<(f32, f32)>, /** The newest turn, and how it was when it was last looked at. */ news: Option<(u32, u32)>, at: (f32, f32), since: Instant, moving: bool, /** What's lit: which part, and which of what can be pressed in it. */ lit: Option<(usize, Option<usize>)>,
 }
-impl Default for Flow { fn default() -> Self { Flow { turned: None, news: None, from: None, pin: None, pin_lit: false, on_link: None, halts: false, cards: None, shows: None, soon: None, paths: None, dir: PathBuf::new(), named: None, sheets: HashMap::new(), of: None, epoch: 0, scroll: Scroll::default(), stick: true, first: None, aim: None, lost: false, hold: false, fresh: false, anchor: None, goal: None, trip: None, flight: None, newest: None, found: None, most: f32::MAX, kept: vec![], up: false, last: None, speed: 0.0, folds: HashMap::new(), born: HashMap::new(), comes: COMES, rolls: HashMap::new(), panes: HashMap::new(), seen: vec![], rect: [0.0; 4], k: 1.0, sel: None, held: None, at: (0.0, 0.0), since: Instant::now(), moving: false, lit: None } } }
+/// How all was before a press.
+struct Was { at: Instant, turn: u32, act: Act, word: (Spot, Spot), anchor: Option<(u32, f32, f32)>, stick: bool }
+impl Default for Flow { fn default() -> Self { Flow { news: None, from: None, pin: None, pin_lit: false, on_link: None, halts: false, cards: None, shows: None, was: None, again: None, done: None, snaps: false, paths: None, dir: PathBuf::new(), named: None, sheets: HashMap::new(), of: None, epoch: 0, scroll: Scroll::default(), stick: true, first: None, aim: None, lost: false, hold: false, fresh: false, anchor: None, goal: None, trip: None, flight: None, newest: None, found: None, most: f32::MAX, kept: vec![], up: false, last: None, speed: 0.0, folds: HashMap::new(), born: HashMap::new(), comes: COMES, rolls: HashMap::new(), panes: HashMap::new(), seen: vec![], rect: [0.0; 4], k: 1.0, sel: None, held: None, at: (0.0, 0.0), since: Instant::now(), moving: false, lit: None } } }
 
 /// The newest lines of something: how many there were, how far they still have to move up, and how fast they do.
 struct Roll { past: f32, off: f32, speed: f32, last: Instant }
@@ -195,8 +197,8 @@ impl Flow {
         // What it's called stays in sight when it's closed from further down.
         if !open && let Some(a) = self.anchor.filter(|a| a.0 == turn) && let Some(y) = self.top_of(turn, &act) && y - a.1 < ROOM * self.k { (self.goal, self.trip) = (Some((turn, y + (TOP - ROOM) * self.k)), None); }
     }
-    /// What a press does that no other one has followed.
-    pub fn late(&mut self) -> Option<(u32, Act)> { let l = self.soon.take_if(|s| s.0 <= Instant::now()).map(|s| (s.1, s.2)); if l.is_some() { self.turned = Some(Instant::now()); } l }
+    /// A second press is meant for a word, so what the first one did is done back.
+    pub fn back(&mut self) -> Option<(u32, Act)> { let w = self.again.take()?; let what = (w.turn, w.act.clone()); self.done = Some(w); Some(what) }
     /// What's at the right has only one turn.
     pub fn jump_leaf(&mut self, part: u32, to: &str) { if let Some(t) = self.seen.first().map(|s| s.turn) { self.jump(t, part, to); } }
     pub fn opened_leaf(&mut self, act: Act, open: bool) { if let Some(t) = self.seen.first().map(|s| s.turn) { self.opened(t, act, open, false); } else { self.stay(); } }
@@ -269,7 +271,7 @@ impl Flow {
         let calm = page::calm(v.look, v.tone);
         s.chunks = page::turn(&mut Way { plain: v.plain, p: v.p, k: v.k, w: self.of.as_ref().unwrap().w, look: v.look, tone: v.tone, set: v.set, pics: v.pics, figs: v.figs, dir: v.dir, temp: &temp, calm: &calm }, t, last, live, v.waits && last, shown, &old);
         s.of = of;
-        for (key, to, long, new) in want { let f = self.folds.entry(key).or_insert_with(|| (Bend::new(if new { to } else { 0.0 }, long), false)); if f.0.end() != to { f.0.lasts(long); f.0.go(to); f.1 = self.stick; } }
+        for (key, to, long, new) in want { let f = self.folds.entry(key).or_insert_with(|| (Bend::new(if new { to } else { 0.0 }, long), false)); if self.snaps && f.0.end() != to { f.0 = Bend::new(to, long); } else if f.0.end() != to { f.0.lasts(long); f.0.go(to); f.1 = self.stick; } }
         // What comes while someone looks on comes gently.
         if qingqi::design::motion() && last && (live || known) && self.last.is_some() && (known && !was.is_empty() || !known && self.newest.is_some_and(|n| t.key > n)) {
             let now = Instant::now();
@@ -330,7 +332,12 @@ impl Flow {
         (self.rect, self.k) = (r, k);
         self.paths = Some(v.pics.paths.clone());
         self.cards.get_or_insert_with(|| v.pics.cards.clone());
-        if let Some(s) = &self.soon { sooner(&mut next, s.0.saturating_duration_since(now)); }
+        if self.again.is_some() { sooner(&mut next, Duration::ZERO); }
+        if let Some(w) = self.done.take() {
+            // Nothing has moved, for all that can be seen.
+            (self.stick, self.hold, self.shows, self.goal, self.trip, self.snaps) = (w.stick, false, None, None, None, true);
+            self.anchor = w.anchor.map(|a| (a.0, a.1, self.scroll.at));
+        }
         if self.dir != v.dir { self.dir = v.dir.to_path_buf(); }
         let left = ((r[0] + (r[2] - w / k) / 2.0) * k).round();
         let n = turns.len();
@@ -425,7 +432,7 @@ impl Flow {
             // What it was past the end of isn't there any more, and only the last of a long way is gone through.
             let was = was.min(most).clamp(to - r[3] * FAR, to + r[3] * FAR);
             let d = to - was;
-            if self.anchor.is_none() || anew || !qingqi::design::motion() || d.abs() < 0.3 && self.speed.abs() < 8.0 { self.scroll.at = to.clamp(0.0, most); self.speed = 0.0; }
+            if std::mem::take(&mut self.snaps) || self.anchor.is_none() || anew || !qingqi::design::motion() || d.abs() < 0.3 && self.speed.abs() < 8.0 { self.scroll.at = to.clamp(0.0, most); self.speed = 0.0; }
             else { let mut off = d; spring(&mut off, &mut self.speed, dt); self.scroll.at = (to - off).clamp(0.0, most); self.moving = true; sooner(&mut next, Duration::ZERO); }
         } else {
             self.speed = 0.0;
@@ -433,6 +440,7 @@ impl Flow {
             // What was given up by that is only momentum.
             if self.trip.is_some() || (to - was).abs() > 0.5 { self.scroll.to(to); }
         }
+        self.snaps = false;
         if self.up { self.up = false; if self.away() < 24.0 { self.stick = true; } else if next.is_some() { self.up = true; } }
         // There's more now, further down than what's looked at.
         let news = turns.last().map(|t| (t.key, t.age));
@@ -791,9 +799,13 @@ impl Flow {
         if self.on_bar(x, y) { let g = self.scroll.grab(y - self.rect[1]); self.held = Some(Held::Bar(g)); self.drag_bar(y, g); return; }
         let pane = self.seen.iter().find_map(|s| s.chunk.puts.iter().find_map(|q| if let Put::Pane { at, id, .. } = q { let q = s.on(*at); (px >= q[0] + q[2] && px < q[0] + q[2] + 11.0 * self.k && py >= q[1] && py < q[1] + q[3]).then_some((*id, q)) } else { None }));
         if let Some((id, q)) = pane && let Some(o) = self.panes.get_mut(&id) && o.handle().is_some() { let y = (py - q[1]) / self.k; let g = o.grab(y); o.drag(y, g); self.held = Some(Held::Pane(id, g + q[1] / self.k)); return; }
-        self.soon = None;
-        // It took so long that the first press has done something already, and now something else is there.
-        if self.turned.take().is_some_and(|t| clicks > 1 && t.elapsed() < Duration::from_millis(300)) { return; }
+        let was = self.was.take().filter(|w| clicks == 2 && !extend && w.at.elapsed() < ONCE);
+        if let Some(w) = was {
+            // The word is where it was before the first press.
+            (self.sel, self.held) = (Some(w.word), Some(Held::Text(None, false)));
+            self.again = Some(w);
+            return;
+        }
         if let Some(p) = self.pin.as_ref().filter(|_| self.on_pin(x, y)) { self.held = Some(Held::Press(p.turn, Act::Asked)); return; }
         let (act, body) = self.hit(px, py).map(|(s, h)| ((s.turn, h.act.clone()), h.body)).unzip();
         let mut body = body == Some(true);
@@ -842,7 +854,16 @@ impl Flow {
     /// The button is up again. What that does, and in which turn.
     pub fn up(&mut self, x: f32, y: f32) -> Option<(u32, Act)> {
         match self.held.take()? {
-            Held::Text(act, waits) => if self.sel.is_some_and(|s| s.0 == s.1) { self.sel = None; if waits { self.soon = act.map(|a| (Instant::now() + ONCE, a.0, a.1)); None } else { act } } else { None },
+            Held::Text(act, twice) => {
+                let (a, b) = self.sel?;
+                if a != b { return None; }
+                self.sel = None;
+                if twice && let Some((turn, act)) = &act {
+                    let r = self.whole(a, false);
+                    self.was = Some(Was { at: Instant::now(), turn: *turn, act: act.clone(), word: ((a.0, a.1, r.start), (a.0, a.1, r.end)), anchor: self.anchor, stick: self.stick });
+                }
+                act
+            }
             Held::Press(t, Act::Asked) => self.on_pin(x, y).then_some((t, Act::Asked)),
             Held::Press(t, a) => self.hit(x * self.k, y * self.k).is_some_and(|(s, h)| s.turn == t && h.act == a).then_some((t, a)),
             _ => None,
@@ -1040,6 +1061,54 @@ mod tests {
         assert!((y - TOP).abs() < 1.5 && said(&p).is_none(), "{y}");
     }
     #[test]
+    fn a_second_press_takes_the_word_of_the_first() {
+        let words = (0..260).map(|i| format!("word{i}{}", if i % 40 == 39 { ".\n\n" } else { " " })).collect::<String>();
+        for (wide, stick) in [(false, false), (true, false), (false, true)] {
+            let mut p = Place::new();
+            (p.look.n.think, p.h) = (8.0, 460.0);
+            qingqi::design::set_motion(true);
+            let mut t: Vec<Turn> = (0..4).map(|i| turn(i, SAID)).collect();
+            let at = if stick { 3 } else { 1 };
+            let set = |t: &mut Vec<Turn>, o: bool| { if let Part::Steps { v, .. } = &mut t[at].parts[0] { v[0].open = o; } t[at].touch(); };
+            if let Part::Steps { v, open, .. } = &mut t[at].parts[0] { *open = Some(true); v.truncate(1); (v[0].kind, v[0].text, v[0].command) = (crate::talk::Kind::Think, words.clone(), String::new()); }
+            set(&mut t, wide);
+            let rest = |p: &mut Place, t: &[Turn]| for _ in 0..600 { p.draw(t); if p.flow.born.is_empty() && !p.flow.moves() { break; } std::thread::sleep(Duration::from_millis(3)); };
+            p.flow.follow(stick);
+            rest(&mut p, &t);
+            let is = |s: &&Seen| s.turn == t[at].key && matches!(s.chunk.fold, Fold::Body(_) | Fold::Shut(_));
+            // A part of it is in the middle of what can be seen.
+            if !stick { for y in (0..3000).step_by(10) { p.flow.stay(); p.flow.scroll.to(y as f32); p.draw(&t); if p.flow.seen.iter().find(is).is_some_and(|s| s.clip[1].max(s.y) < 120.0) { break; } } rest(&mut p, &t); }
+            let place = |p: &Place| p.flow.seen.iter().map(|s| (s.turn, s.chunk.part, s.chunk.sub, s.y.round())).collect::<Vec<_>>();
+            let (was, s) = (place(&p), p.flow.seen.iter().find(is).unwrap());
+            let (x, y) = (s.x + 90.0, (s.clip[1].max(s.y) + s.clip[3].min(p.h)) / 2.0);
+            let mut q = Painter::new("sans-serif");
+            let press = |p: &mut Place, q: &mut Painter, n: u32| { p.flow.down(q, (x, y), n, false); p.flow.up(x, y) };
+            // What it takes when nothing opens.
+            p.flow.down(&mut q, (x, y), 2, false);
+            let word = p.copy(&t);
+            assert!(word.starts_with("word"), "{word}");
+            p.flow.up(x, y);
+            assert_eq!((press(&mut p, &mut q, 1), p.flow.has_selection()), (None, false));
+            let act = press(&mut p, &mut q, 1).unwrap();
+            assert_eq!(act, (t[at].key, Act::Step(0, 0)));
+            set(&mut t, !wide);
+            p.flow.opened(act.0, act.1, !wide, false);
+            for _ in 0..12 { p.draw(&t); std::thread::sleep(Duration::from_millis(6)); }
+            assert_ne!(place(&p), was);
+            assert_eq!(press(&mut p, &mut q, 2), None);
+            let act = p.flow.back().unwrap();
+            assert_eq!(p.flow.back(), None);
+            set(&mut t, wide);
+            if !stick { p.flow.opened(act.0, act.1, wide, false); }
+            // It's all there in the very next frame, and stays.
+            for n in 0..20 { p.draw(&t); assert_eq!((place(&p), p.copy(&t)), (was.clone(), word.clone()), "{wide} {stick} {n}"); std::thread::sleep(Duration::from_millis(4)); }
+            assert_eq!(p.flow.stick, stick);
+            // The third takes all of the paragraph.
+            assert_eq!((press(&mut p, &mut q, 3), p.flow.back()), (None, None));
+            assert!(p.copy(&t).split(' ').count() >= 20, "{wide} {stick} {:?}", p.copy(&t));
+        }
+    }
+    #[test]
     fn a_thought_is_never_there_twice() {
         let end = "这一段很长，要占好几行。".repeat(9);
         for (text, still) in [("一句。\n\n- 甲\n- **乙**\n\n两句。".to_owned(), true), (format!("{}{end}", "- 列表里的一项\n".repeat(14)), false), (format!("{}{end}", "前面的一段。\n\n".repeat(200)), false)] {
@@ -1159,37 +1228,28 @@ mod tests {
         assert!(p.flow.scroll.total > before + 80.0);
         // What there is to it is only text. The command is text too, but a press on it alone is one on its step.
         let y = p.flow.seen.iter().find(|s| s.chunk.fold == Fold::Body(0)).unwrap().y + 16.0;
-        let wait = || std::thread::sleep(ONCE + Duration::from_millis(5));
         let step = |n| Some((t[0].key, Act::Step(0, n)));
-        assert_eq!((click(&mut p, 80.0, y), p.flow.late()), (None, None));
-        wait();
-        assert_eq!((p.flow.late(), p.flow.late()), (step(0), None));
-        // A second press takes a word, and then the next one only lets go of it.
-        click(&mut p, 80.0, y);
+        // It's done at once, and what follows is up to the next press.
+        assert_eq!((click(&mut p, 80.0, y), p.flow.back()), (step(0), None));
+        std::thread::sleep(ONCE + Duration::from_millis(5));
+        assert_eq!(click(&mut p, 80.0, y), step(0));
+        // A second press takes the word that was there at the first, and what that did is done back.
         let mut q = Painter::new("sans-serif");
         p.flow.down(&mut q, (80.0, y), 2, false);
-        p.flow.up(80.0, y);
-        wait();
-        assert!(p.flow.late().is_none() && p.flow.has_selection());
-        click(&mut p, 80.0, y);
-        wait();
-        assert!(p.flow.late().is_none() && !p.flow.has_selection());
+        assert_eq!((p.flow.up(80.0, y), p.flow.back(), p.flow.has_selection()), (None, step(0), true));
+        p.flow.opened(t[0].key, Act::Step(0, 0), true, false);
+        assert_eq!(p.flow.back(), None);
+        // The next one only lets go of it.
+        assert_eq!((click(&mut p, 80.0, y), p.flow.has_selection()), (None, false));
         // Text that's pulled over is only taken.
         p.flow.down(&mut q, (80.0, y), 1, false);
         p.flow.motion(&mut q, 200.0, y);
-        assert_eq!(p.flow.up(200.0, y), None);
-        wait();
-        assert!(p.flow.late().is_none() && p.flow.clear());
+        assert_eq!((p.flow.up(200.0, y), p.flow.back()), (None, None));
+        assert!(p.flow.clear());
         let y = s_y(&p, 1) + 40.0;
-        click(&mut p, 62.0, y);
-        wait();
-        assert_eq!(p.flow.late(), step(1));
+        assert_eq!(click(&mut p, 62.0, y), step(1));
+        std::thread::sleep(ONCE + Duration::from_millis(5));
         let (x, y) = { let s = p.flow.seen.iter().find(|s| s.chunk.answer).unwrap(); (s.x + 2.0, s.y + 8.0) };
-        let mut q = Painter::new("sans-serif");
-        // What a slow second press would hit isn't what was there at the first.
-        p.flow.down(&mut q, (x, y), 2, false);
-        assert_eq!(p.flow.up(x, y), None);
-        assert!(!p.flow.has_selection());
         p.flow.down(&mut q, (x, y), 3, false);
         p.flow.up(x, y);
         assert_eq!(p.copy(&t), "只有一段话");
