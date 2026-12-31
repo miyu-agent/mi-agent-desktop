@@ -35,6 +35,14 @@ struct Seen { turn: u32, chunk: Rc<Chunk>, x: f32, y: f32, clip: [f32; 4], shown
 /// What the pointer has hold of.
 enum Held { Bar(f32), Pane(u64, f32), /** Text, from here on, what a press alone does, and whether that waits: another press takes a word. */ Text(Option<(u32, Act)>, bool), Press(u32, Act) }
 
+/// What keeps its place while nobody scrolls, by what a press on it does or by which part of a turn it is.
+#[derive(Clone, PartialEq, Debug)]
+enum On { Line(Act), Part(u32, u32) }
+/// The turn that's in, and how far below the top of what's seen it is, in pixels.
+type Mark = (u32, On, f32);
+/// Whoever presses twice out of habit does it within this. What the first one opened stays open.
+const SECOND: Duration = Duration::from_millis(300);
+
 /// Steps that open together, or one other thing: which ones, how high they are, how high as far as they're open, and how far that is.
 struct Run { from: usize, len: usize, all: f32, high: f32, open: f32 }
 /// How much of something is there while it opens. Of what's higher than the window only as much as can be in sight takes part, so that it's as quick in either direction, however long it is.
@@ -73,7 +81,7 @@ const AGAIN: Duration = Duration::from_millis(700);
 
 pub struct Flow {
     pin: Option<Pin>, /** It's under the pointer. */ pin_lit: bool, /** Where the link under the pointer is. */ on_link: Option<[f32; 4]>, /** It stays where the answer begins. */ halts: bool, cards: Option<Cards>,
-    /** It followed the newest until something was opened, and whether that was only to the beginning of the answer. */ back: Option<bool>, /** What was pressed last has closed something. */ closes: bool, /** What's closed soon, unless another press follows. */ soon: Option<(Instant, u32, Act)>, /** What the last press did, for one that follows it at once. */ did: Option<(u32, Act)>, /** How many of them belong together so far. */ count: u32, /** A second press on what's open takes a word if it comes this soon after the first. */ twice: Duration, /** When the button went down. */ since_down: Instant, /** When and where it did last, whatever was there. */ pressed: Option<(Instant, (f32, f32))>, /** When it was last scrolled. */ went: Option<Instant>,
+    /** It followed the newest until something was opened: whether that was only to the beginning of the answer, and what's open since then. */ back: Option<(bool, Vec<(u32, Act)>)>, /** What was opened or closed last, while nobody has scrolled since. */ line: Option<(u32, Act)>, /** That was the case before anything was named above the text, and it's no reason to. */ quiet: bool, /** What keeps its place: the first one that's still there. */ marks: Vec<Mark>, /** The turns in sight, and how far below the top they begin. */ tops: Vec<(u32, f32)>, /** What's drawn is so far from where it's scrolled to, as it begins on a whole pixel. */ shift: f32, /** What's closed soon, unless another press follows. */ soon: Option<(Instant, u32, Act)>, /** What the last press did, and for how long another one means only that. */ did: Option<(u32, Act, Duration)>, /** How many of them belong together so far. */ count: u32, /** A second press on what's open takes a word if it comes this soon after the first. */ twice: Duration, /** When the button went down. */ since_down: Instant, /** When and where it did last, whatever was there. */ pressed: Option<(Instant, (f32, f32))>, /** When it was last scrolled. */ went: Option<Instant>,
     /** Files that are named in what's seen, where they're looked for, and the one under the pointer. */ paths: Option<Rc<Paths>>, dir: PathBuf, named: Option<(u32, u64, usize)>,
     sheets: HashMap<u32, Sheet>, of: Option<Of>, epoch: u32, pub scroll: Scroll,
     /** It stays with the newest. */ stick: bool, /** It begins so far from its beginning, in points, and not with its end. */ first: Option<f32>, /** It's to go to this place once that's laid out, and there was no such one. */ aim: Option<paths::Spot>, pub lost: bool, /** But not past the beginning of the answer. */ hold: bool, /** There's something new below. */ pub fresh: bool,
@@ -83,7 +91,7 @@ pub struct Flow {
 }
 /// The word there, or the line.
 fn bounds(said: &str, i: usize, all: bool) -> Range<usize> { if all { said[..i].rfind('\n').map_or(0, |i| i + 1)..said[i..].find('\n').map_or(said.len(), |n| i + n) } else { word(said, i) } }
-impl Default for Flow { fn default() -> Self { Flow { news: None, from: None, pin: None, pin_lit: false, on_link: None, halts: false, cards: None, back: None, closes: false, soon: None, did: None, count: 0, twice: Duration::from_millis(160), since_down: Instant::now(), pressed: None, went: None, paths: None, dir: PathBuf::new(), named: None, sheets: HashMap::new(), of: None, epoch: 0, scroll: Scroll::default(), stick: true, first: None, aim: None, lost: false, hold: false, fresh: false, anchor: None, goal: None, trip: None, flight: None, newest: None, found: None, most: f32::MAX, kept: vec![], up: false, last: None, speed: 0.0, folds: HashMap::new(), born: HashMap::new(), comes: COMES, rolls: HashMap::new(), panes: HashMap::new(), seen: vec![], rect: [0.0; 4], k: 1.0, sel: None, held: None, at: (0.0, 0.0), since: Instant::now(), moving: false, lit: None } } }
+impl Default for Flow { fn default() -> Self { Flow { news: None, from: None, pin: None, pin_lit: false, on_link: None, halts: false, cards: None, back: None, line: None, quiet: false, marks: vec![], tops: vec![], shift: 0.0, soon: None, did: None, count: 0, twice: Duration::from_millis(160), since_down: Instant::now(), pressed: None, went: None, paths: None, dir: PathBuf::new(), named: None, sheets: HashMap::new(), of: None, epoch: 0, scroll: Scroll::default(), stick: true, first: None, aim: None, lost: false, hold: false, fresh: false, anchor: None, goal: None, trip: None, flight: None, newest: None, found: None, most: f32::MAX, kept: vec![], up: false, last: None, speed: 0.0, folds: HashMap::new(), born: HashMap::new(), comes: COMES, rolls: HashMap::new(), panes: HashMap::new(), seen: vec![], rect: [0.0; 4], k: 1.0, sel: None, held: None, at: (0.0, 0.0), since: Instant::now(), moving: false, lit: None } } }
 
 /// The newest lines of something: how many there were, how far they still have to move up, and how fast they do.
 struct Roll { past: f32, off: f32, speed: f32, last: Instant }
@@ -162,9 +170,9 @@ impl Flow {
     /// The same, but only for what can be seen. The rest is laid out anew anyway once it's there.
     pub fn again_seen(&mut self) { for s in &self.seen { if let Some(o) = self.sheets.get_mut(&s.turn).and_then(|s| s.of.as_mut()) { o.0 = u32::MAX; } } }
     /// Follows the newest from now on: up to where the answer begins, or all the way.
-    pub fn follow(&mut self, all: bool) { self.back = None; (self.stick, self.hold, self.fresh, self.up, self.trip) = (true, !all, false, false, None); }
+    pub fn follow(&mut self, all: bool) { self.away_from(); (self.stick, self.hold, self.fresh, self.up, self.trip) = (true, !all, false, false, None); }
     /// Goes to a turn.
-    pub fn go(&mut self, key: u32) { self.back = None; (self.goal, self.stick, self.hold) = (Some((key, 0.0)), false, false); }
+    pub fn go(&mut self, key: u32) { self.away_from(); (self.goal, self.stick, self.hold) = (Some((key, 0.0)), false, false); }
     /// Goes from the sign for a note to what it says, or back to the first one for it.
     pub fn jump(&mut self, turn: u32, part: u32, to: &str) {
         let Some(s) = self.sheets.get(&turn) else { return };
@@ -181,27 +189,56 @@ impl Flow {
             y += self.own(turn, c);
         }
     }
-    /// What was pressed stays where it is.
-    pub fn stay(&mut self) { (self.stick, self.hold, self.back) = (false, false, None); }
+    /// It follows no more, and what's in sight stays where it is.
+    pub fn stay(&mut self) { self.away_from(); (self.stick, self.hold) = (false, false); }
+    /// Someone goes elsewhere, and what was opened or closed before doesn't matter for that.
+    fn away_from(&mut self) { (self.back, self.line, self.quiet) = (None, None, false); }
     /// Goes to the message that's named above the text.
     pub fn to_asked(&mut self) { if let Some(p) = &self.pin { (self.goal, self.trip) = (Some((p.turn, p.into)), None); self.stay(); } }
-    /// How far into its turn something begins that a press does this to.
-    fn top_of(&self, turn: u32, act: &Act) -> Option<f32> {
+    /// How far into its turn that begins, and how high it is.
+    fn place_of(&self, turn: u32, on: &On) -> Option<(f32, f32)> {
         let mut y = 0.0;
         for r in self.sheets.contains_key(&turn).then(|| self.runs(turn))? {
-            let mut at = y;
-            for c in &self.sheets[&turn].chunks[r.from..r.from + r.len] { if let Some(h) = c.hits.iter().find(|h| h.act == *act) { return Some(at + h.at[1]); } at += self.own(turn, c); }
+            let mut at = 0.0f32;
+            for c in &self.sheets[&turn].chunks[r.from..r.from + r.len] {
+                let own = self.own(turn, c);
+                if match on { On::Line(a) => c.hits.iter().any(|h| h.act == *a), On::Part(part, sub) => (c.part, c.sub) == (*part, *sub) } { return Some((y + at.min(r.high), own)); }
+                at += own;
+            }
             y += r.high;
         }
         None
     }
+    /// Which turn has what keeps its place, and how far into that the top is then.
+    fn kept_at(&self, turns: &[Turn]) -> Option<(usize, f32)> {
+        self.marks.iter().find_map(|(turn, on, y)| {
+            let i = turns.iter().position(|t| t.key == *turn)?;
+            let (at, high) = self.place_of(*turn, on)?;
+            // Of something that's lower now no more than all of it is above the top.
+            Some((i, at - if let On::Part(..) = on { y.max(-high) } else { *y }))
+        })
+    }
     /// Something was just opened or closed there. What was pressed stays where it is, also at the end and while more comes, and only what's below it moves.
     pub fn opened(&mut self, turn: u32, act: Act, open: bool) {
-        let back = if self.stick { Some(self.hold) } else { self.back };
+        let mut back = if self.stick { Some((self.hold, vec![])) } else { self.back.take() };
+        if let Some((_, v)) = &mut back {
+            // What's in it is closed with it.
+            v.retain(|(t, a)| *t != turn || *a != act && !(!open && matches!((a, &act), (Act::Step(p, _), Act::Group(q)) if p == q)));
+            if open { v.push((turn, act.clone())); }
+        }
+        // It goes back to the end at once, and not up first.
+        let ends = back.as_ref().is_some_and(|b| b.1.is_empty());
+        let quiet = self.quiet || self.pin.is_none();
         self.stay();
-        (self.back, self.closes) = (back, !open);
-        // What it's called stays in sight when it's closed from further down.
-        if !open && let Some(a) = self.anchor.filter(|a| a.0 == turn) && let Some(y) = self.top_of(turn, &act) && y - a.1 < ROOM * self.k { (self.goal, self.trip) = (Some((turn, y + (TOP - ROOM) * self.k)), None); }
+        (self.back, self.quiet, self.up) = (back, quiet, false);
+        let on = On::Line(act.clone());
+        let y = self.tops.iter().find(|t| t.0 == turn).and_then(|t| Some(t.1 + self.place_of(turn, &on)?.0));
+        self.line = Some((turn, act));
+        if let Some(y) = y {
+            self.marks.insert(0, (turn, on, y));
+            // Else what it's called stays in sight when it's closed from further down.
+            if !open && !ends && y < ROOM * self.k && let Some(t) = self.tops.iter().find(|t| t.0 == turn) { (self.goal, self.trip) = (Some((turn, y - t.1 + (TOP - ROOM) * self.k)), None); }
+        }
     }
     /// What a press closes, once no other one can follow it.
     pub fn late(&mut self) -> Option<(u32, Act)> { let l = self.soon.take_if(|s| s.0 <= Instant::now()).map(|s| (s.1, s.2)); if l.is_some() { self.count = 0; } l }
@@ -225,9 +262,10 @@ impl Flow {
     /// How far it is to the end, in points.
     pub fn away(&self) -> f32 { self.scroll.most() - self.scroll.at }
     /// What's before it may be wanted soon.
-    pub fn is_near_top(&self) -> bool { self.scroll.at < 200.0 && !self.stick }
+    /// Not because something was opened: what comes above it could move that.
+    pub fn is_near_top(&self) -> bool { self.scroll.at < 200.0 && !self.stick && self.line.is_none() }
     pub fn has(&self, x: f32, y: f32) -> bool { let r = self.rect; x >= r[0] && y >= r[1] && x < r[0] + r[2] && y < r[1] + r[3] }
-    fn moved(&mut self, by: f32) { self.went = Some(Instant::now()); (self.trip, self.back) = (None, None); if by < 0.0 || by > 0.0 && self.hold { (self.stick, self.hold) = (false, false); } if by > 0.0 && !self.stick { self.up = true; } }
+    fn moved(&mut self, by: f32) { self.went = Some(Instant::now()); self.trip = None; self.away_from(); if by < 0.0 || by > 0.0 && self.hold { (self.stick, self.hold) = (false, false); } if by > 0.0 && !self.stick { self.up = true; } }
     pub fn wheel(&mut self, dy: f32, wheel: bool, end: bool) {
         // A place that scrolls by itself comes first, as long as there's more in it.
         let (x, y) = (self.at.0 * self.k, self.at.1 * self.k);
@@ -291,8 +329,8 @@ impl Flow {
         }
         true
     }
-    /// How far something new has come. What belongs to a step comes with it.
-    fn age(&self, key: u32, c: &Chunk) -> f32 { let sub = match c.fold { Fold::Body(j) | Fold::Shut(j) => j * 3 + 1, _ => c.sub }; self.born.get(&(key, c.part, sub)).map_or(1.0, |b| ease(b.elapsed().as_secs_f32() / self.comes)) }
+    /// How far something new has come, which is the same all through a frame. What belongs to a step comes with it.
+    fn age(&self, key: u32, c: &Chunk) -> f32 { let sub = match c.fold { Fold::Body(j) | Fold::Shut(j) => j * 3 + 1, _ => c.sub }; self.born.get(&(key, c.part, sub)).map_or(1.0, |b| ease(self.last.unwrap_or_else(Instant::now).saturating_duration_since(*b).as_secs_f32() / self.comes)) }
     /// How high it is by now, with its steps as far open as they are.
     fn high(&self, key: u32, k: f32) -> f32 { self.runs(key).iter().map(|r| r.high).sum::<f32>() + BELOW * k }
     fn runs(&self, key: u32) -> Vec<Run> {
@@ -364,6 +402,7 @@ impl Flow {
 
         // What was at the top stays there, whatever happens above it. Then it goes where it's told to.
         self.moving = self.scroll.glide();
+        let glides = self.moving;
         if self.moving { sooner(&mut next, Duration::ZERO); }
         let by = self.anchor.map_or(0.0, |a| self.scroll.at - a.2);
         let mut hs: Vec<f32> = turns.iter().map(|t| self.sheets.get(&t.key).filter(|s| s.h > 0.0).map_or_else(|| Flow::guess(t, w, k), |s| s.h)).collect();
@@ -383,6 +422,7 @@ impl Flow {
             let most = (place(&hs, n) + end - view).max(0.0);
             at = if let Some(f) = first { f * k } else if self.stick || self.anchor.is_none() { f32::MAX } else if let Some((i, g)) = self.goal.and_then(|g| Some((find(g.0)?, g.1))) { place(&hs, i) - top + g }
                 else if let Some((i, t)) = self.trip.as_ref().and_then(|t| Some((find(t.key)?, t))) { (place(&hs, i) - top + t.into).clamp(0.0, most) + t.off * k * (1.0 - glide(t.t)) }
+                else if let Some((i, g)) = self.kept_at(turns) { place(&hs, i) + g + by * k }
                 else { let a = self.anchor.unwrap(); turns.iter().position(|t| t.key == a.0).map_or(self.scroll.at * k, |i| place(&hs, i) + a.1 + by * k) };
             let from = at.clamp(0.0, most);
             // Where it's going to be, and where it still is while it gets there.
@@ -390,7 +430,8 @@ impl Flow {
             let (mut y, mut same) = (top, true);
             for (i, t) in turns.iter().enumerate() {
                 if y + hs[i] >= from - view * 0.3 && y <= from.max(most * self.stick as u8 as f32) + view * 1.3 || i + 1 == n {
-                    self.lay(v, turns, i);
+                    // It may be as high as before, and what keeps its place elsewhere in it.
+                    if self.lay(v, turns, i) { same = false; }
                     let h = self.high(t.key, k);
                     self.sheets.get_mut(&t.key).unwrap().h = h;
                     if (h - hs[i]).abs() > 0.01 { hs[i] = h; same = false; }
@@ -399,7 +440,8 @@ impl Flow {
             }
             if same { break; }
         }
-        self.goal = None;
+        let gone = self.goal.take().is_some() || self.trip.is_some();
+        let kept = self.kept_at(turns).map(|m| m.0).or_else(|| self.anchor.and_then(|a| turns.iter().position(|t| t.key == a.0)));
         // Others get their turn as long as there's time.
         for (i, t) in turns.iter().enumerate().rev() {
             if self.sheets.get(&t.key).is_some_and(|s| s.of.is_some_and(|o| o.3 == self.epoch)) { continue; }
@@ -410,7 +452,7 @@ impl Flow {
             (s.h, s.chunks) = (h, vec![]);
             // It's known how high it is, and it's laid out again once it's in sight.
             if let Some(o) = &mut s.of { o.0 = u32::MAX; }
-            if !self.stick && self.anchor.is_some_and(|a| turns.iter().position(|t| t.key == a.0).is_some_and(|j| i < j)) { at += h - hs[i]; }
+            if !self.stick && kept.is_some_and(|j| i < j) { at += h - hs[i]; }
             hs[i] = h;
         }
         let total = (place(&hs, n) + end) / k;
@@ -420,6 +462,8 @@ impl Flow {
         let most = self.scroll.most();
         if let Some(s) = self.aim.take() { match self.find(turns, &s) { Some(y) => at = y + top - 10.0 * k, None => self.lost = true } }
         self.halts = false;
+        // Where it's to be, in pixels: what's too little to go there now isn't forgotten.
+        let mut aimed = None;
         if self.stick {
             let mut to = most;
             if self.hold && v.set.stops() && let Some(t) = turns.last() {
@@ -438,11 +482,14 @@ impl Flow {
             self.speed = 0.0;
             let to = (at / k).clamp(0.0, most);
             // What was given up by that is only momentum.
-            if self.trip.is_some() || (to - was).abs() > 0.5 { self.scroll.to(to); }
+            if self.trip.is_some() || (to - was).abs() > if glides { 0.5 } else { 0.05 } { self.scroll.to(to); } else { aimed = Some(to * k); }
         }
         if self.up { self.up = false; if self.away() < 24.0 { self.stick = true; } else if next.is_some() { self.up = true; } }
-        // What was opened is closed again, and nobody has gone elsewhere: it goes on as before.
-        if self.closes && self.trip.is_none() && self.goal.is_none() && !self.folds.values().any(|f| f.0.moving()) && self.away() < 24.0 && let Some(hold) = self.back.take() { (self.stick, self.hold) = (true, hold); }
+        // All that was opened is closed again, and nobody has gone elsewhere: it goes on as before, from wherever it is.
+        if self.trip.is_none() && !self.folds.values().any(|f| f.0.moving()) && let Some((hold, open)) = &mut self.back {
+            open.retain(|o| turns.iter().any(|t| t.key == o.0));
+            if open.is_empty() { let all = !*hold; self.follow(all); sooner(&mut next, Duration::ZERO); }
+        }
         // There's more now, further down than what's looked at.
         let news = turns.last().map(|t| (t.key, t.age));
         if self.news != news { if self.news.is_some() && (!self.stick || self.halts) { self.fresh = true; } self.news = news; }
@@ -452,7 +499,11 @@ impl Flow {
         if !self.born.is_empty() || self.folds.values().any(|f| f.0.moving()) { sooner(&mut next, Duration::ZERO); }
 
         // What's in sight.
-        let at = (self.scroll.at * k).round();
+        // While only what's above changes, what's in sight stays on the very same pixels.
+        let px = aimed.unwrap_or(self.scroll.at * k);
+        let at = if self.stick || gone || anew || by != 0.0 || self.anchor.is_none() { px.round() } else { px + self.shift };
+        self.shift = at - px;
+        let off = self.shift;
         let y0 = (r[1] * k).round();
         let clip = [(r[0] * k).round(), y0, ((r[0] + r[2]) * k).round(), ((r[1] + r[3]).min(v.floor) * k).round()];
         // The message that it's about is named above it, once nothing of that is in sight.
@@ -460,11 +511,14 @@ impl Flow {
         let clip = [clip[0], self.pin.as_ref().map_or(clip[1], |p| p.at[1] + p.at[3]), clip[2], clip[3]];
         self.seen.clear();
         self.anchor = None;
+        self.marks.clear();
+        self.tops.clear();
         let mut y = y0 + top - at;
         for (i, t) in turns.iter().enumerate() {
-            if self.anchor.is_none() && y + hs[i] > y0 { self.anchor = Some((t.key, y0 - y, self.scroll.at)); }
+            if self.anchor.is_none() && y + hs[i] > y0 { self.anchor = Some((t.key, y0 - y - off, self.scroll.at)); }
             let flies = self.flight.as_ref().filter(|f| f.key == t.key).map(|f| (f.from.map(|v| v * k), glide(f.t)));
             if y + hs[i] >= clip[1] && y <= clip[3] || flies.is_some() {
+                self.tops.push((t.key, y - y0 + off));
                 let mut cy = y;
                 for run in self.runs(t.key) {
                     let f = run.open;
@@ -474,6 +528,7 @@ impl Flow {
                     let mut dy = if f < 1.0 && self.ends(t.key, chunks[0].part.wrapping_sub(1), 0) { cy + run.high - run.all } else { cy };
                     for c in chunks {
                         let (g, age, high) = (self.within(t.key, c), self.age(t.key, c), self.own(t.key, c));
+                        if self.marks.is_empty() && f * high > 0.0 && dy < cy + run.high && dy + high > clip[1] { self.marks.push((t.key, On::Part(c.part, c.sub), dy - y0 + off)); }
                         if let Some((from, e)) = flies.filter(|_| c.part == 0 && c.sub == 0) {
                             // Its text goes from where it was written to where it's read, over all there is.
                             let own = c.puts.iter().find_map(|p| if let Put::Text { at, .. } = p { Some(*at) } else { None }).unwrap_or_default();
@@ -497,7 +552,7 @@ impl Flow {
                                 o.off.max(0.0)
                             });
                             if let Some(k) = &self.cards { for u in &c.pages { k.ask(u); } }
-                            self.seen.push(Seen { turn: t.key, chunk: c.clone(), x: left, y: if age < 1.0 || self.moving { dy + off } else { (dy + off).round() }, clip: own, shown: f * clear * age, back: 1.0, lit: f * g * age, off: climbs });
+                            self.seen.push(Seen { turn: t.key, chunk: c.clone(), x: left, y: if age < 1.0 || self.moving { dy + off } else { (dy + off + 0.01).round() }, clip: own, shown: f * clear * age, back: 1.0, lit: f * g * age, off: climbs });
                         }
                         dy += high;
                     }
@@ -506,6 +561,10 @@ impl Flow {
             }
             y += hs[i];
         }
+        if let Some((turn, act)) = &self.line && let Some(t) = self.tops.iter().find(|t| t.0 == *turn) {
+            let on = On::Line(act.clone());
+            if let Some((y, _)) = self.place_of(*turn, &on) { self.marks.insert(0, (*turn, on, t.1 + y)); }
+        }
         if self.anchor.is_none() { self.anchor = turns.last().map(|t| (t.key, 0.0, self.scroll.at)); }
         self.paint(v, turns, w, &mut next);
         next
@@ -513,7 +572,7 @@ impl Flow {
 
     /// Which message that is, how far into its turn, what it says, and how many points of the place for it are in sight: the next one pushes it out. `y` is where the first turn is, and `y0` the top.
     fn pinned(&self, turns: &[Turn], hs: &[f32], mut y: f32, y0: f32, k: f32) -> Option<(u32, f32, String, f32)> {
-        if self.rect[3] < 110.0 || self.stick && !self.halts || self.away() <= 1.0 { return None; }
+        if self.quiet || self.rect[3] < 110.0 || self.stick && !self.halts || self.away() <= 1.0 { return None; }
         let (mut last, mut next, mut above) = (None, None, 0);
         'all: for (i, t) in turns.iter().enumerate() {
             if y > y0 + (PIN + TOP) * k { break; }
@@ -811,7 +870,7 @@ impl Flow {
         let since = self.pressed.filter(|(_, p)| clicks > 1 && (p.0 - x).abs().max((p.1 - y).abs()) < 8.0).map(|(t, _)| t.elapsed()).filter(|t| *t < AGAIN);
         let quick = since.is_some_and(|t| t < self.twice);
         // Whoever presses twice out of habit means what the first press did, and not what's there now.
-        if quick && !extend && let Some(d) = &self.did && self.hit(px, py).is_none_or(|(s, h)| (s.turn, &h.act) != (d.0, &d.1) || h.body != Body::No) { return; }
+        if !extend && let Some(d) = &self.did && since.is_some_and(|t| t < d.2) && self.hit(px, py).is_none_or(|(s, h)| (s.turn, &h.act) != (d.0, &d.1) || h.body != Body::No) { return; }
         self.pressed = Some((self.since_down, (x, y)));
         self.did = None;
         let before = std::mem::take(&mut self.count);
@@ -889,14 +948,16 @@ impl Flow {
                 let (turn, act) = act?;
                 let late = self.since_down + self.twice;
                 if waits && late > Instant::now() { self.soon = Some((late, turn, act)); return None; }
-                self.did = Some((turn, act.clone()));
+                self.did = Some(self.does(turn, &act));
                 Some((turn, act))
             }
             Held::Press(t, Act::Asked) => self.on_pin(x, y).then_some((t, Act::Asked)),
-            Held::Press(t, a) => { self.did = self.hit(x * self.k, y * self.k).is_some_and(|(s, h)| s.turn == t && h.act == a).then_some((t, a)); self.did.clone() }
+            Held::Press(t, a) => { let on = self.hit(x * self.k, y * self.k).is_some_and(|(s, h)| s.turn == t && h.act == a); self.did = on.then(|| self.does(t, &a)); on.then_some((t, a)) }
             _ => None,
         }
     }
+    /// What another press may be meant for, and how long.
+    fn does(&self, turn: u32, act: &Act) -> (u32, Act, Duration) { (turn, act.clone(), if self.goes_open(turn, act) == Some(false) { SECOND } else { self.twice }) }
     /// Nothing is held or selected any more. True if something was.
     pub fn clear(&mut self) -> bool { self.held = None; self.sel.take().is_some_and(|s| s.0 != s.1) }
     pub fn has_selection(&self) -> bool { self.sel.is_some_and(|s| s.0 != s.1) }
@@ -1140,6 +1201,155 @@ mod tests {
             assert_eq!((p.flow.stick, (p.flow.scroll.at - at).abs() < 1.0), (end, true), "{what} {busy} {end}");
         } }
     }
+    /// A turn that's still answered, at the end of some others: it has so many commands, and all of them can be seen.
+    fn works(n: usize, h: f32) -> (Place, Vec<Turn>, u32) {
+        let mut p = Place::new();
+        (p.h, p.busy, p.look.n.fold) = (h, true, 60.0);
+        let mut t: Vec<Turn> = (0..4).map(|i| turn(i, SAID)).collect();
+        t[3].parts.pop();
+        t[3].end = None;
+        if let Part::Steps { v, open, .. } = &mut t[3].parts[0] { *open = Some(true); *v = (0..n).map(|i| { let mut s = step(Kind::Command, &format!("s{i}"), State::Done); s.text = "一行\n".repeat(30); s }).collect(); }
+        p.flow.follow(true);
+        p.calm(&t);
+        let k = t[3].key;
+        (p, t, k)
+    }
+    /// One of its commands is opened or closed, as `App::pressed` does it.
+    fn press(p: &mut Place, t: &mut [Turn], j: u32, o: bool) { if let Part::Steps { v, .. } = &mut t[3].parts[0] { v[j as usize].open = o; } t[3].touch(); p.flow.opened(t[3].key, Act::Step(0, j), o); }
+    fn settle(p: &mut Place, t: &[Turn], mut each: impl FnMut(&Place)) { let mut still = 0; for _ in 0..900 { p.draw(t); each(p); still = if p.flow.moves() || !p.flow.born.is_empty() { 0 } else { still + 1 }; if still > 2 { return; } std::thread::sleep(Duration::from_millis(3)); } panic!("never still"); }
+    #[test]
+    fn what_was_pressed_stays_whatever_comes_above_it() {
+        for motion in [false, true] { for what in ["answer", "output", "many", "earlier"] {
+            let (mut p, mut t, k) = works(14, 500.0);
+            qingqi::design::set_motion(motion);
+            p.look.n.outs = 3.0;
+            if let Part::Steps { v, .. } = &mut t[3].parts[0] { v[1].text = String::new(); v[1].state = State::Runs; }
+            t[3].touch();
+            settle(&mut p, &t, |_| {});
+            press(&mut p, &mut t, 12, true);
+            let act = Act::Step(0, 12);
+            let y = y_of(&p, k, &act).unwrap();
+            settle(&mut p, &t, |p| assert!((y_of(p, k, &act).unwrap() - y).abs() < 0.6));
+            let total = p.flow.scroll.total;
+            match what {
+                // The line that sums them up comes above them.
+                "answer" => t[3].parts.push(Part::Say("答".into())),
+                "output" => if let Part::Steps { v, .. } = &mut t[3].parts[0] { v[1].text = "a\nb\nc\nd".into(); v[1].state = State::Done; },
+                "many" => if let Part::Steps { v, .. } = &mut t[3].parts[0] { for s in &mut v[..6] { s.open = true; } },
+                _ => { let mut u: Vec<Turn> = (9..12).map(|i| turn(i, SAID)).collect(); u.append(&mut t); t = u; }
+            }
+            t.last_mut().unwrap().touch();
+            settle(&mut p, &t, |p| { let now = y_of(p, k, &act); assert!(now.is_some_and(|n| (n - y).abs() < 0.6), "{what} {motion}: {y} {now:?}"); });
+            assert!(p.flow.scroll.total > total + 10.0, "{what}");
+        } }
+    }
+    #[test]
+    fn what_is_read_stays_whatever_comes_above_it() {
+        // Nothing was pressed: it was only scrolled up, to the middle of a long turn.
+        for motion in [false, true] { for what in ["answer", "many", "gone"] {
+            let (mut p, mut t, k) = works(30, 300.0);
+            qingqi::design::set_motion(motion);
+            p.flow.page(-1.0);
+            settle(&mut p, &t, |_| {});
+            assert!(!p.flow.stick);
+            let j = (0..30).find(|j| y_of(&p, k, &Act::Step(0, *j)).is_some_and(|y| y > PIN)).unwrap();
+            assert!(j > 3);
+            let act = Act::Step(0, if what == "gone" { j + 2 } else { j });
+            let y = y_of(&p, k, &act).unwrap();
+            match what {
+                "answer" => t[3].parts.push(Part::Say("答".into())),
+                "many" => if let Part::Steps { v, .. } = &mut t[3].parts[0] { for s in &mut v[..3] { s.open = true; } },
+                // Without what was at the top it's as far into its turn as before.
+                _ => { p.flow.marks[0].1 = On::Part(99, 99); let at = p.flow.scroll.at; settle(&mut p, &t, |p| assert_eq!(p.flow.scroll.at, at)); continue; }
+            }
+            t[3].touch();
+            settle(&mut p, &t, |p| { let now = y_of(p, k, &act); assert!(now.is_some_and(|n| (n - y).abs() < 0.6), "{what} {motion}: {y} {now:?}"); });
+        } }
+    }
+    #[test]
+    fn the_message_above_is_only_named_once_someone_scrolls() {
+        let (mut p, mut t, k) = works(14, 500.0);
+        assert!(p.flow.stick && p.flow.pin.is_none());
+        let j = (0..14).find(|j| y_of(&p, k, &Act::Step(0, *j)).is_some_and(|y| y > 2.0)).unwrap();
+        for o in [true, false, true] { press(&mut p, &mut t, j, o); settle(&mut p, &t, |p| assert!(p.flow.pin.is_none(), "{o}")); }
+        // A second press there is one on it, and doesn't go to the message.
+        let y = y_of(&p, k, &Act::Step(0, j)).unwrap();
+        assert!(!p.flow.on_pin(100.0, y + 6.0));
+        p.flow.wheel(20.0, false, false);
+        settle(&mut p, &t, |_| {});
+        assert!(p.flow.pin.is_some());
+        // There already, it stays while something else is opened and closed.
+        let j = (0..14).find(|j| y_of(&p, k, &Act::Step(0, *j)).is_some_and(|y| y > 100.0)).unwrap();
+        for o in [true, false] { press(&mut p, &mut t, j, o); settle(&mut p, &t, |p| assert!(p.flow.pin.is_some(), "{o}")); }
+    }
+    #[test]
+    fn it_follows_again_once_all_is_closed_however_far_the_end_is() {
+        // The field below got higher, or lower, the window narrower, or there's more of the answer.
+        for (w, h, more) in [(0.0, 0.0, 0), (0.0, -60.0, 0), (0.0, 60.0, 0), (-150.0, 0.0, 0), (0.0, 0.0, 12)] {
+            let (mut p, mut t, k) = works(8, 500.0);
+            qingqi::design::set_motion(true);
+            press(&mut p, &mut t, 6, true);
+            settle(&mut p, &t, |_| {});
+            press(&mut p, &mut t, 5, true);
+            settle(&mut p, &t, |_| {});
+            (p.w, p.h) = (p.w + w, p.h + h);
+            if more > 0 { t[3].parts.push(Part::Say("一段\n\n".repeat(more))); t[3].touch(); }
+            settle(&mut p, &t, |_| {});
+            press(&mut p, &mut t, 6, false);
+            settle(&mut p, &t, |_| {});
+            // One of them is still read.
+            assert!(!p.flow.stick, "{w} {h} {more}");
+            press(&mut p, &mut t, 5, false);
+            let (mut last, mut far) = (p.flow.scroll.at, 0.0f32);
+            settle(&mut p, &t, |p| { assert!((p.flow.scroll.at - last).abs() < 100.0, "{w} {h} {more}: {last} {}", p.flow.scroll.at); far = far.max(p.flow.away()); last = p.flow.scroll.at; });
+            assert!(p.flow.stick && p.flow.away() < 1.0 && (more == 0 || far > 200.0), "{w} {h} {more} {far} {}", p.flow.away());
+            assert!(y_of(&p, k, &Act::Step(0, 6)).is_some() || more > 0);
+        }
+        // Closed along with what it's in, it isn't open any more either.
+        let (mut p, mut t, k) = works(8, 500.0);
+        press(&mut p, &mut t, 6, true);
+        settle(&mut p, &t, |_| {});
+        if let Part::Steps { open, .. } = &mut t[3].parts[0] { *open = Some(false); }
+        t[3].touch();
+        p.flow.opened(k, Act::Group(0), false);
+        settle(&mut p, &t, |_| {});
+        assert!(p.flow.stick);
+    }
+    #[test]
+    fn it_goes_to_the_end_without_going_up_first() {
+        let (mut p, mut t, k) = works(14, 500.0);
+        qingqi::design::set_motion(true);
+        // Its name is just out of sight, and what's below that isn't.
+        let act = Act::Step(0, 12);
+        press(&mut p, &mut t, 12, true);
+        settle(&mut p, &t, |_| {});
+        p.h = 300.0;
+        settle(&mut p, &t, |_| {});
+        let y = y_of(&p, k, &act).unwrap();
+        p.flow.tops.iter_mut().for_each(|t| t.1 -= y + 5.0);
+        press(&mut p, &mut t, 12, false);
+        assert!(p.flow.goal.is_none());
+        let mut last = p.flow.scroll.at;
+        settle(&mut p, &t, |p| { assert!(p.flow.scroll.at > last - 1.0 || p.flow.away() < 1.0, "{last} {}", p.flow.scroll.at); last = p.flow.scroll.at; });
+        assert!(p.flow.stick && p.flow.away() < 1.0);
+    }
+    #[test]
+    fn nothing_earlier_is_wanted_because_something_was_opened() {
+        let mut p = Place::new();
+        p.h = 700.0;
+        let mut t = vec![turn(9, "短")];
+        if let Part::Steps { open, .. } = &mut t[0].parts[0] { *open = Some(true); }
+        p.flow.follow(true);
+        p.calm(&t);
+        if let Part::Steps { v, .. } = &mut t[0].parts[0] { v[0].open = true; }
+        t[0].touch();
+        p.flow.opened(t[0].key, Act::Step(0, 0), true);
+        p.calm(&t);
+        assert!(p.flow.scroll.most() == 0.0 && !p.flow.is_near_top());
+        // Whoever scrolls up wants it.
+        p.flow.wheel(-10.0, true, false);
+        assert!(p.flow.is_near_top());
+    }
     #[test]
     fn who_goes_elsewhere_meanwhile_is_not_taken_back() {
         let (mut p, mut t, _) = thinks();
@@ -1149,7 +1359,7 @@ mod tests {
         for _ in 0..400 { p.draw(&t); if !p.flow.moves() { break; } std::thread::sleep(Duration::from_millis(5)); }
         assert!(p.flow.stick);
         p.flow.opened(t[0].key, Act::Step(0, 0), true);
-        assert_eq!((p.flow.stick, p.flow.back), (false, Some(false)));
+        assert_eq!((p.flow.stick, p.flow.back.as_ref().map(|b| b.0)), (false, Some(false)));
         p.flow.wheel(-30.0, true, false);
         assert_eq!(p.flow.back, None);
     }
@@ -1186,12 +1396,20 @@ mod tests {
             assert_eq!((press(&mut p, &mut q, at, 2), p.flow.has_selection(), p.flow.soon.is_none()), (None, false, true));
             assert_eq!((press(&mut p, &mut q, at, 3), p.flow.has_selection()), (None, false));
         }
+        // Someone may be slower than what a single press waits for on what's open.
+        let (mut p, mut t, at) = shut();
+        p.look.n.twice = 40.0;
+        p.draw(&t);
+        assert_eq!(press(&mut p, &mut q, at, 1), act(&t));
+        wide(&mut p, &mut t, true);
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!((press(&mut p, &mut q, at, 2), p.flow.soon.is_none()), (None, true));
         // Later it's one like any other: that closes it, once it's sure to be alone. It's still counted together with the first.
         let (mut p, mut t, at) = shut();
         assert_eq!(press(&mut p, &mut q, at, 1), act(&t));
         p.look.n.twice = 40.0;
         wide(&mut p, &mut t, true);
-        std::thread::sleep(Duration::from_millis(50));
+        std::thread::sleep(SECOND);
         assert_eq!((press(&mut p, &mut q, at, 2), p.flow.late()), (None, None));
         std::thread::sleep(Duration::from_millis(45));
         assert_eq!(p.flow.late(), act(&t));
