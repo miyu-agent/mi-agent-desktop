@@ -6,10 +6,11 @@ use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::ffi::OsString;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{Read, Write};
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::ffi::OsStringExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
@@ -41,7 +42,7 @@ impl How { /** In a word, on a mark beside the name. */ pub fn word(self) -> &'s
     pub fn letter(self) -> &'static str { match self { How::Changed => "M", How::New => "A", How::Gone => "D", How::Moved => "R", How::Torn => "U" } }
     pub fn of(l: &str) -> Option<How> { [How::Changed, How::New, How::Gone, How::Moved, How::Torn].into_iter().find(|h| h.letter() == l) } }
 #[derive(Clone, PartialEq, Debug, Hash)]
-pub struct File { pub path: String, /** What it was called. */ pub was: Option<String>, pub how: How, /** Git doesn't know it yet. */ pub fresh: bool, /** Lines that are new and gone, if it has lines. */ pub lines: Option<(u32, u32)> }
+pub struct File { pub path: String, /** What it was called. */ pub was: Option<String>, pub how: How, /** Git doesn't know it yet. */ pub fresh: bool, /** Lines that are new and gone, if it has lines. */ pub lines: Option<(u32, u32)>, /** Stands for exactly what was seen of what isn't committed: it's another one once anything of that has changed. */ pub mark: u64 }
 impl File {
     pub fn at(&self, root: &Path) -> PathBuf { root.join(os(&self.path)) }
     /// It's a repository of its own, which this one doesn't know.
@@ -54,7 +55,7 @@ pub struct Ref { pub kind: RefKind, pub name: String }
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Commit { pub id: String, pub title: String, /** The message after the title, or the beginning of it. */ pub body: String, pub who: String, pub mail: String, pub at: i64, /** No remote has it yet, as far as is known. */ pub here: bool, pub parents: Vec<String>, /** What points to it, in the order of the kinds. */ pub refs: Vec<Ref> }
 #[derive(Clone, PartialEq, Debug, Default)]
-pub struct Repo { pub root: PathBuf, /** Empty when none is checked out. */ pub branch: String, /** The commit that's checked out, or empty. */ pub head: String, /** Nothing was committed yet. */ pub unborn: bool, /** The branch at a remote that this one follows, if it's there. */ pub upstream: Option<String>, /** So many commits aren't in that one, or at no remote if none is followed: 1000 stands for more then. */ pub ahead: u32, pub behind: u32,
+pub struct Repo { pub root: PathBuf, /** What git says of where this is, and where it keeps what it knows. It's what tells it from others. */ pub place: Vec<u8>, /** Empty when none is checked out. */ pub branch: String, /** The commit that's checked out, or empty. */ pub head: String, /** Nothing was committed yet. */ pub unborn: bool, /** The branch at a remote that this one follows, if it's there. */ pub upstream: Option<String>, /** So many commits aren't in that one, or at no remote if none is followed: 1000 stands for more then. */ pub ahead: u32, pub behind: u32,
     /** What a commit would take: how what's prepared differs from the last commit. */ pub staged: Vec<File>, /** How the files themselves differ from what's prepared, and those git doesn't know. */ pub files: Vec<File>, /** Both sides have changed them, and it isn't settled yet. */ pub torn: Vec<File>,
     /** A child is always before its parents. */ pub log: Vec<Commit>, /** There are more commits than those. */ pub more: bool, pub remotes: Vec<String>, /** Local ones first, those used last before the others, and then the ones that only a remote has. */ pub branches: Vec<String>, pub far: Vec<String>, /** What git is in the middle of, in a word for people. */ pub midst: Option<&'static str>,
     /** Where the branch is pushed to, and so many commits would be. */ pub goal: Option<Goal>, pub sends: u32, /** The branch it follows, if that's called something else: it's only pushed there if someone says so. */ pub other: Option<Goal>, /** Files that are repositories of their own, as this one has them. */ pub subs: Vec<String> }
@@ -70,10 +71,13 @@ impl Repo {
     /// So many commits would be pushed, and where to.
     pub fn pushes(&self) -> Option<(u32, &Goal)> { let g = self.goal.as_ref()?; (g.is_new() || self.sends > 0).then_some((self.sends, g)) }
     /// Why nothing can be pushed.
-    pub fn stuck(&self) -> &'static str { if self.branch.is_empty() { tr("没有推送：不在分支上") } else if self.unborn { tr("没有推送：还没有提交") } else if self.goal.is_none() { tr("没有推送：还没有添加远程仓库") } else { tr("没有可以推送的提交") } }
+    pub fn stuck(&self) -> &'static str { if self.branch.is_empty() { tr("没有推送：不在分支上") } else if self.unborn { tr("没有推送：还没有提交") } else if self.goal.is_none() && !self.remotes.is_empty() { tr("没有推送：Git 设置成推送到分支以外的地方，在终端里推送") } else if self.goal.is_none() { tr("没有推送：还没有添加远程仓库") } else { tr("没有可以推送的提交") } }
 }
 #[derive(Clone, PartialEq, Debug)]
-pub enum Found { /** There's no repository. */ None, Repo(Box<Repo>), Bad(String) }
+pub enum Found { /** There's no repository. */ None, Repo(Arc<Repo>), Bad(String) }
+/// Where something is to be done, with what was known of it when the user said so, or was asked.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Site { /** The folder that was looked at. */ pub dir: PathBuf, /** None if there was no repository. */ pub seen: Option<Arc<Repo>> }
 
 /// Something whose changes can be shown: a file in a commit, as it's prepared for one, or as it is.
 #[derive(Clone, PartialEq, Eq, Hash, Debug, Default)]
@@ -97,7 +101,11 @@ pub enum Op {
 }
 impl Op { pub fn said(&self) -> &'static str { match self { Op::Stage(_) => tr("正在暂存"), Op::Unstage(_) => tr("正在取消暂存"), Op::Commit { .. } => tr("正在提交"), Op::Push(_) => tr("正在推送"), Op::Pull => tr("正在拉取"), Op::Fetch => tr("正在获取"), Op::Sync(_) => tr("正在同步"), Op::Undo(_) => tr("正在撤销提交"), Op::Message(_) => tr("正在读取说明"), Op::Switch(_) | Op::Branch(_) | Op::BranchAt(..) => tr("正在切换分支"), Op::Drop(_) => tr("正在放弃改动"), Op::Init => tr("正在建立仓库"), Op::Words { .. } => tr("正在写提交说明") } }
     /// It may have to wait for somebody else, and can be told to stop.
-    fn waits(&self) -> bool { matches!(self, Op::Push(_) | Op::Pull | Op::Fetch | Op::Sync(_) | Op::Words { .. } | Op::Commit { then: Then::Push(_) | Then::Sync(_), .. }) } }
+    fn waits(&self) -> bool { matches!(self, Op::Push(_) | Op::Pull | Op::Fetch | Op::Sync(_) | Op::Words { .. } | Op::Commit { then: Then::Push(_) | Then::Sync(_), .. }) }
+    /// What's left out when it's told to stop while there's nothing to be waited for.
+    fn rest(&self) -> Option<&'static str> { match self { Op::Commit { then: Then::Push(_) | Then::Sync(_), .. } => Some(tr("提交以后不再推送")), Op::Sync(Some(_)) => Some(tr("拉取以后不再推送")), _ => None } }
+    /// It would be bad to leave it half done.
+    fn mends(&self) -> bool { !matches!(self, Op::Words { .. } | Op::Message(_) | Op::Fetch) } }
 
 /// Files, and lines that are new and gone.
 type Sum = (u32, u32, u32);
@@ -108,14 +116,14 @@ pub struct Git {
     dir: Option<PathBuf>, pub found: Option<Found>, /** Another one each time that's something else. */ pub age: u32, /** The log is of everything, and not only of the branch that's checked out and the one it follows. */ pub wide: bool, /** So many commits are in it at most. */ pub most: usize,
     /** Commits that are open, and the files in them. */ pub inside: HashMap<String, Option<Rc<Vec<File>>>>,
     /** How much commits changed, as far as it was asked for and is known. */ pub sums: HashMap<String, Sum>, /** It's asked now for these, and then for those. */ asks: Vec<String>, wants: Vec<String>, /** Nothing can be found out about them. */ dark: HashSet<String>,
-    pub busy: Option<&'static str>, /** That can be told to stop. */ pub waits: bool, stop: Stop, /** Since when it's looked at, and how long that took last. */ looks: Option<Instant>, pub took: Duration, again: bool, /** Lines in files that git doesn't know. */ known: Known, to: mpsc::Sender<Came>, from: mpsc::Receiver<Came>, waker: Option<Waker>,
+    pub busy: Option<&'static str>, /** That can be told to stop. */ pub waits: bool, /** That shouldn't be left half done. */ pub mends: bool, rest: Option<&'static str>, stop: Stop, /** Since when it's looked at, and how long that took last. */ looks: Option<Instant>, pub took: Duration, again: bool, /** Lines in files that git doesn't know. */ known: Known, to: mpsc::Sender<Came>, from: mpsc::Receiver<Came>, waker: Option<Waker>,
 }
 /// What came of something.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Did { Said(String), /** It went wrong. */ Bad(String), /** This is the message, as the AI has it. */ Words(String), /** This was the message of a commit that isn't there any more. */ Back(String), /** This commit says that. */ Says(String, String), /** With this message, which is empty if it was kept. */ Committed(String), /** Files here are others now. */ Moved }
 
 impl Git {
-    pub fn new(waker: Option<Waker>) -> Git { let (to, from) = mpsc::channel(); Git { dir: None, found: None, age: 0, wide: false, most: COMMITS, inside: HashMap::new(), sums: HashMap::new(), asks: vec![], wants: vec![], dark: HashSet::new(), busy: None, waits: false, stop: Stop::default(), looks: None, took: Duration::ZERO, again: false, known: Known::default(), to, from, waker } }
+    pub fn new(waker: Option<Waker>) -> Git { let (to, from) = mpsc::channel(); Git { dir: None, found: None, age: 0, wide: false, most: COMMITS, inside: HashMap::new(), sums: HashMap::new(), asks: vec![], wants: vec![], dark: HashSet::new(), busy: None, waits: false, mends: false, rest: None, stop: Stop::default(), looks: None, took: Duration::ZERO, again: false, known: Known::default(), to, from, waker } }
     fn aside(&self, f: impl FnOnce() -> Came + Send + 'static) {
         let Some(w) = self.waker.clone() else { return };
         let t = self.to.clone();
@@ -174,18 +182,22 @@ impl Git {
     pub fn risky(files: &[File]) -> Vec<String> { files.iter().filter(|f| matches!(f.how, How::New | How::Moved) && hushed(f)).map(|f| shown(&f.path).into_owned()).collect() }
     /// The same of those that git knows already and that have changed. Code is only about secrets.
     pub fn touchy(files: &[File]) -> Vec<String> { files.iter().filter(|f| f.how == How::Changed && secret(&f.path) && !is_code(&f.path)).map(|f| shown(&f.path).into_owned()).collect() }
-    /// Has something done. If something else still is, it isn't, and this is what that is.
-    pub fn act(&mut self, op: Op) -> Result<(), &'static str> {
+    /// What's known now of where this is, for something that's to be done there. None while that isn't known.
+    pub fn site(&self) -> Option<Site> { Some(Site { dir: self.dir.clone()?, seen: match self.found.as_ref()? { Found::None => None, Found::Repo(r) => Some(r.clone()), Found::Bad(_) => return None } }) }
+    /// Has something done there, wherever this looks by now. If something else still is, it isn't, and this is what that is.
+    pub fn act(&mut self, at: Site, op: Op) -> Result<(), &'static str> {
         if let Some(b) = self.busy { return Err(b); }
-        let Some(dir) = self.dir.clone() else { return Ok(()) };
-        let root = self.repo().map_or(dir.clone(), |r| r.root.clone());
-        (self.busy, self.waits, self.stop) = (Some(op.said()), op.waits(), Stop::default());
-        let (r, stop) = (self.repo().cloned().unwrap_or_default(), self.stop.clone());
-        self.aside(move || { let d = run(&root, &r, &op, &stop); Came::Did(dir, !matches!(op, Op::Words { .. } | Op::Message(_)), d) });
+        (self.busy, self.waits, self.mends, self.rest, self.stop) = (Some(op.said()), op.waits(), op.mends(), op.rest(), Stop::default());
+        let stop = self.stop.clone();
+        self.aside(move || {
+            let r = at.seen.unwrap_or_default();
+            let d = run(if r.root.as_os_str().is_empty() { &at.dir } else { &r.root }, &r, &op, &stop);
+            Came::Did(at.dir, !matches!(op, Op::Words { .. } | Op::Message(_)), d)
+        });
         Ok(())
     }
-    /// Has what's done now stop, if it only waits for somebody else. False if it can't just now.
-    pub fn cancel(&self) -> bool { self.waits && self.stop.ask() }
+    /// Has what's done now stop, if it only waits for somebody else. If it can't just now, this is what to say about that.
+    pub fn cancel(&self) -> Option<&'static str> { let now = tr("现在不能取消，马上就好"); if !self.waits { Some(now) } else if self.stop.ask() { None } else { Some(self.rest.unwrap_or(now)) } }
     /// Takes in what has come. True if there's something new to see. What came of something is with the folder it was done in, as another one may be looked at by now.
     pub fn take(&mut self) -> (bool, Vec<(PathBuf, Did)>) {
         let (mut any, mut did) = (false, vec![]);
@@ -209,7 +221,7 @@ impl Git {
                     self.count();
                 }
                 Came::Did(d, looks, r) => {
-                    (self.busy, self.waits) = (None, false);
+                    (self.busy, self.waits, self.mends) = (None, false, false);
                     any = true;
                     did.extend(r.unwrap_or_else(|e| vec![Did::Bad(e)]).into_iter().map(|r| (d.clone(), r)));
                     if looks { self.anew(); }
@@ -272,11 +284,14 @@ pub fn all(r: &Repo) -> String {
     parts.iter().filter(|p| !p.2.is_empty()).map(|(name, staged, v)| format!("{}{}", if many { format!("## {name}\n\n") } else { String::new() }, told(&r.root, v, &Of { staged: *staged, ..Of::default() }, true))).collect()
 }
 /// What git writes, or what it says is wrong. `looks` is for what changes nothing: it takes no locks then, so that nobody else has to wait, and none of the programs are run that the repository names for its files.
-/// What it still does is to get what's missing, where a repository was only cloned in part.
+/// Nor does it get what's missing where a repository was only cloned in part: that would take the programs it names for its remotes, and nobody knows how long.
 pub fn git(root: &Path, looks: bool, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, String> { done(ask(root, looks, args), input).map(|o| o.0) }
+/// Git would take these from whoever has started this program, and go elsewhere or read paths in another way.
+const OWN: [&str; 14] = ["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_SHALLOW_FILE", "GIT_NAMESPACE", "GIT_PREFIX", "GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS", "GIT_NO_LAZY_FETCH"];
+pub fn alone(c: &mut Command) { for v in OWN { c.env_remove(v); } }
 fn begun(root: &Path) -> Command {
     let mut c = Command::new("git");
-    for v in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_PREFIX"] { c.env_remove(v); }
+    alone(&mut c);
     // A test knows nothing of the user.
     if cfg!(test) { c.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_SYSTEM", "/dev/null"); }
     c.arg("-C").arg(root);
@@ -285,7 +300,8 @@ fn begun(root: &Path) -> Command {
 fn ask(root: &Path, looks: bool, args: &[&str]) -> Command {
     let mut c = begun(root);
     c.args(["-c", "core.quotepath=off", "-c", "color.ui=false"]);
-    if looks { c.args(["-c", "core.fsmonitor=false", "-c", "status.renames=true", "-c", "log.showRoot=true"]).env("GIT_OPTIONAL_LOCKS", "0"); }
+    // Paths are only paths. What isn't only a look may run the user's hooks, which get all of this too and may well mean a pattern: `exact` is for that.
+    if looks { c.args(["-c", "core.fsmonitor=false", "-c", "status.renames=true", "-c", "log.showRoot=true", "-c", "diff.submodule=short"]).env("GIT_OPTIONAL_LOCKS", "0").env("GIT_NO_LAZY_FETCH", "1").env("GIT_LITERAL_PATHSPECS", "1"); }
     let (first, rest) = args.split_at(args.len().min(1));
     c.args(first);
     // Only these read the files themselves. What isn't committed in a repository inside of this one is that one's own, and git would run its filters to find it.
@@ -293,9 +309,14 @@ fn ask(root: &Path, looks: bool, args: &[&str]) -> Command {
         if !rest.contains(&"--cached") { still(&mut c, root); }
         if !rest.contains(&"--no-index") { c.arg("--ignore-submodules=dirty"); }
     }
-    c.args(rest.iter().map(|a| os(a))).env("GIT_TERMINAL_PROMPT", "0").env("GIT_LITERAL_PATHSPECS", "1").env("GIT_PAGER", "cat").env("GIT_EDITOR", "true").env("GIT_SEQUENCE_EDITOR", "true");
+    c.args(rest.iter().map(|a| os(a))).env("GIT_TERMINAL_PROMPT", "0").env("GIT_PAGER", "cat").env("GIT_EDITOR", "true").env("GIT_SEQUENCE_EDITOR", "true");
     c
 }
+/// What the user has set, as text.
+fn config(root: &Path, k: &str) -> Option<String> { git(root, true, &["config", "--get", k], None).ok().map(|o| say(&o)).filter(|v| !v.is_empty()) }
+fn is_on(v: &str) -> bool { !["false", "no", "off", "0"].contains(&&*v.to_lowercase()) }
+/// It was cloned without everything that's in it, so that some of that may only be at the remote.
+fn is_part(root: &Path) -> bool { git(root, true, &["config", "--get-regexp", r"^remote\..*\.(promisor|partialclonefilter)$"], None).is_ok() }
 /// Has this git run none of the filters that are named in the repository's own settings. Those the user has for all repositories are theirs, and still are run.
 /// A file with such a filter is taken for changed if git can't tell by its time and size that it isn't.
 pub fn still(c: &mut Command, root: &Path) {
@@ -322,13 +343,13 @@ fn plainly(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
 fn afar(root: &Path, args: &[&str], stop: &Stop) -> Result<Vec<u8>, String> {
     let mut c = ask(root, false, args);
     c.env("LC_ALL", "C.UTF-8").env("LANGUAGE", "C");
-    watched(c, None, Some((stop, args[0] == "pull"))).map(|o| o.0)
+    watched(c, None, Some(stop)).map(|o| o.0)
 }
 /// What's done now is told to stop with this.
 #[derive(Clone, Default)]
 pub struct Stop(Arc<Mutex<Halt>>);
 #[derive(Default)]
-struct Halt { /** The program that was started, which leads a group of its own. Of `git pull` only what it fetches with may end, as the rest changes files. */ now: Option<(i32, bool)>, asked: u32 }
+struct Halt { /** The program that was started, which leads a group of its own. */ now: Option<i32>, asked: u32 }
 impl Stop {
     fn asked(&self) -> bool { self.0.lock().unwrap().asked > 0 }
     /// Ends it, and the second time without giving it the time to tidy up. False if there's nothing now that may end.
@@ -337,21 +358,8 @@ impl Stop {
         h.asked += 1;
         let how = if h.asked > 1 { libc::SIGKILL } else { libc::SIGTERM };
         // It's still ours, as it's only let go of with the lock.
-        match h.now { None => false, Some((p, false)) => unsafe { libc::kill(-p, how) == 0 }, Some((p, true)) => { let v = fetches(p); for p in &v { unsafe { libc::kill(*p, how); } } !v.is_empty() } }
+        h.now.is_some_and(|p| unsafe { libc::kill(-p, how) == 0 })
     }
-}
-/// The `git fetch` that this program has started, and all below it.
-fn fetches(of: i32) -> Vec<i32> {
-    let of_all: Vec<(i32, i32)> = std::fs::read_dir("/proc").into_iter().flatten().flatten().filter_map(|e| {
-        let p: i32 = e.file_name().to_str()?.parse().ok()?;
-        let s = std::fs::read_to_string(e.path().join("stat")).ok()?;
-        // What it's called stands in brackets, and may have anything in it.
-        Some((p, s.rsplit_once(')')?.1.split_whitespace().nth(1)?.parse().ok()?))
-    }).collect();
-    let mut v: Vec<i32> = of_all.iter().filter(|p| p.1 == of && std::fs::read(format!("/proc/{}/cmdline", p.0)).is_ok_and(|c| c.split(|b| *b == 0).nth(1) == Some(b"fetch"))).map(|p| p.0).collect();
-    let mut i = 0;
-    while i < v.len() { v.extend(of_all.iter().filter(|p| p.1 == v[i]).map(|p| p.0).collect::<Vec<_>>()); i += 1; }
-    v
 }
 /// Goes to another branch as git does it by itself: what isn't committed is taken along, and if it can't be, nothing happens.
 fn switch(root: &Path, to: &str, args: &[&str]) -> Result<(), String> { plainly(root, args).map(|_| ()).map_err(|e| refused(to, &e)) }
@@ -364,6 +372,7 @@ fn held(e: &str) -> Option<String> {
 pub fn some<S: AsRef<str>>(v: &[S]) -> String { let s = v.iter().take(3).map(|s| shown(s.as_ref())).collect::<Vec<_>>().join(tr("、")); if v.len() > 3 { tr!("{} 等 {} 个文件", s, v.len()) } else { s } }
 /// Why git didn't, for people.
 fn refused(to: &str, e: &str) -> String {
+    if let Some(v) = held(e).filter(|_| e.contains("untracked working tree files")) { return tr!("没有切换：{} 在这里不归 Git 管，{} 里有同名的文件，切换会盖掉它。先把它移开", v, to); }
     if let Some(v) = held(e) { return tr!("没有切换：{} 的改动还没提交，和 {} 里的有冲突", v, to); }
     if let Some((_, at)) = e.split_once("already used by worktree at ").or_else(|| e.split_once("already checked out at ")) { return tr!("没有切换：{} 已经在另一个目录里打开了，在 {}", to, crate::keep::short(at.trim().trim_matches('\''))); }
     if e.contains("resolve your current index") { return tr("没有切换：先解决冲突").into(); }
@@ -373,6 +382,7 @@ fn refused(to: &str, e: &str) -> String {
 }
 /// Why it didn't work out with a remote, for people.
 fn astray(e: &str) -> String {
+    if let Some((_, v)) = e.split_once("not be found on any remote:") { let v: Vec<&str> = v.lines().skip(1).take_while(|l| l.starts_with(' ')).map(str::trim).collect(); return tr!("{} 是另一个 Git 仓库，里面有还没推送的提交，先在它的目录里推送", some(&v)); }
     let has = |v: &[&str]| v.iter().any(|s| e.contains(s));
     if let Some(l) = e.lines().find(|l| l.contains("[remote rejected]")) {
         // It may have said more about that itself.
@@ -387,7 +397,7 @@ fn astray(e: &str) -> String {
     if has(&["does not appear to be a git repository", "Repository not found", "repository not found", "does not exist"]) { return tr("找不到远程仓库，检查地址").into(); }
     brief(e)
 }
-/// Runs it without a terminal, so that nothing it starts can wait for an answer there. What it wrote comes also if it failed with 1 and had nothing to say about that.
+/// Runs it without a terminal, so that nothing it starts can wait for an answer there. A comparison of two files that differ ends with 1, and is as good as any other.
 pub fn done(c: Command, input: Option<&[u8]>) -> Result<(Vec<u8>, i32), String> { whole(c, input).map_err(|e| brief(&e)) }
 /// The end of what went wrong.
 fn brief(e: &str) -> String {
@@ -395,69 +405,125 @@ fn brief(e: &str) -> String {
     v[v.len().saturating_sub(6)..].iter().map(|l| l.trim_start_matches("fatal: ").trim_start_matches("error: ")).collect::<Vec<_>>().join("\n")
 }
 fn whole(c: Command, input: Option<&[u8]>) -> Result<(Vec<u8>, i32), String> { watched(c, input, None) }
-fn watched(mut c: Command, input: Option<&[u8]>, stop: Option<(&Stop, bool)>) -> Result<(Vec<u8>, i32), String> {
+fn watched(mut c: Command, input: Option<&[u8]>, stop: Option<&Stop>) -> Result<(Vec<u8>, i32), String> {
     unsafe { c.pre_exec(|| { libc::setsid(); Ok(()) }); }
     let name = c.get_program().to_string_lossy().into_owned();
+    let compares = c.get_args().any(|a| a == "--no-index");
     // Whoever wants it to stop meanwhile waits until it's known which one it is.
-    let mut halt = stop.map(|s| s.0.0.lock().unwrap());
+    let mut halt = stop.map(|s| s.0.lock().unwrap());
     if halt.as_ref().is_some_and(|h| h.asked > 0) { return Err(tr("已取消").into()); }
     let mut p = c.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { tr!("没有安装 {}", name) } else { tr!("{}：{}", name, e) })?;
     // Written from elsewhere, as it may write before it has read everything.
-    let feed = input.map(|i| { let (mut to, i) = (p.stdin.take().unwrap(), i.to_vec()); std::thread::spawn(move || { to.write_all(&i).ok(); }) });
-    let o = if let Some((s, pulls)) = stop {
-        if let Some(h) = &mut halt { h.now = Some((p.id() as i32, pulls)); }
-        drop(halt);
-        let mut e = p.stderr.take().unwrap();
-        let e = std::thread::spawn(move || { let mut v = vec![]; e.read_to_end(&mut v).ok(); v });
-        let mut stdout = vec![];
-        p.stdout.take().unwrap().read_to_end(&mut stdout).ok();
-        let stderr = e.join().unwrap_or_default();
-        // Nobody may end it once it has been waited for: its number may be another's then.
-        s.0.lock().unwrap().now = None;
-        std::process::Output { status: p.wait().map_err(|e| e.to_string())?, stdout, stderr }
-    } else { p.wait_with_output().map_err(|e| e.to_string())? };
-    if let Some(f) = feed { f.join().ok(); }
-    let said = String::from_utf8_lossy(&o.stderr).trim().to_owned();
-    if o.status.success() || o.status.code() == Some(1) && said.is_empty() && !o.stdout.is_empty() { return Ok((o.stdout, o.status.code().unwrap_or(0))); }
+    if let Some(i) = input { let (mut to, i) = (p.stdin.take().unwrap(), i.to_vec()); std::thread::spawn(move || { to.write_all(&i).ok(); }); }
+    if let Some(h) = &mut halt { h.now = Some(p.id() as i32); }
+    drop(halt);
+    let (stdout, stderr) = heard(&mut p);
+    // Nobody may end it once it has been waited for: its number may be another's then.
+    if let Some(s) = stop { s.0.lock().unwrap().now = None; }
+    let code = p.wait().map_err(|e| e.to_string())?.code();
+    let said = String::from_utf8_lossy(&stderr).trim().to_owned();
+    if code == Some(0) || compares && code == Some(1) && said.is_empty() && !stdout.is_empty() { return Ok((stdout, code.unwrap_or(0))); }
     // The hints are for a terminal.
     let said = said.lines().filter(|l| !l.starts_with("hint:") && !l.trim().is_empty()).collect::<Vec<_>>().join("\n");
     if !said.is_empty() { return Err(said); }
-    let t = String::from_utf8_lossy(&o.stdout).trim().lines().last().unwrap_or_default().to_owned();
+    let t = String::from_utf8_lossy(&stdout).trim().lines().last().unwrap_or_default().to_owned();
     Err(if t.is_empty() { tr!("{} 没有完成", name) } else { t })
 }
+/// All that a program says until it ends. What it has started and left running, like a server from a hook, may keep these pipes for as long as it likes, and nobody waits for that.
+fn heard(p: &mut Child) -> (Vec<u8>, Vec<u8>) {
+    let mut from: [Option<Box<dyn Pipe>>; 2] = [p.stdout.take().map(|p| Box::new(p) as _), p.stderr.take().map(|p| Box::new(p) as _)];
+    let mut said = [vec![], vec![]];
+    // It can be read from when the program has ended. A kernel without that has us wait for the pipes.
+    let end = unsafe { libc::syscall(libc::SYS_pidfd_open, p.id() as libc::pid_t, 0) } as i32;
+    let end = (end >= 0).then(|| unsafe { OwnedFd::from_raw_fd(end) });
+    let mut part = vec![0; 64 << 10];
+    while end.is_some() || from.iter().any(Option::is_some) {
+        let of = |fd: Option<i32>| libc::pollfd { fd: fd.unwrap_or(-1), events: libc::POLLIN, revents: 0 };
+        let mut v = [of(from[0].as_ref().map(|p| p.as_raw_fd())), of(from[1].as_ref().map(|p| p.as_raw_fd())), of(end.as_ref().map(|e| e.as_raw_fd()))];
+        if unsafe { libc::poll(v.as_mut_ptr(), 3, -1) } < 0 { if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted { continue; } break; }
+        let over = v[2].revents != 0;
+        for i in 0..2 {
+            let Some(p) = from[i].as_mut().filter(|_| v[i].revents != 0 || over) else { continue };
+            // Whatever it has said is in there once it's over, and what comes after that is from others.
+            let mut left = 0;
+            if over { unsafe { libc::ioctl(p.as_raw_fd(), libc::FIONREAD, &mut left); } }
+            loop {
+                if over && left <= 0 { break; }
+                let most = if over { part.len().min(left as usize) } else { part.len() };
+                match p.read(&mut part[..most]) { Ok(0) => { from[i] = None; break; } Ok(n) => { said[i].extend_from_slice(&part[..n]); left -= n as i32; if !over { break; } } Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {} Err(_) => { from[i] = None; break; } }
+            }
+        }
+        if over { break; }
+    }
+    // Those that are left can go on writing: it would end them if nobody read that any more.
+    let open = |p: &Box<dyn Pipe>| { let mut v = libc::pollfd { fd: p.as_raw_fd(), events: libc::POLLIN, revents: 0 }; unsafe { libc::poll(&mut v, 1, 0); } v.revents & libc::POLLHUP == 0 };
+    for mut p in from.into_iter().flatten().filter(open) { std::thread::spawn(move || { std::io::copy(&mut p, &mut std::io::sink()).ok(); }); }
+    let [a, b] = said;
+    (a, b)
+}
+trait Pipe: Read + AsRawFd + Send {}
+impl<T: Read + AsRawFd + Send> Pipe for T {}
 pub fn say(v: &[u8]) -> String { String::from_utf8_lossy(v).trim_end_matches('\n').to_owned() }
 fn words(v: &[u8]) -> Vec<String> { String::from_utf8_lossy(v).split('\0').map(str::to_owned).collect() }
 /// The same where they're what files are called.
 fn names(v: &[u8]) -> Vec<String> { v.split(|b| *b == 0).map(named).collect() }
 
 fn find(dir: &Path, wide: bool, most: usize, known: &Known) -> Found {
-    let root = match git(dir, true, &["rev-parse", "--show-toplevel"], None) {
-        Ok(r) if !say(&r).is_empty() => PathBuf::from(std::ffi::OsStr::from_bytes(r.strip_suffix(b"\n").unwrap_or(&r))),
+    let place = where_is(dir);
+    let root = match &place {
+        Ok(p) if p.first().is_some_and(|b| *b != b'\n') => PathBuf::from(OsString::from_vec(top(dir, p))),
         Ok(_) => return Found::None,
         // It says this in the user's language, and is asked again in one that's known.
-        Err(e) => return if dir.ancestors().any(|d| d.join(".git").exists()) { Found::Bad(e) } else { Found::None },
+        Err(e) => return if dir.ancestors().any(|d| d.join(".git").exists()) { Found::Bad(e.clone()) } else { Found::None },
     };
-    match repo(&root, wide, most, known) { Ok(r) => Found::Repo(Box::new(r)), Err(e) => Found::Bad(e) }
+    match repo(&root, wide, most, known) { Ok(r) => Found::Repo(Arc::new(Repo { place: place.unwrap_or_default(), ..r })), Err(e) => Found::Bad(e) }
+}
+/// The top of the repository that this folder is in, and where git keeps what it knows of it, each with the end of a line. It's the same for the top itself.
+fn where_is(dir: &Path) -> Result<Vec<u8>, String> { git(dir, true, &["rev-parse", "--show-toplevel", "--absolute-git-dir"], None) }
+/// The first of the two.
+fn top(dir: &Path, place: &[u8]) -> Vec<u8> {
+    // The end of a line may be in the name as well.
+    let v = if place.iter().filter(|b| **b == b'\n').count() == 2 { place[..place.iter().position(|b| *b == b'\n').unwrap()].to_vec() } else { git(dir, true, &["rev-parse", "--show-toplevel"], None).unwrap_or_default() };
+    v.strip_suffix(b"\n").map(<[u8]>::to_vec).unwrap_or(v)
+}
+/// Something is only done to the repository that the user has seen, and not to another one that's there by now.
+fn same(root: &Path, r: &Repo, op: &Op) -> Result<(), String> {
+    let now = where_is(root);
+    if *op == Op::Init { return if now.is_ok() { Err(tr("这里刚刚有了 Git 仓库，请再看一次").into()) } else { Ok(()) }; }
+    if !r.place.is_empty() && now.is_ok_and(|n| n == r.place) { Ok(()) } else { Err(tr("这里的 Git 仓库刚刚换了，什么都没有做，请再看一次").into()) }
 }
 /// Where it is and what isn't committed, without any lines counted.
 fn basis(root: &Path) -> Result<Repo, String> {
     let look = |a: &[&str]| git(root, true, a, None);
     let mut r = Repo { root: root.into(), ..Repo::default() };
-    status(&named(&look(&["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all"])?), &mut r);
+    const HOW: [&str; 5] = ["status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all"];
+    // To see that a file has another name takes what's in it, and that may not be here.
+    let said = look(&HOW).or_else(|e| if is_part(root) { look(&[&HOW[..], &["--no-renames"]].concat()) } else { Err(e) })?;
+    status(&named(&said), &mut r);
+    // What was read of a file after this can only be newer.
+    for f in &mut r.files { f.mark = if r.subs.contains(&f.path) { hashed((f.mark, head(&f.at(root)))) } else if f.is_nested() { f.mark } else { hashed((f.mark, trace(&f.at(root)))) }; }
     r.remotes = say(&look(&["remote"]).unwrap_or_default()).lines().map(Into::into).collect();
-    let v = if r.upstream.is_some() { words(&look(&["for-each-ref", "--format=%(upstream:remotename)%00%(upstream:remoteref)%00", &format!("refs/heads/{}", r.branch)]).unwrap_or_default()) } else { vec![] };
+    let v = if r.branch.is_empty() || r.unborn { vec![] } else { words(&look(&["for-each-ref", "--format=%(upstream:remotename)%00%(upstream:remoteref)%00%(push:remotename)%00%(push:remoteref)%00", &format!("refs/heads/{}", r.branch)]).unwrap_or_default()) };
+    let said = |i: usize| v.get(i).map(|s| s.trim()).filter(|s| !s.is_empty());
     // A branch that follows another one here has nobody to push to.
-    let follows = v.first().zip(v.get(1)).filter(|(m, _)| r.remotes.contains(m)).and_then(|(m, n)| Some((m.clone(), n.strip_prefix("refs/heads/")?.to_owned())));
-    if follows.is_none() { (r.upstream, r.ahead, r.behind) = (None, 0, 0); }
+    let follows = said(0).zip(said(1)).filter(|(m, _)| r.upstream.is_some() && r.remotes.iter().any(|r| r == m)).and_then(|(m, n)| Some((m.to_owned(), n.strip_prefix("refs/heads/")?.to_owned())));
+    if follows.is_none() && !r.unborn { (r.upstream, r.ahead, r.behind) = (None, 0, 0); }
     if !r.branch.is_empty() && !r.unborn {
         let goal = |remote: &str, name: &str, at, follow, astray| Goal { branch: r.branch.clone(), head: r.head.clone(), remote: remote.into(), name: name.into(), url: say(&look(&["remote", "get-url", "--push", "--all", remote]).unwrap_or_default()), at, follow, astray };
-        let own = |m: &str| { let at = format!("refs/remotes/{m}/{}", r.branch); look(&["rev-parse", "--verify", "--quiet", &at]).is_ok().then_some(at) };
+        let own = |m: &str, n: &str| { let at = format!("refs/remotes/{m}/{n}"); look(&["rev-parse", "--verify", "--quiet", &at]).is_ok().then_some(at) };
         let up = || Some("@{upstream}".to_owned());
-        (r.goal, r.other) = match &follows {
+        // Someone who pushes elsewhere than where they pull from has set that up, and so has someone whose branches are called something else there.
+        let remote = said(2).filter(|m| r.remotes.iter().any(|r| r == m)).or_else(|| r.remotes.iter().find(|r| *r == "origin").or(r.remotes.first()).map(|m| &**m));
+        let name = said(3).map(|n| n.strip_prefix("refs/heads/"));
+        (r.goal, r.other) = match (&follows, remote, name) {
+            // It isn't for a branch at all.
+            (_, _, Some(None)) | (None, None, _) => (None, None),
+            (Some((m, n)), Some(to), Some(Some(n_))) if m == to && n == n_ => (Some(goal(m, n, up(), false, false)), None),
+            (Some((m, _)), Some(to), name) if m != to || name.is_some() => { let n = name.flatten().unwrap_or(&r.branch); (Some(goal(to, n, own(to, n), false, false)), None) }
             // One that was begun from another branch may still follow that. It has a place of its own all the same, unless the user has set it up like that.
-            Some((m, n)) if *n != r.branch && !look(&["config", "--get", "push.default"]).is_ok_and(|v| matches!(&*say(&v), "upstream" | "tracking")) => { let at = own(m); let new = at.is_none(); (Some(goal(m, &r.branch, at, new, false)), Some(goal(m, n, up(), false, true))) }
-            Some((m, n)) => (Some(goal(m, n, up(), false, false)), None),
-            None => (r.remotes.iter().find(|r| *r == "origin").or(r.remotes.first()).map(|m| goal(m, &r.branch, own(m), true, false)), None),
+            (Some((m, n)), ..) if *n != r.branch && !config(root, "push.default").is_some_and(|v| matches!(&*v, "upstream" | "tracking")) => { let at = own(m, &r.branch); let new = at.is_none(); (Some(goal(m, &r.branch, at, new, false)), Some(goal(m, n, up(), false, true))) }
+            (Some((m, n)), ..) => (Some(goal(m, n, up(), false, false)), None),
+            (None, Some(m), name) => { let n = name.flatten().unwrap_or(&r.branch); (Some(goal(m, n, own(m, n), true, false)), None) }
         };
     }
     const MIDST: [(&str, &str); 5] = [("rebase-merge", zh!("变基")), ("rebase-apply", zh!("变基")), ("MERGE_HEAD", zh!("合并")), ("CHERRY_PICK_HEAD", zh!("拣选")), ("REVERT_HEAD", zh!("还原"))];
@@ -557,19 +623,30 @@ fn status(s: &str, r: &mut Repo) {
                 let sub = nth(2).starts_with('S');
                 let (path, was) = if what == "1" { (nth(8), None) } else { (nth(9), v.next().map(str::to_owned)) };
                 if sub { r.subs.push(path.clone()); }
-                for (c, to) in rest.chars().zip([&mut r.staged, &mut r.files]) {
+                // What's in the last commit and what's prepared, by what git calls it. The file itself comes later.
+                let id = |n: &[usize]| hashed(n.iter().map(|n| rest.split(' ').nth(*n)).collect::<Vec<_>>());
+                for ((c, to), mark) in rest.chars().zip([&mut r.staged, &mut r.files]).zip([id(&[2, 3, 5, 6]), id(&[1, 3, 6])]) {
                     let how = match c { '.' => continue, 'D' => How::Gone, 'R' | 'C' => How::Moved, 'A' => How::New, _ => How::Changed };
-                    to.push(File { path: path.clone(), was: was.clone().filter(|_| how == How::Moved), how, fresh: false, lines: None });
+                    to.push(File { path: path.clone(), was: was.clone().filter(|_| how == How::Moved), how, fresh: false, lines: None, mark });
                 }
             }
-            "u" => r.torn.push(File { path: nth(10), was: None, how: How::Torn, fresh: false, lines: None }),
-            "?" => r.files.push(File { path: rest.into(), was: None, how: How::New, fresh: true, lines: None }),
+            "u" => r.torn.push(File { path: nth(10), was: None, how: How::Torn, fresh: false, lines: None, mark: 0 }),
+            "?" => r.files.push(File { path: rest.into(), was: None, how: How::New, fresh: true, lines: None, mark: 0 }),
             _ => {}
         }
     }
     // It follows one that was never there, or that's gone.
     if !found && !r.unborn { r.upstream = None; }
     for v in [&mut r.staged, &mut r.files, &mut r.torn] { v.sort_by(|a, b| a.path.cmp(&b.path)); }
+}
+fn hashed(v: impl Hash) -> u64 { let mut h = DefaultHasher::new(); v.hash(&mut h); h.finish() }
+/// Stands for what's in a file, without reading it: it's another one once that was written to, however little of it. Also where there's none.
+fn trace(p: &Path) -> u64 { use std::os::unix::fs::MetadataExt; hashed(std::fs::symlink_metadata(p).ok().map(|m| (m.len(), m.mode(), m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec()))) }
+fn traces<'a>(root: &Path, v: impl IntoIterator<Item = &'a File>) -> Vec<u64> { v.into_iter().map(|f| if f.is_nested() { 0 } else { trace(&f.at(root)) }).collect() }
+/// Those that aren't any more what was seen of them, as they are in `now`.
+fn others<'a>(v: &'a [File], now: &[File]) -> Vec<&'a File> {
+    let now: HashMap<&str, &File> = now.iter().map(|f| (&*f.path, f)).collect();
+    v.iter().filter(|f| now.get(&*f.path).is_none_or(|n| (n.how, n.fresh, &n.was, n.mark) != (f.how, f.fresh, &f.was, f.mark))).collect()
 }
 /// Files with the lines that are new and gone in them, and what they were called.
 fn numbers(v: &[String]) -> Vec<(String, Option<(u32, u32)>, Option<String>)> {
@@ -608,14 +685,14 @@ fn counted(root: &Path, files: &mut [File], known: &Known) {
     *known.lock().unwrap() = now;
 }
 pub fn inside(root: &Path, id: &str) -> Result<Vec<File>, String> {
-    let o = git(root, true, &["show", "--no-show-signature", "--no-ext-diff", "--no-textconv", "--diff-merges=first-parent", "--format=", "--raw", "--numstat", "-M", "-z", id], None)?;
+    let o = git(root, true, &["show", "--no-show-signature", "--no-ext-diff", "--no-textconv", "--diff-merges=first-parent", "--format=", "--raw", "--numstat", "-M", "-z", id], None).map_err(|e| if is_part(root) { tr(FAR).into() } else { e })?;
     Ok(listed(&o))
 }
+const FAR: &str = zh!("内容还在远程仓库里，在终端里运行一次 git diff 就会取下来");
 /// How much each of these changed, against its first parent. Those that aren't there are left out.
 fn sums(root: &Path, ids: &[String]) -> HashMap<String, Sum> {
     let mut c = ask(root, true, &["log", "--no-walk=unsorted", "--ignore-missing", "--no-show-signature", "--no-ext-diff", "--no-textconv", "--diff-merges=first-parent", "-M", "--numstat", "-z", "--format=%x01%H"]);
-    // What a remote has kept to itself isn't fetched for a number.
-    c.args(ids).env("GIT_NO_LAZY_FETCH", "1");
+    c.args(ids);
     let v = words(&done(c, None).map(|o| o.0).unwrap_or_default());
     let (mut out, mut i, mut now) = (HashMap::<String, Sum>::new(), 0, None);
     while i < v.len() {
@@ -640,7 +717,7 @@ pub fn listed(o: &[u8]) -> Vec<File> {
         if let Some(p) = v.get(i + n) { hows.insert(p.clone(), how); }
         i += n + 1;
     }
-    numbers(&v[i..]).into_iter().map(|(path, lines, was)| File { how: hows.get(&path).copied().unwrap_or(How::Changed), path, was, fresh: false, lines }).collect()
+    numbers(&v[i..]).into_iter().map(|(path, lines, was)| File { how: hows.get(&path).copied().unwrap_or(How::Changed), path, was, fresh: false, lines, mark: 0 }).collect()
 }
 /// How this file differs, on the side that's meant.
 pub fn diff(root: &Path, f: &File, of: &Of) -> Diff {
@@ -661,7 +738,7 @@ pub fn diff(root: &Path, f: &File, of: &Of) -> Diff {
         }
     }
     if !fresh { a.extend(f.was.as_deref()); a.push(&f.path); }
-    match git(root, true, &a, None) { Ok(o) => parse(&String::from_utf8_lossy(&o[..o.len().min(MOST)])), Err(_) => Diff { hunks: vec![], note: Some(zh!("读不出改动")) } }
+    match git(root, true, &a, None) { Ok(o) => parse(&String::from_utf8_lossy(&o[..o.len().min(MOST)])), Err(_) => Diff { hunks: vec![], note: Some(if is_part(root) { FAR } else { zh!("读不出改动") }) } }
 }
 pub fn parse(s: &str) -> Diff {
     let mut d = Diff::default();
@@ -698,6 +775,8 @@ fn line(s: &str) -> String { s.strip_suffix('\r').unwrap_or(s).chars().take(2000
 fn paths(v: &[File]) -> Vec<u8> { listing(v.iter().flat_map(|f| f.was.iter().chain([&f.path]))) }
 /// Names one after the other, as git reads them. Another repository in here ends with a line that isn't in its name.
 fn listing<S: AsRef<str>>(v: impl IntoIterator<Item = S>) -> Vec<u8> { v.into_iter().flat_map(|p| [&*real(p.as_ref().trim_end_matches('/')), &[0]].concat()).collect() }
+/// The same where git would take them for patterns.
+fn exact(v: &[&str]) -> Vec<u8> { v.iter().flat_map(|p| [b":(top,literal)", &*real(p), &[0]].concat()).collect() }
 const LIST: [&str; 2] = ["--pathspec-from-file=-", "--pathspec-file-nul"];
 /// Exactly these are prepared: by its path, a folder that has taken the place of a file would come with everything in it.
 fn stage(root: &Path, v: &[File]) -> Result<(), String> {
@@ -719,7 +798,7 @@ fn unstage(root: &Path, v: &[File], was: &[u8]) -> Result<(), String> {
     act(&["update-index", "--replace", "-z", "--index-info"], was)?;
     // Git was told of them, but not yet what's in them.
     let told: Vec<&str> = v.iter().filter(|f| !f.fresh && matches!(f.how, How::New | How::Moved)).map(|f| &*f.path).collect();
-    if !told.is_empty() { act(&["update-index", "--force-remove", "-z", "--stdin"], &listing(&told))?; act(&["add", "--intent-to-add", "--force", LIST[0], LIST[1]], &listing(&told))?; }
+    if !told.is_empty() { act(&["update-index", "--force-remove", "-z", "--stdin"], &listing(&told))?; act(&["add", "--intent-to-add", "--force", LIST[0], LIST[1]], &exact(&told))?; }
     Ok(())
 }
 /// What's prepared of these becomes what's in the last commit. Exactly these, as with a path would come everything in a folder that has taken the place of a file.
@@ -783,20 +862,16 @@ fn clear(dir: &Path) { for e in std::fs::read_dir(dir).into_iter().flatten().fla
 /// Nothing is done unless all of it can be, and every file is still what the user has seen.
 fn toss(root: &Path, v: &[File]) -> Result<String, String> {
     if v.iter().any(|f| f.how == How::Torn) { return Err(tr("先解决冲突，再放弃改动").into()); }
+    // If these are the same later on, nothing has changed since before it was compared with what was seen.
+    let was = traces(root, v);
     let now = basis(root)?;
     if let Some(f) = v.iter().find(|f| f.is_nested() || now.subs.contains(&f.path)) { return Err(tr!("没有放弃：{} 是另一个 Git 仓库", shown(&f.path))); }
     let is = |p: &Path, dir: bool| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir() == dir);
     let there = |p: &Path| std::fs::symlink_metadata(p).is_ok();
-    let seen: HashMap<&str, &File> = now.files.iter().map(|f| (&*f.path, f)).collect();
-    for f in v {
-        if seen.get(&*f.path).is_some_and(|n| (n.how, n.fresh, &n.was) == (f.how, f.fresh, &f.was)) { continue; }
+    let changed = |f: &File| tr!("没有放弃：{} 刚刚有变化，请再看一次", shown(&f.path));
+    if let Some(f) = others(v, &now.files).first() {
         // What's there now was written since, and git has it nowhere.
-        return Err(if f.how == How::Gone && there(&f.at(root)) { if is(&f.at(root), true) { tr!("没有恢复：{} 现在是一个目录", shown(&f.path)) } else { tr!("没有恢复：{} 又有了，没有动它", shown(&f.path)) } } else { tr!("没有放弃：{} 刚刚有变化，请再看一次", shown(&f.path)) });
-    }
-    // What was written into it since would be gone for good.
-    if v.iter().any(|f| f.how == How::Changed && f.lines.is_some()) {
-        let n = counts(root, &[]);
-        if let Some(f) = v.iter().find(|f| f.how == How::Changed && f.lines.is_some() && n.get(&f.path).copied().flatten() != f.lines) { return Err(tr!("没有放弃：{} 刚刚有变化，请再看一次", shown(&f.path))); }
+        return Err(if f.how == How::Gone && there(&f.at(root)) { if is(&f.at(root), true) { tr!("没有恢复：{} 现在是一个目录", shown(&f.path)) } else { tr!("没有恢复：{} 又有了，没有动它", shown(&f.path)) } } else { changed(f) });
     }
     let new = || v.iter().filter(|f| matches!(f.how, How::New | How::Moved));
     let told: Vec<&str> = new().filter(|f| !f.fresh).map(|f| &*f.path).collect();
@@ -804,7 +879,8 @@ fn toss(root: &Path, v: &[File]) -> Result<String, String> {
     let goes: HashSet<PathBuf> = bins.iter().cloned().collect();
     // Those that aren't there, and those that are and get written over.
     let gone: Vec<&str> = v.iter().filter_map(|f| match f.how { How::Gone => Some(&*f.path), How::Moved => f.was.as_deref(), _ => None }).collect();
-    let back: Vec<&str> = v.iter().filter(|f| f.how == How::Changed).map(|f| &*f.path).collect();
+    let over = || v.iter().filter(|f| f.how == How::Changed);
+    let back: Vec<&str> = over().map(|f| &*f.path).collect();
     for p in gone.iter().chain(&back) {
         // Git would clear the way for a file, with everything that's there now.
         let at = root.join(os(p));
@@ -812,21 +888,45 @@ fn toss(root: &Path, v: &[File]) -> Result<String, String> {
         if is(&at, true) && holds(&at, &goes) { return Err(tr!("没有恢复：{} 现在是一个目录", shown(p))); }
     }
     for p in &gone { let at = root.join(os(p)); if is(&at, false) && !goes.contains(&at) { return Err(tr!("没有恢复：{} 又有了，没有动它", shown(p))); } }
-    for (i, b) in bins.chunks(200).enumerate() {
-        if cfg!(test) { for p in b { std::fs::remove_file(p).map_err(|e| e.to_string())?; } continue; }
-        let mut c = Command::new("gio");
-        c.args(["trash", "--"]).args(b);
-        done(c, None).map_err(|e| if i > 0 { tr!("没有做完：有些新文件已经移到回收站，其他的没有动。{}", e) } else { tr!("没有放弃：不能移到回收站。{}", e) })?;
-    }
+    keep(root, over());
+    let since = |v: &[File]| v.iter().zip(traces(root, v)).zip(&was).find(|((_, now), was)| now != *was).map(|((f, _), _)| f.clone());
+    if let Some(f) = since(v) { return Err(changed(&f)); }
+    trash(&bins).map_err(|e| {
+        let left: Vec<String> = new().filter(|f| there(&f.at(root))).map(|f| f.path.clone()).collect();
+        match bins.len() - left.len().min(bins.len()) { 0 => tr!("没有放弃：不能移到回收站。{}", e), n => tr!("没有做完：{} 个新文件已经移到回收站，还剩 {} 没有移走，其他改动没有动。{}", n, some(&left), e) }
+    })?;
+    // That may have taken a while. What's written over now was the same all the time.
+    if let Some(((f, _), _)) = v.iter().zip(traces(root, v)).zip(&was).find(|((f, now), was)| f.how == How::Changed && now != *was) { return Err(if bins.is_empty() { changed(f) } else { tr!("没有做完：新文件已经移到回收站，{} 刚刚有变化，没有动它。请再看一次", shown(&f.path)) }); }
     let part = |e: String| tr!("没有全部恢复：{}", e);
     if !told.is_empty() { git(root, false, &["update-index", "--force-remove", "-z", "--stdin"], Some(&listing(&told))).map_err(part)?; }
     for p in &gone { let at = root.join(os(p)); if is(&at, true) { clear(&at); } }
     // Without being told to, this writes over nothing that has come there in the meantime.
     if !gone.is_empty() { git(root, false, &["checkout-index", "-u", "-z", "--stdin"], Some(&listing(&gone))).map_err(part)?; }
-    if !back.is_empty() { git(root, false, &["restore", "--worktree", "--no-recurse-submodules", LIST[0], LIST[1]], Some(&listing(&back))).map_err(part)?; }
+    if !back.is_empty() { git(root, false, &["restore", "--worktree", "--no-recurse-submodules", LIST[0], LIST[1]], Some(&exact(&back))).map_err(part)?; }
     Ok(if gone.is_empty() && back.is_empty() { tr("已移到回收站") } else if bins.is_empty() { tr("已放弃改动") } else { tr("已放弃改动，新文件移到了回收站") }.into())
 }
+/// Has git keep what's in these, though nothing leads there: `git fsck --lost-found` finds it until git tidies up. It's no reason to stop if it can't.
+fn keep<'a>(root: &Path, v: impl Iterator<Item = &'a File>) {
+    const LARGE: u64 = 16 << 20;
+    let (mut names, mut room) = (vec![], ROOM);
+    for f in v {
+        let Some(n) = std::fs::symlink_metadata(f.at(root)).ok().filter(|m| m.is_file() && m.len() <= LARGE.min(room)).map(|m| m.len()) else { continue };
+        room -= n;
+        // One to a line, and what's hard to write is written as in C.
+        names.push(b'"');
+        for b in &*real(&f.path) { match b { b'"' | b'\\' => names.extend([b'\\', *b]), b'\n' => names.extend(b"\\n"), b => names.push(*b) } }
+        names.extend(b"\"\n");
+    }
+    if !names.is_empty() { git(root, false, &["hash-object", "-w", "--no-filters", "--stdin-paths"], Some(&names)).ok(); }
+}
+/// Moves these to the bin. If it fails, some of them may be there all the same.
+fn trash(v: &[PathBuf]) -> Result<(), String> {
+    if cfg!(test) { return v.iter().map(|p| std::fs::remove_file(p).map_err(|e| e.to_string())).fold(Ok(()), |a, b| a.and(b)); }
+    for v in v.chunks(200) { let mut c = Command::new("gio"); c.args(["trash", "--"]).args(v); done(c, None)?; }
+    Ok(())
+}
 fn commit(root: &Path, text: &str, all: Option<&[File]>, seen: &[File], amend: Option<&str>, on: &str) -> Result<String, String> {
+    let before = traces(root, all.unwrap_or_default());
     let r = &basis(root)?;
     if !r.torn.is_empty() { return Err(tr!("没有提交：先解决 {} 的冲突", some(&r.torn.iter().map(|f| &*f.path).collect::<Vec<_>>()))); }
     if text.is_empty() && amend.is_none() && r.midst.is_none() { return Err(tr("先写提交说明").into()); }
@@ -835,20 +935,26 @@ fn commit(root: &Path, text: &str, all: Option<&[File]>, seen: &[File], amend: O
     let since = |v: &[&str]| tr!("没有提交：{} 刚刚由别的程序暂存了，请再看一次要提交什么", some(v));
     // Whoever saw nothing prepared has said yes only to what they saw.
     if all.is_some() && !r.staged.is_empty() { return Err(since(&r.staged.iter().map(|f| &*f.path).collect::<Vec<_>>())); }
-    let these = |v: &[File]| v.iter().map(|f| (f.path.clone(), f.how)).collect::<HashSet<_>>();
+    let these = |v: &[File]| v.iter().map(|f| (f.path.clone(), f.how, f.mark)).collect::<HashSet<_>>();
     if all.is_none() && these(&r.staged) != these(seen) { return Err(tr("没有提交：暂存的文件刚刚变了，请再看一次要提交什么").into()); }
     let all = all.unwrap_or_default();
+    let changed = |v: &[&str]| tr!("没有提交：{} 刚刚有变化，请再看一次要提交什么", some(v));
+    let v: Vec<&str> = others(all, &r.files).iter().map(|f| &*f.path).collect();
+    if !v.is_empty() { return Err(changed(&v)); }
     let was = kept(root, all)?;
     stage(root, all)?;
     let made = (|| {
         let kept = |how: &str| git(root, true, &["diff", "--cached", "--name-only", "--no-ext-diff", how, "-z"], None).map(|o| names(&o).into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>());
         if !all.is_empty() {
+            // They were the same before and after, so that's what was prepared.
+            let v: Vec<&str> = all.iter().zip(traces(root, all)).zip(&before).filter(|((_, now), was)| now != *was).map(|((f, _), _)| &*f.path).collect();
+            if !v.is_empty() { return Err(changed(&v)); }
             let ours: HashSet<&str> = all.iter().flat_map(|f| f.was.iter().chain([&f.path])).map(|p| p.trim_end_matches('/')).collect();
             let now = kept("--no-renames")?;
             let v: Vec<&str> = now.iter().map(|p| &**p).filter(|p| !ours.contains(p)).collect();
             if !v.is_empty() { return Err(since(&v)); }
         }
-        let n = kept("-M")?.len();
+        let n = kept("-M").or_else(|_| kept("--no-renames"))?.len();
         if amend.is_some_and(|id| head(root) != id) { return Err(other(root, false)); }
         let amend = amend.is_some();
         if n == 0 && !amend && r.midst.is_none() { return Err(tr("没有暂存的改动").into()); }
@@ -872,12 +978,13 @@ fn commit(root: &Path, text: &str, all: Option<&[File]>, seen: &[File], amend: O
 }
 /// Which branch is checked out now, if another one was meant.
 fn moved(r: &Repo, on: &str) -> Option<String> { (r.branch != on && !r.branch.is_empty()).then(|| if on.is_empty() { tr!("现在在分支 {} 上", r.branch) } else { tr!("现在在分支 {} 上，不是 {}", r.branch, on) }) }
-/// Whether the branch is still pushed to where the user has said yes to, and if it's `same`, whether nothing was committed since.
+/// Whether the branch is still pushed to where the user has said yes to, and if it's `same`, whether nothing was committed since. If it isn't, that's after something else was done, and nothing of that may be left open.
 fn still_so(root: &Path, g: &Goal, same: bool) -> Result<Repo, String> {
     let r = basis(root)?;
     if let Some(m) = moved(&r, &g.branch) { return Err(m); }
     if r.branch.is_empty() { return Err(tr("现在不在分支上").into()); }
     if ![&r.goal, &r.other].into_iter().flatten().any(|n| n.is(g)) { return Err(tr!("{} 现在不推送到 {}，请再看一次", r.branch, g.said())); }
+    if !same { if let Some(m) = r.midst { return Err(tr!("正在{}，先完成它", tr_as(m, "git"))); } if !r.torn.is_empty() { return Err(tr("先解决冲突").into()); } }
     if same && r.head != g.head { return Err(tr("刚刚有了新的提交，请再看一次要推送什么").into()); }
     Ok(r)
 }
@@ -886,38 +993,83 @@ fn push(root: &Path, g: &Goal, same: bool, stop: &Stop) -> Result<Option<String>
     still_so(root, g, same).map_err(|e| tr!("没有推送：{}", e))?;
     if let Some(at) = &g.at && many(root, &[&format!("{at}..HEAD")]) == 0 { return Ok(None); }
     let what = format!("refs/heads/{}:refs/heads/{}", g.branch, g.name);
-    let mut a = vec!["push"];
+    // Only this branch, whatever else is set to go along. What's to be pushed for repositories inside of this one is looked at, but it's for the user to do.
+    let subs = config(root, "push.recurseSubmodules").or_else(|| config(root, "submodule.recurse")).is_some_and(|v| is_on(&v));
+    let mut a = vec!["push", "--no-follow-tags", if subs { "--recurse-submodules=check" } else { "--recurse-submodules=no" }];
     if g.follow { a.push("--set-upstream"); }
     a.extend([&*g.remote, &what]);
-    afar(root, &a, stop).map_err(|e| if stop.asked() { tr("已取消推送。远程可能已经收到了，获取一下就能看到").into() } else { tr!("没有推送：{}", astray(&e)) })?;
+    if stop.asked() { return Err(tr("没有推送：已取消").into()); }
+    afar(root, &a, stop).map_err(|e| if e == tr("已取消") { tr("没有推送：已取消").into() } else if stop.asked() { tr("已取消推送。远程可能已经收到了，获取一下就能看到").into() } else { tr!("没有推送：{}", astray(&e)) })?;
     Ok(Some(g.said()))
 }
 /// Gets what the remote has and puts it together with what's here, as the user has git set up. What can't be put together stays as git leaves it.
 /// Tells what came, and nothing if there was nothing new.
 fn pull(root: &Path, r: &Repo, stop: &Stop) -> Result<Option<String>, String> {
-    let Some(up) = &r.upstream else { return Err(if r.branch.is_empty() { tr("没有拉取：不在分支上") } else { tr("没有拉取：这个分支还不在远程仓库里") }.into()) };
+    if r.upstream.is_none() { return Err(if r.branch.is_empty() { tr("没有拉取：不在分支上") } else { tr("没有拉取：这个分支还不在远程仓库里") }.into()); }
     if let Some(m) = r.midst { return Err(tr!("没有拉取：正在{}，先完成它", tr_as(m, "git"))); }
     if !r.torn.is_empty() { return Err(tr("没有拉取：先解决冲突").into()); }
-    let set = |k: &str| git(root, true, &["config", "--get", k], None).ok().map(|o| say(&o)).filter(|v| !v.is_empty());
-    let rebase = set(&format!("branch.{}.rebase", r.branch)).or_else(|| set("pull.rebase")).is_some_and(|v| !["false", "no", "off", "0"].contains(&&*v.to_lowercase()));
+    let ff = config(root, "pull.ff");
+    let only = ff.as_deref() == Some("only");
+    let how = config(root, &format!("branch.{}.rebase", r.branch)).or_else(|| config(root, "pull.rebase")).filter(|v| is_on(v) && !only && !r.unborn);
+    let rebase = how.is_some();
+    let gone = || tr("已取消拉取").to_owned();
+    // These are the two halves of `git pull`, so that what comes is known before anything is changed for it.
+    afar(root, &["fetch"], stop).map_err(|e| if stop.asked() { gone() } else { tr!("没有拉取：{}", astray(&e)) })?;
+    if stop.asked() { return Err(gone()); }
+    // Each line is a commit, a word if it's not to be put together with what's here, and what it is.
+    let at = say(&git(root, true, &["rev-parse", "--git-path", "FETCH_HEAD"], None)?);
+    let came: Vec<String> = std::fs::read(root.join(at)).map(|v| String::from_utf8_lossy(&v).lines().filter_map(|l| { let mut c = l.split('\t'); c.next().filter(|_| c.next() == Some("")).map(Into::into) }).collect()).unwrap_or_default();
+    let Some(new) = came.first() else { return Err(tr!("没有拉取：{}", tr("远程仓库里已经没有这个分支"))) };
     let was = head(root);
-    let mut a = vec!["pull", "--no-edit", "--no-autostash"];
-    // With nothing set, git would ask which way it is. Someone who wants no merges has said so.
-    if !rebase && set("pull.ff").is_none_or(|v| v != "only") { a.push("--no-rebase"); }
-    if let Err(e) = afar(root, &a, stop) {
-        let torn: Vec<String> = names(&git(root, true, &["diff", "--name-only", "--diff-filter=U", "-z"], None).unwrap_or_default()).into_iter().filter(|p| !p.is_empty()).collect();
-        if !torn.is_empty() { return Err(tr!("拉取以后有冲突：{}。{}", some(&torn), if rebase { tr("解决以后在终端里运行 git rebase --continue，运行 git rebase --abort 可以放弃") } else { tr("解决以后暂存并提交") })); }
-        if stop.asked() && head(root) == was { return Err(tr("已取消拉取").into()); }
+    let there = if was.is_empty() { came.clone() } else { came.iter().map(|c| format!("{was}..{c}")).collect() };
+    let n = there.iter().map(|c| many(root, &[c])).max().unwrap_or(0);
+    if n == 0 { return Ok(None); }
+    for c in &came { let v = covers(root, &was, c, rebase)?; if !v.is_empty() { return Err(tr!("没有拉取：{} 在这里不归 Git 管，远程有同名的文件，拉取会盖掉它。先把它移开", some(&v))); } }
+    let a: Vec<&str> = if rebase {
+        let how = how.unwrap_or_default();
+        let more = match &*how { "merges" | "m" => Some("--rebase-merges"), "interactive" | "i" => Some("--interactive"), _ => None };
+        ["rebase", "--no-autostash", "--fork-point"].into_iter().chain(more).chain(["@{upstream}"]).collect()
+    } else {
+        let ff = if r.unborn { Some("--ff") } else { ff.map(|v| if only { "--ff-only" } else if is_on(&v) { "--ff" } else { "--no-ff" }) };
+        ["merge", "--no-edit", "--no-autostash", "--no-overwrite-ignore"].into_iter().chain(ff).chain(["FETCH_HEAD"]).collect()
+    };
+    let done = plainly(root, &a);
+    // It has ended well before with something left open, and what git says of that isn't always an error.
+    let now = basis(root)?;
+    if !now.torn.is_empty() { return Err(tr!("拉取以后有冲突：{}。{}", some(&now.torn.iter().map(|f| &*f.path).collect::<Vec<_>>()), if rebase { tr("解决以后在终端里运行 git rebase --continue，运行 git rebase --abort 可以放弃") } else { tr("解决以后暂存并提交") })); }
+    if let Some(m) = now.midst { return Err(tr!("拉取停在半路：正在{}，先完成它。{}", tr_as(m, "git"), done.err().map_or(String::new(), |e| brief(&e)))); }
+    if let Err(e) = done {
         return Err(tr!("没有拉取：{}", if let Some(v) = held(&e) { tr!("{} 的改动还没提交，和远程的有冲突", v) }
             else if ["You have unstaged changes", "contains uncommitted changes"].iter().any(|s| e.contains(s)) { tr("先提交这里的改动").into() }
             else if e.contains("Not possible to fast-forward") { tr("两边都有新的提交，Git 设置了 pull.ff=only，不合并").into() }
             else if e.contains("unrelated histories") { tr("两边的提交没有共同的来源").into() } else { astray(&e) }));
     }
-    let now = head(root);
-    if now == was { return Ok(None); }
-    let n = if was.is_empty() { many(root, &["HEAD"]) } else { many(root, &[&format!("{was}..{up}")]) };
-    let same = git(root, true, &["rev-parse", "@{upstream}"], None).is_ok_and(|o| say(&o) == now);
-    Ok(Some(tr!("已拉取 {} 个提交{}", n, if same { "" } else if rebase { tr("，这里的提交接在后面") } else { tr("，和这里的合并了") })))
+    // Git does this too for someone who has the repositories inside of this one go along.
+    if config(root, "submodule.recurse").is_some_and(|v| is_on(&v)) && root.join(".gitmodules").exists() { afar(root, &["submodule", "update", "--recursive", if rebase { "--rebase" } else { "--checkout" }], stop).ok(); }
+    Ok(Some(tr!("已拉取 {} 个提交{}", n, if now.head == *new { "" } else if rebase { tr("，这里的提交接在后面") } else { tr("，和这里的合并了") })))
+}
+/// Files that would be written over without a word, as git was told to ignore them, when what's at `new` is put together with what's here, which is at `was`. Nobody else has them.
+fn covers(root: &Path, was: &str, new: &str, rebase: bool) -> Result<Vec<String>, String> {
+    let list = |a: &[&str]| git(root, true, a, None).map(|o| names(&o).into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>());
+    let differ = |a: &str, how: &str| list(&["diff-tree", "-r", "--no-renames", "--name-only", "-z", how, a, new]);
+    // One after the other, the commits here are done again on top of all that's there. A merge only writes what was changed there.
+    let mut come = if was.is_empty() { list(&["ls-tree", "-r", "--name-only", "-z", new])? }
+        else if rebase { let mut v = differ(was, "--diff-filter=A")?; v.extend(list(&["log", "--format=", "--name-only", "--no-renames", "--diff-merges=first-parent", "-z", &format!("{new}..{was}")])?); v }
+        else { match git(root, true, &["merge-base", was, new], None) { Ok(b) => differ(&say(&b), "--diff-filter=d")?, Err(_) => return Ok(vec![]) } };
+    if come.is_empty() { return Ok(vec![]); }
+    let ours: HashSet<String> = list(&["ls-files", "-z"])?.into_iter().collect();
+    come.sort();
+    come.dedup();
+    let mut out = vec![];
+    for p in come.iter().filter(|p| !ours.contains(*p)) {
+        // Something that isn't a folder where one has to be, or anything where the file goes.
+        let above = p.match_indices('/').map(|(i, _)| &p[..i]).find(|a| std::fs::symlink_metadata(root.join(os(a))).is_ok_and(|m| !m.is_dir()));
+        if let Some(a) = above { if !ours.contains(a) && !out.iter().any(|o| o == a) { out.push(a.to_owned()); } continue; }
+        let at = root.join(os(p));
+        let Ok(m) = std::fs::symlink_metadata(&at) else { continue };
+        if !m.is_dir() || holds(&at, &ours.iter().filter(|o| o.starts_with(&format!("{p}/"))).map(|o| root.join(os(o))).collect()) { out.push(p.clone()); }
+    }
+    Ok(out)
 }
 /// Pulls if the branch follows one, and then pushes to where the user has said yes to, if there was something to push.
 fn sync(root: &Path, r: &Repo, g: Option<&Goal>, stop: &Stop) -> Result<Vec<Did>, String> {
@@ -930,11 +1082,17 @@ fn run(root: &Path, r: &Repo, op: &Op, stop: &Stop) -> Result<Vec<Did>, String> 
 }
 /// `r` is what the user has seen.
 fn tell(root: &Path, r: &Repo, op: &Op, stop: &Stop) -> Result<Vec<Did>, String> {
+    same(root, r, op)?;
     let act = |a: &[&str], i: Option<&[u8]>| git(root, false, a, i);
     let said = |s: String| Ok(vec![Did::Said(s)]);
     let changed = |s: String| Ok(vec![Did::Moved, Did::Said(s)]);
     // What comes from a remote goes into the branch that the user has seen.
-    let now = || { let n = basis(root)?; if n.branch == r.branch { Ok(n) } else { Err(tr!("没有拉取：{}", moved(&n, &r.branch).unwrap_or_else(|| tr("现在不在分支上").into()))) } };
+    let now = || {
+        let n = basis(root)?;
+        if n.branch != r.branch { return Err(tr!("没有拉取：{}", moved(&n, &r.branch).unwrap_or_else(|| tr("现在不在分支上").into()))); }
+        if let Some(u) = n.upstream.as_ref().filter(|u| r.upstream.as_ref() != Some(u)) { return Err(tr!("没有拉取：{} 现在跟踪 {}，请再看一次", n.branch, u)); }
+        Ok(n)
+    };
     match op {
         Op::Stage(v) => stage(root, v).map(|_| vec![]),
         Op::Unstage(v) => take_back(root, v).map(|_| vec![]),
@@ -948,6 +1106,8 @@ fn tell(root: &Path, r: &Repo, op: &Op, stop: &Stop) -> Result<Vec<Did>, String>
             let did = commit(root, text, all.as_deref(), seen, amend.as_deref(), on)?;
             let done = Did::Committed(text.into());
             if *then != Then::Nothing && base("HEAD") != before { return Ok(vec![done, Did::Bad(tr!("{}。没有推送：{}", did, tr("刚刚有了新的提交，请再看一次要推送什么")))]); }
+            // Said while it was committing: that's done, and the rest isn't.
+            if *then != Then::Nothing && stop.asked() { return Ok(vec![done, Did::Said(tr!("{}。{}", did, tr("没有推送：已取消")))]); }
             let after = match then {
                 Then::Nothing => Ok(did),
                 Then::Push(g) => push(root, g, false, stop).map(|t| t.map_or(did.clone(), |t| tr!("{}，推送到 {}", did, t))).map_err(|e| tr!("{}。{}", did, e)),
@@ -981,11 +1141,11 @@ fn tell(root: &Path, r: &Repo, op: &Op, stop: &Stop) -> Result<Vec<Did>, String>
         }
         Op::Message(id) => { let t = message(root, id)?; if t.len() > LONG { Err(tr("上次的说明太长，请在终端里修改").into()) } else { Ok(vec![Did::Says(id.clone(), t)]) } }
         Op::Switch(b) => {
-            switch(root, b, &["switch", if r.branches.contains(b) { "--no-guess" } else { "--track" }, b])?;
+            switch(root, b, &["switch", "--no-overwrite-ignore", if r.branches.contains(b) { "--no-guess" } else { "--track" }, b])?;
             changed(tr!("已切换到 {}", if r.branches.contains(b) { b.as_str() } else { b.split_once('/').map_or(b.as_str(), |b| b.1) }))
         }
-        Op::Branch(b) => { act(&["check-ref-format", "--branch", b], None).map_err(|_| tr("分支不能叫这个名字").to_owned())?; switch(root, b, &["switch", "--no-track", "--create", b])?; changed(tr!("已新建分支 {}", b)) }
-        Op::BranchAt(b, at) => { act(&["check-ref-format", "--branch", b], None).map_err(|_| tr("分支不能叫这个名字").to_owned())?; switch(root, b, &["switch", "--no-track", "--create", b, at])?; changed(tr!("已新建分支 {}", b)) }
+        Op::Branch(b) => { act(&["check-ref-format", "--branch", b], None).map_err(|_| tr("分支不能叫这个名字").to_owned())?; switch(root, b, &["switch", "--no-overwrite-ignore", "--no-track", "--create", b])?; changed(tr!("已新建分支 {}", b)) }
+        Op::BranchAt(b, at) => { act(&["check-ref-format", "--branch", b], None).map_err(|_| tr("分支不能叫这个名字").to_owned())?; switch(root, b, &["switch", "--no-overwrite-ignore", "--no-track", "--create", b, at])?; changed(tr!("已新建分支 {}", b)) }
         Op::Drop(v) => changed(toss(root, v)?),
         Op::Init => { act(&["init", "--quiet"], None)?; said(tr("已建立 Git 仓库").into()) }
         Op::Words { agent, model } => {
@@ -1008,7 +1168,7 @@ fn tell(root: &Path, r: &Repo, op: &Op, stop: &Stop) -> Result<Vec<Did>, String>
             let mut c = Command::new(agent);
             c.current_dir(root).args(["ask", "--bare", "--ephemeral", "--timeout", "90s", "--system-prompt", ""]);
             if !model.is_empty() { c.args(["--model", model]); }
-            let o = watched(c, Some(ask.as_bytes()), Some((stop, false))).map_err(|e| if stop.asked() { tr("已取消").into() } else { brief(&e) })?.0;
+            let o = watched(c, Some(ask.as_bytes()), Some(stop)).map_err(|e| if stop.asked() { tr("已取消").into() } else { brief(&e) })?.0;
             let t = say(&o);
             let t = t.trim().trim_matches('`').trim();
             if t.is_empty() { Err(tr("没有写出提交说明").into()) } else { Ok(vec![Did::Words(t.into())]) }
@@ -1065,9 +1225,10 @@ mod tests {
     fn begin(d: &Path) { sh(d, &format!("git init -q -b main; {ME}; printf '1\\n2\\n3\\n' > a/x; printf 'one\\n' > '一 个.txt'; printf 'k\\n' > keep; git add .; git commit -qm '开始'")); }
     /// A bare repository that `main` is pushed to, and someone else who works with it: both are beside the folder's own files.
     fn shared(d: &Path) { begin(d); sh(d, &format!("printf 'far.git\\nother\\n' > .git/info/exclude; git init -q --bare -b main far.git; git remote add origin \"$PWD/far.git\"; git push -q -u origin main; git clone -q far.git other; cd other; {ME}")); }
+    fn act(g: &mut Git, op: Op) -> Result<(), &'static str> { if let Some(b) = g.busy { return Err(b); } g.act(g.site().unwrap(), op) }
     fn find(d: &Path, wide: bool, most: usize) -> Found { super::find(d, wide, most, &Known::default()) }
     fn run(d: &Path, r: &Repo, op: &Op) -> Result<Vec<Did>, String> { super::run(d, r, op, &Stop::default()) }
-    fn seen(d: &Path, wide: bool, most: usize) -> Repo { match find(&d.join("a"), wide, most) { Found::Repo(r) => *r, f => panic!("{f:?}") } }
+    fn seen(d: &Path, wide: bool, most: usize) -> Repo { match find(&d.join("a"), wide, most) { Found::Repo(r) => Arc::unwrap_or_clone(r), f => panic!("{f:?}") } }
     fn at(d: &Path) -> Repo { seen(d, false, COMMITS) }
     fn go(d: &Path, op: Op) -> Result<Vec<Did>, String> { run(d, &at(d), &op) }
     /// What was said when it went well.
@@ -1097,7 +1258,7 @@ mod tests {
         let r = at(d);
         let v: Vec<_> = r.files.iter().map(|f| (f.path.as_str(), f.how, f.fresh, f.lines)).collect();
         assert_eq!(v, [(".env", How::New, true, Some((1, 0))), ("a/x", How::Changed, false, Some((2, 1))), ("bin", How::New, true, None), ("keep", How::Gone, false, Some((0, 1))), ("新 文件", How::New, true, Some((2, 0)))]);
-        assert_eq!(r.staged, [File { path: "两 个.txt".into(), was: Some("一 个.txt".into()), how: How::Moved, fresh: false, lines: Some((0, 0)) }]);
+        assert_eq!(r.staged, [File { path: "两 个.txt".into(), was: Some("一 个.txt".into()), how: How::Moved, fresh: false, lines: Some((0, 0)), mark: r.staged[0].mark }]);
         assert_eq!(changed(d, &r.files[1], false), [(' ', 1, "1".into()), ('-', 2, "2".into()), ('+', 2, "二".into()), (' ', 3, "3".into()), ('+', 4, "4".into())]);
         assert_eq!(diff(d, &r.files[2], &Of { path: "bin".into(), ..Of::default() }).note, Some("不是文本文件"));
         assert_eq!((changed(d, &r.files[4], false).len(), changed(d, &r.files[3], false)), (2, vec![('-', 1, "k".into())]));
@@ -1126,7 +1287,7 @@ mod tests {
         let r = at(d);
         go(d, Op::Stage(r.files.clone())).unwrap();
         assert_eq!((names(&at(d).staged), at(d).files.len()), ("Ma/x Dkeep Akept".into(), 0));
-        let git = Git { found: Some(Found::Repo(Box::new(at(d)))), ..Git::new(None) };
+        let git = Git { found: Some(Found::Repo(Arc::new(at(d)))), ..Git::new(None) };
         assert!(git.file(&Of { commit: None, staged: true, path: "a/x".into() }).is_some() && git.file(&Of { path: "a/x".into(), ..Of::default() }).is_none());
     }
     #[test]
@@ -1162,7 +1323,7 @@ mod tests {
         let d = &p.0;
         begin(d);
         sh(d, "rm keep; mkdir keep; echo 1 > keep/one; echo 2 > keep/two; rm -r a; echo f > a");
-        let r = match find(d, false, 9) { Found::Repo(r) => *r, f => panic!("{f:?}") };
+        let r = match find(d, false, 9) { Found::Repo(r) => Arc::unwrap_or_clone(r), f => panic!("{f:?}") };
         assert_eq!(names(&r.files), "Aa Da/x Dkeep Akeep/one Akeep/two");
         // What's there now would be gone without the bin.
         assert_eq!(run(d, &r, &Op::Drop(vec![one(&r.files, "keep")])).unwrap_err(), "没有恢复：keep 现在是一个目录");
@@ -1326,7 +1487,7 @@ mod tests {
         // Another folder of the same repository is one like any other.
         let w = d.with_file_name(format!("{}-w", d.file_name().unwrap().to_string_lossy()));
         sh(&w, "echo w > w");
-        let r = match find(&w, false, 9) { Found::Repo(r) => *r, f => panic!("{f:?}") };
+        let r = match find(&w, false, 9) { Found::Repo(r) => Arc::unwrap_or_clone(r), f => panic!("{f:?}") };
         assert_eq!((&*r.branch, names(&r.files), r.midst), ("功能/一", "Aw".into(), None));
         run(&w, &r, &commits(&w, "w", Some(r.files.clone()))).unwrap();
         sh(d, "git worktree remove --force ../$(basename $PWD)-w");
@@ -1358,7 +1519,7 @@ mod tests {
         sh(d, "cd other; echo 1 > o; git add o; git commit -qm o1; echo 2 > o; git commit -qam o2; git push -q");
         assert_eq!((ok(d, Op::Fetch), at(d).behind, at(d).log.len(), at(d).log[0].here, at(d).log[0].refs.clone()), ("已获取，有 2 个提交可以拉取".into(), 2, 3, false, vec![Ref { kind: RefKind::Far, name: "origin/main".into() }]));
         sh(d, "echo mine > o");
-        assert_eq!(bad(d, Op::Pull), "没有拉取：o 的改动还没提交，和远程的有冲突");
+        assert_eq!(bad(d, Op::Pull), "没有拉取：o 在这里不归 Git 管，远程有同名的文件，拉取会盖掉它。先把它移开");
         sh(d, "rm o; echo dirty >> keep");
         assert_eq!(go(d, Op::Pull).unwrap(), [Did::Moved, Did::Said("已拉取 2 个提交".into())]);
         assert_eq!((at(d).log.len(), sh(d, "tail -n 1 keep; git stash list")), (3, "dirty".into()));
@@ -1460,7 +1621,7 @@ mod tests {
         let d = &p.0;
         begin(d);
         sh(d, "for i in 1 2 3; do git commit -q --allow-empty -m c$i; done; echo part >> .git/info/exclude; git clone -q --depth 2 \"file://$PWD\" part; git -c protocol.file.allow=always submodule --quiet add \"file://$PWD\" sub; git commit -qm sub; cd sub; git config user.name T; git config user.email t@t; git commit -q --allow-empty -m on; echo x > mine");
-        let r = match find(&d.join("part"), true, 200) { Found::Repo(r) => *r, f => panic!("{f:?}") };
+        let r = match find(&d.join("part"), true, 200) { Found::Repo(r) => Arc::unwrap_or_clone(r), f => panic!("{f:?}") };
         assert_eq!((r.log.len(), r.more, r.log[1].parents.len()), (2, false, 0));
         assert_eq!((names(&at(d).files), &at(d).subs[..]), ("Msub".into(), &["sub".to_owned()][..]));
         assert_eq!(bad(d, Op::Drop(at(d).files)), "没有放弃：sub 是另一个 Git 仓库");
@@ -1507,7 +1668,7 @@ mod tests {
         g.unfold(&ids[0]);
         wait(&mut g, &|g| g.inside[&ids[0]].is_some());
         assert_eq!(names(g.inside[&ids[0]].as_ref().unwrap()), "R-k 新 Abin Amore");
-        assert_eq!((g.act(undo(d)), g.act(undo(d)), g.waits, g.cancel()), (Ok(()), Err("正在撤销提交"), false, false));
+        assert_eq!((act(&mut g, undo(d)), act(&mut g, undo(d)), g.waits, g.cancel()), (Ok(()), Err("正在撤销提交"), false, Some("现在不能取消，马上就好")));
         assert_eq!(g.busy, Some("正在撤销提交"));
         wait(&mut g, &|g| g.busy.is_none() && g.repo().is_some_and(|r| r.staged.len() == 3));
         assert!(!sh(d, "git log --format=%s").contains("last"));
@@ -1534,7 +1695,7 @@ mod tests {
             v.sort_by_key(|t| t.0);
             let Found::Repo(r) = v.swap_remove(2).1 else { panic!() };
             eprintln!("{name}: {:?}, {} commits, {} files, {} staged", v[2].0, r.log.len(), r.files.len(), r.staged.len());
-            *r
+            Arc::unwrap_or_clone(r)
         };
         sh(d, "mkdir many; cd many; for i in $(seq 1 40000); do echo $i > f$i; done");
         let known = Known::default();
@@ -1768,7 +1929,7 @@ mod tests {
         stop.ask();
         sh(d, "echo 2 > 2; git add 2");
         let v = super::run(d, &at(d), &Op::Commit { text: "two".into(), all: None, seen: at(d).staged, amend: None, on: "main".into(), then: Then::Push(at(d).goal.unwrap()) }, &stop).unwrap();
-        assert!(v[0] == Did::Committed("two".into()) && matches!(&v[1], Did::Bad(s) if s.starts_with("已提交 1 个文件。已取消推送")), "{v:?}");
+        assert!(v[0] == Did::Committed("two".into()) && v[1] == Did::Said("已提交 1 个文件。没有推送：已取消".into()), "{v:?}");
     }
     #[test]
     fn secrets_are_told_to_nobody() {
@@ -1916,11 +2077,394 @@ E
         let mut wait = |g: &mut Git, on: &dyn Fn(&Git) -> bool| { let t = Instant::now(); while !on(g) { assert!(t.elapsed().as_secs() < 30); std::thread::sleep(Duration::from_millis(5)); all.extend(g.take().1); } };
         g.look(&d.to_string_lossy());
         wait(&mut g, &|g| g.repo().is_some());
-        g.act(Op::Words { agent: d.join(".git/agent").to_string_lossy().into(), model: String::new() }).unwrap();
+        act(&mut g, Op::Words { agent: d.join(".git/agent").to_string_lossy().into(), model: String::new() }).unwrap();
         // Another folder is looked at before it's done.
         g.look(&d.join("two").to_string_lossy());
-        assert_eq!((g.busy, g.act(Op::Fetch)), (Some("正在写提交说明"), Err("正在写提交说明")));
+        assert_eq!((g.busy, act(&mut g, Op::Fetch)), (Some("正在写提交说明"), Err("正在写提交说明")));
         wait(&mut g, &|g| g.busy.is_none() && g.repo().is_some());
         assert_eq!((all, g.repo().unwrap().root == d.join("two")), (vec![(d.clone(), Did::Words("msg".into()))], true));
+    }
+    fn text(p: PathBuf) -> String { std::fs::read_to_string(p).unwrap_or_default() }
+    fn make(d: &Path, name: &str, body: &str) { sh(d, &format!("cat > .git/hooks/{name} <<'E'\n#!/bin/sh\n{body}\nE\nchmod +x .git/hooks/{name}")); }
+    #[test]
+    fn a_conflict_is_one_after_a_fetch_too() {
+        let p = place("late");
+        let d = &p.0;
+        shared(d);
+        // Then git has nothing to say on stderr.
+        sh(d, "cd other; echo theirs > keep; git commit -qam t; git push -q; cd ..; echo mine > keep; git commit -qam m");
+        ok(d, Op::Fetch);
+        assert_eq!(bad(d, Op::Pull), "拉取以后有冲突：keep。解决以后暂存并提交");
+        assert_eq!((at(d).midst, names(&at(d).torn), sh(d, "git log -1 --format=%s")), (Some("合并"), "Ukeep".into(), "m".into()));
+        // Nothing is pushed with that open, whether it follows something or not.
+        sh(d, "git merge --abort; git branch far; git switch -qc feat; git branch -q -u origin/main");
+        let v = go(d, sync(d)).unwrap();
+        assert_eq!((v.last(), sh(d, "git -C far.git branch")), (Some(&Did::Bad("拉取以后有冲突：keep。解决以后暂存并提交".into())), "* main".into()));
+        sh(d, "git branch -q --unset-upstream");
+        assert_eq!((bad(d, sync(d)), sh(d, "git -C far.git branch")), ("没有推送：正在合并，先完成它".into(), "* main".into()));
+        // One after the other, also when it's settled by what git remembers of the last time.
+        sh(d, "git merge --abort; git switch -q main; git config pull.rebase true");
+        assert!(bad(d, Op::Pull).starts_with("拉取以后有冲突：keep。解决以后在终端里运行 git rebase --continue"));
+        sh(d, "git rebase --abort; git config pull.rebase false; git config rerere.enabled true; git config rerere.autoUpdate true; git merge -q origin/main >/dev/null 2>&1 || true; echo both > keep; git add keep; git commit -qm x; git reset -q --hard HEAD~1");
+        let why = bad(d, Op::Pull);
+        assert!(why.starts_with("拉取停在半路：正在合并，先完成它。"), "{why}");
+        assert_eq!((at(d).midst, at(d).torn.len()), (Some("合并"), 0));
+    }
+    #[test]
+    fn what_fails_without_a_word_has_failed() {
+        let mut c = Command::new("sh");
+        c.args(["-c", "echo half; exit 1"]);
+        assert_eq!(done(c, None), Err("half".into()));
+    }
+    #[test]
+    fn it_is_only_done_where_it_was_asked_about() {
+        let p = place("wheres");
+        let d = &p.0;
+        begin(d);
+        sh(d, "printf 'wt\\n' > .git/info/exclude; git worktree add -q -b two wt; echo a > notes.md; echo B-work > wt/notes.md; printf '1\\nq\\n3\\n' > a/x; printf '1\\nB\\n3\\n' > wt/a/x; echo mine > a/notes.md");
+        let (w, r) = (d.join("wt"), at(d));
+        let why = Err("这里的 Git 仓库刚刚换了，什么都没有做，请再看一次".to_owned());
+        let ops = [Op::Drop(r.files.clone()), Op::Stage(r.files.clone()), Op::Pull, Op::Switch("main".into()), Op::Branch("new".into()), commits(d, "x", Some(r.files.clone()))];
+        // Another one is there, there's none that's known of, or it's below that.
+        for op in &ops { assert_eq!((run(&w, &r, op), run(d, &Repo::default(), op), run(&d.join("a"), &Repo::default(), op)), (why.clone(), why.clone(), why.clone()), "{op:?}"); }
+        assert_eq!((text(w.join("notes.md")), text(w.join("a/x")), text(d.join("notes.md")), text(d.join("a/notes.md"))), ("B-work\n".into(), "1\nB\n3\n".into(), "a\n".into(), "mine\n".into()));
+        assert_eq!((at(d).branches.len(), at(d).staged.len(), at(&w).staged.len()), (2, 0, 0));
+        assert_eq!(run(d, &Repo::default(), &Op::Init), Err("这里刚刚有了 Git 仓库，请再看一次".into()));
+        // It's begun anew in the same place, or gone.
+        sh(d, "git worktree remove --force wt; mv .git old; echo gitdir: old > .git");
+        assert_eq!(run(d, &r, &ops[0]), why);
+        sh(d, "rm .git");
+        assert_eq!((run(d, &r, &ops[0]), text(d.join("notes.md"))), (why, "a\n".into()));
+        // The folder for it is asked about, and it's done at the top all the same.
+        sh(d, "mv old .git");
+        let mut g = Git::new(Some(Waker::idle()));
+        let wait = |g: &mut Git, on: &dyn Fn(&Git) -> bool| { let t = Instant::now(); while !on(g) { assert!(t.elapsed().as_secs() < 30); std::thread::sleep(Duration::from_millis(5)); g.take(); } };
+        g.look(&d.join("a").to_string_lossy());
+        assert!(g.site().is_none());
+        wait(&mut g, &|g| g.repo().is_some());
+        let at_ = g.site().unwrap();
+        // What's looked at by then doesn't matter, nor if nothing is.
+        g.rest();
+        g.act(at_, Op::Drop(vec![one(&r.files, "notes.md")])).unwrap();
+        assert!(g.mends);
+        wait(&mut g, &|g| g.busy.is_none());
+        assert!(!g.mends && !d.join("notes.md").exists() && d.join("a/notes.md").exists());
+    }
+    #[test]
+    fn a_name_with_the_end_of_a_line_in_it() {
+        let p = place("line");
+        let d = p.0.join("two\nlines");
+        std::fs::create_dir_all(d.join("a")).unwrap();
+        begin(&d);
+        std::fs::write(d.join("new"), "n").unwrap();
+        assert_eq!((at(&d).root == d, ok(&d, Op::Drop(at(&d).files)), d.join("new").exists()), (true, "已移到回收站".into(), false));
+    }
+    #[test]
+    fn only_what_was_seen_is_committed() {
+        let p = place("exact");
+        let d = &p.0;
+        begin(d);
+        let why = "没有提交：暂存的文件刚刚变了，请再看一次要提交什么";
+        let last = || sh(d, "git log -1 --format=%s");
+        // The same file, changed like before, but something else is in it.
+        sh(d, "echo shown > a/x; git add a/x");
+        for more in ["echo OTHER > a/x; git add a/x", "git update-index --chmod=+x a/x"] {
+            let op = commits(d, "m", None);
+            sh(d, more);
+            let was = sh(d, "git diff --cached");
+            assert_eq!((bad(d, op), last(), sh(d, "git diff --cached")), (why.into(), "开始".into(), was));
+        }
+        // It's the same, but what it's compared with isn't.
+        let op = commits(d, "m", None);
+        sh(d, "t=$(git write-tree); echo base > a/x; git commit -qam base; git read-tree $t; git checkout-index -f a/x");
+        assert_eq!((bad(d, op), last()), (why.into(), "base".into()));
+        // Another look, and it goes.
+        assert_eq!((ok(d, commits(d, "m", None)), sh(d, "git show HEAD:a/x")), ("已提交 1 个文件".into(), "OTHER".into()));
+        // A new text for the last one goes by the same.
+        let op = amends(d, "better", None);
+        sh(d, "echo added > keep; git add keep");
+        assert_eq!((bad(d, op), last()), (why.into(), "m".into()));
+        sh(d, "git reset -q --hard");
+        // With nothing prepared it's the files themselves: written to, as long as before.
+        sh(d, "echo two > a/x; echo n > new");
+        for f in ["a/x", "new"] {
+            let op = commits(d, "all", Some(at(d).files));
+            sh(d, &format!("echo owt > {f}"));
+            assert_eq!((bad(d, op), last(), at(d).staged.len()), (format!("没有提交：{f} 刚刚有变化，请再看一次要提交什么"), "m".into(), 0));
+        }
+        let op = commits(d, "all", Some(at(d).files));
+        sh(d, "rm new");
+        assert_eq!(bad(d, op), "没有提交：new 刚刚有变化，请再看一次要提交什么");
+        sh(d, "echo n > new");
+        // Or while they're prepared, by a filter here.
+        sh(d, "echo '* filter=f' > .git/info/attributes; git config filter.f.clean 'cat; [ -e .git/late ] && echo late >> new; :'; touch .git/late");
+        assert_eq!((bad(d, commits(d, "all", Some(at(d).files))), at(d).staged.len(), last()), ("没有提交：new 刚刚有变化，请再看一次要提交什么".into(), 0, "m".into()));
+        sh(d, "rm .git/late .git/info/attributes");
+        assert_eq!((ok(d, commits(d, "all", Some(at(d).files))), short(d)), ("已提交 2 个文件".into(), "".into()));
+        // A repository inside, which is at another commit by now.
+        sh(d, &format!("git init -q -b main sub; cd sub; {ME}; git commit -q --allow-empty -m 1; cd ..; git add sub 2>/dev/null; git commit -qm sub; cd sub; git commit -q --allow-empty -m 2"));
+        let op = commits(d, "s", Some(at(d).files));
+        sh(d, "cd sub; git commit -q --allow-empty -m 3");
+        assert_eq!((bad(d, op), ok(d, commits(d, "s", Some(at(d).files)))), ("没有提交：sub 刚刚有变化，请再看一次要提交什么".into(), "已提交 1 个文件".into()));
+    }
+    #[test]
+    fn work_nobody_has_seen_is_not_thrown_away() {
+        let p = place("unseen");
+        let d = &p.0;
+        begin(d);
+        sh(d, "printf 'a\\0b' > bin; echo q > '\"q\\'; git add .; git commit -qm b; printf 'a\\0c' > bin; printf '1\\nseen\\n3\\n' > a/x; echo n > new; echo r > '\"q\\'");
+        // As many lines, no lines at all, or a new one: whatever it is, it's another one.
+        for (f, more) in [("a/x", "printf '1\\nhours of work\\n3\\n' > a/x"), ("bin", "printf 'a\\0d' > bin"), ("new", "echo m > new"), ("a/x", "chmod +x a/x")] {
+            let v = at(d).files;
+            sh(d, more);
+            let was = (short(d), sh(d, "git diff --binary; cat new"));
+            for v in [v.clone(), vec![one(&v, f)]] { assert_eq!((bad(d, Op::Drop(v)), (short(d), sh(d, "git diff --binary; cat new"))), (format!("没有放弃：{f} 刚刚有变化，请再看一次"), was.clone())); }
+        }
+        // Something else is prepared for it, so that's what it would become.
+        let v = at(d).files;
+        sh(d, "git update-index --cacheinfo 100644,$(git rev-parse HEAD:keep),a/x");
+        assert_eq!(bad(d, Op::Drop(v)), "没有放弃：a/x 刚刚有变化，请再看一次");
+        sh(d, "git reset -q");
+        // What was thrown away can still be found.
+        assert_eq!((ok(d, Op::Drop(at(d).files)), short(d)), ("已放弃改动，新文件移到了回收站".into(), "".into()));
+        let lost = sh(d, "git fsck --lost-found >/dev/null 2>&1; cat .git/lost-found/other/*");
+        assert!(lost.contains("hours of work") && lost.contains("a\0d") && lost.contains("r\n"), "{lost:?}");
+    }
+    #[test]
+    fn what_went_to_the_bin_is_said() {
+        use std::os::unix::fs::PermissionsExt;
+        let p = place("bin");
+        let d = &p.0;
+        begin(d);
+        sh(d, "mkdir shut; echo 1 > shut/one; echo 2 > two; echo 3 > three; echo 9 >> a/x");
+        let mode = |m| std::fs::set_permissions(d.join("shut"), std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o555);
+        // Someone who may do everything can't be kept out.
+        if std::fs::write(d.join("shut/try"), "").is_ok() { return; }
+        assert!(bad(d, Op::Drop(vec![one(&at(d).files, "shut/one")])).starts_with("没有放弃：不能移到回收站。"));
+        let why = bad(d, Op::Drop(at(d).files));
+        assert!(why.starts_with("没有做完：2 个新文件已经移到回收站，还剩 shut/one 没有移走，其他改动没有动。"), "{why}");
+        assert_eq!(names(&at(d).files), "Ma/x Ashut/one");
+        mode(0o755);
+    }
+    /// A repository that was cloned without this one file, which is only to be had by running the program it names.
+    fn partly(d: &Path, what: &str) { sh(d, &format!("b=$(git rev-parse {what}); git config core.repositoryformatversion 1; git config extensions.partialClone origin; git remote add origin ssh://nowhere.invalid/x; git config remote.origin.promisor true; git config core.sshCommand \"touch '$PWD/.git/RAN'; false\"; rm -f .git/objects/$(echo $b | cut -c1-2)/$(echo $b | cut -c3-)")); }
+    #[test]
+    fn a_look_gets_nothing_from_elsewhere() {
+        let p = place("lazy");
+        let d = &p.0;
+        begin(d);
+        sh(d, "seq 1 200 > big; git add big; git commit -qm b; cp big big2; echo x >> big2; git rm -q --cached big; git add big2; echo z > keep");
+        partly(d, "HEAD:big");
+        let ran = || d.join(".git/RAN").exists();
+        assert!(crate::head::read(d).unwrap().dirty);
+        // Which of them has another name isn't known then, but they're all there.
+        let r = at(d);
+        assert_eq!((names(&r.staged), names(&r.files)), ("Dbig Abig2".into(), "Abig Mkeep".into()));
+        let note = Some("内容还在远程仓库里，在终端里运行一次 git diff 就会取下来");
+        assert_eq!(diff(d, &one(&r.staged, "big"), &Of { staged: true, path: "big".into(), ..Of::default() }).note, note);
+        assert_eq!(inside(d, &r.head).map_err(Some).unwrap_err().as_deref(), note);
+        all(&r);
+        told(d, &r.staged, &Of { staged: true, ..Of::default() }, true);
+        sums(d, &[r.head.clone()]);
+        crate::turns::shot(d, &d.join(".git/stores")).unwrap();
+        assert!(!ran());
+        // It can still be committed.
+        assert_eq!((ok(d, commits(d, "x", None)), ran()), ("已提交 2 个文件".into(), false));
+    }
+    #[test]
+    fn a_repository_inside_runs_nothing_either() {
+        let p = place("inner");
+        let d = &p.0;
+        begin(d);
+        sh(d, &format!("git init -q -b main sub; cd sub; {ME}; echo 1 > f; git add f; git commit -qm 1; cd ..; git add sub 2>/dev/null; git commit -qm sub; cd sub; echo 2 > f; git commit -qam 2; git config diff.external \"touch '$PWD/../.git/RAN'; true\"; cd ..; git config diff.submodule diff"));
+        let r = at(d);
+        let of = Of { path: "sub".into(), ..Of::default() };
+        assert_eq!(diff(d, &one(&r.files, "sub"), &of).hunks[0].lines.len(), 2);
+        sh(d, "git commit -qam next");
+        let id = at(d).head;
+        assert_eq!(diff(d, &inside(d, &id).unwrap()[0], &Of { commit: Some(id), ..of }).hunks[0].lines.len(), 2);
+        assert!(!d.join(".git/RAN").exists());
+    }
+    #[test]
+    fn hooks_get_what_they_would_from_a_terminal() {
+        let p = place("hooks");
+        let d = &p.0;
+        shared(d);
+        make(d, "pre-commit", "if git diff --cached --name-only -- '*.js' | grep -q .; then echo js is not allowed >&2; exit 1; fi");
+        sh(d, "echo 1 > b.js; git add b.js");
+        assert_eq!((bad(d, commits(d, "m", None)), at(d).log.len()), ("js is not allowed".into(), 1));
+        sh(d, "rm .git/hooks/pre-commit");
+        ok(d, commits(d, "m", None));
+        make(d, "pre-push", "if git ls-files -- '*.js' | grep -q .; then echo js stays here >&2; exit 1; fi");
+        assert_eq!(bad(d, push(d)), "没有推送：js stays here\nfailed to push some refs to '".to_owned() + &d.join("far.git").to_string_lossy() + "'");
+        make(d, "post-checkout", "git ls-files -- '*.js' > .git/seen");
+        ok(d, Op::Branch("b".into()));
+        assert_eq!(text(d.join(".git/seen")), "b.js\n");
+        // This runs it too, and what's restored is no pattern all the same.
+        std::fs::remove_file(d.join(".git/seen")).unwrap();
+        sh(d, "echo 1 > '*'; git add .; git commit -qm star; echo 2 > '*'; echo 2 > keep");
+        ok(d, Op::Drop(vec![one(&at(d).files, "*")]));
+        assert_eq!((short(d), text(d.join(".git/seen"))), (" M keep".into(), "b.js\n".into()));
+        let c = begun(d);
+        let gone: Vec<_> = c.get_envs().filter(|e| e.1.is_none()).map(|e| e.0.to_string_lossy().into_owned()).collect();
+        assert!(["GIT_DIR", "GIT_COMMON_DIR", "GIT_LITERAL_PATHSPECS"].iter().all(|v| gone.iter().any(|g| g == v)), "{gone:?}");
+    }
+    #[test]
+    fn it_goes_where_git_would_push_it() {
+        let p = place("fork");
+        let d = &p.0;
+        shared(d);
+        sh(d, "git init -q --bare -b main fork.git; echo fork.git >> .git/info/exclude; git remote add fork \"$PWD/fork.git\"; echo 3 > keep; git commit -qam 3");
+        assert_eq!(to(d).unwrap().1, "origin/main");
+        // The user pushes to a place of their own, and still pulls from the other.
+        sh(d, "git config remote.pushDefault fork");
+        assert_eq!((to(d), at(d).other, at(d).upstream), (Some((1, "fork/main".into(), true)), None, Some("origin/main".into())));
+        sh(d, "cd other; echo o > o; git add o; git commit -qm o; git push -q");
+        assert_eq!(ok(d, sync(d)), "已拉取 1 个提交，和这里的合并了，推送到 fork/main");
+        assert_eq!((sh(d, "git -C fork.git log -1 --format=%p | wc -w"), sh(d, "git -C far.git log -1 --format=%s"), at(d).upstream, to(d)), ("2".into(), "o".into(), Some("origin/main".into()), None));
+        // For this branch alone, and then with other names there.
+        sh(d, "git config branch.main.pushRemote origin");
+        assert_eq!(to(d).unwrap().1, "origin/main");
+        sh(d, "git config --unset branch.main.pushRemote; git config remote.fork.push 'refs/heads/*:refs/heads/me/*'");
+        assert_eq!((ok(d, push(d)), sh(d, "git -C fork.git branch --format='%(refname:short)'")), ("已推送到 fork/me/main".into(), "main\nme/main".into()));
+        // It isn't a branch that it goes to.
+        sh(d, "git config remote.fork.push 'refs/heads/*:refs/for/*'");
+        assert_eq!((at(d).goal, at(d).stuck()), (None, "没有推送：Git 设置成推送到分支以外的地方，在终端里推送"));
+        // Nothing is set, and there's only one other place.
+        sh(d, "git config --unset remote.fork.push; git config --unset remote.pushDefault; git switch -qc new; git remote remove origin");
+        assert_eq!(to(d).unwrap().1, "fork/new");
+    }
+    #[test]
+    fn nothing_else_is_pushed_along() {
+        let p = place("along");
+        let d = &p.0;
+        shared(d);
+        sh(d, "git config push.followTags true; echo 2 > keep; git commit -qam 2; git tag -a secret -m x");
+        assert_eq!((ok(d, push(d)), sh(d, "git -C far.git tag")), ("已推送到 origin/main".into(), "".into()));
+        sh(d, &format!("echo subfar.git >> .git/info/exclude; git init -q --bare -b main subfar.git; git clone -q subfar.git sub 2>/dev/null; cd sub; {ME}; git switch -qc main 2>/dev/null || true; echo 1 > f; git add f; git commit -qm s1; git push -q -u origin main; cd ..; git -c protocol.file.allow=always submodule --quiet add \"$PWD/subfar.git\" sub; git commit -qm sub; git push -q; cd sub; echo 2 > f; git commit -qam s2; cd ..; git add sub; git commit -qm bump; git config push.recurseSubmodules on-demand"));
+        assert_eq!(bad(d, push(d)), "没有推送：sub 是另一个 Git 仓库，里面有还没推送的提交，先在它的目录里推送");
+        assert_eq!((sh(d, "git -C subfar.git log --format=%s -1 main"), sh(d, "git -C far.git log --format=%s -1 main")), ("s1".into(), "sub".into()));
+        // Someone who hasn't set that isn't kept from it, as git wouldn't.
+        sh(d, "git config --unset push.recurseSubmodules");
+        assert_eq!((ok(d, push(d)), sh(d, "git -C subfar.git log --format=%s -1 main")), ("已推送到 origin/main".into(), "s1".into()));
+    }
+    #[test]
+    fn ignored_files_are_not_written_over() {
+        let p = place("ignored");
+        let d = &p.0;
+        shared(d);
+        sh(d, "printf 'env.local\\ncache\\n' >> .git/info/exclude; git switch -qc side; echo theirs > env.local; git add -f env.local; git commit -qm env; git switch -q main; echo ONLY > env.local");
+        let why = "没有切换：env.local 在这里不归 Git 管，side 里有同名的文件，切换会盖掉它。先把它移开";
+        assert_eq!((bad(d, Op::Switch("side".into())), text(d.join("env.local")), at(d).branch), (why.into(), "ONLY\n".into(), "main".into()));
+        let op = Op::BranchAt("new".into(), sh(d, "git rev-parse side"));
+        assert_eq!((bad(d, op), text(d.join("env.local")), at(d).branches.len()), (why.replace("side", "new"), "ONLY\n".into(), 2));
+        // The remote has it: alone, with commits on both sides, and one after the other.
+        let why = |f: &str| format!("没有拉取：{f} 在这里不归 Git 管，远程有同名的文件，拉取会盖掉它。先把它移开");
+        sh(d, "cd other; echo theirs > env.local; echo c > cache; git add -f .; git commit -qm e; git push -q; cd ..; mkdir -p cache/deep; echo c > cache/deep/c");
+        let same = |of: &str| { let was = sh(d, "git log -1 --format=%H"); assert_eq!((bad(d, Op::Pull), sh(d, "cat env.local cache/deep/c"), sh(d, "git log -1 --format=%H"), short(d)), (why("cache、env.local"), "ONLY\nc".into(), was, "".into()), "{of}"); };
+        same("alone");
+        sh(d, "echo m > mine; git add mine; git commit -qm mine");
+        same("both");
+        sh(d, "git config pull.rebase true");
+        same("one after the other");
+        sh(d, "rm -r cache; mv env.local away; echo away >> .git/info/exclude");
+        assert_eq!((ok(d, Op::Pull), text(d.join("env.local"))), ("已拉取 1 个提交，这里的提交接在后面".into(), "theirs\n".into()));
+        ok(d, push(d));
+        // A folder of theirs where a file is here.
+        sh(d, "echo ONLY > store; echo store >> .git/info/exclude; cd other; git pull -q; mkdir store; echo s > store/s; git add store; git commit -qm s; git push -q");
+        assert_eq!((bad(d, Op::Pull), text(d.join("store"))), (why("store"), "ONLY\n".into()));
+        sh(d, "rm store");
+        ok(d, Op::Pull);
+        // It's kept here from now on, but not in git. That's no reason to keep out what others do, unless it's to that.
+        sh(d, "git rm -q --cached env.local; git commit -qm 'env stays here'; echo ONLY > env.local; git config pull.rebase false; cd other; git pull -q; echo x > x; git add x; git commit -qm x; git push -q");
+        assert_eq!((ok(d, Op::Pull), text(d.join("env.local"))), ("已拉取 1 个提交，和这里的合并了".into(), "ONLY\n".into()));
+        sh(d, "cd other; echo more > env.local; git commit -qam more; git push -q");
+        assert_eq!((bad(d, Op::Pull), text(d.join("env.local"))), (why("env.local"), "ONLY\n".into()));
+        // The commits here are taken out for a moment to be done again, and what they took away with them.
+        sh(d, "git reset -q --hard HEAD~1; git rm -q --cached env.local 2>/dev/null || true; echo ONLY > env.local; git config pull.rebase true");
+        assert_eq!((bad(d, Op::Pull), text(d.join("env.local"))), (why("env.local"), "ONLY\n".into()));
+    }
+    #[test]
+    fn pulling_goes_by_what_the_user_has_set() {
+        let p = place("halves");
+        let d = &p.0;
+        shared(d);
+        let more = |n: &str| sh(d, &format!("cd other; git pull -q; echo {n} > o{n}; git add .; git commit -qm o{n}; git push -q"));
+        more("1");
+        // Never without a merge, not even if there's only something new there.
+        sh(d, "git config pull.ff false");
+        assert_eq!((ok(d, Op::Pull), at(d).log[0].parents.len()), ("已拉取 1 个提交，和这里的合并了".into(), 2));
+        assert!(at(d).log[0].title.starts_with("Merge branch 'main' of "));
+        // Merges among one's own commits stay when that's what is set.
+        more("2");
+        sh(d, "git config --unset pull.ff; git config pull.rebase merges; git switch -qc x; git commit -q --allow-empty -m x; git switch -q main; git commit -q --allow-empty -m y; git merge -q --no-edit x");
+        assert_eq!((ok(d, Op::Pull), at(d).log[0].parents.len()), ("已拉取 1 个提交，这里的提交接在后面".into(), 2));
+        // The branch is gone there.
+        sh(d, "git switch -qc gone; git push -q -u origin gone; git config pull.rebase false; git -C far.git branch -q -D gone");
+        assert_eq!(bad(d, Op::Pull), "没有拉取：远程仓库里已经没有这个分支");
+        // It follows something else by now than what was asked about.
+        let r = at(d);
+        sh(d, "git branch -q -u origin/main");
+        assert_eq!(run(d, &r, &Op::Pull), Err("没有拉取：gone 现在跟踪 origin/main，请再看一次".into()));
+        // Nothing was committed here yet, and something lies about.
+        sh(d, &format!("git init -q -b main empty; cd empty; {ME}; git remote add origin ../far.git; git config branch.main.remote origin; git config branch.main.merge refs/heads/main; git config pull.ff false; echo mine > keep"));
+        let e = &d.join("empty");
+        let at_ = || match find(e, false, 9) { Found::Repo(r) => Arc::unwrap_or_clone(r), f => panic!("{f:?}") };
+        ok(d, Op::Fetch);
+        sh(e, "git fetch -q");
+        assert!(at_().unborn && at_().upstream.is_some(), "{:?}", at_());
+        assert_eq!((run(e, &at_(), &Op::Pull).unwrap().pop(), text(e.join("keep"))), (Some(Did::Bad("没有拉取：keep 在这里不归 Git 管，远程有同名的文件，拉取会盖掉它。先把它移开".into())), "mine\n".into()));
+        sh(e, "rm keep");
+        assert!(matches!(run(e, &at_(), &Op::Pull).unwrap().pop(), Some(Did::Said(s)) if s.starts_with("已拉取 ")));
+        assert_eq!((text(e.join("keep")), at_().unborn), ("k\n".into(), false));
+    }
+    #[test]
+    fn what_a_hook_leaves_running_is_not_waited_for() {
+        let p = place("server");
+        let d = &p.0;
+        begin(d);
+        // It goes on writing where the program itself has written.
+        make(d, "post-commit", "(sleep 3; echo late; echo late >&2; sleep .2; touch .git/lives) &");
+        sh(d, "echo 1 > b; git add b");
+        let t = Instant::now();
+        assert_eq!(ok(d, commits(d, "m", None)), "已提交 1 个文件");
+        assert!(t.elapsed().as_secs_f32() < 2.5, "{:?}", t.elapsed());
+        while !d.join(".git/lives").exists() { assert!(t.elapsed().as_secs() < 20); std::thread::sleep(Duration::from_millis(50)); }
+        // All that was said comes, however much it was, and in pieces.
+        let mut c = Command::new("sh");
+        c.args(["-c", "sleep 30 & head -c 300000 /dev/zero | tr '\\0' x; sleep .1; printf end; kill $!; sleep 4 &"]);
+        let t = Instant::now();
+        let v = done(c, None).unwrap().0;
+        assert!(v.len() == 300003 && v.ends_with(b"end") && t.elapsed().as_secs() < 3, "{} {:?}", v.len(), t.elapsed());
+        // More than it reads.
+        let mut c = Command::new("true");
+        c.arg("x");
+        assert!(done(c, Some(&vec![b'x'; 1 << 20])).is_ok());
+    }
+    #[test]
+    fn a_push_can_be_left_out_while_it_commits() {
+        let p = place("leave");
+        let d = &p.0;
+        shared(d);
+        make(d, "pre-commit", "touch .git/begun; while ! [ -e .git/go ]; do sleep .05; done");
+        for (i, then) in [Then::Push(at(d).goal.unwrap()), Then::Sync(at(d).goal.unwrap())].into_iter().enumerate() {
+            sh(d, &format!("rm -f .git/begun .git/go; echo {i} > b; git add b"));
+            let then = match then { Then::Push(_) => Then::Push(at(d).goal.unwrap()), _ => Then::Sync(at(d).goal.unwrap()) };
+            let mut g = Git::new(Some(Waker::idle()));
+            let mut all = vec![];
+            let mut wait = |g: &mut Git, on: &dyn Fn(&Git) -> bool| { let t = Instant::now(); while !on(g) { assert!(t.elapsed().as_secs() < 30); std::thread::sleep(Duration::from_millis(5)); all.extend(g.take().1); } };
+            g.look(&d.to_string_lossy());
+            wait(&mut g, &|g| g.repo().is_some());
+            act(&mut g, Op::Commit { text: "m".into(), all: None, seen: at(d).staged, amend: None, on: "main".into(), then }).unwrap();
+            wait(&mut g, &|_| d.join(".git/begun").exists());
+            assert_eq!((g.waits, g.cancel(), g.cancel()), (true, Some("提交以后不再推送"), Some("提交以后不再推送")));
+            std::fs::write(d.join(".git/go"), "").unwrap();
+            wait(&mut g, &|g| g.busy.is_none());
+            assert_eq!(all.iter().map(|a| &a.1).collect::<Vec<_>>(), [&Did::Committed("m".into()), &Did::Said("已提交 1 个文件。没有推送：已取消".into())]);
+        }
+        assert_eq!((sh(d, "git -C far.git log --format=%s"), at(d).ahead), ("开始".into(), 2));
+        // A pull that has begun to change files goes on to its end, and is all there is then.
+        assert_eq!((sync(d).rest(), Op::Pull.rest(), Op::Sync(None).rest()), (Some("拉取以后不再推送"), None, None));
     }
 }

@@ -548,11 +548,17 @@ impl App {
             Dialog::Rename(_) => (tr("重命名").into(), String::new(), tr("改名"), false),
             Dialog::Costs { text, .. } => (tr("切换预设").into(), text.clone(), tr("切换"), false),
             Dialog::Picture(_) | Dialog::Help | Dialog::Raw | Dialog::Settings | Dialog::Hunt => Default::default(),
-            Dialog::Switch(op, n) => (if matches!(op, Op::Branch(_) | Op::BranchAt(..)) { tr("新建并切换分支？") } else { tr("切换分支？") }.into(), tr!("有 {} 个会话正在这个仓库里工作，切换以后它们用到的文件会跟着变。", n), tr("切换"), false),
-            Dialog::BranchAt(id) => (tr("新建分支").into(), tr!("从提交 {} 开始，建好以后切换过去。", &id[..id.len().min(7)]), tr("新建"), false),
+            Dialog::Switch(op, n, _) => (if matches!(op, Op::Branch(_) | Op::BranchAt(..)) { tr("新建并切换分支？") } else { tr("切换分支？") }.into(), tr!("有 {} 个会话正在这个仓库里工作，切换以后它们用到的文件会跟着变。", n), tr("切换"), false),
+            Dialog::BranchAt(id, _) => (tr("新建分支").into(), tr!("从提交 {} 开始，建好以后切换过去。", &id[..id.len().min(7)]), tr("新建"), false),
             Dialog::Git { title, about, yes, bad, .. } => (title.clone(), about.clone(), yes, *bad),
             Dialog::Said(s) => (tr("Git 没有完成").into(), s.clone(), tr("好"), false),
-            Dialog::Quit(n) => (tr("现在退出？").into(), tr!("还有 {} 个会话在工作，退出以后它们会停止。已经完成的内容不会丢失。", n), tr("退出"), true),
+            Dialog::Quit(n) => {
+                let mut v = vec![];
+                if *n > 0 { v.push(tr!("还有 {} 个会话在工作，退出以后它们会停止。已经完成的内容不会丢失。", n)); }
+                if let Some(b) = self.git.busy.filter(|_| self.git.mends) { v.push(tr!("Git {}，现在退出可能会停在一半，最好等它完成。", b)); }
+                if v.is_empty() { v.push(tr("Git 已经完成了，可以退出。").into()); }
+                (tr("现在退出？").into(), v.join("\n"), tr("退出"), true)
+            }
         };
         if let Dialog::Help = d { return self.help(s); }
         if let Dialog::Raw = d { return self.raw(s); }
@@ -560,7 +566,7 @@ impl App {
         if let Dialog::Hunt = d { return self.hunt_view(s); }
         let mut e = col().key("dialog").w(w).padding(22.0).radius(l.r16).fill(t.menu).border(t.edge).shadow(40.0).on_press(Do::Nothing).child(text(title, l.t2, t.ink).bold().cut(Cut::Wrap(3)).w_full());
         if !about.is_empty() { e = e.child(text(about, l.t3, t.dim).cut(Cut::Wrap(12)).line(l.t3 * 1.5).w_full().pt(8.0)); }
-        if let Dialog::Rename(_) | Dialog::BranchAt(_) = d { let hint = if matches!(d, Dialog::Rename(_)) { tr("标题") } else { tr("分支的名字") }; e = e.child(col().w_full().pt(12.0).child(row().w_full().h(l.h38).px(12.0).radius(l.r10).center_y().fill(t.used).key("name").on_press(Do::Name).child(field(&self.name, hint, l.t3, t.ink, t.faint, t.select).key("name-text").w_full()))); }
+        if let Dialog::Rename(_) | Dialog::BranchAt(..) = d { let hint = if matches!(d, Dialog::Rename(_)) { tr("标题") } else { tr("分支的名字") }; e = e.child(col().w_full().pt(12.0).child(row().w_full().h(l.h38).px(12.0).radius(l.r10).center_y().fill(t.used).key("name").on_press(Do::Name).child(field(&self.name, hint, l.t3, t.ink, t.faint, t.select).key("name-text").w_full()))); }
         let go = if bad { row().h(l.h36).px(14.0).radius(l.r10).center_y().key("yes").label(yes).fill(t.soft).hover(t.over).press(t.press).on_press(Do::Yes).child(self.t(yes, t.bad)) } else { self.main(yes, "yes", Do::Yes) };
         e = e.child(row().w_full().pt(16.0).gap(8.0).child(el::el().grow(1.0)).children((!matches!(d, Dialog::Said(_))).then(|| self.plain(tr("取消"), None, "no", Do::No))).children(matches!(d, Dialog::Git { always: true, .. }).then(|| self.plain(tr("总是这样"), None, "always", Do::Git(crate::changes::Go::Always)))).child(go));
         self.shaded(e)

@@ -307,7 +307,7 @@ pub fn sum(v: &[&Made], stores: &Path) -> Left {
             let path = root.join(&t.now);
             let there = size(&path);
             let how = match (t.fresh, there.is_some()) { (true, false) => { out.gone.push(path); continue } (true, true) => How::New, (false, false) => How::Gone, (false, true) => if t.now == t.old { How::Changed } else { How::Moved } };
-            all.push((Item { path, size: there, change: Some(File { was: (how == How::Moved).then(|| t.old.clone()), path: t.now, how, fresh: false, lines: t.lines }) }, None));
+            all.push((Item { path, size: there, change: Some(File { was: (how == How::Moved).then(|| t.old.clone()), path: t.now, how, fresh: false, lines: t.lines, mark: 0 }) }, None));
         }
     }
     let mut seen: HashSet<PathBuf> = all.iter().map(|i| i.0.path.clone()).chain(out.gone.iter().cloned()).collect();
@@ -376,7 +376,7 @@ pub fn kept(session: &str) -> HashMap<i64, (f64, Made)> {
         let items = v["files"].as_array()?.iter().filter_map(|f| {
             let path = PathBuf::from(f["path"].as_str()?);
             let how = match f["is"].as_str() { Some("M") => Some(How::Changed), Some("A") => Some(How::New), Some("D") => Some(How::Gone), Some("R") => Some(How::Moved), Some(_) => Some(How::Torn), None => None };
-            let change = how.and_then(|how| Some(File { path: s(&f["name"])?, was: s(&f["was"]), how, fresh: false, lines: f["lines"][0].as_u64().zip(f["lines"][1].as_u64()).map(|(a, b)| (a as u32, b as u32)) }));
+            let change = how.and_then(|how| Some(File { path: s(&f["name"])?, was: s(&f["was"]), how, fresh: false, lines: f["lines"][0].as_u64().zip(f["lines"][1].as_u64()).map(|(a, b)| (a as u32, b as u32)), mark: 0 }));
             Some(Item { size: std::fs::metadata(&path).ok().map(|m| m.len()), path, change })
         }).collect();
         Some((v["turn"].as_i64()?, (v["begun"].as_f64()?, Made { items, trees, each: vec![] })))
@@ -416,7 +416,7 @@ mod tests {
     }
     #[test]
     fn it_is_told_as_code() {
-        let f = |how, lines| File { path: "a`b.rs".into(), was: None, how, fresh: false, lines };
+        let f = |how, lines| File { path: "a`b.rs".into(), was: None, how, fresh: false, lines, mark: 0 };
         let d = parse("@@ -3,2 +3,2 @@ fn a()\n x\n-```\n+y\n");
         assert_eq!(patch(&f(How::Changed, Some((1, 1))), &d, true, None), "````diff\u{1f}a'b.rs\u{1f}1\u{1f}1\u{1f}\n@@ -3,2 +3,2 @@ fn a()\n x\n-```\n+y\n````\n\n");
         assert_eq!(patch(&f(How::New, None), &Diff { hunks: vec![], note: Some("不是文本文件") }, true, None), "`a'b.rs`\n\n> 不是文本文件\n\n");
@@ -432,7 +432,7 @@ mod tests {
         s.set(Some(Shot { root: "/x".into(), tree: "1".into() }));
         assert!(s.get(crate::talk::now() + 5.0).is_some());
         // What was written down before says how it was.
-        let i = |n: &str, how| Item { path: n.into(), size: Some(1), change: Some(File { path: n.into(), was: None, how, fresh: false, lines: Some((2, 3)) }) };
+        let i = |n: &str, how| Item { path: n.into(), size: Some(1), change: Some(File { path: n.into(), was: None, how, fresh: false, lines: Some((2, 3)), mark: 0 }) };
         assert_eq!(Made { items: vec![i("a", How::New), i("b", How::Changed)], ..Made::default() }.lines(), Some((4, 6)));
     }
     /// A folder that turns work in, and the state it's in.

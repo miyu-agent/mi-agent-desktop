@@ -22,7 +22,7 @@ use crate::ctx::{self, Context, Sort};
 use crate::desk::{Desk, News, Note, Stage, kept};
 use crate::files::{self, Added};
 use crate::flow::{Flow, View, turning};
-use crate::git::{self, Git, Of, Op};
+use crate::git::{self, Git, Of, Op, Site};
 use crate::keep::{self, Keep};
 use crate::look::{self, Look, Set, Shade, Tone};
 use crate::menu::{self, Cmd, Menu, Row};
@@ -56,7 +56,7 @@ pub enum Focus { Say, Find, /** What a commit is to say. */ Words, /** The files
 #[derive(Clone, PartialEq, Debug)]
 pub enum Do { Nothing, Side, Veil, /** The edge of what's at the left, or at the right. */ Grip(bool), Look, New(Option<String>), Page(Page), /** Looks for a session, and goes to one that was found. */ Hunt, Found(String), Open(String), More(String), Project(String), AddProject, Say, Attach, Model, Send, Stop, Unsay(usize), Unfile(usize), Where, Preset, Usage, Bottom, Jump(u32), Filter(u8), Find, Name, No, Yes, Entry(usize, usize), Restart, Again, Timer, Unedit, Show(PathBuf), /** Opens it with the program that's for it. */ Outside(PathBuf), PinAll, DeleteAll, PickNone, /** What's looked for in a menu is written there. */ Seek, /** One of the list of what was typed. */ Said(usize), Unpick, /** What's at the right. */ Panel, Tab(Tab), /** What goes on in the background, wherever that's shown. */ Tasks, /** The output of a command. */ Peek(String), /** The conversation of a subagent, or the one it's from. */ Into(String), Halt(String), /** Shows what's below a row of the tree or in a folder of the list, or doesn't any more. */ Limb(String), Whole(String), Take(String), Shut, /** The branches there are. */ Branch, /** Something on the page about the repository. */ Git(crate::changes::Go), /** How one has changed. */ See(Of), AllChanges, Words, WriteWords, Init, /** Shows how a file has changed, or what's in it, and what a turn did, or all of them. */ Flip, /** What was looked at before, and after that. */ Back, Forth, /** A file of those listed, or all of them, for the last turn or for all. */ Past(usize, Option<usize>), /** What all of them did. */ Every, /** Lists what the last turn did, or all of them. */ Span(usize), /** Every part of the context as it's sent, from this one on, or from the largest of a sort. */ Raw(usize), RawSort(Sort), /** In that window: another part, only one kind of them, one of the texts of a call, and what's shown to the clipboard. */ RawAt(usize), RawOnly(u8), RawPart(Option<ctx::Of>), RawCopy, /** A command, as if it had been typed. */ Order(&'static str), /** Something in the window for settings. */ Set(crate::settings::Press), /** Something on the browser page. */ Web(crate::webview::Act) }
 #[derive(Clone, PartialEq, Debug)]
-pub enum Dialog { Undo { id: String, turn: i64, turns: usize }, Redo { id: String, key: u32, turns: usize }, Delete(String), DeleteAll(Vec<String>), Rename(String), Costs { id: String, preset: String, text: String }, /** So many sessions are at work where the files will be others. */ Switch(Op, usize), /** Something that git is only to do once it's been said what that means. It may be said to go without asking from then on. */ Git { title: String, about: String, yes: &'static str, bad: bool, always: bool, then: Op }, /** A new branch from this commit. */ BranchAt(String), /** What git had to say. */ Said(String), /** So many sessions are at work. */ Quit(usize), Picture(PathBuf), /** Commands and keys. */ Help, /** Every part of the context. */ Raw, Settings, /** Sessions are looked for. */ Hunt }
+pub enum Dialog { Undo { id: String, turn: i64, turns: usize }, Redo { id: String, key: u32, turns: usize }, Delete(String), DeleteAll(Vec<String>), Rename(String), Costs { id: String, preset: String, text: String }, /** So many sessions are at work where the files will be others. */ Switch(Op, usize, Site), /** Something that git is only to do once it's been said what that means. It may be said to go without asking from then on. */ Git { title: String, about: String, yes: &'static str, bad: bool, always: bool, then: Op, /** Where it was asked about. */ at: Site }, /** A new branch from this commit. */ BranchAt(String, Site), /** What git had to say. */ Said(String), /** So many sessions are at work, or git still is. */ Quit(usize), Picture(PathBuf), /** Commands and keys. */ Help, /** Every part of the context. */ Raw, Settings, /** Sessions are looked for. */ Hunt }
 /// A message that's written anew: whose it is, and what was in the field before.
 pub struct Edit { id: String, turn: i64, pub key: u32, before: Note }
 /// What left the field, and where its text began, in points. The turn that comes of it is newer than `key`.
@@ -258,6 +258,8 @@ impl App {
     fn arrive(&mut self) { if let Some(id) = self.desk.next.clone() && (self.late() || self.desk.get(&id).is_none_or(|s| s.stage != Stage::Opens)) { self.turn_to(&id); } }
     fn turn_to(&mut self, id: &str) {
         (self.page, self.focus) = (Page::Talk, Focus::Say);
+        // It's about what was there before.
+        self.menu = None;
         self.stow();
         self.desk.open(id);
         self.flow = Flow::default();
@@ -694,9 +696,9 @@ impl App {
             Some(Dialog::Rename(id)) => { let t = self.name.text.trim().to_owned(); self.desk.rename(&id, &t); }
             Some(Dialog::Costs { id, preset, .. }) => self.desk.preset(&id, &preset, true),
             Some(Dialog::Quit(_)) => w.close(),
-            Some(Dialog::Switch(op, _)) => self.git_do(op),
-            Some(Dialog::Git { then, .. }) => self.git_do(then),
-            Some(Dialog::BranchAt(id)) => { let b = self.name.text.trim().to_owned(); if b.is_empty() { self.dialog = Some(Dialog::BranchAt(id)); } else { self.go_to(Op::BranchAt(b, id)); } }
+            Some(Dialog::Switch(op, _, at)) => self.git_at(at, op),
+            Some(Dialog::Git { then, at, .. }) => self.git_at(at, then),
+            Some(Dialog::BranchAt(id, at)) => { let b = self.name.text.trim().to_owned(); if b.is_empty() { self.dialog = Some(Dialog::BranchAt(id, at)); } else { self.go_to(at, Op::BranchAt(b, id)); } }
             Some(Dialog::Said(_)) => {}
             Some(Dialog::Picture(_) | Dialog::Help | Dialog::Raw | Dialog::Settings | Dialog::Hunt) | None => {}
         }
@@ -737,8 +739,8 @@ impl App {
             Cmd::Files => self.pick(Pick::Files, w),
             Cmd::Set(a) => self.sets_act(a, w),
             Cmd::Export => { self.command("/export"); }
-            Cmd::Switch(b) => if self.git.repo().is_none_or(|r| r.branch != b) { self.go_to(Op::Switch(b)); },
-            Cmd::NewBranch(b) => self.go_to(Op::Branch(b)),
+            Cmd::Switch(b) => if self.git.repo().is_none_or(|r| r.branch != b) { self.go_from(Op::Switch(b)); },
+            Cmd::NewBranch(b) => self.go_from(Op::Branch(b)),
             Cmd::Do(d) => self.act(d, w),
             Cmd::Changes => if let Some(r) = self.git.repo().cloned() {
                 let from = self.from_git();
@@ -797,7 +799,7 @@ impl App {
         self.wrote();
     }
     /// The single line that's written in, if it's one.
-    fn line(&mut self) -> Option<&mut TextEdit> { if self.menu.as_ref().is_some_and(|m| m.find.is_some()) { self.menu.as_mut().unwrap().find.as_mut() } else if self.picker.is_some() { self.picker.as_mut().map(|p| &mut p.find) } else if matches!(self.dialog, Some(Dialog::Rename(_) | Dialog::BranchAt(_))) { Some(&mut self.name) } else if self.is_hunting() { Some(&mut self.hunt.find) } else if self.in_sets() { self.sets_line() } else if self.dialog.is_none() && self.focus == Focus::Find && self.page == Page::All { Some(&mut self.find) } else if self.in_web() { self.web.line() } else { None } }
+    fn line(&mut self) -> Option<&mut TextEdit> { if self.menu.as_ref().is_some_and(|m| m.find.is_some()) { self.menu.as_mut().unwrap().find.as_mut() } else if self.picker.is_some() { self.picker.as_mut().map(|p| &mut p.find) } else if matches!(self.dialog, Some(Dialog::Rename(_) | Dialog::BranchAt(..))) { Some(&mut self.name) } else if self.is_hunting() { Some(&mut self.hunt.find) } else if self.in_sets() { self.sets_line() } else if self.dialog.is_none() && self.focus == Focus::Find && self.page == Page::All { Some(&mut self.find) } else if self.in_web() { self.web.line() } else { None } }
     fn has_field(&self) -> bool { self.page == Page::Talk && matches!(self.shows(), Shows::Home | Shows::Talk) && self.dialog.is_none() && self.picker.is_none() }
     /// Text has changed. A command that's begun is completed from a menu.
     fn wrote(&mut self) {
@@ -878,7 +880,7 @@ impl App {
             match k { Key::Escape => { self.dialog = None; return; }
                 // That has to be meant.
                 Key::Enter if matches!(d, Dialog::Git { then: Op::Push(g), .. } if g.astray) => return,
-                Key::Enter if !matches!(d, Dialog::Rename(_) | Dialog::BranchAt(_)) || self.name.preedit.is_empty() => return self.yes(w), _ => {} }
+                Key::Enter if !matches!(d, Dialog::Rename(_) | Dialog::BranchAt(..)) || self.name.preedit.is_empty() => return self.yes(w), _ => {} }
         } else {
             if self.in_git() && self.git_key(&k, m, w) || self.in_tree() && self.tree_key(&k, m, w) || self.in_shelf() && self.shelf_key(&k, m, w) { return; }
             match (&k, m.ctrl) {
@@ -988,7 +990,9 @@ impl App {
         let Some(id) = self.desk.current().filter(|s| s.busy.is_some()).map(|s| s.id.clone()) else { return };
         if self.escape.is_some_and(|e| e.elapsed().as_secs_f32() * 1000.0 < self.set.nums.escape) { self.escape = None; self.toast = None; self.desk.stop(&id); } else { self.escape = Some(Instant::now()); self.tell(tr("再按一次 Esc 中断")); }
     }
-    fn close(&mut self, w: &mut Window) { let n = self.desk.busy(); if n > 0 && self.desk.down.is_none() { self.menu = None; self.dialog = Some(Dialog::Quit(n)); } else { w.close(); } }
+    fn close(&mut self, w: &mut Window) { if let Some(d) = self.holds_up() { self.menu = None; self.dialog = Some(d); } else { w.close(); } }
+    /// What has to be asked before this ends: something is at work that would end with it.
+    fn holds_up(&self) -> Option<Dialog> { let n = if self.desk.down.is_none() { self.desk.busy() } else { 0 }; (n > 0 || self.git.mends).then_some(Dialog::Quit(n)) }
     /// What's in the context is known as long as it's looked at.
     fn look_ctx(&mut self) {
         let raw = matches!(self.dialog, Some(Dialog::Raw));
@@ -1216,10 +1220,15 @@ impl App {
     /// What a commit is to say is being written.
     fn in_words(&self) -> bool { self.focus == Focus::Words && self.panel.tab == Tab::Git && self.dialog.is_none() && self.picker.is_none() && self.has_out() && self.rect("words").is_some() }
     /// Goes to a branch, once it's clear that nobody is in the middle of something there.
-    fn go_to(&mut self, op: Op) {
-        let Some(root) = self.git.repo().map(|r| r.root.clone()) else { return };
+    fn go_from(&mut self, op: Op) { if let Some(at) = self.site() { self.go_to(at, op); } }
+    fn go_to(&mut self, at: Site, op: Op) {
+        let Some(root) = at.seen.as_ref().map(|r| r.root.clone()) else { return };
         let n = self.desk.sessions.iter().filter(|s| (s.busy.is_some() || s.jobs > 0) && s.agent.is_none() && std::path::Path::new(&s.dir).starts_with(&root)).count();
-        if n > 0 { self.dialog = Some(Dialog::Switch(op, n)); } else { self.git_do(op); }
+        if n > 0 { self.dialog = Some(Dialog::Switch(op, n, at)); } else { self.git_at(at, op); }
+    }
+    /// What was asked about the repository that was looked at before isn't asked about another one.
+    fn stay(&mut self) {
+        if let Some(Dialog::Git { at, .. } | Dialog::Switch(.., at) | Dialog::BranchAt(_, at)) = &self.dialog && at.dir != std::path::Path::new(&self.place()) { self.dialog = None; self.tell(tr("已经换到别的目录，刚才问的没有做")); }
     }
     /// How wide a page is.
     fn page_wide(&self) -> f32 { self.size.0 - if !self.is_slim() && self.keep.side { self.wide() } else { 0.0 } }
@@ -1460,6 +1469,7 @@ impl App {
     fn catch_up(&mut self, p: &mut Painter, w: &mut Window) {
         let mut again = 0;
         self.arrive();
+        self.stay();
         // What's typed meanwhile is for the one that's to be there in a moment.
         if self.desk.next.is_some() { return; }
         while !self.queue.is_empty() && again < 8 {

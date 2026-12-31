@@ -150,7 +150,7 @@ impl App {
 mod tests {
     use super::*;
     use crate::desk::{Session, Stage};
-    use crate::git::{Commit, Did, File, Found, How, Repo};
+    use crate::git::{Commit, Did, File, Found, Git, How, Repo};
     use crate::talk::Turn;
     use std::time::Instant;
     use super::super::{LATE, SOON};
@@ -243,7 +243,7 @@ mod tests {
         assert!(!s.hunt.waits);
     }
 
-    fn repo(root: &str, head: &str) -> Option<Found> { Some(Found::Repo(Box::new(Repo { root: root.into(), branch: "main".into(), head: head.into(), files: vec![File { path: "f".into(), was: None, how: How::Changed, fresh: false, lines: None }], log: vec![Commit { id: head.into(), title: format!("commit {head}"), here: true, ..Commit::default() }], ..Repo::default() }))) }
+    fn repo(root: &str, head: &str) -> Option<Found> { Some(Found::Repo(std::sync::Arc::new(Repo { root: root.into(), branch: "main".into(), head: head.into(), files: vec![File { path: "f".into(), was: None, how: How::Changed, fresh: false, lines: None, mark: 0 }], log: vec![Commit { id: head.into(), title: format!("commit {head}"), here: true, ..Commit::default() }], ..Repo::default() }))) }
     #[test]
     fn a_message_stays_with_its_repository() {
         let mut s = app();
@@ -334,5 +334,57 @@ mod tests {
         assert!(t > Instant::now() && t <= Instant::now() + SOON);
         s.stirred("a");
         assert_eq!(s.stale, Some(t));
+    }
+    #[test]
+    fn a_question_ends_with_the_folder_it_is_about() {
+        let d = std::env::temp_dir().join(format!("lmd-asked-{}", std::process::id()));
+        std::fs::remove_dir_all(&d).ok();
+        std::fs::create_dir_all(&d).unwrap();
+        let o = std::process::Command::new("sh").arg("-ec").arg("for r in a b; do git init -q -b main $r; cd $r; git config user.name T; git config user.email t; echo 1 > f; git add f; git commit -qm 1; git branch other; echo \"work of $r\" > notes.md; cd ..; done").current_dir(&d).env("GIT_CONFIG_GLOBAL", "/dev/null").output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let mut s = app();
+        s.desk.sessions = vec![session("a", "A", Stage::Open), session("b", "B", Stage::Shut)];
+        for n in ["a", "b"] { s.desk.get_mut(n).unwrap().dir = d.join(n).to_string_lossy().into_owned(); }
+        s.desk.now = Some("a".into());
+        s.git = Git::new(Some(qingqi::window::Waker::idle()));
+        let look = |s: &mut App| { let p = s.place(); s.git.look(&p); let t = Instant::now(); while s.git.repo().is_none() { assert!(t.elapsed().as_secs() < 30); std::thread::sleep(std::time::Duration::from_millis(5)); s.git.take(); } };
+        let there = |n: &str| d.join(n).join("notes.md").exists();
+        look(&mut s);
+        // Another session is pressed, and before it's there something here is to be thrown away, or another branch begun.
+        let at = s.site().unwrap();
+        let asks = [Dialog::Git { title: String::new(), about: String::new(), yes: "", bad: true, always: false, then: crate::git::Op::Drop(s.git.repo().unwrap().files.clone()), at: at.clone() }, Dialog::Switch(crate::git::Op::Switch("other".into()), 1, at.clone()), Dialog::BranchAt("x".into(), at)];
+        s.dialog = Some(asks[0].clone());
+        s.show("b");
+        s.stay();
+        assert!(s.desk.now.as_deref() == Some("a") && s.dialog.is_some());
+        s.since = Instant::now().checked_sub(LATE * 2).unwrap();
+        s.arrive();
+        assert_eq!(s.desk.now.as_deref(), Some("b"));
+        let said = "已经换到别的目录，刚才问的没有做";
+        // Whether the other one is known yet or not, and even if it was said yes to before anything was drawn.
+        for known in [false, true] {
+            if known { look(&mut s); }
+            for q in &asks {
+                (s.dialog, s.toast) = (Some(q.clone()), None);
+                s.stay();
+                assert!(s.dialog.is_none() && s.toast.take().unwrap().0 == said);
+                let (Dialog::Git { then: op, at, .. } | Dialog::Switch(op, _, at)) = q.clone() else { continue };
+                s.git_at(at, op);
+                assert!(s.git.busy.is_none() && s.toast.take().unwrap().0 == said);
+            }
+        }
+        assert!(there("a") && there("b"));
+        // One that's asked about this folder stays and is done here.
+        let at = s.site().unwrap();
+        s.dialog = Some(Dialog::BranchAt("x".into(), at.clone()));
+        s.stay();
+        assert!(s.dialog.take().is_some());
+        s.git_at(at, crate::git::Op::Drop(s.git.repo().unwrap().files.clone()));
+        // Nobody is to leave now without being asked, as it's in the middle of that.
+        assert_eq!(s.holds_up(), Some(Dialog::Quit(0)));
+        let t = Instant::now();
+        while s.git.busy.is_some() { assert!(t.elapsed().as_secs() < 30); std::thread::sleep(std::time::Duration::from_millis(5)); s.git.take(); }
+        assert!(there("a") && !there("b") && s.holds_up().is_none());
+        std::fs::remove_dir_all(&d).ok();
     }
 }

@@ -13,7 +13,7 @@ use qingqi::scroll::Scroll;
 use qingqi::window::Window;
 
 use crate::app::{App, Dialog, Do, Focus};
-use crate::git::{self, Commit, Did, File, Found, Git, How, Of, Op, Ref, RefKind, Repo, Then, shown};
+use crate::git::{self, Commit, Did, File, Found, Git, How, Of, Op, Ref, RefKind, Repo, Site, Then, shown};
 use crate::graph;
 use crate::lanes::{self, Dot, LANE};
 use crate::look::{a, mix};
@@ -561,7 +561,7 @@ impl App {
         let v: &[&[File]] = if of.staged { &[&r.staged] } else { &[&r.torn, &r.files] };
         v.iter().flat_map(|v| v.iter()).filter(|f| many.contains(&*f.path)).cloned().collect()
     }
-    fn ask(&mut self, title: impl Into<String>, about: impl Into<String>, yes: &'static str, bad: bool, always: bool, then: Op) { self.dialog = Some(Dialog::Git { title: title.into(), about: about.into(), yes, bad, always, then }); }
+    fn ask(&mut self, title: impl Into<String>, about: impl Into<String>, yes: &'static str, bad: bool, always: bool, then: Op) { if let Some(at) = self.site() { self.dialog = Some(Dialog::Git { title: title.into(), about: about.into(), yes, bad, always, then, at }); } }
     /// Says what git is still at, if it is.
     fn is_busy(&mut self) -> bool {
         let Some(b) = self.git.busy else { return false };
@@ -569,7 +569,19 @@ impl App {
         true
     }
     /// Has git do something, as the user has said so.
-    pub fn git_do(&mut self, op: Op) { if !self.is_busy() { self.git.act(op).ok(); } }
+    pub fn git_do(&mut self, op: Op) { if !self.is_busy() && let Some(at) = self.site() { self.git_at(at, op); } }
+    /// The repository that's to be seen now, for something that's done there.
+    pub fn site(&mut self) -> Option<Site> {
+        let at = self.git.site().filter(|s| s.dir == std::path::Path::new(&self.place()));
+        if at.is_none() { self.tell(tr("还在读取这里的 Git 仓库，稍等再试")); }
+        at
+    }
+    /// Has it done where the user has said so, and nowhere else.
+    pub fn git_at(&mut self, at: Site, op: Op) {
+        if self.is_busy() { return; }
+        if at.dir != std::path::Path::new(&self.place()) { return self.tell(tr("已经换到别的目录，刚才问的没有做")); }
+        self.git.act(at, op).ok();
+    }
     fn deed(&mut self, v: Vec<File>, d: Deed) {
         if v.is_empty() || self.is_busy() { return; }
         match d {
@@ -690,10 +702,10 @@ impl App {
             },
             Go::Way(y) => self.commit_by(y),
             Go::Unamend => { self.panel.bench.amend = None; self.words.set(""); }
-            Go::Always => { self.keep.takes = true; self.save(); if let Some(Dialog::Git { then, .. }) = self.dialog.take() { self.git_do(then); } }
+            Go::Always => { self.keep.takes = true; self.save(); if let Some(Dialog::Git { then, at, .. }) = self.dialog.take() { self.git_at(at, then); } }
             Go::Ways => if let Some(r) = self.git.repo() { let v = ways(r); self.drop("git-ways", qingqi::window::Side::Below, v); },
             Go::More => if let Some(r) = self.git.repo() { let v = more(r); self.drop("git-more", qingqi::window::Side::Below, v); },
-            Go::Cancel => if !self.git.cancel() && self.git.busy.is_some() { self.tell(tr("现在不能取消，马上就好")); },
+            Go::Cancel => if self.git.busy.is_some() && let Some(s) = self.git.cancel() { self.tell(s); },
             Go::Push | Go::PushAside | Go::Pull | Go::Sync | Go::Fetch | Go::Undo if self.is_busy() => {}
             Go::Push => match self.git.repo().map(|r| (r.pushes().map(|(n, g)| (n, g.clone())), r.upstream.clone(), r.stuck())) {
                 Some((Some((n, g)), up, _)) => {
@@ -724,7 +736,7 @@ impl App {
                 None => self.tell(tr("那个提交还没有载入，往下滚动会继续载入")),
             },
             Go::Copy(s) => { w.copy_text(&s); self.tell(tr("已复制")); }
-            Go::From(id) => { self.name = qingqi::edit::TextEdit::default(); self.dialog = Some(Dialog::BranchAt(id)); }
+            Go::From(id) => { self.name = qingqi::edit::TextEdit::default(); if let Some(at) = self.site() { self.dialog = Some(Dialog::BranchAt(id, at)); } }
             Go::Whole(id) => self.act(Do::See(Of { commit: Some(id), ..Of::default() }), w),
         }
     }
@@ -830,7 +842,7 @@ fn more(r: &Repo) -> Vec<Row> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn file(path: &str, how: How) -> File { File { path: path.into(), was: None, how, fresh: false, lines: None } }
+    fn file(path: &str, how: How) -> File { File { path: path.into(), was: None, how, fresh: false, lines: None, mark: 0 } }
     #[test]
     fn the_page_is_shared() {
         assert_eq!(split(800.0, None), (416.0, 384.0));
