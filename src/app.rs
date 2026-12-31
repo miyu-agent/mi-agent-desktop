@@ -58,7 +58,7 @@ pub enum Focus { Say, Find, /** What a commit is to say. */ Words, /** The files
 #[derive(Clone, PartialEq, Debug)]
 pub enum Do { Nothing, Side, Veil, /** The edge of what's at the left, or at the right. */ Grip(bool), Look, New(Option<String>), Page(Page), /** Looks for a session, and goes to one that was found. */ Hunt, Found(String), Open(String), More(String), Project(String), AddProject, Say, Attach, Model, Send, Stop, Unsay(usize), Unfile(usize), Where, Preset, Usage, Bottom, Jump(u32), Filter(u8), Find, Name, No, Yes, Entry(usize), /** One in the menu beside that. */ Under(usize), Restart, Again, Timer, Unedit, Show(PathBuf), /** Opens it with the program that's for it. */ Outside(PathBuf), PinAll, DeleteAll, PickNone, /** What's looked for in a menu is written there. */ Seek, /** One of the list of what was typed. */ Said(usize), Unpick, /** What's at the right. */ Panel, Tab(Tab), /** What goes on in the background, wherever that's shown. */ Tasks, /** The output of a command. */ Peek(String), /** The conversation of a subagent, or the one it's from. */ Into(String), Halt(String), /** Shows what's below a row of the tree or in a folder of the list, or doesn't any more. */ Limb(String), Whole(String), Take(String), Shut, /** The branches there are. */ Branch, /** Something on the page about the repository. */ Git(crate::changes::Go), /** How one has changed. */ See(Of), AllChanges, Words, WriteWords, Init, /** Shows how a file has changed, or what's in it, and what a turn did, or all of them. */ Flip, /** What was looked at before, and after that. */ Back, Forth, /** A file of those listed. */ Past(usize), /** What all turns of the session did. */ Every, /** Every part of the context as it's sent, from this one on, or from the largest of a sort. */ Raw(usize), RawSort(Sort), /** In that window: another part, only one kind of them, one of the texts of a call, and what's shown to the clipboard. */ RawAt(usize), RawOnly(u8), RawPart(Option<ctx::Of>), RawCopy, /** A command, as if it had been typed. */ Order(&'static str), /** Something in the window for settings. */ Set(crate::settings::Press), /** Something on the browser page. */ Web(crate::webview::Act) }
 #[derive(Clone, PartialEq, Debug)]
-pub enum Dialog { Undo { id: String, turn: i64, turns: usize }, Redo { id: String, key: u32, turns: usize }, Delete(String), DeleteAll(Vec<String>), Rename(String), Costs { id: String, preset: String, text: String }, /** So many sessions are at work where the files will be others. */ Switch(Op, usize, Site), /** Something that git is only to do once it's been said what that means. It may be said to go without asking from then on. */ Git { title: String, about: String, yes: &'static str, bad: bool, always: bool, then: Op, /** Where it was asked about. */ at: Site }, /** A new branch from this commit. */ BranchAt(String, Site), /** What git had to say. */ Said(String), /** So many sessions are at work, or git still is. */ Quit(usize), Picture(PathBuf), /** Commands and keys. */ Help, /** Every part of the context. */ Raw, Settings, /** Sessions are looked for. */ Hunt }
+pub enum Dialog { Undo { id: String, turn: i64, turns: usize }, Redo { id: String, key: u32, turns: usize }, Delete(String), DeleteAll(Vec<String>), Rename(String), Costs { id: String, preset: String, text: String }, /** So many sessions are at work where the files will be others. */ Switch(Op, usize, Site), /** Something that git is only to do once it's been said what that means. It may be said to go without asking from then on. */ Git { title: String, about: String, yes: &'static str, bad: bool, always: bool, then: Op, /** Where it was asked about. */ at: Site }, /** A new branch from this commit. */ BranchAt(String, Site), /** Changes of so many files are to be put aside, and what else there is to say. */ Stash(usize, Option<String>, Site), /** What git had to say. */ Said(String), /** So many sessions are at work, or git still is. */ Quit(usize), Picture(PathBuf), /** Commands and keys. */ Help, /** Every part of the context. */ Raw, Settings, /** Sessions are looked for. */ Hunt }
 /// A message that's written anew: whose it is, and what was in the field before.
 pub struct Edit { id: String, turn: i64, pub key: u32, before: Note }
 /// What left the field, and where its text began, in points. The turn that it has become, which it hasn't yet while there's no session for it.
@@ -787,6 +787,7 @@ impl App {
             Some(Dialog::Switch(op, _, at)) => self.git_at(at, op),
             Some(Dialog::Git { then, at, .. }) => self.git_at(at, then),
             Some(Dialog::BranchAt(id, at)) => { let b = self.name.text.trim().to_owned(); if b.is_empty() { self.dialog = Some(Dialog::BranchAt(id, at)); } else { self.go_to(at, Op::BranchAt(b, id)); } }
+            Some(Dialog::Stash(.., at)) => { let t = self.name.text.trim().to_owned(); self.git_at(at, Op::Stash(t)); }
             Some(Dialog::Said(_)) => {}
             Some(Dialog::Picture(_) | Dialog::Help | Dialog::Raw | Dialog::Settings | Dialog::Hunt) | None => {}
         }
@@ -887,7 +888,7 @@ impl App {
         self.wrote();
     }
     /// The single line that's written in, if it's one.
-    fn line(&mut self) -> Option<&mut TextEdit> { if self.menu.as_ref().is_some_and(|m| m.find.is_some()) { self.menu.as_mut().unwrap().find.as_mut() } else if self.picker.is_some() { self.picker.as_mut().map(|p| &mut p.find) } else if matches!(self.dialog, Some(Dialog::Rename(_) | Dialog::BranchAt(..))) { Some(&mut self.name) } else if self.is_hunting() { Some(&mut self.hunt.find) } else if self.in_sets() { self.sets_line() } else if self.dialog.is_none() && self.focus == Focus::Find && self.page == Page::All { Some(&mut self.find) } else if self.in_web() { self.web.line() } else { None } }
+    fn line(&mut self) -> Option<&mut TextEdit> { if self.menu.as_ref().is_some_and(|m| m.find.is_some()) { self.menu.as_mut().unwrap().find.as_mut() } else if self.picker.is_some() { self.picker.as_mut().map(|p| &mut p.find) } else if matches!(self.dialog, Some(Dialog::Rename(_) | Dialog::BranchAt(..) | Dialog::Stash(..))) { Some(&mut self.name) } else if self.is_hunting() { Some(&mut self.hunt.find) } else if self.in_sets() { self.sets_line() } else if self.dialog.is_none() && self.focus == Focus::Find && self.page == Page::All { Some(&mut self.find) } else if self.in_web() { self.web.line() } else { None } }
     fn has_field(&self) -> bool { self.page == Page::Talk && matches!(self.shows(), Shows::Home | Shows::Talk) && self.dialog.is_none() && self.picker.is_none() }
     /// Text has changed. A command that's begun is completed from a menu.
     fn wrote(&mut self) {
@@ -946,6 +947,7 @@ impl App {
     }
     fn renew_menu(&mut self) {
         if let Some(v) = self.menu.as_ref().and_then(|m| self.sets_menu(m)) { if let Some(m) = &mut self.menu { self.repop |= m.renew(v, None); } return; }
+        if let Some(v) = self.menu.as_ref().and_then(|m| match &m.from { menu::From::Button(k) => self.more_of(k, m.find.as_ref().map_or("", |f| &f.text)), _ => None }) { if v.is_empty() { self.menu = None; } else if let Some(m) = &mut self.menu { self.repop |= m.renew(v, None); } return; }
         if let Some(m) = self.menu.as_mut().filter(|m| m.from == menu::From::Button("branch".into())) {
             let waits = m.rows.len() == 1 && self.git.found.is_some() && m.find.as_ref().is_none_or(|f| f.text.is_empty());
             let new = m.renew(menu::branches(&self.git, m.find.as_ref().map_or("", |f| &f.text)), None);
@@ -1003,7 +1005,7 @@ impl App {
             match k { Key::Escape => { self.dialog = None; return; }
                 // That has to be meant.
                 Key::Enter if matches!(d, Dialog::Git { then: Op::Push(g), .. } if g.astray) => return,
-                Key::Enter if !matches!(d, Dialog::Rename(_) | Dialog::BranchAt(..)) || self.name.preedit.is_empty() => return self.yes(w), _ => {} }
+                Key::Enter if !matches!(d, Dialog::Rename(_) | Dialog::BranchAt(..) | Dialog::Stash(..)) || self.name.preedit.is_empty() => return self.yes(w), _ => {} }
         } else {
             if self.in_git() && self.git_key(&k, m, w) || self.in_tree() && self.tree_key(&k, m, w) || self.in_shelf() && self.shelf_key(&k, m, w) { return; }
             match (&k, m.ctrl) {
@@ -1376,12 +1378,14 @@ impl App {
     fn go_from(&mut self, op: Op) { if let Some(at) = self.site() { self.go_to(at, op); } }
     fn go_to(&mut self, at: Site, op: Op) {
         let Some(root) = at.seen.as_ref().map(|r| r.root.clone()) else { return };
-        let n = self.desk.sessions.iter().filter(|s| (s.busy.is_some() || s.jobs > 0) && s.agent.is_none() && std::path::Path::new(&s.dir).starts_with(&root)).count();
+        let n = self.busy_in(&root);
         if n > 0 { self.dialog = Some(Dialog::Switch(op, n, at)); } else { self.git_at(at, op); }
     }
+    /// So many sessions are at work in there.
+    pub fn busy_in(&self, root: &std::path::Path) -> usize { self.desk.sessions.iter().filter(|s| (s.busy.is_some() || s.jobs > 0) && s.agent.is_none() && std::path::Path::new(&s.dir).starts_with(root)).count() }
     /// What was asked about the repository that was looked at before isn't asked about another one.
     fn stay(&mut self) {
-        if let Some(Dialog::Git { at, .. } | Dialog::Switch(.., at) | Dialog::BranchAt(_, at)) = &self.dialog && at.dir != std::path::Path::new(&self.place()) { self.dialog = None; self.tell(tr("已经换到别的目录，刚才问的没有做")); }
+        if let Some(Dialog::Git { at, .. } | Dialog::Switch(.., at) | Dialog::BranchAt(_, at) | Dialog::Stash(.., at)) = &self.dialog && at.dir != std::path::Path::new(&self.place()) { self.dialog = None; self.tell(tr("已经换到别的目录，刚才问的没有做")); }
     }
     /// How wide a page is.
     fn page_wide(&self) -> f32 { self.size.0 - if !self.is_slim() && self.keep.side { self.wide() } else { 0.0 } }

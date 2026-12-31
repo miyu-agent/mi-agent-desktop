@@ -108,7 +108,7 @@ pub fn get(go: Go, with: &str) -> Came {
             let (n, about, s) = (tr!("{} 个文件的改动", v.len()), stands(of, from), crate::git::told(root, &v, of, true));
             with_lines(here(go, n, about, None, Some(if s.is_empty() { tr("无改动文件。\n").into() } else { s })), sum(&mut v.iter()))
         }
-        Go::Changes(r) => { let (n, s) = (r.staged.len() + r.torn.len() + r.files.len(), crate::git::all(r)); let lines = sum(&mut r.staged.iter().chain(&r.torn).chain(&r.files)); with_lines(here(go, tr!("{} 个文件的改动", n), tr("未提交的改动").into(), None, Some(s)), lines) }
+        Go::Changes(r) => { let (n, s) = (r.staged.len() + r.files.len(), crate::git::all(r)); let lines = sum(&mut r.staged.iter().chain(&r.files)); with_lines(here(go, tr!("{} 个文件的改动", n), tr("未提交的改动").into(), None, Some(s)), lines) }
         Go::Output(_) => Came::None(PathBuf::new()),
     }
 }

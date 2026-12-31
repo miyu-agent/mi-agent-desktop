@@ -89,8 +89,20 @@ pub fn branches(g: &Git, find: &str) -> Vec<Row> {
     let far: Vec<Row> = r.far.iter().filter(has).map(|b| tick(b, false, Cmd::Switch(b.clone()))).collect();
     if !far.is_empty() { v.push(Row::Head(tr("仅在远程仓库").into())); v.extend(far); }
     if !f.is_empty() && !r.branches.iter().any(|b| b == f) { if !v.is_empty() { v.push(Row::Line); } v.push(entry(tr!("新建分支 {}", f), Sign::Plus, Cmd::NewBranch(f.into()))); }
-    let n = r.staged.len() + r.torn.len() + r.files.len();
+    let n = r.staged.len() + r.files.len();
     if f.is_empty() && n > 0 { if !v.is_empty() { v.push(Row::Line); } v.push(with(entry(tr("未提交的改动"), Sign::Diff, Cmd::Changes), |e| e.key = tr!("{} 个文件", n))); }
+    v
+}
+/// The branches that the one here could come after.
+pub fn onto(g: &Git, find: &str) -> Vec<Row> {
+    let Some(r) = g.repo() else { return vec![Row::Head(tr("正在读取").into())] };
+    let f = find.trim().to_lowercase();
+    let has = |b: &&String| f.is_empty() || b.to_lowercase().contains(&f);
+    let row = |b: &String| entry(b, Sign::Branch, Cmd::Do(Do::Git(crate::changes::Go::Rebase(b.clone()))));
+    let mut v: Vec<Row> = r.branches.iter().filter(|b| **b != r.branch).filter(has).map(row).collect();
+    let far: Vec<Row> = r.upstream.iter().chain(r.far.iter().filter(|b| Some(*b) != r.upstream.as_ref())).filter(has).map(row).collect();
+    if !far.is_empty() { v.push(Row::Head(tr("远程仓库里").into())); v.extend(far); }
+    if v.is_empty() { v.push(Row::Head(tr("没有匹配的分支").into())); }
     v
 }
 pub fn usage(s: &Session) -> Vec<Row> {
@@ -294,7 +306,7 @@ impl Menu {
         let say = |s: &str, size: f32, c: Color| text(s, size, c).cut(Cut::End);
         let mut e = col().key(if self.from == From::Words { SLASH } else { "menu" }).radius(l.r16).fill(t.menu).border(t.edge).shadow(t.lift(28.0)).on_press(Do::Nothing);
         if let Some(f) = &self.find {
-            e = e.child(row().h(head).w_full().px(EDGE).pt(EDGE).child(row().w_full().h(l.h36).radius(l.r10).fill(t.used).px(10.0).gap(8.0).center_y().key("menu-seek").on_press(Do::Seek).child(pic(Sign::Find, 14.0, t.dim)).child(el::field(f, if self.from == From::Button("branch".into()) { tr("搜索或新建分支") } else if self.plain { tr("搜索") } else { tr("搜索模型") }, l.t3, t.ink, t.faint, t.select).key("menu-find").w_full())));
+            e = e.child(row().h(head).w_full().px(EDGE).pt(EDGE).child(row().w_full().h(l.h36).radius(l.r10).fill(t.used).px(10.0).gap(8.0).center_y().key("menu-seek").on_press(Do::Seek).child(pic(Sign::Find, 14.0, t.dim)).child(el::field(f, if self.from == From::Button("branch".into()) { tr("搜索或新建分支") } else if self.from == From::Button("git-onto".into()) { tr("搜索分支") } else if self.plain { tr("搜索") } else { tr("搜索模型") }, l.t3, t.ink, t.faint, t.select).key("menu-find").w_full())));
         }
         let over = self.scroll.most() > 0.5;
         // One in the window itself may be on a surface of its own, where nothing gets at it any more once it's drawn: so its rows know by themselves how near to an end they are.
