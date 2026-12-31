@@ -54,7 +54,8 @@ impl Store {
             _ => { c.env("GIT_DIR", self.at.join("repo")); }
         }
         if let Some(i) = index { c.env("GIT_INDEX_FILE", i); }
-        // Nothing the repository names is run, and large files that are kept elsewhere stay there.
+        // Nothing the repository names is run, and large files that are kept elsewhere stay there. Whatever has to do with an index may read the files.
+        if index.is_some() { crate::git::still(&mut c, &self.root); }
         c.args(["-c", "core.quotepath=off", "-c", "color.ui=false", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.untrackedCache=false", "-c", "core.splitIndex=false", "-c", "filter.lfs.process=", "-c", "filter.lfs.clean=cat", "-c", "filter.lfs.required=false", "-c", "core.safecrlf=false"]).args(args);
         done(c, input).map(|o| o.0)
     }

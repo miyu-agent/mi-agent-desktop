@@ -89,7 +89,7 @@ pub struct App {
     /** Something in the frame turns, and a picture comes. */ pub turns: Cell<bool>, pub comes: Cell<bool>,
     /** The folder that's worked in, and which branch that's on. */ pub head: (String, Option<Head>), /** That's being read, and whether it's to be read again after that. */ heeds: Option<bool>, /** The session it was read for last. */ head_of: Option<String>,
     /** What was typed before: the list of it, and what the arrows bring back. */ pub picker: Option<Picker>, recall: Option<Recall>, /** This turn is to be gone to once it's there. */ seeks: Option<(String, i64)>, /** This session is to be saved as a document once all of it is there. */ exports: Option<String>, /** What the clipboard is to get, and whether the window is to close. */ clip: Option<Formats>, quits: bool, /** The window for settings is to open. */ opens_sets: bool, pub help: Scroll,
-    /** What's known of the repository that's worked in. */ pub git: Git, /** Looks for sessions. */ pub hunt: hunt::Hunt, /** What the next commit is to say, and what was begun for other folders. */ pub words: Area, begun_words: HashMap<String, String>, words_of: String, /** What was chosen with the keys on a page. */ pub at_row: Option<String>, /** What was in the field as it was cleared, the last first, and what was put aside. */ cleared: Vec<String>, aside: Option<Note>,
+    /** What's known of the repository that's worked in. */ pub git: Git, /** Looks for sessions. */ pub hunt: hunt::Hunt, /** What the next commit is to say, and what was begun for other folders. */ pub words: Area, pub begun_words: HashMap<String, crate::changes::Begun>, pub words_of: String, /** Something was done where the repository is, so it has to be looked at by then. */ stale: Option<Instant>, /** What was chosen with the keys on a page. */ pub at_row: Option<String>, /** What was in the field as it was cleared, the last first, and what was put aside. */ cleared: Vec<String>, aside: Option<Note>,
     /** What was there as the turns began that go on, by session. */ watch: HashMap<String, (u32, turns::Start)>, /** So often something was asked for at the right: only the last one counts. And whether the list there may be another by now, with what it's being read for. */ asks: u32, made: usize, listing: Option<(String, usize)>,
     /** What's in the context, as long as that's looked at: which of it is unfolded, and what it was asked for. */ pub ctx: Option<Context>, pub ctx_open: Option<Sort>, pub ctx_all: bool, /** The window for settings, as long as it's open. */ pub sets: Option<Box<Settings>>, ctx_key: Option<(String, u64, usize, bool)>, pub raw: Raw,
     /** What the portal knows our window by. */ handle: String,
@@ -103,6 +103,8 @@ enum Kind { Text, Uris, Picture }
 const RUNS: &str = zh!("这个文件能运行，所以只打开了它所在的目录");
 /// So long something is waited for before that's shown.
 const LATE: Duration = Duration::from_millis(300);
+/// So long after something was done it's looked at what has become of files.
+const SOON: Duration = Duration::from_millis(300);
 /// How long LiteMiyu has to have worked to be started again by itself.
 const STEADY: Duration = Duration::from_secs(10);
 /// How long the sidebar takes, in seconds.
@@ -142,7 +144,7 @@ impl App {
             flow: Flow::default(), list: Scroll::default(), pages: Scroll::default(), hot: String::new(), picked: vec![], anchor: None, menu: None, menus: 0, dialog: None, toast: None, dropping: false,
             first: None, preset: String::new(), since: Instant::now(), begun: Instant::now(), escape: None, panel: Panel::new(keep.panel), in_leaf: false, mid: qingqi::el::el(), mid_marks: Marks::default(), base: qingqi::el::el(), over: qingqi::el::el(), shown: None, popped: None, repop: false, hint: Hint::default(), mouse: None, held: None, queue: vec![], drawn: Instant::now(), size: (0.0, 0.0), focused: true, reads: HashMap::new(), adds: vec![], sends: false, listed: Instant::now(),
             opens: HashMap::new(), drawer: Bend::new(0.0, 0.26), dialog_in: Bend::new(0.0, 0.14), rail_in: Bend::new(0.0, 0.16), stops: Bend::new(0.0, 0.18), sends_now: Bend::new(0.0, 0.14), marks: Default::default(), lands: None, leaves: None, edit: None, menu_at: Instant::now(),
-            head: Default::default(), heeds: None, head_of: None, turns: Cell::new(false), comes: Cell::new(false), picker: None, recall: None, seeks: None, exports: None, clip: None, quits: false, opens_sets: false, git: Git::new(start.then(|| waker.clone())), hunt: hunt::Hunt::new(start.then(|| waker.clone())), words: Area::default(), begun_words: HashMap::new(), words_of: String::new(), at_row: None, cleared: vec![], aside: None, watch: HashMap::new(), asks: 0, made: 0, listing: None, ctx: None, ctx_open: None, ctx_all: false, sets: None, ctx_key: None, raw: Raw::default(), handle: String::new(), help: Scroll::default(), saved: keep.clone(), cost: Duration::ZERO, waker, to, from, saves: start, left,
+            head: Default::default(), heeds: None, head_of: None, turns: Cell::new(false), comes: Cell::new(false), picker: None, recall: None, seeks: None, exports: None, clip: None, quits: false, opens_sets: false, git: Git::new(start.then(|| waker.clone())), hunt: hunt::Hunt::new(start.then(|| waker.clone())), words: Area::default(), begun_words: HashMap::new(), words_of: String::new(), stale: None, at_row: None, cleared: vec![], aside: None, watch: HashMap::new(), asks: 0, made: 0, listing: None, ctx: None, ctx_open: None, ctx_all: false, sets: None, ctx_key: None, raw: Raw::default(), handle: String::new(), help: Scroll::default(), saved: keep.clone(), cost: Duration::ZERO, waker, to, from, saves: start, left,
         };
         s.git.wide = s.keep.every;
         s.motion_set(); s.measured(1.0);
@@ -214,7 +216,9 @@ impl App {
     fn stow(&mut self) {
         self.sends = false;
         self.unedit();
-        (self.picker, self.recall, self.seeks) = (None, None, None);
+        (self.picker, self.recall) = (None, None);
+        // Where one is on the way to, there's still something to be gone to.
+        self.seeks = self.seeks.take().filter(|s| self.desk.next.as_ref() == Some(&s.0));
         let n = Note { text: self.area.edit.text.clone(), files: std::mem::take(&mut self.files) };
         match self.desk.current_mut() { Some(s) if !s.fresh => s.draft = n, _ => self.home = n }
         self.area.set("");
@@ -337,9 +341,11 @@ impl App {
     }
     /// Goes to the turn that was chosen, and saves what's to be saved, once enough is loaded.
     fn reach(&mut self) {
-        let Some(s) = self.desk.current() else { (self.seeks, self.exports) = (None, None); return };
+        // Another session is on its way, or it's there and is being told of. Then it's gone to later.
+        let waits = self.seeks.as_ref().is_some_and(|s| self.desk.next.as_ref() == Some(&s.0) || self.desk.now.as_ref() == Some(&s.0) && self.desk.down.is_none() && self.desk.get(&s.0).is_some_and(|s| matches!(s.stage, Stage::Shut | Stage::Opens)));
+        let Some(s) = self.desk.current() else { self.exports = None; if !waits { self.seeks = None; } return };
         let (id, more, loads) = (s.id.clone(), s.more, s.loads);
-        if let Some((of, turn)) = &self.seeks {
+        if !waits && let Some((of, turn)) = &self.seeks {
             let key = s.turns.iter().find(|t| t.id == Some(*turn)).map(|t| t.key);
             if *of != id || key.is_some() || !more { if let Some(k) = key { self.flow.go(k); } self.seeks = None; } else if !loads { self.desk.earlier(&id); }
         }
@@ -469,6 +475,7 @@ impl App {
             match n {
                 News::Tell(t) => self.tell(t),
                 News::Config(n, r) => self.sets_came(n, r),
+                News::Did(id) => self.stirred(&id),
                 News::Ended(id) if { self.announce(&id); false } => {}
                 News::Ended(id) if now(self, &id) && { self.heads(true); false } => {}
                 News::Ended(id) => if !(now(self, &id) && self.page == Page::Talk && self.focused) && !self.keep.unread.contains(&id) && !now(self, &id) { self.keep.unread.push(id); self.save(); },
@@ -631,9 +638,9 @@ impl App {
             Do::Words => self.focus = Focus::Words,
             Do::WriteWords => {
                 let model = self.desk.root().map_or(String::new(), |s| s.model.now.clone());
-                self.git.act(Op::Words { agent: self.set.agent.clone(), model });
+                self.git_do(Op::Words { agent: self.set.agent.clone(), model });
             }
-            Do::Init => self.git.act(Op::Init),
+            Do::Init => self.git_do(Op::Init),
             Do::Branch => {
                 let d = self.place();
                 self.git.look(&d);
@@ -681,7 +688,7 @@ impl App {
             Some(Dialog::Rename(id)) => { let t = self.name.text.trim().to_owned(); self.desk.rename(&id, &t); }
             Some(Dialog::Costs { id, preset, .. }) => self.desk.preset(&id, &preset, true),
             Some(Dialog::Quit(_)) => w.close(),
-            Some(Dialog::Switch(op, _)) => self.git.act(op),
+            Some(Dialog::Switch(op, _)) => self.git_do(op),
             Some(Dialog::Git { then, .. }) => self.git_do(then),
             Some(Dialog::BranchAt(id)) => { let b = self.name.text.trim().to_owned(); if b.is_empty() { self.dialog = Some(Dialog::BranchAt(id)); } else { self.go_to(Op::BranchAt(b, id)); } }
             Some(Dialog::Said(_)) => {}
@@ -867,7 +874,10 @@ impl App {
             return;
         }
         if let Some(d) = &self.dialog {
-            match k { Key::Escape => { self.dialog = None; return; } Key::Enter if !matches!(d, Dialog::Rename(_) | Dialog::BranchAt(_)) || self.name.preedit.is_empty() => return self.yes(w), _ => {} }
+            match k { Key::Escape => { self.dialog = None; return; }
+                // That has to be meant.
+                Key::Enter if matches!(d, Dialog::Git { then: Op::Push(g), .. } if g.astray) => return,
+                Key::Enter if !matches!(d, Dialog::Rename(_) | Dialog::BranchAt(_)) || self.name.preedit.is_empty() => return self.yes(w), _ => {} }
         } else {
             if self.in_git() && self.git_key(&k, m, w) || self.in_tree() && self.tree_key(&k, m, w) { return; }
             match (&k, m.ctrl) {
@@ -1205,14 +1215,7 @@ impl App {
     fn look_git(&mut self) {
         if !self.has_git() || !self.saves { return; }
         let d = self.place();
-        if self.words_of != d {
-            let was = std::mem::replace(&mut self.words_of, d.clone());
-            let t = std::mem::take(&mut self.words.edit.text);
-            if !t.trim().is_empty() { self.begun_words.insert(was, t); }
-            let t = self.begun_words.remove(&d).unwrap_or_default();
-            self.words.set(&t);
-            self.panel.bench.anew();
-        }
+        self.words_for(&d);
         self.git.look(&d);
     }
     /// What a commit is to say is being written.
@@ -1221,7 +1224,7 @@ impl App {
     fn go_to(&mut self, op: Op) {
         let Some(root) = self.git.repo().map(|r| r.root.clone()) else { return };
         let n = self.desk.sessions.iter().filter(|s| (s.busy.is_some() || s.jobs > 0) && s.agent.is_none() && std::path::Path::new(&s.dir).starts_with(&root)).count();
-        if n > 0 { self.dialog = Some(Dialog::Switch(op, n)); } else { self.git.act(op); }
+        if n > 0 { self.dialog = Some(Dialog::Switch(op, n)); } else { self.git_do(op); }
     }
     /// How wide a page is.
     fn page_wide(&self) -> f32 { self.size.0 - if !self.is_slim() && self.keep.side { self.wide() } else { 0.0 } }
@@ -1257,6 +1260,7 @@ impl App {
             Key::Tab if all => { self.filter = (self.filter + if m.shift { 3 } else { 1 }) % 4; self.at_row = None; self.pages.to(0.0); }
             Key::Enter => {
                 // With something looked for, the first is as good as chosen.
+                if self.at_row.is_none() && find && self.hunt_waits(self.order(true).first().cloned()) { return true; }
                 let id = self.at_row.clone().or_else(|| find.then(|| self.order(true).into_iter().next()).flatten());
                 if let Some(id) = id { self.act(if all { Do::Open(id) } else { Do::Project(id) }, w); }
             }
@@ -1274,8 +1278,16 @@ impl App {
     }
     /// The folder that's worked in, or would be.
     pub fn place(&self) -> String { match self.desk.current().filter(|_| !self.is_home()) { Some(s) => s.dir.clone(), None => self.at_home().0 } }
+    /// Files may be others now where this session works. If that's in the repository that's to be seen, it's looked at again in a moment, together with what's done until then.
+    fn stirred(&mut self, id: &str) {
+        if self.stale.is_some() || !self.has_git() { return; }
+        let Some(dir) = self.desk.get(id).map(|s| std::path::Path::new(&s.dir)) else { return };
+        let near = self.git.repo().map_or_else(|| dir == std::path::Path::new(&self.place()), |r| dir.starts_with(&r.root) || r.root.starts_with(dir));
+        // Where looking takes long, it's done less often.
+        if near { self.stale = Some(Instant::now() + SOON.max(self.git.took * 3).min(Duration::from_secs(5))); }
+    }
     /// Has its branch read, if that's another folder than before or something may have changed there.
-    fn heads(&mut self, anew: bool) {
+    pub fn heads(&mut self, anew: bool) {
         if !self.saves { return; }
         let d = self.place();
         let anew = anew || self.head_of != self.desk.now;
@@ -1526,14 +1538,7 @@ impl App {
         any |= self.hunt_take();
         let (looked, did) = self.git.take();
         if looked { any = true; self.files_came(); self.renew_menu(); }
-        for d in did { match d {
-            git::Did::Said(s) => self.tell(s),
-            // A line is gone too soon for what takes long to read.
-            git::Did::Bad(s) => if s.contains('\n') || s.chars().count() > 60 { self.menu = None; self.dialog = Some(Dialog::Said(s.lines().take(12).collect::<Vec<_>>().join("\n"))); } else { self.tell(s); },
-            git::Did::Moved => self.heads(true),
-            git::Did::Committed => { self.committed(); self.heads(true); }
-            git::Did::Words(s) => self.worded(&s),
-        } }
+        for (of, d) in did { self.git_did(&of.to_string_lossy(), d); }
         self.survey();
         self.heads(false);
         let there = self.pics.paths.take();
@@ -1684,6 +1689,7 @@ impl Program for App {
         self.find.focused = self.focus == Focus::Find && self.dialog.is_none() && self.focused;
 
         if self.focus == Focus::Git && !self.in_git() && self.dialog.is_none() { self.focus = Focus::Say; }
+        if self.stale.is_some_and(|t| t <= Instant::now()) { self.stale = None; self.heads(true); }
         self.bench_ready(p, letters);
         let mut glides = self.panel.scroll.glide() | self.panel.bench.files.glide() | self.panel.bench.log.glide() | self.list.glide() | self.pages.glide() | self.area.scroll.glide();
         self.survey();
@@ -1805,6 +1811,7 @@ impl Program for App {
 
         if self.turns.get() && qingqi::design::motion() { sooner(turning(self.born).1); }
         if let Some((_, end)) = &self.toast { sooner(end.saturating_duration_since(Instant::now())); }
+        if let Some(t) = self.stale { sooner(t.saturating_duration_since(Instant::now())); }
         if (self.desk.next.is_some() || matches!(self.shows(), Shows::Waits)) && !self.late() { sooner(LATE.saturating_sub(self.since.elapsed())); }
         if self.flow.is_pulling() && let Some((x, y)) = self.mouse { self.queue.push(In::Drag(x, y)); sooner(Duration::from_millis(16)); }
         if !self.queue.is_empty() || self.slide.moving() || moves { sooner(Duration::ZERO); }

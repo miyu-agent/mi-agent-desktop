@@ -13,7 +13,7 @@ use qingqi::scroll::Scroll;
 use qingqi::window::Window;
 
 use crate::app::{App, Dialog, Do, Focus};
-use crate::git::{Commit, File, Found, Git, How, Of, Op, Ref, RefKind, Repo, Then};
+use crate::git::{self, Commit, Did, File, Found, Git, How, Of, Op, Ref, RefKind, Repo, Then, shown};
 use crate::graph;
 use crate::lanes::{self, Dot, LANE};
 use crate::look::{a, mix};
@@ -53,7 +53,7 @@ pub enum Way { Commit, Amend, Push, Sync }
 pub enum Go {
     Fold(Group), All(Group, Deed), /** This one, or all that are chosen if it's one of them. */ One(Of, Deed), Open(Of),
     /** The large button, whatever it does now, and the menu beside it. */ Next, Ways, Way(Way), /** The last commit isn't changed after all. */ Unamend, /** From now on without asking. */ Always,
-    More, Push, Pull, Sync, Fetch, Undo,
+    More, Push, /** To the branch that it follows, though that's called something else. */ PushAside, Pull, Sync, Fetch, Undo, /** What takes long is to stop. */ Cancel,
     /** Every branch, or only the one that's checked out. */ Every(bool), /** Folds the history, or has it take all of the page. */ Low, Tall, Split,
     Unfold(String), /** Goes to a commit. */ To(String), Copy(String), /** A new branch from there. */ From(String), /** All that it changed. */ Whole(String),
 }
@@ -64,7 +64,7 @@ fn next(r: &Repo, amend: bool) -> Next {
     if !r.torn.is_empty() { return Next::Settle(r.torn.len()); }
     if amend { return Next::Amend; }
     if !r.staged.is_empty() || !r.files.is_empty() || r.midst == Some(zh!("合并")) { return Next::Commit(r.staged.len()); }
-    match (r.pushes(), r.behind) { (Some((_, _, true)), _) => Next::Publish, (Some((n, ..)), 0) => Next::Push(n), (Some((n, ..)), b) => Next::Sync(b, n), (None, b) if b > 0 => Next::Pull(b), _ => Next::Nothing }
+    match (r.pushes(), r.behind) { (Some((_, g)), _) if g.is_new() => Next::Publish, (Some((n, _)), 0) => Next::Push(n), (Some((n, _)), b) => Next::Sync(b, n), (None, b) if b > 0 => Next::Pull(b), _ => Next::Nothing }
 }
 
 /// What this page has of its own.
@@ -72,11 +72,17 @@ fn next(r: &Repo, amend: bool) -> Next {
 pub struct Bench {
     pub files: Scroll, pub log: Scroll, /** Groups that are folded. */ shut: Vec<Group>,
     /** Files that are chosen, where a range begins, the one the keys are at, and which one of its group that is. */ pub picked: Vec<Of>, from: Option<Of>, at: Option<Of>, near: (Option<Group>, usize),
-    /** The last commit is to be replaced. */ pub amend: bool, /** The message that a commit was asked for with, and whether one that comes back is to leave alone what's written. */ sent: String, keeps: bool,
+    /** The last commit is to be replaced, which is this one. */ pub amend: Option<Amend>,
     /** What all of this is of, see `Git::age`, and which log. */ age: u32, of: u64, rows: Vec<graph::Row>, lanes: usize, /** Commits that are open, by where they are. */ opens: Vec<(usize, String)>,
     /** How high what's said about them is, and whether that has the title in it. It depends on how wide it is. */ tall: HashMap<String, (f32, bool)>, tall_of: (u32, u32),
     /** How high the message is. */ words: f32, /** What it was before the history was folded or took everything. */ was: Option<u16>, /** Since when git is at work. */ since: Option<Instant>,
 }
+/// A commit that's to be replaced, and what it says.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Amend { id: String, said: String }
+/// What was begun for a folder that isn't looked at now.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Begun { text: String, amend: Option<Amend> }
 impl Bench { /** What can be known again goes. */ pub fn rest(&mut self) { (self.rows, self.opens, self.tall, self.of) = (vec![], vec![], HashMap::new(), 0); self.age = u32::MAX; }
     /** Something of another folder is shown now. */ pub fn anew(&mut self) { *self = Bench { shut: std::mem::take(&mut self.shut), was: self.was, ..Bench::default() }; } }
 
@@ -191,7 +197,7 @@ impl App {
         let mut e = row().w_full().h(TOP).pl(8.0).pr(8.0).gap(1.0).center_y()
             .child(row().grow(1.0).child(row().key("git-branch").label(tr("分支")).hint(tr!("{}，点击切换分支", name)).h(28.0).px(7.0).gap(6.0).radius(l.r6 + 2.0).center_y().hover(t.over).on_press(Do::Branch).child(self.sign(Sign::Branch, 14.0, t.dim)).child(text(name, l.t3, t.ink).cut(Cut::Middle)).child(self.sign(Sign::Down, 12.0, t.faint))));
         if !r.remotes.is_empty() { e = e.child(b(Sign::Again, String::new(), "git-fetch", tr("获取远程的提交，不改动这里的文件").into(), Go::Fetch)); }
-        match (r.pushes(), r.behind) {
+        match (r.pushes().map(|(n, g)| (n, g.said(), g.is_new())), r.behind) {
             (Some((n, to, false)), b0) if b0 > 0 => e = e.child(b(Sign::Sync, format!("{b0}↓ {n}↑"), "git-sync", tr!("同步：拉取 {} 个提交，再把 {} 个推送到 {}", b0, n, to), Go::Sync)),
             (Some((n, to, new)), _) => e = e.child(b(Sign::Send, if n > 0 { n.to_string() } else { String::new() }, "git-push", if new { tr!("发布分支到 {}", to) } else { tr!("推送 {} 个提交到 {}", n, to) }, Go::Push)),
             (None, n) if n > 0 => e = e.child(b(Sign::End, n.to_string(), "git-pull", tr!("拉取 {} 个提交", n), Go::Pull)),
@@ -226,7 +232,7 @@ impl App {
     /// The large button, with what else it could be beside it.
     fn big(&self, r: &Repo, busy: Option<&'static str>) -> El {
         let (l, t, b) = (&self.look, &self.tone, &self.panel.bench);
-        let n = next(r, b.amend);
+        let n = next(r, b.amend.is_some());
         let written = !self.words.edit.text.trim().is_empty() || r.midst == Some(zh!("合并"));
         let (word, sign, on) = match n {
             Next::Commit(0) => (tr("提交").into(), Sign::Tick, written), Next::Commit(n) => (tr!("提交 {} 个文件", n), Sign::Tick, written), Next::Amend => (tr("修补上次提交").into(), Sign::Tick, true),
@@ -242,7 +248,8 @@ impl App {
         let go = if let Some(b) = busy { go.child(self.spin(14.0)).child(self.t(b, t.dim)) } else { go.child(self.sign(sign, 15.0, ink)).child(self.t(word, ink)) };
         let go = if off { go } else { go.on_press(Do::Git(Go::Next)) };
         let e = e.child(go);
-        if b.amend { return e.child(row().key("git-unamend").label(tr("不修补了")).hint(tr("不修补了，写新的提交")).size(34.0, l.h34).center().radius(l.r10).hover(over).on_press(Do::Git(Go::Unamend)).child(self.sign(Sign::Close, 13.0, ink))); }
+        if busy.is_some() && self.git.waits { return e.child(row().key("git-cancel").label(tr("取消")).hint(tr("取消")).size(34.0, l.h34).center().radius(l.r10).hover(over).on_press(Do::Git(Go::Cancel)).child(self.sign(Sign::Close, 13.0, t.dim))); }
+        if b.amend.is_some() { return e.child(row().key("git-unamend").label(tr("不修补了")).hint(tr("不修补了，写新的提交")).size(34.0, l.h34).center().radius(l.r10).hover(over).on_press(Do::Git(Go::Unamend)).child(self.sign(Sign::Close, 13.0, ink))); }
         e.child(row().h_full().center_y().child(el::el().size(1.0, 18.0).fill(a(ink, 0.2)))).child(row().key("git-ways").label(tr("其他提交方式")).hint(tr("其他提交方式")).size(33.0, l.h34).center().radius(l.r10).fill(if self.is_open("git-ways") { over } else { [0; 4] }).hover(over).on_press(Do::Git(Go::Ways)).child(self.sign(Sign::Down, 13.0, ink)))
     }
     fn head_of(&self, g: Group, n: usize) -> El {
@@ -264,14 +271,15 @@ impl App {
         let (key, open, drop, put) = (format!("f{k}-{}", f.path), format!("fo{k}-{}", f.path), format!("fd{k}-{}", f.path), format!("fp{k}-{}", f.path));
         let of = Of { commit: None, staged: g == Group::Staged, path: f.path.clone() };
         let hot = [&key, &open, &drop, &put].iter().any(|k| **k == self.hot);
-        let (n, d) = apart(&f.path);
+        let path = shown(&f.path);
+        let (n, d) = apart(&path);
         let lit = b.picked.contains(&of);
         let (full, d) = (d, self.folder(n, d, w - 140.0));
         let at = b.at.as_ref() == Some(&of) && self.focus == Focus::Git;
         let mut e = row().key(&*key).label(n).w_full().h(FILE).pl(20.0).pr(8.0).gap(7.0).radius(l.r6 + 2.0).center_y().fill(if lit { a(t.ink, 0.13) } else if hot && self.hot != key { t.over } else { [0; 4] }).hover(if lit { [0; 4] } else { t.over }).on_press(Do::See(of.clone()))
             .child(self.logo(&f.path, 16.0)).child(row().grow(1.0).gap(7.0).center_y().child(text(n, l.t3, if f.how == How::Gone { t.dim } else { t.ink }).cut(Cut::Middle)).children((!d.is_empty()).then(|| text(d, l.t4, t.faint).cut(Cut::Path))));
         // Where it is can still be found out then.
-        if d.len() < full.len() { e = e.hint(f.path.clone()); }
+        if d.len() < full.len() { e = e.hint(path.clone().into_owned()); }
         if at && !lit { e = e.border(a(t.ink, 0.3)); }
         if hot && self.git.busy.is_none() {
             let mut v = vec![];
@@ -386,7 +394,8 @@ impl App {
             let from = (((past - high - 12.0) / LEAF).max(0.0) as usize).min(v.len());
             let to = (from + (h / LEAF) as usize + 2).min(v.len());
             e = e.child(el::el().h(from as f32 * LEAF)).children(v[from..to].iter().map(|f| {
-                let (n, d) = apart(&f.path);
+                let path = shown(&f.path);
+                let (n, d) = apart(&path);
                 let d = self.folder(n, d, w - self.inset(w) - 145.0);
                 row().key(format!("cf-{}-{}", c.id, f.path)).label(n).w_full().h(LEAF).px(4.0).gap(7.0).radius(l.r6).center_y().hover(t.over).on_press(Do::See(Of { commit: Some(c.id.clone()), staged: false, path: f.path.clone() }))
                     .child(self.logo(&f.path, 15.0)).child(row().grow(1.0).gap(7.0).center_y().child(text(n, l.t3, t.ink).cut(Cut::Middle)).children((!d.is_empty()).then(|| text(d, l.t4, t.faint).cut(Cut::Path)))).children(self.count_of(f.lines)).child(self.letter(f))
@@ -403,6 +412,7 @@ impl App {
         if !self.has_git() { return; }
         if self.panel.bench.age != self.git.age { self.renewed(); }
         let (w, k) = (self.panel_wide(), self.k);
+        self.amend_ends();
         let b = &mut self.panel.bench;
         if self.git.busy.is_none() { b.since = None; } else if b.since.is_none() { b.since = Some(Instant::now()); }
         b.words = self.words.fit(p, k, (w - 24.0 - BESIDE.0 - BESIDE.1).max(20.0), letters).clamp(letters.line, letters.line * LINES);
@@ -439,8 +449,29 @@ impl App {
             b.at = b.near.0.filter(|g| !b.shut.contains(g)).and_then(|g| { let v = group(r, g); let f = v.get(b.near.1).or(v.last())?; Line::File(g, f).of() }).or_else(|| lines(r, &b.shut).iter().find_map(Line::of));
             if b.picked.is_empty() { b.picked.extend(b.at.clone()); b.from.clone_from(&b.at); }
         }
-        if b.amend && r.log.iter().find(|c| c.id == r.head).is_none_or(|c| !c.here) { b.amend = false; }
         self.open_ones();
+    }
+    /// The commit that's to be replaced has to be the last one still, and nobody else may have it.
+    pub fn amend_ends(&mut self) {
+        let (Some(a), Some(r), None) = (&self.panel.bench.amend, self.git.repo(), self.git.busy) else { return };
+        let same = r.head == a.id;
+        if same && r.log.iter().find(|c| c.id == r.head).is_none_or(|c| c.here) { return; }
+        // Nobody wants to commit something new with what the old one says.
+        let own = self.words.edit.text.trim() == a.said.trim();
+        self.panel.bench.amend = None;
+        if own { self.words.set(""); }
+        self.tell(if same { tr("上一个提交已经推送，不再修补") } else { tr("上一个提交变了，不再修补") });
+    }
+    /// The words and what's to be done with them belong to the folder that's looked at. Those that were begun for this one come back.
+    pub fn words_for(&mut self, d: &str) {
+        if self.words_of == d { return; }
+        let was = std::mem::replace(&mut self.words_of, d.into());
+        let b = Begun { text: std::mem::take(&mut self.words.edit.text), amend: self.panel.bench.amend.take() };
+        if !b.text.trim().is_empty() { self.begun_words.insert(was, b); }
+        let b = self.begun_words.remove(d).unwrap_or_default();
+        self.words.set(&b.text);
+        self.panel.bench.anew();
+        self.panel.bench.amend = b.amend;
     }
     /// Where the commits are that are open.
     fn open_ones(&mut self) {
@@ -531,25 +562,32 @@ impl App {
         v.iter().flat_map(|v| v.iter()).filter(|f| many.contains(&*f.path)).cloned().collect()
     }
     fn ask(&mut self, title: impl Into<String>, about: impl Into<String>, yes: &'static str, bad: bool, always: bool, then: Op) { self.dialog = Some(Dialog::Git { title: title.into(), about: about.into(), yes, bad, always, then }); }
-    /// Has git do something, as the user has said so.
-    pub fn git_do(&mut self, op: Op) {
-        if let Op::Commit { text, .. } = &op { self.panel.bench.sent = text.clone(); }
-        if op == Op::Undo { self.panel.bench.keeps = !self.words.edit.text.trim().is_empty(); }
-        self.git.act(op);
+    /// Says what git is still at, if it is.
+    fn is_busy(&mut self) -> bool {
+        let Some(b) = self.git.busy else { return false };
+        self.tell(if b == tr("正在写提交说明") { tr!("{}，等它完成再试", b) } else { tr!("git {}，等它完成再试", b) });
+        true
     }
+    /// Has git do something, as the user has said so.
+    pub fn git_do(&mut self, op: Op) { if !self.is_busy() { self.git.act(op).ok(); } }
     fn deed(&mut self, v: Vec<File>, d: Deed) {
-        if v.is_empty() { return; }
+        if v.is_empty() || self.is_busy() { return; }
         match d {
             Deed::Stage => self.git_do(Op::Stage(v)),
             Deed::Unstage => self.git_do(Op::Unstage(v)),
             Deed::Drop => {
                 if v.iter().any(|f| f.how == How::Torn) { return self.tell(tr("先解决冲突，再放弃更改")); }
+                let subs = self.git.repo().map_or(vec![], |r| r.subs.clone());
+                let (left, v): (Vec<File>, Vec<File>) = v.into_iter().partition(|f| f.is_nested() || subs.contains(&f.path));
+                let left: Vec<String> = left.into_iter().map(|f| f.path).collect();
+                if v.is_empty() { return self.tell(tr!("{} 是另一个 git 仓库，要在它自己的目录里处理", some(&left))); }
                 let new = v.iter().filter(|f| f.how == How::New).count();
                 let (title, about) = match &v[..] {
-                    [f] => (tr("放弃这个文件的更改？").into(), if new > 0 { tr!("{} 会移到回收站。", f.path) } else { tr!("{} 会恢复成暂存的或者上一次提交的内容，不能撤销。", f.path) }),
+                    [f] => (tr("放弃这个文件的更改？").into(), if new > 0 { tr!("{} 会移到回收站。", shown(&f.path)) } else if f.how == How::Gone { tr!("{} 会恢复。", shown(&f.path)) } else { tr!("{} 会恢复成暂存的或者上一次提交的内容，不能撤销。", shown(&f.path)) }),
                     v if new == v.len() => (tr!("放弃 {} 个新文件？", v.len()), tr("它们会移到回收站。").into()),
                     v => (tr!("放弃 {} 个文件的更改？", v.len()), tr!("它们会恢复成暂存的或者上一次提交的内容，不能撤销。{}", if new > 0 { tr!("其中 {} 个新文件会移到回收站。", new) } else { String::new() })),
                 };
+                let about: String = if left.is_empty() { about } else { tr!("{}\n{} 是另一个 git 仓库，不会动它。", about, some(&left)) };
                 self.ask(title, about, tr("放弃更改"), true, false, Op::Drop(v));
             }
         }
@@ -559,89 +597,123 @@ impl App {
         let Some(r) = self.git.repo() else { return };
         let mut v = group(r, g).to_vec();
         if d == Deed::Stage {
-            let shut = Git::risky(&v);
-            v.retain(|f| !shut.contains(&f.path));
-            if !shut.is_empty() { self.tell(tr!("没有暂存 {}：名字像密钥，要暂存就单独暂存它", some(&shut))); }
+            if self.is_busy() { return; }
+            let (shut, nested) = kept_out(&mut v);
+            let touchy = Git::touchy(&v);
+            let s: Vec<String> = [(!shut.is_empty()).then(|| tr!("没有暂存 {}：名字像密钥，要暂存就单独暂存它", some(&shut))), (!nested.is_empty()).then(|| tr!("没有暂存 {}：是另一个 git 仓库", some(&nested))), (!touchy.is_empty()).then(|| tr!("也暂存了 {}，名字像密钥，提交前看一下", some(&touchy)))].into_iter().flatten().collect();
+            if !s.is_empty() { self.tell(s.join("\n")); }
         }
         self.deed(v, d);
     }
     fn commit_by(&mut self, way: Way) {
+        if self.is_busy() { return; }
         let Some(r) = self.git.repo() else { return };
-        if self.git.busy.is_some() { return; }
         let text = self.words.edit.text.trim().to_owned();
         let last = r.log.iter().find(|c| c.id == r.head);
         if !r.torn.is_empty() { let n = r.torn.len(); return self.tell(tr!("先解决 {} 个冲突，再提交", n)); }
-        let amend = way == Way::Amend || self.panel.bench.amend;
+        // While one is written anew, it's that one, and else the one that's seen to be the last.
+        let id = self.panel.bench.amend.as_ref().map(|a| a.id.clone()).or_else(|| (way == Way::Amend).then(|| r.head.clone()));
+        let amend = id.is_some();
         if amend {
             let Some(c) = last else { return self.tell(tr("还没有提交")) };
             if !c.here { return self.tell(tr("上一个提交已经推送，不能修改")); }
-            if text.is_empty() {
-                // What was read of it may not be all.
-                if c.body.len() > 8000 { return self.tell(tr("上次的说明太长，请在终端里修改")); }
-                let s = said(c);
-                self.words.set(&s);
-                (self.panel.bench.amend, self.focus) = (true, Focus::Words);
-                return;
-            }
+            // What was read of it may not be all, and its title stands in one line there.
+            if text.is_empty() { let id = c.id.clone(); return self.git_do(Op::Message(id)); }
         }
         let merges = r.midst == Some(zh!("合并"));
         if text.is_empty() && !merges { self.focus = Focus::Words; return self.tell(tr("先写提交说明")); }
-        let (mut all, mut shut) = (None, vec![]);
+        let (mut all, mut shut, mut nested) = (None, vec![], vec![]);
         if r.staged.is_empty() && !amend && !merges {
             if r.files.is_empty() { return self.tell(tr("没有要提交的更改")); }
-            shut = Git::risky(&r.files);
-            let v: Vec<File> = r.files.iter().filter(|f| !shut.contains(&f.path)).cloned().collect();
-            if v.is_empty() { return self.tell(tr!("{} 的名字像密钥，要提交就先单独暂存它", some(&shut))); }
+            let mut v = r.files.clone();
+            (shut, nested) = kept_out(&mut v);
+            if v.is_empty() { return self.tell(if shut.is_empty() { tr!("{} 是另一个 git 仓库，要提交就先单独暂存它", some(&nested)) } else { tr!("{} 的名字像密钥，要提交就先单独暂存它", some(&shut)) }); }
             all = Some(v);
         }
-        let then = match way { Way::Push => Then::Push, Way::Sync => Then::Sync, _ => Then::Nothing };
-        let to = if then == Then::Nothing { None } else { let Some(t) = r.goes() else { return self.tell(tr("还没有添加远程仓库")) }; Some(t) };
+        // It stays in the history for good.
+        let mut touchy = Git::touchy(all.as_ref().unwrap_or(&r.staged));
+        if all.is_none() { touchy.extend(Git::risky(&r.staged)); }
+        let then = match (way, &r.goal) { (Way::Push | Way::Sync, None) => return self.tell(r.stuck()), (Way::Push, Some(g)) => Then::Push(g.clone()), (Way::Sync, Some(g)) => Then::Sync(g.clone()), _ => Then::Nothing };
         let asks = all.is_some() && !self.keep.takes;
-        let mut about = if asks { String::from(tr("没有暂存的更改。要暂存全部更改并直接提交吗？")) } else { String::new() };
-        if asks && !shut.is_empty() { about += &tr!("\n{} 的名字像密钥，不会放进去。", some(&shut)); }
-        if let Some(to) = &to { if !about.is_empty() { about.push('\n'); } about += &if then == Then::Sync { tr!("提交以后先拉取远程的提交，再推送到 {}，其他人可以看到。", to) } else { tr!("提交以后推送到 {}，其他人可以看到。", to) }; }
-        let op = Op::Commit { text, all, amend, then };
-        match then { Then::Nothing if !asks => self.git_do(op), Then::Nothing => self.ask(tr("暂存全部更改？"), about, tr("暂存并提交"), false, true, op), Then::Push => self.ask(tr("提交并推送？"), about, tr("提交并推送"), false, asks, op), Then::Sync => self.ask(tr("提交并同步？"), about, tr("提交并同步"), false, asks, op) }
+        let mut about = vec![];
+        if asks { about.push(tr("没有暂存的更改。要暂存全部更改并直接提交吗？").to_owned()); }
+        if asks && !shut.is_empty() { about.push(tr!("{} 的名字像密钥，不会放进去。", some(&shut))); }
+        if asks && !nested.is_empty() { about.push(tr!("{} 是另一个 git 仓库，不会放进去。", some(&nested))); }
+        if !touchy.is_empty() { about.push(tr!("{} 的名字像密钥，提交以后会一直留在历史里。", some(&touchy))); }
+        match &then {
+            Then::Nothing => {}
+            Then::Push(g) if g.is_new() => about.push(tr!("提交以后发布成远程的新分支 {}，其他人可以看到。", g.said())),
+            Then::Push(g) => about.push(tr!("提交以后推送到 {}，其他人可以看到。", g.said())),
+            Then::Sync(g) => about.push(tr!("提交以后先拉取远程的提交，再推送到 {}，其他人可以看到。", g.said())),
+        }
+        let (title, yes) = match &then { Then::Nothing if asks => (tr("暂存全部更改？"), tr("暂存并提交")), Then::Nothing => (tr("提交像密钥的文件？"), tr("提交")), Then::Push(_) => (tr("提交并推送？"), tr("提交并推送")), Then::Sync(_) => (tr("提交并同步？"), tr("提交并同步")) };
+        let op = Op::Commit { text, all, amend: id, on: r.branch.clone(), then };
+        if about.is_empty() { self.git_do(op); } else { self.ask(title, about.join("\n"), yes, false, asks, op); }
     }
     pub fn commit_now(&mut self) { self.commit_by(Way::Commit); }
-    /// A message has come: from the AI, or from a commit that was taken back.
-    pub fn worded(&mut self, s: &str) {
-        if std::mem::take(&mut self.panel.bench.keeps) { return; }
-        // What was there can be had back.
-        self.words.edit.set_selection(0, usize::MAX);
-        self.words.insert(s);
+    /// Takes what came of something that was done in the folder `of`. Another one may be looked at by now, and then it's for what was begun there.
+    pub fn git_did(&mut self, of: &str, d: Did) {
+        let here = self.words_of == of;
+        let away = self.place() != of;
+        let from = |s: String| if !away { s } else { format!("{}{}{s}", of.trim_end_matches('/').rsplit('/').next().unwrap_or(of), tr("：")) };
+        match d {
+            Did::Said(s) => self.tell(from(s)),
+            // A line is gone too soon for what takes long to read.
+            Did::Bad(s) => { let s = from(s); if s.contains('\n') || s.chars().count() > 60 { self.menu = None; self.dialog = Some(Dialog::Said(s.lines().take(12).collect::<Vec<_>>().join("\n"))); } else { self.tell(s); } }
+            Did::Moved => self.heads(true),
+            // It's in a commit now, unless something else was written since.
+            Did::Committed(s) => {
+                if here { if self.words.edit.text.trim() == s { self.words.set(""); } self.panel.bench.amend = None; }
+                else if let Some(b) = self.begun_words.get_mut(of) { b.amend = None; if b.text.trim() == s { self.begun_words.remove(of); } }
+                self.heads(true);
+            }
+            // What was there can be had back.
+            Did::Words(s) if here => { self.words.edit.set_selection(0, usize::MAX); self.words.insert(&s); }
+            Did::Words(s) => { let b = self.begun_words.entry(of.into()).or_default(); b.text = if b.text.trim().is_empty() { s } else { format!("{s}\n\n{}", b.text) }; }
+            Did::Back(s) if here => if self.words.edit.text.trim().is_empty() { self.words.set(&s); },
+            Did::Back(s) => { let b = self.begun_words.entry(of.into()).or_default(); if b.text.trim().is_empty() { b.text = s; } }
+            // Something was written meanwhile, or elsewhere is where the user went.
+            Did::Says(id, s) => if here && self.words.edit.text.trim().is_empty() { self.words.set(&s); self.panel.bench.amend = Some(Amend { id, said: s }); if self.has_git() && self.dialog.is_none() { self.focus = Focus::Words; } },
+        }
     }
-    /// It's in a commit now, unless something else was written since.
-    pub fn committed(&mut self) { if self.words.edit.text.trim() == self.panel.bench.sent { self.words.set(""); } self.panel.bench.amend = false; }
 
     pub fn git_go(&mut self, g: Go, w: &mut Window) {
         match g {
             Go::Fold(g) => { let v = &mut self.panel.bench.shut; if let Some(i) = v.iter().position(|o| *o == g) { v.remove(i); } else { v.push(g); } }
             Go::All(g, d) => self.all_of(g, d),
             Go::One(of, d) => { let v = self.those(&of); self.near_to(&of); self.deed(v, d); }
-            Go::Open(of) => if let Some(r) = self.git.repo() { let path = r.root.join(&of.path); self.visit(crate::leaf::Go::File { path, spot: None, of: None }, crate::leaf::Step::New(Some(Tab::Git))); },
-            Go::Next => match self.git.repo().map(|r| next(r, self.panel.bench.amend)) {
+            Go::Open(of) => if let Some(r) = self.git.repo() { let path = r.root.join(git::os(&of.path)); self.visit(crate::leaf::Go::File { path, spot: None, of: None }, crate::leaf::Step::New(Some(Tab::Git))); },
+            Go::Next => match self.git.repo().map(|r| next(r, self.panel.bench.amend.is_some())) {
                 Some(Next::Commit(_)) => self.commit_by(Way::Commit), Some(Next::Amend) => self.commit_by(Way::Amend),
                 Some(Next::Push(_) | Next::Publish) => self.git_go(Go::Push, w), Some(Next::Sync(..)) => self.git_go(Go::Sync, w), Some(Next::Pull(_)) => self.git_go(Go::Pull, w),
                 Some(Next::Settle(_) | Next::Nothing) | None => {}
             },
             Go::Way(y) => self.commit_by(y),
-            Go::Unamend => { self.panel.bench.amend = false; self.words.set(""); }
+            Go::Unamend => { self.panel.bench.amend = None; self.words.set(""); }
             Go::Always => { self.keep.takes = true; self.save(); if let Some(Dialog::Git { then, .. }) = self.dialog.take() { self.git_do(then); } }
             Go::Ways => if let Some(r) = self.git.repo() { let v = ways(r); self.drop("git-ways", qingqi::window::Side::Below, v); },
             Go::More => if let Some(r) = self.git.repo() { let v = more(r); self.drop("git-more", qingqi::window::Side::Below, v); },
-            Go::Push => if let Some((n, to, new)) = self.git.repo().and_then(|r| r.pushes()) {
-                let about = if n == 0 { tr("会在远程仓库里新建这个分支，其他人可以看到。").into() } else if new { tr!("会把 {} 个提交上传到远程仓库的新分支，其他人可以看到。", n) } else { tr!("会把 {} 个提交上传到远程仓库，其他人可以看到。", n) };
-                self.ask(if new { tr!("发布分支到 {}？", to) } else { tr!("推送到 {}？", to) }, about, if new { tr("发布") } else { tr("推送") }, false, false, Op::Push);
-            } else { self.tell(tr("没有可以推送的提交")); },
+            Go::Cancel => if !self.git.cancel() && self.git.busy.is_some() { self.tell(tr("现在不能取消，马上就好")); },
+            Go::Push | Go::PushAside | Go::Pull | Go::Sync | Go::Fetch | Go::Undo if self.is_busy() => {}
+            Go::Push => match self.git.repo().map(|r| (r.pushes().map(|(n, g)| (n, g.clone())), r.upstream.clone(), r.stuck())) {
+                Some((Some((n, g)), up, _)) => {
+                    let to = g.said();
+                    let mut about = if n == 0 { tr("会在远程仓库里新建这个分支，其他人可以看到。").into() } else if g.is_new() { tr!("会把 {} 个提交上传到远程仓库的新分支，其他人可以看到。", n) } else { tr!("会把 {} 个提交上传到远程仓库，其他人可以看到。", n) };
+                    if let Some(up) = up.filter(|u| g.is_new() && *u != to) { about += &tr!("\n这个分支现在跟踪 {}，发布以后改成跟踪 {}。", up, to); }
+                    self.ask(if g.is_new() { tr!("发布分支到 {}？", to) } else { tr!("推送到 {}？", to) }, about, if g.is_new() { tr("发布") } else { tr("推送") }, false, false, Op::Push(g));
+                }
+                Some((None, _, why)) => self.tell(why),
+                None => {}
+            },
+            Go::PushAside => if let Some((n, g)) = self.git.repo().and_then(|r| Some((r.ahead, r.other.clone()?))) { let to = g.said(); self.ask(tr!("直接推送到 {}？", to), tr!("本地分支叫 {}，名字和远程的不一样。会把它的 {} 个提交直接放进 {}，其他人可以看到。", g.branch, n, to), tr("推送"), true, false, Op::Push(g)); },
             Go::Pull => if let Some((n, up)) = self.git.repo().map(|r| (r.ahead, r.upstream.clone())) {
                 match up { Some(u) if n > 0 => self.ask(tr!("从 {} 拉取？", u), tr!("这里还有 {} 个没推送的提交。远程也有新提交时，两边会合并成一个新的提交，或者照你的 git 设置变基。", n), tr("拉取"), false, false, Op::Pull), _ => self.git_do(Op::Pull) }
             },
             Go::Sync => if let Some(r) = self.git.repo() {
-                match r.pushes() { Some((n, to, _)) => { let about = if r.upstream.is_some() { tr!("先拉取远程的提交，两边都有新提交时会合并，再把这里的 {} 个提交推送到 {}，其他人可以看到。", n, to) } else { tr!("会把这里的 {} 个提交推送到 {}，其他人可以看到。", n, to) }; self.ask(tr("同步更改？"), about, tr("同步"), false, false, Op::Sync) } None => self.git_do(Op::Sync) }
+                match r.pushes().map(|(n, g)| (n, g.clone())) { Some((n, g)) => { let about = if let Some(up) = &r.upstream { tr!("先从 {} 拉取，两边都有新提交时会合并，再把这里的 {} 个提交推送到 {}，其他人可以看到。", up, n, g.said()) } else { tr!("会把这里的 {} 个提交推送到 {}，其他人可以看到。", n, g.said()) }; self.ask(tr("同步更改？"), about, tr("同步"), false, false, Op::Sync(Some(g))) } None if r.goal.is_none() => { let why = r.stuck(); self.tell(why) } None => self.git_do(Op::Sync(None)) }
             },
             Go::Fetch => self.git_do(Op::Fetch),
-            Go::Undo => if let Some(c) = self.git.repo().and_then(|r| r.log.iter().find(|c| c.id == r.head)) { let about = tr!("“{}”里的改动会回到暂存里，文件不变。{}", cropped(&c.title, 60), if self.words.edit.text.trim().is_empty() { tr("说明会放回输入框。") } else { "" }); self.ask(tr("撤销上次提交？"), about, tr("撤销提交"), false, false, Op::Undo); },
+            Go::Undo => if let Some(c) = self.git.repo().and_then(|r| r.log.iter().find(|c| c.id == r.head)) { let about = tr!("“{}”里的改动会回到暂存里，文件不变。{}", cropped(&c.title, 60), if self.words.edit.text.trim().is_empty() { tr("说明会放回输入框。") } else { "" }); let id = c.id.clone(); self.ask(tr("撤销上次提交？"), about, tr("撤销提交"), false, false, Op::Undo(id)); },
             Go::Every(on) => if self.git.wide != on { self.keep.every = on; self.git.widen(on); self.panel.bench.log.to(0.0); self.save(); },
             Go::Low => { let low = self.split_at() + PAST + 1.0 >= self.rect("git-rest").map_or(0.0, |r| r[1] + r[3]); self.fold_log(low, 0); }
             Go::Tall => self.fold_log(self.keep.log == Some(1000), 1000),
@@ -705,7 +777,7 @@ impl App {
         let Some(root) = self.git.repo().map(|r| r.root.clone()) else { return vec![] };
         let v = if of.commit.is_some() { self.git.file(of).cloned().into_iter().collect() } else { self.those(of) };
         let Some(f) = v.iter().find(|f| f.path == of.path) else { return vec![] };
-        let (p, many) = (root.join(&f.path), v.len());
+        let (p, many) = (f.at(&root), v.len());
         let go = |s: String, sign: Sign, g: Go| entry(s, sign, Cmd::Do(Do::Git(g)));
         let mut o = vec![entry(tr("打开更改"), Sign::Diff, Cmd::Do(Do::See(of.clone())))];
         o.push(with(go(tr("打开文件").into(), Sign::Out, Go::Open(of.clone())), |e| e.off = !p.is_file()));
@@ -716,7 +788,7 @@ impl App {
             if !of.staged && f.how != How::Torn { o.push(with(go(if many > 1 { tr!("放弃 {} 个文件的更改…", many) } else { tr("放弃更改…").into() }, Sign::Undo, Go::One(of.clone(), Deed::Drop)), |e| e.bad = true)); }
         }
         let copy = |f: &dyn Fn(&File) -> String| Cmd::CopyDir(v.iter().map(f).collect::<Vec<_>>().join("\n"));
-        o.extend([Row::Line, entry(tr("复制路径"), Sign::Copy, copy(&|f| root.join(&f.path).to_string_lossy().into_owned())), entry(tr("复制相对路径"), Sign::Copy, copy(&|f| f.path.clone()))]);
+        o.extend([Row::Line, entry(tr("复制路径"), Sign::Copy, copy(&|f| f.at(&root).to_string_lossy().into_owned())), entry(tr("复制相对路径"), Sign::Copy, copy(&|f| shown(&f.path).into_owned()))]);
         o
     }
     pub fn commit_menu(&self, id: &str) -> Vec<Row> {
@@ -725,11 +797,18 @@ impl App {
         vec![go(tr("查看全部改动"), Sign::Diff, Go::Whole(c.id.clone())), Row::Line, go(tr("从这里新建分支…"), Sign::Branch, Go::From(c.id.clone())), Row::Line, go(tr("复制提交号"), Sign::Copy, Go::Copy(c.id.clone())), go(tr("复制说明"), Sign::Copy, Go::Copy(said(c)))]
     }
 }
+/// Takes out what isn't committed along with everything: what looks like it holds a secret, and repositories of their own. That has to be prepared by itself.
+fn kept_out(v: &mut Vec<File>) -> (Vec<String>, Vec<String>) {
+    let of = |f: &File| (!Git::risky(std::slice::from_ref(f)).is_empty(), f.is_nested());
+    let all = v.iter().map(|f| (of(f), f.path.clone())).collect::<Vec<_>>();
+    v.retain(|f| of(f) == (false, false));
+    (all.iter().filter(|f| f.0.0 && !f.0.1).map(|f| f.1.clone()).collect(), all.into_iter().filter(|f| f.0.1).map(|f| f.1).collect())
+}
 /// The other ways to commit.
 fn ways(r: &Repo) -> Vec<Row> {
     let last = r.log.iter().find(|c| c.id == r.head);
     let go = |s: &str, sign: Sign, y: Way, off: bool, why: &str| with(entry(s, sign, Cmd::Do(Do::Git(Go::Way(y)))), |e| { e.off = off; e.key = if off { why.into() } else { String::new() }; });
-    let far = r.goes().is_none();
+    let far = r.goal.is_none();
     let why = if r.remotes.is_empty() { tr("没有远程仓库") } else { tr("不在分支上") };
     vec![with(go(tr("提交"), Sign::Tick, Way::Commit, false, ""), |e| e.key = "Ctrl+Enter".into()), go(tr("修补上次提交"), Sign::Pen, Way::Amend, last.is_none_or(|c| !c.here), if last.is_none() { tr("还没有提交") } else { tr("已经推送") }), Row::Line, go(tr("提交并推送…"), Sign::Send, Way::Push, far, why), go(tr("提交并同步…"), Sign::Sync, Way::Sync, far, why)]
 }
@@ -737,13 +816,15 @@ fn more(r: &Repo) -> Vec<Row> {
     let go = |s: &str, sign: Sign, g: Go, off: bool, key: String| with(entry(s, sign, Cmd::Do(Do::Git(g))), |e| { e.off = off; e.key = key; });
     let n = |n: u32| if n > 0 { n.to_string() } else { String::new() };
     let (send, last) = (r.pushes(), r.log.iter().find(|c| c.id == r.head));
-    vec![
-        go(tr("拉取"), Sign::End, Go::Pull, r.upstream.is_none(), n(r.behind)), go(if send.as_ref().is_some_and(|p| p.2) { tr("发布分支…") } else { tr("推送…") }, Sign::Send, Go::Push, send.is_none(), n(r.ahead)), go(tr("同步"), Sign::Sync, Go::Sync, r.goes().is_none(), String::new()), go(tr("获取"), Sign::Again, Go::Fetch, r.remotes.is_empty(), String::new()), Row::Line,
+    let mut v = vec![
+        go(tr("拉取"), Sign::End, Go::Pull, r.upstream.is_none(), n(r.behind)), go(if send.is_some_and(|p| p.1.is_new()) { tr("发布分支…") } else { tr("推送…") }, Sign::Send, Go::Push, send.is_none(), n(r.sends)), go(tr("同步"), Sign::Sync, Go::Sync, r.goal.is_none(), String::new()), go(tr("获取"), Sign::Again, Go::Fetch, r.remotes.is_empty(), String::new()), Row::Line,
         go(tr("撤销上次提交…"), Sign::Undo, Go::Undo, last.is_none_or(|c| !c.here || c.parents.len() != 1), if last.is_some_and(|c| !c.here) { tr("已经推送").into() } else { String::new() }), Row::Line,
         with(entry(tr("查看全部更改"), Sign::Diff, Cmd::Do(Do::AllChanges)), |e| e.off = r.staged.is_empty() && r.files.is_empty() && r.torn.is_empty()),
         go(tr("全部暂存"), Sign::Plus, Go::All(Group::Files, Deed::Stage), r.files.is_empty(), String::new()), go(tr("全部取消暂存"), Sign::Minus, Go::All(Group::Staged, Deed::Unstage), r.staged.is_empty(), String::new()),
         with(go(tr("放弃全部更改…"), Sign::Undo, Go::All(Group::Files, Deed::Drop), r.files.is_empty(), String::new()), |e| e.bad = true),
-    ]
+    ];
+    if let Some(g) = &r.other { v.insert(2, go(&tr!("直接推送到 {}…", g.said()), Sign::Send, Go::PushAside, r.ahead == 0, n(r.ahead))); }
+    v
 }
 
 #[cfg(test)]
@@ -764,15 +845,15 @@ mod tests {
     }
     #[test]
     fn the_large_button_does_what_is_next() {
-        let r = |f: &dyn Fn(&mut Repo)| { let mut r = Repo { branch: "x".into(), remotes: vec!["origin".into()], upstream: Some("origin/x".into()), ..Repo::default() }; f(&mut r); next(&r, false) };
+        let r = |f: &dyn Fn(&mut Repo)| { let mut r = Repo { branch: "x".into(), remotes: vec!["origin".into()], goal: Some(git::goal("x", "origin", "x", false)), ..Repo::default() }; f(&mut r); next(&r, false) };
         assert_eq!(r(&|_| {}), Next::Nothing);
-        assert_eq!(r(&|r| r.ahead = 2), Next::Push(2));
+        assert_eq!(r(&|r| r.sends = 2), Next::Push(2));
         assert_eq!(r(&|r| r.behind = 3), Next::Pull(3));
-        assert_eq!(r(&|r| (r.ahead, r.behind) = (2, 3)), Next::Sync(3, 2));
-        assert_eq!(r(&|r| r.upstream = None), Next::Publish);
-        assert_eq!(r(&|r| (r.upstream, r.remotes) = (None, vec![])), Next::Nothing);
+        assert_eq!(r(&|r| (r.sends, r.behind) = (2, 3)), Next::Sync(3, 2));
+        assert_eq!(r(&|r| r.goal = Some(git::goal("x", "origin", "x", true))), Next::Publish);
+        assert_eq!(r(&|r| (r.goal, r.remotes) = (None, vec![])), Next::Nothing);
         // What isn't committed comes first, and what's torn before that.
-        assert_eq!(r(&|r| (r.ahead, r.files) = (2, vec![file("a", How::New)])), Next::Commit(0));
+        assert_eq!(r(&|r| (r.sends, r.files) = (2, vec![file("a", How::New)])), Next::Commit(0));
         assert_eq!(r(&|r| (r.staged, r.files) = (vec![file("b", How::Gone)], vec![file("a", How::New)])), Next::Commit(1));
         assert_eq!(r(&|r| (r.staged, r.torn) = (vec![file("b", How::Gone)], vec![file("a", How::Torn)])), Next::Settle(1));
         assert_eq!(r(&|r| r.midst = Some("合并")), Next::Commit(0));

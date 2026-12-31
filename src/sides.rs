@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use crate::git::{Diff, File, How, say};
+use crate::git::{Diff, File, How, real, say, shown};
 use crate::pics::{self, Shot};
 use crate::words::{tr, tr_as};
 
@@ -62,7 +62,7 @@ pub fn told(v: &[One], loose: &[(PathBuf, Option<u64>)], root: &Path, ask: Ask, 
     let mut cut = v.len() > MANY;
     let mut code = String::new();
     for o in &lines {
-        code += &crate::turns::patch(&o.file, &text(o), named, Some(&root.join(&o.file.path)).filter(|p| p.is_file()).map(|p| &**p));
+        code += &crate::turns::patch(&o.file, &text(o), named, Some(&o.file.at(root)).filter(|p| p.is_file()).map(|p| &**p));
         if code.len() > LONG { cut = true; break; }
     }
     // A drawing is text and a picture.
@@ -73,7 +73,7 @@ pub fn told(v: &[One], loose: &[(PathBuf, Option<u64>)], root: &Path, ask: Ask, 
     let (mut pictures, mut others) = (vec![], vec![]);
     for (i, o) in rest.iter().enumerate() {
         let f = &o.file;
-        let at = root.join(&f.path);
+        let at = f.at(root);
         let there = std::fs::metadata(&at).ok().filter(|m| m.is_file());
         let mut side = |s: &Side, own: bool| match s {
             Side::None => None,
@@ -85,7 +85,7 @@ pub fn told(v: &[One], loose: &[(PathBuf, Option<u64>)], root: &Path, ask: Ask, 
             }
         };
         let (was, is) = (side(&o.was, false), side(&o.is, true));
-        let r = Row { how: Some(f.how), name: f.was.as_ref().map_or(f.path.clone(), |w| format!("{w} → {}", f.path)), at: there.map(|_| at), was, is };
+        let r = Row { how: Some(f.how), name: f.was.as_ref().map_or(shown(&f.path).into_owned(), |w| format!("{} → {}", shown(w), shown(&f.path))), at: there.map(|_| at), was, is };
         if [&r.was, &r.is].iter().any(|s| s.as_ref().is_some_and(|s| s.shot.is_some())) { pictures.push(r); } else { others.push(r); }
     }
     for (p, size) in loose.iter().take(MANY) {
@@ -113,8 +113,8 @@ pub fn told(v: &[One], loose: &[(PathBuf, Option<u64>)], root: &Path, ask: Ask, 
 fn sizes<'a>(v: impl Iterator<Item = &'a Side>, ask: Ask) -> HashMap<String, (String, u64)> {
     let v: Vec<&String> = v.filter_map(|s| if let Side::Kept(k) = s { Some(k) } else { None }).filter(|k| !k.contains('\n')).collect();
     if v.is_empty() { return HashMap::new(); }
-    let all = v.iter().map(|k| format!("{k}\n")).collect::<String>();
-    let o = ask(&["cat-file", "--batch-check=%(objecttype) %(objectname) %(objectsize)"], Some(all.as_bytes())).unwrap_or_default();
+    let all: Vec<u8> = v.iter().flat_map(|k| [&*real(k), b"\n"].concat()).collect();
+    let o = ask(&["cat-file", "--batch-check=%(objecttype) %(objectname) %(objectsize)"], Some(&all)).unwrap_or_default();
     v.into_iter().zip(say(&o).lines()).filter_map(|(k, l)| { let mut p = l.strip_prefix("blob ")?.split(' '); Some((k.clone(), (p.next()?.to_owned(), p.next()?.parse().ok()?))) }).collect()
 }
 /// Which of the pictures are in the folder just as git has them. Those don't have to be taken out of it.
@@ -123,7 +123,7 @@ fn here(v: &[&One], root: &Path, known: &HashMap<String, (String, u64)>, ask: As
     let want: Vec<(usize, String, &str)> = v.iter().enumerate().filter(|(_, o)| o.is_picture()).filter_map(|(i, o)| {
         let Side::Kept(k) = &o.is else { return None };
         let (id, size) = known.get(k)?;
-        let p = root.join(&o.file.path);
+        let p = o.file.at(root);
         std::fs::metadata(&p).is_ok_and(|m| m.is_file() && m.len() == *size).then(|| p.to_str().filter(|p| !p.contains('\n')).map(|p| (i, p.to_owned(), id.as_str())))?
     }).collect();
     if want.is_empty() { return out; }

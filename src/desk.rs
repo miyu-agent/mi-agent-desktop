@@ -86,7 +86,7 @@ pub struct Preset { pub id: String, pub name: String }
 enum About { Hello, List, /** Where, and with which preset. */ New(String, String), Load(String), More(String), Say(String, u32), /** Which session, what of it, and what that was before. */ Set(String, String, String), /** It's to be said in the middle of a turn there. */ Hand(String, u32), /** That's to be taken back. */ Back(String, u32), Undo(String), Rename(String), Delete(String), Presets, Preset(String, String), /** Only what went wrong matters. */ Aid, /** It says itself what came of it. */ Says, Stopped, Spoken(String), /** What goes on in this one in the background. */ Jobs(String), /** What one of those wrote. */ Output(String, String), /** This subagent is looked at. */ View(String), /** What's in the context of this one. */ Context(String), /** Something about settings, by its number. */ Config(u64), Nothing }
 /// What whoever shows it should know.
 #[derive(Clone, PartialEq, Debug)]
-pub enum News { /** Say this for a moment. */ Tell(String), /** This session has ended a turn. */ Ended(String), /** It has been opened, begun or loaded again: what was known of its turns means nothing now. */ Opened(String), /** This one is gone, and whether it was looked at. */ Gone(String, bool), /** There's no new session, though one was wanted. */ Unbegun, /** Its message is to be written again. */ Draft(String), /** Changing to this preset has a price, as is said here, with what can be done. */ Costs { session: String, preset: String, text: String }, /** What's in the context of this one, if that can be told. */ Context(String, Option<Value>), /** All sessions are known. */ Listed, /** What came of what was asked about settings. */ Config(u64, Result<Value, Fault>), /** What was said in this one: which turn, when, and the beginning of it. */ Spoken(String, Vec<(i64, i64, String)>) }
+pub enum News { /** Say this for a moment. */ Tell(String), /** This session has ended a turn. */ Ended(String), /** Something was done in this one that may have changed files. */ Did(String), /** It has been opened, begun or loaded again: what was known of its turns means nothing now. */ Opened(String), /** This one is gone, and whether it was looked at. */ Gone(String, bool), /** There's no new session, though one was wanted. */ Unbegun, /** Its message is to be written again. */ Draft(String), /** Changing to this preset has a price, as is said here, with what can be done. */ Costs { session: String, preset: String, text: String }, /** What's in the context of this one, if that can be told. */ Context(String, Option<Value>), /** All sessions are known. */ Listed, /** What came of what was asked about settings. */ Config(u64, Result<Value, Fault>), /** What was said in this one: which turn, when, and the beginning of it. */ Spoken(String, Vec<(i64, i64, String)>) }
 
 pub struct Desk {
     link: Option<Link<About>>, pub sessions: Vec<Session>, pub presets: Vec<Preset>, pub usual: String, pub limit: Limit, /** It can tell what's in a context. */ tells: bool, /** It can take in what's said in the middle of a turn. */ pub says: bool, /** All that it can do, as it says itself. */ pub can: Value,
@@ -398,6 +398,7 @@ impl Desk {
                         let any = talk::take(&mut s.turns, own.as_ref().unwrap_or(u), live);
                         s.turns.extend(rest);
                         if any && live && s.retry.is_some() && what != "usage_update" { s.retry = None; }
+                        if live && what == "tool_call_update" && matches!(str(&u["status"]), "completed" | "failed") { self.news.push(News::Did(id)); }
                     }
                 }
             }
@@ -454,11 +455,14 @@ impl Desk {
         // What it wrote last is still to be read, and what a subagent says changes with what it does.
         s.outs.retain(|k, _| new.iter().any(|n| n.id == *k));
         for n in &new { if s.tasks.iter().any(|o| o.id == n.id && (o.goes != n.goes || o.agent && o.said != n.said)) && let Some(o) = s.outs.get_mut(&n.id) { o.at = o.at.checked_sub(Duration::from_secs(9)).unwrap_or(o.at); o.asked = false; if n.goes != Goes::Runs { s.outs.remove(&n.id); } } }
+        // One of them is over, or a subagent goes on with something else.
+        let did = new.iter().any(|n| s.tasks.iter().any(|o| o.id == n.id && o.goes == Goes::Runs && (n.goes != Goes::Runs || n.agent && o.said != n.said)));
         s.tasks = new;
         let all: Vec<(String, bool)> = s.tasks.iter().filter(|j| j.agent).map(|j| (j.session.clone(), j.goes == Goes::Runs && j.works)).collect();
         for (of, works) in all { if let Some(a) = self.get_mut(&of).filter(|a| a.agent.is_some()) {
             if works { a.busy.get_or_insert_with(Instant::now); } else if a.busy.take().is_some() && let Some(t) = a.turns.last_mut() { t.settle(); }
         } }
+        if did { self.news.push(News::Did(id.into())); }
     }
     /// A turn is over. What was kept is said now, unless it went wrong: then it's to be written again.
     fn after(&mut self, id: &str, bad: bool) {

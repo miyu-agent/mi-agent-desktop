@@ -21,9 +21,9 @@ use crate::words::tr;
 const ROW: f32 = 54.0;
 const FEW: usize = 20;
 
-pub struct Hunt { pub find: TextEdit, search: Search, /** What was found last. It stays until there's something newer. */ hits: Vec<Hit>, /** What it was looked for. */ asked: String, /** Which of the list is chosen. */ at: usize, pub scroll: Scroll, /** The chosen one is to be in sight. */ shows: bool }
+pub struct Hunt { pub find: TextEdit, search: Search, /** What was found last. It stays until there's something newer. */ hits: Vec<Hit>, /** What it was looked for. */ of: String, /** What's looked for now. */ asked: String, /** The first is to be gone to once it's known. */ waits: bool, /** Which of the list is chosen. */ at: usize, pub scroll: Scroll, /** The chosen one is to be in sight. */ shows: bool }
 impl Hunt {
-    pub fn new(waker: Option<Waker>) -> Self { Hunt { find: TextEdit::new(""), search: Search::new(waker), hits: vec![], asked: String::new(), at: 0, scroll: Scroll::default(), shows: false } }
+    pub fn new(waker: Option<Waker>) -> Self { Hunt { find: TextEdit::new(""), search: Search::new(waker), hits: vec![], of: String::new(), asked: String::new(), waits: false, at: 0, scroll: Scroll::default(), shows: false } }
     pub fn hit(&self, id: &str) -> Option<&Hit> { self.hits.iter().find(|h| h.session == id) }
     fn step(&mut self, by: isize, n: usize) { if n > 0 { self.at = if by.abs() == 1 { (self.at as isize + by).rem_euclid(n as isize) as usize } else { self.at.saturating_add_signed(by).min(n - 1) }; self.shows = true; } }
 }
@@ -43,17 +43,27 @@ impl App {
     fn hunted(&self) -> &str { if self.is_hunting() { self.hunt.find.text.trim() } else if self.page == Page::All { self.find.text.trim() } else { "" } }
     /// Looks for what's written now.
     pub(super) fn hunt_wrote(&mut self) {
-        (self.hunt.at, self.hunt.shows) = (0, true);
+        (self.hunt.at, self.hunt.shows, self.hunt.waits) = (0, true, false);
         let q = self.hunted().to_owned();
         if q == self.hunt.asked { return; }
-        if q.is_empty() { self.hunt.search.stop(); self.hunt.hits.clear(); } else { let v = self.desk.listed().map(|s| s.id.clone()).collect(); self.hunt.search.ask(&q, v); }
+        if q.is_empty() { self.hunt.search.stop(); self.hunt.hits.clear(); self.hunt.of.clear(); } else { let v = self.desk.listed().map(|s| s.id.clone()).collect(); self.hunt.search.ask(&q, v); }
         self.hunt.asked = q;
+    }
+    /// What's to be gone to, with nothing else chosen, was found for what was looked for before: it isn't known yet where to then, and it's gone there as soon as it is.
+    pub(super) fn hunt_waits(&mut self, first: Option<String>) -> bool {
+        let q = self.hunted();
+        self.hunt.waits = !q.is_empty() && self.hunt.of != self.hunt.asked && !first.and_then(|id| self.desk.get(&id)).is_some_and(|s| names(s, q));
+        self.hunt.waits
     }
     /// Takes what was found, and lets go of it once nothing is looked for. True if there was something.
     pub(super) fn hunt_take(&mut self) -> bool {
-        if self.hunted().is_empty() && !self.hunt.asked.is_empty() { self.hunt.search.stop(); self.hunt.asked.clear(); self.hunt.hits = vec![]; return true; }
+        if self.hunted().is_empty() && !self.hunt.asked.is_empty() { self.hunt.search.stop(); (self.hunt.of, self.hunt.asked, self.hunt.hits, self.hunt.waits) = (String::new(), String::new(), vec![], false); return true; }
         let new = self.hunt.search.take();
-        if new && (!self.hunt.search.hits.is_empty() || !self.hunt.search.busy) { self.hunt.hits.clone_from(&self.hunt.search.hits); }
+        if new && (!self.hunt.search.hits.is_empty() || !self.hunt.search.busy) {
+            self.hunt.hits.clone_from(&self.hunt.search.hits);
+            self.hunt.of.clone_from(&self.hunt.asked);
+            if std::mem::take(&mut self.hunt.waits) && let Some(id) = if self.is_hunting() { self.hunt_list().first().map(|s| s.id.clone()) } else { self.order(true).into_iter().next() } { self.hunt_go(id); }
+        }
         new
     }
     /// The list: those that are called so come first, and then those in which it was said.
@@ -78,8 +88,9 @@ impl App {
             Key::Escape => self.dialog = None,
             Key::Up | Key::Command('k') => h.step(-1, n), Key::Down | Key::Command('j') => h.step(1, n),
             Key::PageUp => h.step(-6, n), Key::PageDown => h.step(6, n),
-            Key::Enter if h.find.preedit.is_empty() => if let Some(id) = self.hunt_list().get(self.hunt.at).map(|s| s.id.clone()) { self.hunt_go(id); },
-            k => match h.find.press(&k, m) { Did::Copy(s) => w.copy_text(&s), Did::Cut(s) => { w.copy_text(&s); self.hunt_wrote(); } Did::Typed => self.hunt_wrote(), Did::Paste => self.paste(w), _ => {} }
+            Key::Enter if h.find.preedit.is_empty() && h.at == 0 && { let first = self.hunt_list().first().map(|s| s.id.clone()); self.hunt_waits(first) } => {}
+            Key::Enter if self.hunt.find.preedit.is_empty() => if let Some(id) = self.hunt_list().get(self.hunt.at).map(|s| s.id.clone()) { self.hunt_go(id); },
+            k => match self.hunt.find.press(&k, m) { Did::Copy(s) => w.copy_text(&s), Did::Cut(s) => { w.copy_text(&s); self.hunt_wrote(); } Did::Typed => self.hunt_wrote(), Did::Paste => self.paste(w), _ => {} }
         }
     }
     /// How wide it is, how far down it begins, and how high the list can be.
@@ -128,5 +139,196 @@ impl App {
             .child(el::el().w_full().h(1.0).fill(t.edge));
         let e = if let Some(m) = empty { e.child(m) } else { e.child(list) };
         col().key("shade").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).pt(y).center_x().fill(t.shade).on_press(Do::No).child(e)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::desk::{Session, Stage};
+    use crate::git::{Commit, Did, File, Found, How, Repo};
+    use crate::talk::Turn;
+    use std::time::Instant;
+    use super::super::{LATE, SOON};
+    /// The window's own side of it, without a window or anything that's started.
+    pub fn app() -> App {
+        let f = [0.5; 4];
+        let t = qingqi::theme::Theme { chrome: f, view: f, text: f, accent: f, accent_text: f, menu: f, border: f, selected: f, airy: false, icon_theme: String::new(), font: String::new(), font_size: 14.0 };
+        let mut s = App::new(t, Waker::idle(), false, Default::default());
+        (s.desk.ready, s.desk.listed) = (true, true);
+        s
+    }
+    fn session(id: &str, title: &str, stage: Stage) -> Session { let mut s = Session::default(); (s.id, s.title, s.dir, s.stage) = (id.into(), title.into(), format!("/x/{id}"), stage); s }
+    fn hit(id: &str, turn: i64) -> Hit { Hit { session: id.into(), turn: Some(turn), mine: true, text: "独角兽".into(), at: 0..9, more: 0 } }
+    /// It was looked for, and that's what was found.
+    fn asked(s: &mut App, q: &str, v: Vec<Hit>) { s.dialog = Some(Dialog::Hunt); s.hunt.find = TextEdit::new(q); (s.hunt.asked, s.hunt.of, s.hunt.hits) = (q.into(), q.into(), v); }
+    fn told(s: &mut App, id: &str, turns: &[i64], more: bool) {
+        let v = s.desk.get_mut(id).unwrap();
+        (v.stage, v.more) = (Stage::Open, more);
+        v.turns = turns.iter().map(|n| { let mut t = Turn::user("x", vec![]); t.id = Some(*n); t }).collect();
+    }
+    #[test]
+    fn goes_to_where_it_was_said_once_that_is_there() {
+        for home in [false, true] { for late in [false, true] {
+            let mut s = app();
+            s.desk.sessions = vec![session("a", "A", Stage::Open), session("b", "B", Stage::Shut), session("c", "C", Stage::Shut)];
+            if !home { s.desk.now = Some("a".into()); }
+            asked(&mut s, "独角兽", vec![hit("b", 5)]);
+            s.hunt_go("b".into());
+            // What's there stays for a moment, and what's to be gone to isn't forgotten.
+            assert_eq!((s.desk.next.as_deref(), s.desk.now.is_none()), (Some("b"), home));
+            s.reach();
+            if late { s.since = Instant::now().checked_sub(LATE * 2).unwrap(); s.arrive(); assert_eq!(s.desk.now.as_deref(), Some("b")); s.reach(); }
+            assert_eq!(s.seeks, Some(("b".into(), 5)));
+            // Only the end of it is told of at first.
+            told(&mut s, "b", &[8, 9], true);
+            s.arrive();
+            s.reach();
+            assert_eq!((s.desk.now.as_deref(), &s.seeks), (Some("b"), &Some(("b".into(), 5))));
+            told(&mut s, "b", &[4, 5, 8, 9], false);
+            s.reach();
+            assert_eq!(s.seeks, None);
+        } }
+        // Someone who goes elsewhere meanwhile isn't brought there later.
+        let mut s = app();
+        s.desk.sessions = vec![session("a", "A", Stage::Open), session("b", "B", Stage::Shut), session("c", "C", Stage::Shut)];
+        s.desk.now = Some("a".into());
+        asked(&mut s, "独角兽", vec![hit("b", 5)]);
+        s.hunt_go("b".into());
+        s.show("c");
+        s.reach();
+        assert_eq!(s.seeks, None);
+        // One that can't be opened, or where it isn't any more.
+        for bad in [false, true] {
+            asked(&mut s, "独角兽", vec![hit("b", 5)]);
+            s.desk.get_mut("b").unwrap().stage = Stage::Shut;
+            s.hunt_go("b".into());
+            if !bad { told(&mut s, "b", &[8, 9], false); }
+            s.since = Instant::now().checked_sub(LATE * 2).unwrap();
+            s.arrive();
+            if bad { s.desk.get_mut("b").unwrap().stage = Stage::Bad("x".into()); }
+            s.reach();
+            assert_eq!((s.desk.now.as_deref(), &s.seeks), (Some("b"), &None));
+            s.desk.now = Some("a".into());
+        }
+    }
+    #[test]
+    fn the_first_is_only_gone_to_once_it_is_known() {
+        let mut s = app();
+        s.desk.sessions = vec![session("a", "A", Stage::Open), session("b", "B", Stage::Open), session("c", "旧的", Stage::Open)];
+        s.desk.now = Some("a".into());
+        asked(&mut s, "旧", vec![hit("b", 5)]);
+        let first = |s: &App| s.hunt_list().first().map(|s| s.id.clone());
+        // Everything there is for what's written now.
+        let f = first(&s);
+        assert!(f.as_deref() == Some("c") && !s.hunt_waits(f));
+        // Something else is looked for, and what's in the list is still from before.
+        s.hunt.find = TextEdit::new("新");
+        s.hunt.asked = "新".into();
+        let f = first(&s);
+        assert!(f.as_deref() == Some("b") && s.hunt_waits(f) && s.dialog.is_some());
+        // One that's called so is one all the same.
+        s.hunt.find = TextEdit::new("旧");
+        s.hunt.asked = "旧".into();
+        s.hunt.of = "x".into();
+        let f = first(&s);
+        assert!(!s.hunt_waits(f));
+        // Typing on takes it back.
+        s.hunt.waits = true;
+        s.hunt_wrote();
+        assert!(!s.hunt.waits);
+    }
+
+    fn repo(root: &str, head: &str) -> Option<Found> { Some(Found::Repo(Box::new(Repo { root: root.into(), branch: "main".into(), head: head.into(), files: vec![File { path: "f".into(), was: None, how: How::Changed, fresh: false, lines: None }], log: vec![Commit { id: head.into(), title: format!("commit {head}"), here: true, ..Commit::default() }], ..Repo::default() }))) }
+    #[test]
+    fn a_message_stays_with_its_repository() {
+        let mut s = app();
+        s.words_for("/one");
+        s.words.set("for one");
+        // The AI writes on while another folder is looked at.
+        s.words_for("/two");
+        assert_eq!(s.words.edit.text, "");
+        s.words.set("for two");
+        s.git_did("/one", Did::Words("by the AI".into()));
+        assert_eq!(s.words.edit.text, "for two");
+        s.git_did("/one", Did::Back("taken back".into()));
+        s.git_did("/one", Did::Committed("for two".into()));
+        s.git_did("/one", Did::Says("1".into(), "old".into()));
+        assert_eq!((&*s.words.edit.text, &s.panel.bench.amend), ("for two", &None));
+        s.words_for("/one");
+        assert_eq!(s.words.edit.text, "by the AI\n\nfor one");
+        s.git_did("/two", Did::Committed("for two".into()));
+        s.words_for("/two");
+        assert_eq!(s.words.edit.text, "");
+        // What comes back from a commit is only for a field with nothing in it.
+        s.git_did("/two", Did::Back("back".into()));
+        s.git_did("/two", Did::Back("again".into()));
+        assert_eq!(s.words.edit.text, "back");
+        // An undo that failed keeps nothing else out.
+        s.git_did("/two", Did::Bad("no".into()));
+        s.git_did("/two", Did::Words("new".into()));
+        assert_eq!(s.words.edit.text, "new");
+        s.git_did("/two", Did::Committed("something else".into()));
+        assert_eq!(s.words.edit.text, "new");
+    }
+    #[test]
+    fn a_commit_is_only_written_anew_while_it_is_the_last() {
+        let mut s = app();
+        s.words_for("/one");
+        s.git.found = repo("/one", "a");
+        s.git_did("/one", Did::Says("a".into(), "commit a\nand more".into()));
+        assert!(s.panel.bench.amend.is_some() && s.words.edit.text == "commit a\nand more");
+        s.amend_ends();
+        assert!(s.panel.bench.amend.is_some());
+        // Each folder has its own.
+        s.words_for("/two");
+        s.git.found = repo("/two", "b");
+        s.amend_ends();
+        assert!(s.panel.bench.amend.is_none() && s.words.edit.text.is_empty() && s.toast.is_none());
+        s.words_for("/one");
+        assert!(s.panel.bench.amend.is_some() && s.words.edit.text == "commit a\nand more");
+        // Something else was committed while it wasn't looked at.
+        s.git.found = repo("/one", "c");
+        s.amend_ends();
+        assert!(s.panel.bench.amend.is_none() && s.words.edit.text.is_empty() && s.toast.take().unwrap().0 == "上一个提交变了，不再修补");
+        // What the user has written stays.
+        s.git_did("/one", Did::Says("c".into(), "commit c".into()));
+        s.words.set("commit c, better");
+        s.git.found = repo("/one", "d");
+        s.git.busy = Some("正在提交");
+        s.amend_ends();
+        assert!(s.panel.bench.amend.is_some());
+        s.git.busy = None;
+        s.amend_ends();
+        assert!(s.panel.bench.amend.is_none() && s.words.edit.text == "commit c, better" && s.toast.is_some());
+    }
+    #[test]
+    fn says_what_git_is_still_at() {
+        let mut s = app();
+        s.git.found = repo("/one", "a");
+        s.git.busy = Some("正在推送");
+        for f in [|s: &mut App| s.git_do(crate::git::Op::Fetch), |s: &mut App| s.commit_now()] {
+            f(&mut s);
+            assert_eq!(s.toast.take().unwrap().0, "git 正在推送，等它完成再试");
+        }
+    }
+    #[test]
+    fn looks_again_once_after_many_steps() {
+        let mut s = app();
+        s.desk.sessions = vec![session("a", "A", Stage::Open), session("b", "B", Stage::Open)];
+        s.desk.now = Some("a".into());
+        s.stirred("a");
+        // The page isn't there, so there's nothing to be known.
+        assert!(s.stale.is_none());
+        (s.size, s.keep.panel, s.panel.tab) = ((1500.0, 900.0), true, crate::panel::Tab::Git);
+        assert!(s.has_git());
+        s.git.found = repo("/x/a", "a");
+        s.stirred("b");
+        assert!(s.stale.is_none());
+        s.stirred("a");
+        let t = s.stale.unwrap();
+        assert!(t > Instant::now() && t <= Instant::now() + SOON);
+        s.stirred("a");
+        assert_eq!(s.stale, Some(t));
     }
 }

@@ -42,8 +42,9 @@ pub fn read(dir: &Path) -> Option<Head> {
 }
 fn is_dirty(dir: &Path) -> bool {
     let mut c = Command::new("timeout");
-    // Nothing of the repository's own is run for that, and nothing is written.
+    // None of the programs that the repository itself names are run for that, and nothing is written.
     c.args(["10", "git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "status", "--porcelain", "--ignore-submodules=dirty"]).current_dir(dir).stdin(Stdio::null()).stderr(Stdio::null());
+    crate::git::still(&mut c, dir);
     c.output().is_ok_and(|o| o.status.success() && !o.stdout.is_empty())
 }
 
