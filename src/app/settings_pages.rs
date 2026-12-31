@@ -147,7 +147,7 @@ impl App {
         if page != Topic::Prompt && v.windows(2).all(|v| v[0].group == v[1].group) { for l in &mut v { l.group.clear(); } }
         let mut out = self.set_groups(v, page != Topic::Prompt);
         // What a switch does is the same for all of them.
-        if page == Topic::Skills && set.skills.is_some() { out.insert(0, self.set_hint(tr("关闭后 AI 无法使用此技能，文件仍然保留")).pb(6.0)); }
+        if page == Topic::Skills && set.skills.is_some() { out.insert(0, self.set_hint(tr("关闭的技能不再向 AI 提供，文件仍然保留")).pb(6.0)); }
         if page == Topic::Prompt { out = self.set_prompt(set).into_iter().chain(out).collect(); }
         if page == Topic::Common && !set.knows(Topic::Prompt) { out.push(el::el().h(14.0)); out.extend(self.set_unknown()); }
         if matches!(page, Topic::Common | Topic::Prompt) {

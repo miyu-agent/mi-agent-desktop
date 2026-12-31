@@ -347,7 +347,7 @@ impl Desk {
         let Some(s) = self.get_mut(id) else { return };
         if !to.is_empty() { (s.unnamed, s.title) = (false, to.into()); return; }
         // What came in by itself isn't a message. A command can be one, but what was typed isn't known any more.
-        let all = s.stage == Stage::Open && !s.more && s.before.is_none();
+        let all = s.stage == Stage::Open && !s.more;
         match s.turns.iter().find(|t| !matches!(t.from, From::Woke(_))).map(|t| &t.from) {
             Some(From::User { text, files }) if all => (s.unnamed, s.title) = (false, heading(text, files.first())),
             None if all => (s.unnamed, s.title) = (false, String::new()),
@@ -746,8 +746,10 @@ impl Desk {
             (About::Called(id), r) => {
                 // It may have got another title meanwhile.
                 let Some(s) = self.get_mut(&id).filter(|s| s.unnamed) else { return };
-                let v = r.unwrap_or_default();
-                (s.unnamed, s.title) = (false, v["sessions"].as_array().into_iter().flatten().find(|i| i["sessionId"] == *id).map_or("", |i| str(&i["title"])).into());
+                s.unnamed = false;
+                // Nobody knows then, and what it was called is better than nothing.
+                let Ok(v) = r else { return };
+                s.title = v["sessions"].as_array().into_iter().flatten().find(|i| i["sessionId"] == *id).map_or("", |i| str(&i["title"])).into();
             }
             (About::Rename(id, Some(typed)), Err(e)) => self.news.push(News::Ran { id, typed, said: Err(unnamed(&e)) }),
             (About::Typed(id, typed), r) => self.news.push(News::Ran { id, typed, said: r.map(|v| str(&v["said"]).to_owned()).map_err(|e| e.text) }),
@@ -780,7 +782,7 @@ impl Desk {
                 let mut all = vec![if u.size == 0 { tr("上下文窗口未知").to_owned() } else { tr!("上下文窗口 {}", crate::say::window(u.set, u.usual).unwrap_or_else(|| crate::say::count(u.size))) }];
                 all.extend(crate::say::smaller(u.set, u.size));
                 // It has no line to tell where nothing is packed by itself, or where it didn't know how much fits.
-                if u.set.is_some() && u.line.or((was == 0).then_some(100)).is_some_and(|l| u.used * 100 > u.size * l) { all.push(tr("当前内容超出窗口，下次请求前自动压缩").into()); }
+                if u.set.is_some() && u.line.or((was == 0).then_some(100)).is_some_and(|l| u.used * 100 > u.size * l) { all.push(tr("已达到自动压缩线，下次请求前自动压缩").into()); }
                 self.news.push(News::Ran { id, typed, said: Ok(all.join("\n")) });
             }
             (About::Window(id, typed), Err(e)) => self.news.push(News::Ran { id, typed, said: Err(e.text) }),
@@ -1190,9 +1192,18 @@ mod tests {
         d.answer(About::Rename("n".into(), None), Ok(json!({"title": "又起的"})));
         d.reply("session/list", Ok(json!({"sessions": [{"sessionId": "n", "title": "最早的"}]})));
         assert_eq!(d.get("n").unwrap().title, "又起的");
+        // All of it was loaded bit by bit, and there's still a place that was the beginning once.
+        { let s = d.get_mut("n").unwrap(); (s.turns, s.stage, s.more, s.before) = (vec![user("第一句")], Stage::Open, false, Some("0.t1".into())); }
+        d.answer(About::Rename("n".into(), None), Ok(json!({"title": null})));
+        assert_eq!((d.get("n").unwrap().title.as_str(), d.asked("session/list").len()), ("第一句", 1));
+        // If that can't be told the title stays.
+        { let s = d.get_mut("n").unwrap(); (s.title, s.more) = ("又起的".into(), true); }
+        d.answer(About::Rename("n".into(), None), Ok(json!({"title": null})));
+        d.reply("session/list", Err(Fault { code: -32603, text: "不行".into(), data: Value::Null }));
+        assert_eq!((d.get("n").unwrap().title.as_str(), d.asked("session/list").len()), ("又起的", 2));
         // Something else about it says nothing of its title.
         update(&mut d, "n", json!({"sessionUpdate": "session_info_update", "updatedAt": "2026-12-29T06:36:14.889Z"}));
-        assert_eq!((d.get("n").unwrap().title.as_str(), d.asked("session/list").len()), ("又起的", 1));
+        assert_eq!((d.get("n").unwrap().title.as_str(), d.asked("session/list").len()), ("又起的", 2));
     }
     #[test]
     fn a_session_has_a_window_of_its_own() {
@@ -1216,7 +1227,7 @@ mod tests {
         assert_eq!(told(&mut d, says(128_000, json!(1_000_000), json!(200_000))), "上下文窗口 200k（本会话设置，默认 1M）\n模型服务的实际窗口较小，为 128k");
         // More is there than fits before it's packed.
         used(&mut d, 7000, json!(1_000_000));
-        assert_eq!(told(&mut d, says(8000, json!(1_000_000), json!(8000))), "上下文窗口 8k（本会话设置，默认 1M）\n当前内容超出窗口，下次请求前自动压缩");
+        assert_eq!(told(&mut d, says(8000, json!(1_000_000), json!(8000))), "上下文窗口 8k（本会话设置，默认 1M）\n已达到自动压缩线，下次请求前自动压缩");
         assert_eq!(told(&mut d, Err(Fault { code: -32602, text: "应为 0，或者 8000 到 100000000 的整数".into(), data: Value::Null })), "! 应为 0，或者 8000 到 100000000 的整数");
         assert_eq!(d.get("n").unwrap().usage.set, Some(8000));
     }
