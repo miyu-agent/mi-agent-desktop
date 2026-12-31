@@ -1077,6 +1077,7 @@ impl App {
             Act::Turn(id) => { self.figs.turn(id); self.panel.flow.stay(); self.panel.flow.again(); }
             Act::Fetch(u) => { self.pics.fetch(&u); self.panel.flow.stay(); self.panel.flow.renew(); }
             Act::Link(u) => self.follow_link(&u, true, w),
+            Act::Jump(..) => (),
             _ => {}
         }
     }
@@ -1181,6 +1182,7 @@ impl App {
             Act::Place(p) => { if let Some(d) = p.parent() { self.outside(d.into()); } None }
             Act::Fetch(u) => { self.pics.fetch(&u); self.flow.stay(); self.flow.renew(); None }
             Act::Link(u) => { self.follow_link(&u, false, w); None }
+            Act::Jump(p, u) => { self.flow.jump(turn, p, &u); None }
         };
         if let Some(t) = copied { w.copy_text(&t); self.tell(tr!("已复制 {} 个字符", t.chars().count())); }
     }

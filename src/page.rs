@@ -26,7 +26,7 @@ use crate::words::{known, tr};
 
 /// What a press on something in the conversation does.
 #[derive(Clone, PartialEq, Debug)]
-pub enum Act { /** The steps of a part are shown or not. */ Group(u32), /** So is everything about one of them. */ Step(u32, u32), Link(Box<str>), Copy(Rc<str>), /** A picture, as large as there's room for. */ Show(std::path::PathBuf), /** One from the net. */ Fetch(Box<str>), /** Something that's folded, or the source of a diagram. */ Turn(u64), /** A file that's opened with the program for it. */ File(std::path::PathBuf), /** The folder one is in. */ Place(std::path::PathBuf), /** How the files of a turn have changed: that one, or all. */ Diff(Option<u32>), /** All of what came in from elsewhere: the part, and which of that. */ Note(u32, u32), CopyAsk, CopyTurn, Undo, /** Has the message answered once more. */ Redo, Edit, Again, Model }
+pub enum Act { /** To what a sign for a note says, or back, in this part. */ Jump(u32, Box<str>), /** The steps of a part are shown or not. */ Group(u32), /** So is everything about one of them. */ Step(u32, u32), Link(Box<str>), Copy(Rc<str>), /** A picture, as large as there's room for. */ Show(std::path::PathBuf), /** One from the net. */ Fetch(Box<str>), /** Something that's folded, or the source of a diagram. */ Turn(u64), /** A file that's opened with the program for it. */ File(std::path::PathBuf), /** The folder one is in. */ Place(std::path::PathBuf), /** How the files of a turn have changed: that one, or all. */ Diff(Option<u32>), /** All of what came in from elsewhere: the part, and which of that. */ Note(u32, u32), CopyAsk, CopyTurn, Undo, /** Has the message answered once more. */ Redo, Edit, Again, Model }
 /// Something that can be pressed.
 pub struct Hit { pub at: [f32; 4], pub act: Act, pub hint: &'static str, /** Which sign it has, how large, where, and its colour otherwise and under the pointer. Without the first it's only there under the pointer. */ pub sign: Option<(Sign, [f32; 4], Option<Color>, Color)>, /** Behind it under the pointer. */ pub over: Color, pub round: f32, /** Only there while the pointer is on the part it's in. */ pub shy: bool }
 pub enum Put {
@@ -75,7 +75,7 @@ fn has_out(s: &Step, n: &Nums) -> bool { n.outs >= 1.0 && s.kind == Kind::Comman
 fn shows(s: &Step) -> bool { !s.pics.is_empty() && s.state == State::Done }
 /// Others may still follow these steps.
 pub fn goes_on(t: &Turn, part: usize, live: bool) -> bool { live && part + 1 == t.parts.len() || matches!(&t.parts[part], Part::Steps { v, .. } if v.iter().any(Step::is_on)) }
-pub struct Chunk { of: u64, /** Which part of the turn it's of. */ pub part: u32, /** Which of that part's. */ pub sub: u32, pub h: f32, pub puts: Vec<Put>, pub hits: Vec<Hit>, pub fold: Fold, /** Where the links of its texts lead to, with the text's number. */ links: Vec<(u64, Box<str>)>, /** An answer begins with it. */ pub answer: bool, /** It's a title, and an address calls it that. */ pub title: Option<Box<str>> }
+pub struct Chunk { of: u64, /** Which part of the turn it's of. */ pub part: u32, /** Which of that part's. */ pub sub: u32, pub h: f32, pub puts: Vec<Put>, pub hits: Vec<Hit>, pub fold: Fold, /** Where the links of its texts lead to, with the text's number. */ pub links: Vec<(u64, Box<str>)>, /** An answer begins with it. */ pub answer: bool, /** It's a title, and an address calls it that. */ pub title: Option<Box<str>> }
 
 /// Everything that how things are laid out depends on.
 pub struct Way<'a> { /** They're only to be read: nothing can be taken back or asked again. */ pub plain: bool, pub p: &'a mut Painter, /** Pixels per point. */ pub k: f32, /** In pixels. */ pub w: f32, pub look: &'a Look, pub tone: &'a Tone, pub set: &'a Set, pub pics: &'a Pics, pub figs: &'a Figs, /** Where the session is. */ pub dir: &'a std::path::Path, /** Which files of the turn are only gone because earlier ones had made them. */ pub temp: &'a [usize] }
@@ -89,7 +89,8 @@ impl Way<'_> {
     fn state(&self, b: &Block) -> u64 {
         match b {
             Block::Pics(v) => hash(&v.iter().map(|(_, s)| (self.pics.net(s), self.pics.named(s, self.dir).map(|s| s.id))).collect::<Vec<_>>()),
-            Block::Text(w) | Block::Title(_, w) | Block::Foot(_, w) => self.marks(w),
+            Block::Text(w) | Block::Title(_, w) => self.marks(w),
+            Block::Notes(v) => v.iter().fold(0, |n, w| n.rotate_left(3) ^ self.marks(&w.1)),
             Block::Table { head, rows, .. } => rows.iter().flatten().chain(head).fold(0, |n, w| n.rotate_left(3) ^ self.marks(w)),
             Block::Math { text, done: true } => self.is(Draws::Math, text) as u64,
             Block::Code { text, done: true, .. } if is_diagram(b) => self.is(Draws::Diagram, text) as u64 + 8 * self.figs.is_open(hash(b)) as u64,
@@ -741,10 +742,16 @@ impl Pen<'_, '_> {
         self.c.h = y + h + self.px(if last { 12.0 } else { 11.0 });
     }
     fn words(&mut self, w: &md::Words, size: f32, bold: bool, color: Color, line: f32, room: f32) -> Rich {
-        let (t, k) = (self.w.tone, self.w.k);
+        let k = self.w.k;
         if w.marks.iter().any(|m| m.1.math) { return self.mixed(w, size, bold, color, line, room); }
-        let spans = w.marks.iter().map(|(r, m)| Span { back: if m.code { t.soft } else { [0; 4] }, under: m.link > 0, gone: m.gone, link: m.link, ..Span::new(r.end, self.style(size, bold || m.bold, m.code), if m.link > 0 { t.link } else { color }) }).collect();
+        let spans = w.marks.iter().map(|(r, m)| self.span(m, r.end, size, bold, color)).collect();
         Rich::new(self.w.p, w.text.clone(), spans, room, rich::Set { high: line * k, pad: 5.0 * k, round: self.w.look.r6 * k })
+    }
+    fn span(&self, m: &md::Mark, to: usize, size: f32, bold: bool, color: Color) -> Span {
+        let t = self.w.tone;
+        // A number that leads to a note has no line below it.
+        let (small, lift) = match m.rise { 0 => (size, 0.0), 1 => (size * 0.8, size * 0.32), _ => (size * 0.8, -size * 0.16) };
+        Span { back: if m.code { t.soft } else if m.lit { a(t.warn, 0.28) } else { [0; 4] }, under: m.under || m.link > 0 && m.rise == 0, gone: m.gone, link: m.link, lift: self.px(lift).round(), ..Span::new(to, self.style(small, bold || m.bold, m.code), if m.link > 0 { t.link } else { color }) }
     }
     /// The same with formulas in it. One that isn't drawn yet, or can't be, shows as it was written.
     fn mixed(&mut self, w: &md::Words, size: f32, bold: bool, color: Color, line: f32, room: f32) -> Rich {
@@ -763,7 +770,7 @@ impl Pen<'_, '_> {
                 spans.push(Span { thing: things.len() as u16, link: m.link, ..Span::new(text.len(), self.style(size, false, false), color) });
             } else {
                 if m.math { text += &format!("${s}$"); } else { text += s; }
-                spans.push(Span { back: if m.code { t.soft } else { [0; 4] }, under: m.link > 0, gone: m.gone, link: m.link, ..Span::new(text.len(), self.style(size, bold || m.bold, m.code || m.math), if m.math { t.dim } else { color }) });
+                spans.push(if m.math { Span { style: self.style(size, bold || m.bold, true), color: t.dim, back: [0; 4], ..self.span(m, text.len(), size, bold, color) } } else { self.span(m, text.len(), size, bold, color) });
             }
         }
         Rich::with(self.w.p, text, spans, things, room, rich::Set { high: line * k, pad: 5.0 * k, round: self.w.look.r6 * k })
@@ -870,16 +877,21 @@ impl Pen<'_, '_> {
                 self.say(x + i, y + up, r, &title.links, String::new(), "\n\n");
                 if open && !v.is_empty() { let g = h + self.px(6.0); g + self.blocks(v, x + i, y + g, w - i) } else { h }
             }
-            Block::Foot(n, v) => {
-                let (st, line) = (self.style(l.t4, false, false), l.t4 * 1.6);
-                let s = format!("{n}.");
-                let i = (self.wide(&s, st) + self.px(7.0)).min(w / 3.0);
-                let high = self.px(line);
-                self.label(&s, st, t.faint, x, y, high, i);
-                let r = self.words(v, l.t4, false, t.dim, line, w - i);
-                let h = r.high();
-                self.say(x + i, y, r, &v.links, format!("[^{n}]: "), "\n");
-                h
+            Block::Notes(v) => {
+                let (st, line, thin) = (self.style(l.t4, false, false), l.t4 * 1.6, self.w.k.round().max(1.0));
+                self.c.puts.push(Put::Fill { at: [x, y + self.px(6.0), w, thin], round: 0.0, color: t.line });
+                let i = v.iter().map(|n| self.wide(&format!("{}.", n.0), st)).fold(0.0, f32::max) + self.px(7.0);
+                let mut at = self.px(14.0);
+                for (n, said, on) in v {
+                    self.label(&format!("{n}."), st, t.faint, x, y + at, self.px(line), i);
+                    let mut said = said.clone();
+                    if *on { said.back(*n); }
+                    let r = self.words(&said, l.t4, false, t.dim, line, w - i);
+                    let h = r.high();
+                    self.say(x + i, y + at, r, &said.links, format!("[^{n}]: "), "\n");
+                    at += h + self.px(3.0);
+                }
+                at
             }
             Block::Code { text, done, .. } if is_diagram(b) && *done && !self.w.figs.is_open(hash(b)) && let Now::Here(f) = self.w.figs.get(Draws::Diagram, text, self.w.drawn()) => {
                 let (head, pad) = (self.px(38.0), self.px(16.0));
@@ -1124,7 +1136,7 @@ impl Pen<'_, '_> {
         for (i, b) in v.iter().enumerate() { if i > 0 { at += self.px(if matches!(b, Block::List(_)) { 4.0 } else { 8.0 }); } at += self.block(b, x, y + at, w); }
         at
     }
-    fn table(&mut self, head: &[md::Words], rows: &[Vec<md::Words>], end: &[bool], x: f32, y: f32, w: f32) -> f32 {
+    fn table(&mut self, head: &[md::Words], rows: &[Vec<md::Words>], end: &[md::Lie], x: f32, y: f32, w: f32) -> f32 {
         let (t, l) = (self.w.tone, *self.w.look);
         let n = rows.iter().map(Vec::len).max().unwrap_or(0).max(head.len()).max(1);
         let (gap, py, line) = (self.px(16.0), self.px(7.0), l.t3 * 1.5);
@@ -1166,7 +1178,7 @@ impl Pen<'_, '_> {
                 let c = r.get(j).unwrap_or(&empty);
                 let v = self.words(c, l.t3, i == 0, if i == 0 { t.dim } else { t.ink }, line, *room);
                 high = high.max(v.high());
-                let shift = if end.get(j) == Some(&true) { (room - v.wide).max(0.0) } else { 0.0 };
+                let shift = (room - v.wide).max(0.0) * match end.get(j) { Some(md::Lie::Right) => 1.0, Some(md::Lie::Middle) => 0.5, _ => 0.0 };
                 self.say(cx + shift, y + at + py, v, &c.links, String::new(), if j + 1 == n { "\n" } else { "\t" });
                 cx += room + gap;
             }

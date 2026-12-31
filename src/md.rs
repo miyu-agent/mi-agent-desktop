@@ -1,11 +1,13 @@
 //! Answers are written in Markdown. This says what's in them, also while they're still being written.
 
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use crate::words::tr;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
-pub struct Mark { pub bold: bool, pub code: bool, pub gone: bool, /** What's in it is a formula, in TeX. */ pub math: bool, /** Which of the links, from 1. */ pub link: u16 }
+pub struct Mark { pub bold: bool, pub code: bool, pub gone: bool, /** What's in it is a formula, in TeX. */ pub math: bool, /** Which of the links, from 1. */ pub link: u16, /** It's smaller and stands higher, or lower. */ pub rise: i8, /** There's a colour behind it. */ pub lit: bool, pub under: bool, /** A link at the end of a paragraph, which is shown as a sign with the name of its page. */ pub chip: bool }
 /// A text with marks on parts of it, in order and without gaps.
 #[derive(Clone, PartialEq, Debug, Default, Hash)]
 pub struct Words { pub text: String, pub marks: Vec<(Range<usize>, Mark)>, pub links: Vec<String> }
@@ -27,7 +29,56 @@ impl Words {
         w.links = o.links.clone();
         w
     }
+    /// Ends with what leads back to the sign for this note.
+    pub fn back(&mut self, n: u32) { self.links.push(format!("{BACK}{n}")); let link = self.links.len().min(u16::MAX as usize) as u16; self.push("\u{a0}", Mark::default()); self.push("↩", Mark { link, ..Mark::default() }); }
+    /// The links at its end are told apart from those that are read as part of a sentence.
+    fn ends(mut self) -> Self {
+        for (r, m) in self.marks.iter_mut().rev() {
+            if m.link > 0 && is_far(&self.links[m.link as usize - 1]) { m.chip = true; } else if !self.text[r.clone()].trim().is_empty() { break; }
+        }
+        self
+    }
 }
+/// How a column stands.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum Lie { Left, Middle, Right }
+/// A link to a note or back from one begins with this. Its number comes after `NOTE` or `BACK`.
+pub const NOTE: &str = "\u{1f}note";
+pub const BACK: &str = "\u{1f}back";
+/// What's said once for all of a text: which signs have a note, in which order they were met, and where names of links lead.
+#[derive(Default)]
+struct Defs { notes: HashSet<String>, seen: RefCell<Vec<String>>, said: RefCell<Vec<(String, String)>>, links: HashMap<String, String> }
+impl Defs {
+    fn of(v: &[&str]) -> Self {
+        let mut d = Defs::default();
+        let mut code: Option<&str> = None;
+        for l in v {
+            let l = l.trim_start_matches(['>', ' ', '\t']);
+            match (code, fence(l)) { (None, Some((f, _))) => code = Some(f), (Some(c), Some((f, ""))) if f.len() >= c.len() && f[..1] == c[..1] => code = None, _ => {} }
+            if code.is_some() || !l.starts_with('[') { continue; }
+            if let Some((n, _)) = foot(l) { d.notes.insert(n.into()); } else if let Some((n, u)) = refer(l) { d.links.entry(n).or_insert_with(|| u.into()); }
+        }
+        d
+    }
+    /// The number of a note, by when its sign is first met.
+    fn number(&self, n: &str) -> Option<usize> {
+        if !self.notes.contains(n) { return None; }
+        let mut v = self.seen.borrow_mut();
+        Some(1 + v.iter().position(|s| s == n).unwrap_or_else(|| { v.push(n.into()); v.len() - 1 }))
+    }
+}
+/// How a name is compared.
+fn known(s: &str) -> String { s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase() }
+/// Where a name leads to that links go by, as `[name]: https://…`.
+fn refer(l: &str) -> Option<(String, &str)> {
+    let (n, t) = l.trim().strip_prefix('[')?.split_once("]:")?;
+    if n.trim().is_empty() || n.starts_with('^') || n.contains([']', '[']) || n.len() > 999 { return None; }
+    let t = t.trim();
+    let (u, more) = if let Some(r) = t.strip_prefix('<') { r.split_once('>')? } else { t.split_once(char::is_whitespace).unwrap_or((t, "")) };
+    ((is_far(u) || u.starts_with("file://")) && (more.trim().is_empty() || is_quoted(more))).then(|| (known(n), u))
+}
+/// What follows an address and says something about it.
+fn is_quoted(s: &str) -> bool { let s = s.trim(); s.len() > 1 && [('"', '"'), ('\'', '\''), ('(', ')')].iter().any(|(a, z)| s.starts_with(*a) && s.ends_with(*z)) }
 #[derive(Clone, PartialEq, Debug, Hash)]
 pub enum Sign { Dot, Number(u32), Box(bool) }
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -36,7 +87,7 @@ impl Call {
     fn read(s: &str) -> Option<Call> { Some(match &*s.to_ascii_uppercase() { "NOTE" | "INFO" | "ABSTRACT" | "SUMMARY" | "QUOTE" | "EXAMPLE" | "TODO" => Call::Note, "TIP" | "HINT" | "SUCCESS" | "DONE" => Call::Tip, "IMPORTANT" | "QUESTION" | "HELP" => Call::Important, "WARNING" | "ATTENTION" => Call::Warning, "CAUTION" | "DANGER" | "ERROR" | "FAILURE" | "BUG" => Call::Caution, _ => return None }) }
 }
 #[derive(Clone, PartialEq, Debug, Hash)]
-pub enum Block { Title(u8, Words), Text(Words), Code { lang: String, text: String, /** Its end has been written. */ done: bool }, /** A formula by itself, in TeX. */ Math { text: String, done: bool }, /** What's told apart from the rest: which sort it is, and its title. */ Call(Call, Words, Vec<Block>), /** What's only shown once it's unfolded. */ Fold(Words, Vec<Block>), /** What a sign in the text refers to. */ Foot(String, Words), List(Vec<(Sign, Vec<Block>)>), /** Pictures that stand by themselves: what each is of, and where it is. */ Pics(Vec<(String, String)>), Quote(Vec<Block>), Table { head: Vec<Words>, rows: Vec<Vec<Words>>, /** Which columns are at the right. */ end: Vec<bool> }, Line }
+pub enum Block { Title(u8, Words), Text(Words), Code { lang: String, text: String, /** Its end has been written. */ done: bool }, /** A formula by itself, in TeX. */ Math { text: String, done: bool }, /** What's told apart from the rest: which sort it is, and its title. */ Call(Call, Words, Vec<Block>), /** What's only shown once it's unfolded. */ Fold(Words, Vec<Block>), /** What the signs in the text refer to: their numbers, what's said there, and whether there's one to go back to. */ Notes(Vec<(u32, Words, bool)>), List(Vec<(Sign, Vec<Block>)>), /** Pictures that stand by themselves: what each is of, and where it is. */ Pics(Vec<(String, String)>), Quote(Vec<Block>), Table { head: Vec<Words>, rows: Vec<Vec<Words>>, /** Which columns are at the right. */ end: Vec<Lie> }, Line }
 
 fn indent(l: &str) -> usize { l.bytes().take_while(|b| *b == b' ' || *b == b'\t').map(|b| if b == b'\t' { 4 } else { 1 }).sum() }
 /// Without so many columns of space in front.
@@ -82,13 +133,26 @@ fn is_rule(l: &str) -> bool { l.contains('|') && { let v = cells(l); !v.is_empty
 fn is_table(v: &[&str]) -> bool { v[0].contains('|') && v.get(1).is_some_and(|r| is_rule(r)) }
 
 /// What's in a text. Lists and quotes hold others, though not for ever.
-pub fn read(s: &str) -> Vec<Block> { blocks(&s.lines().collect::<Vec<_>>(), 0) }
+pub fn read(s: &str) -> Vec<Block> {
+    let v = s.lines().collect::<Vec<_>>();
+    let d = if s.contains("]:") { Defs::of(&v) } else { Defs::default() };
+    let mut out = blocks(&v, 0, &d);
+    // What a note says can have signs of its own.
+    let said = d.said.take();
+    let (mut notes, mut i) = (vec![], 0);
+    let one = |n: &str| said.iter().find(|s| s.0 == n).map_or(Words::default(), |s| words_of(&s.1, &d));
+    while let Some(n) = { let n = d.seen.borrow().get(i).cloned(); n } { i += 1; notes.push((i as u32, one(&n), true)); }
+    for (n, _) in &said { if !d.seen.borrow().contains(n) { i += 1; d.seen.borrow_mut().push(n.clone()); notes.push((i as u32, one(n), false)); } }
+    if !notes.is_empty() { out.push(Block::Notes(notes)); }
+    out
+}
 const DEEP: u8 = 8;
 /// Code that begins with this says how a file has changed. Its name comes after that, how many lines are new and gone, and where it is.
 pub const PATCH: &str = "diff\u{1f}";
 /// This is all of a file, and its lines have numbers. What it's written in comes after that.
 pub const LINED: &str = "file\u{1f}";
-fn blocks(v: &[&str], deep: u8) -> Vec<Block> {
+fn blocks(v: &[&str], deep: u8, d: &Defs) -> Vec<Block> {
+    let words = |s: &str| words_of(s, d);
     let (mut out, mut i) = (vec![], 0);
     while i < v.len() {
         let l = v[i];
@@ -96,35 +160,45 @@ fn blocks(v: &[&str], deep: u8) -> Vec<Block> {
         if let Some((f, lang)) = fence(l) {
             let by = indent(l);
             let end = v[i + 1..].iter().position(|l| fence(l).is_some_and(|(g, r)| g.len() >= f.len() && g[..1] == f[..1] && r.is_empty())).map_or(v.len(), |n| i + 1 + n);
+            if lang.eq_ignore_ascii_case("math") && end < v.len() { out.push(Block::Math { text: v[i + 1..end].iter().map(|l| cut(l, by)).collect::<Vec<_>>().join("\n").trim().into(), done: true }); i = end + 1; continue; }
             out.push(Block::Code { lang: if lang.contains('\u{1f}') { lang.into() } else { lang.split([' ', ',', '{']).next().unwrap_or_default().into() }, text: v[i + 1..end].iter().map(|l| cut(l, by)).collect::<Vec<_>>().join("\n"), done: end < v.len() });
             i = end + 1;
             continue;
         }
+        // Code can also only be further in than the rest. What's written like a list is one.
+        if indent(l) >= 4 && (i == 0 || v[i - 1].trim().is_empty()) && item(l).is_none() {
+            let n = v[i..].iter().take_while(|l| l.trim().is_empty() || indent(l) >= 4).count();
+            out.push(Block::Code { lang: String::new(), text: v[i..i + n].iter().map(|l| cut(l, 4)).collect::<Vec<_>>().join("\n").trim_end().into(), done: true });
+            i += n;
+            continue;
+        }
         if let Some((text, n, done)) = math(&v[i..]) { out.push(Block::Math { text, done }); i += n; continue; }
-        if deep < DEEP && let Some((t, inner, n)) = fold(&v[i..]) { out.push(Block::Fold(words(&t), blocks(&inner.iter().map(|l| &**l).collect::<Vec<_>>(), deep + 1))); i += n; continue; }
+        if deep < DEEP && let Some((t, inner, n)) = fold(&v[i..]) { out.push(Block::Fold(words(&t), blocks(&inner.iter().map(|l| &**l).collect::<Vec<_>>(), deep + 1, d))); i += n; continue; }
         if l.trim() == "</details>" { i += 1; continue; }
         if l.trim_start().starts_with("<!--") { i += v[i..].iter().position(|l| l.contains("-->")).map_or(v.len() - i, |n| n + 1); continue; }
         if let Some((name, t)) = foot(l) {
             let n = v[i + 1..].iter().take_while(|l| indent(l) >= 2 && !l.trim().is_empty()).count();
             let t = std::iter::once(t).chain(v[i + 1..=i + n].iter().map(|l| l.trim())).collect::<Vec<_>>().join("\n");
-            out.push(Block::Foot(name.into(), words(&t)));
+            let mut said = d.said.borrow_mut();
+            if !said.iter().any(|s| s.0 == name) { said.push((name.into(), t)); }
             i += n + 1;
             continue;
         }
+        if refer(l).is_some() { i += 1; continue; }
         if let Some((n, t)) = title(l) { out.push(Block::Title(n, words(t))); i += 1; continue; }
         if is_line(l) { out.push(Block::Line); i += 1; continue; }
         if l.trim_start().starts_with('>') && deep < DEEP {
             let n = v[i..].iter().take_while(|l| l.trim_start().starts_with('>')).count();
             let inner: Vec<&str> = v[i..i + n].iter().map(|l| { let t = &l.trim_start()[1..]; t.strip_prefix(' ').unwrap_or(t) }).collect();
             let call = inner[0].trim().strip_prefix("[!").and_then(|s| s.split_once(']')).and_then(|(k, t)| Some((Call::read(k)?, t.trim_start_matches(['+', '-']).trim())));
-            out.push(if let Some((k, t)) = call { Block::Call(k, words(t), blocks(&inner[1..], deep + 1)) } else { Block::Quote(blocks(&inner, deep + 1)) });
+            out.push(if let Some((k, t)) = call { Block::Call(k, words(t), blocks(&inner[1..], deep + 1, d)) } else { Block::Quote(blocks(&inner, deep + 1, d)) });
             i += n;
             continue;
         }
         if is_table(&v[i..]) {
-            let end: Vec<bool> = cells(v[i + 1]).iter().map(|c| c.ends_with(':') && !c.starts_with(':')).collect();
+            let end: Vec<Lie> = cells(v[i + 1]).iter().map(|c| match (c.starts_with(':'), c.ends_with(':')) { (true, true) => Lie::Middle, (false, true) => Lie::Right, _ => Lie::Left }).collect();
             let n = v[i + 2..].iter().take_while(|l| l.contains('|') && (l.trim_start().starts_with('|') || item(l).is_none() && title(l).is_none() && fence(l).is_none() && !l.trim_start().starts_with('>'))).count();
-            out.push(Block::Table { head: cells(l).iter().map(|c| words(c)).collect(), rows: v[i + 2..i + 2 + n].iter().map(|l| cells(l).iter().map(|c| words(c)).collect()).collect(), end });
+            out.push(Block::Table { head: cells(l).iter().map(|c| words(c)).collect(), rows: v[i + 2..i + 2 + n].iter().map(|l| cells(l).iter().map(|c| words(c).ends()).collect()).collect(), end });
             i += 2 + n;
             continue;
         }
@@ -142,7 +216,7 @@ fn blocks(v: &[&str], deep: u8) -> Vec<Block> {
                     inner.push(cut(l, by));
                     i += 1;
                 }
-                list.push((s, blocks(&inner, deep + 1)));
+                list.push((s, blocks(&inner, deep + 1, d)));
                 // An empty line between two of them changes nothing.
                 let next = v[i..].iter().take_while(|l| l.trim().is_empty()).count();
                 if v.get(i + next).and_then(|l| item(l)).is_some_and(|(s, _, _)| matches!(s, Sign::Number(_)) == numbered && indent(v[i + next]) < base + 2) { i += next; }
@@ -151,10 +225,10 @@ fn blocks(v: &[&str], deep: u8) -> Vec<Block> {
             continue;
         }
         let mut n = 1;
-        while let Some(l) = v.get(i + n) { if l.trim().is_empty() || fence(l).is_some() || title(l).is_some() || is_line(l) || l.trim_start().starts_with('>') && deep < DEEP || item(l).is_some() && deep < DEEP || math(&v[i + n..]).is_some() || foot(l).is_some() || is_table(&v[i + n..]) || l.trim_start().starts_with("<details") || l.trim() == "</details>" { break; } n += 1; }
+        while let Some(l) = v.get(i + n) { if l.trim().is_empty() || fence(l).is_some() || title(l).is_some() || is_line(l) || l.trim_start().starts_with('>') && deep < DEEP || item(l).is_some() && deep < DEEP || math(&v[i + n..]).is_some() || foot(l).is_some() || refer(l).is_some() || is_table(&v[i + n..]) || l.trim_start().starts_with("<details") || l.trim() == "</details>" { break; } n += 1; }
         // People who write Chinese and English alike break lines where they want them.
         let t = v[i..i + n].iter().map(|l| l.trim()).collect::<Vec<_>>().join("\n");
-        out.push(pics(&t).map_or_else(|| Block::Text(words(&t)), Block::Pics));
+        out.push(pics(&t).map_or_else(|| Block::Text(words(&t).ends()), Block::Pics));
         i += n;
     }
     out
@@ -200,8 +274,6 @@ fn fold(v: &[&str]) -> Option<(String, Vec<String>, usize)> {
     Some((if t.is_empty() { tr("详情").into() } else { t }, rest.lines().map(Into::into).collect(), n))
 }
 fn foot(l: &str) -> Option<(&str, &str)> { let (n, t) = l.trim_start().strip_prefix("[^")?.split_once("]:")?; (!n.is_empty() && n.len() < 40 && !n.contains([' ', ']', '['])).then(|| (n, t.trim())) }
-/// A number, or a name, as it stands above the line.
-fn above(s: &str) -> String { if s.bytes().all(|b| b.is_ascii_digit()) { s.bytes().map(|b| ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'][(b - b'0') as usize]).collect() } else { format!("[{s}]") } }
 /// The pictures in a paragraph, if there's nothing else in it.
 fn pics(s: &str) -> Option<Vec<(String, String)>> {
     let (mut v, mut t) = (vec![], s.trim());
@@ -209,8 +281,9 @@ fn pics(s: &str) -> Option<Vec<(String, String)>> {
     (!v.is_empty()).then_some(v)
 }
 /// The marks in a paragraph. One that isn't closed stays as it was written.
-pub fn words(s: &str) -> Words { let mut w = Words::default(); inline(s, Mark::default(), &mut w, 0); w }
-fn inline(s: &str, m: Mark, w: &mut Words, deep: u8) {
+pub fn words(s: &str) -> Words { words_of(s, &Defs::default()) }
+fn words_of(s: &str, d: &Defs) -> Words { let mut w = Words::default(); inline(s, Mark::default(), &mut w, 0, d); w }
+fn inline(s: &str, m: Mark, w: &mut Words, deep: u8, d: &Defs) {
     let (mut i, mut from) = (0, 0);
     let b = s.as_bytes();
     // Signs that nothing closes from here on. Without that a long text full of them takes for ever.
@@ -258,7 +331,7 @@ fn inline(s: &str, m: Mark, w: &mut Words, deep: u8) {
                     if let Some(j) = end {
                         flush!();
                         // Letters aren't slanted here, so what would be is only made bold where that says something.
-                        inline(&rest[k..j], if c == b'~' { Mark { gone: true, ..m } } else { Mark { bold: m.bold || k == 2 || deep == 0, ..m } }, w, deep + 1);
+                        inline(&rest[k..j], if c == b'~' { Mark { gone: true, ..m } } else { Mark { bold: m.bold || k == 2 || deep == 0, ..m } }, w, deep + 1, d);
                         i += j + k;
                         from = i;
                         continue;
@@ -269,18 +342,18 @@ fn inline(s: &str, m: Mark, w: &mut Words, deep: u8) {
                 continue;
             }
             b'!' if b.get(i + 1) == Some(&b'[') && link(&rest[1..]).is_some() => { flush!(); i += 1; from = i; continue; }
-            b'[' if rest.starts_with("[^") && let Some(n) = rest.bytes().take(42).position(|b| b == b']').filter(|n| *n > 2 && !rest[..*n].contains(' ') && !rest[*n..].starts_with("](")) => { flush!(); w.push(&above(&rest[2..n]), m); i += n + 1; from = i; continue; }
-            b'[' if m.link == 0 && deep < DEEP && closes > i => if let Some((name, to, n)) = link(rest) {
+            b'[' if rest.starts_with("[^") && let Some(n) = rest.bytes().take(42).position(|b| b == b']').filter(|n| *n > 2 && !rest[..*n].contains(' ') && !rest[*n..].starts_with("](")) && let Some(k) = d.number(&rest[2..n]) => { flush!(); w.links.push(format!("{NOTE}{k}")); w.push(&k.to_string(), Mark { rise: 1, link: w.links.len().min(u16::MAX as usize) as u16, ..m }); i += n + 1; from = i; continue; }
+            b'[' if m.link == 0 && deep < DEEP && closes > i => if let Some((name, to, n)) = link(rest).or_else(|| named(rest, d)) {
                 flush!();
                 w.links.push(to.into());
-                inline(if name.is_empty() { to } else { name }, Mark { link: w.links.len().min(u16::MAX as usize) as u16, ..m }, w, deep + 1);
+                inline(if name.is_empty() { to } else { name }, Mark { link: w.links.len().min(u16::MAX as usize) as u16, ..m }, w, deep + 1, d);
                 i += n;
                 from = i;
                 continue;
             },
             b'<' if deep < DEEP && let Some((n, o)) = tag(rest, &mut open) => {
                 flush!();
-                if let Some((inner, name)) = o { inline(inner, match name { "kbd" | "code" => Mark { code: true, ..m }, "b" | "strong" | "mark" => Mark { bold: true, ..m }, "s" | "del" => Mark { gone: true, ..m }, _ => m }, w, deep + 1); }
+                if let Some((inner, name)) = o { inline(inner, match name { "kbd" | "code" => Mark { code: true, ..m }, "b" | "strong" => Mark { bold: true, ..m }, "mark" => Mark { lit: true, ..m }, "u" | "ins" => Mark { under: true, ..m }, "sup" => Mark { rise: 1, ..m }, "sub" => Mark { rise: -1, ..m }, "s" | "del" => Mark { gone: true, ..m }, _ => m }, w, deep + 1, d); }
                 i += n;
                 from = i;
                 continue;
@@ -336,6 +409,16 @@ fn tag<'a>(s: &'a str, open: &mut Vec<(u8, usize)>) -> Option<(usize, Option<(&'
 }
 fn is_far(s: &str) -> bool { ["https://", "http://"].iter().any(|p| s.strip_prefix(p).is_some_and(|r| r.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '['))) }
 fn address(u: &str, m: Mark, w: &mut Words) { w.links.push(u.into()); let link = w.links.len().min(u16::MAX as usize) as u16; w.push(u, Mark { link, ..m }); }
+/// The same with a name for where it leads to, which is said elsewhere: `[text][name]`, or only the name.
+fn named<'a>(s: &'a str, d: &'a Defs) -> Option<(&'a str, &'a str, usize)> {
+    if d.links.is_empty() { return None; }
+    let end = s[1..].find([']', '['])? + 1;
+    let t = s[1..end].trim();
+    if s.as_bytes()[end] != b']' || t.is_empty() { return None; }
+    let r = &s[end + 1..];
+    if let Some(r) = r.strip_prefix('[') && let Some(n) = r.find([']', '[']).filter(|n| r.as_bytes()[*n] == b']') { let k = if r[..n].trim().is_empty() { t } else { &r[..n] }; if let Some(u) = d.links.get(&known(k)) { return Some((t, u, end + 1 + n + 2)); } }
+    d.links.get(&known(t)).map(|u| (t, u.as_str(), end + 1))
+}
 /// A name in brackets and where it leads to, and how long that is.
 fn link(s: &str) -> Option<(&str, &str, usize)> {
     let mut open = 0;
@@ -344,7 +427,7 @@ fn link(s: &str) -> Option<(&str, &str, usize)> {
     let mut open = 1;
     let n = r.char_indices().take(4000).find(|(_, c)| { match c { '(' => open += 1, ')' => open -= 1, '\n' => open = -99, _ => {} } open <= 0 }).filter(|_| open == 0)?.0;
     let to = r[..n].trim();
-    let to = to.split_once(" \"").map_or(to, |t| t.0).trim_matches(['<', '>']);
+    let to = if let Some((a, _)) = to.strip_prefix('<').and_then(|t| t.split_once('>')) { a } else { to.char_indices().find(|(i, c)| c.is_whitespace() && is_quoted(&to[*i..])).map_or(to, |(i, _)| &to[..i]) };
     (!to.is_empty()).then_some((&s[1..end], to, end + 1 + 1 + n + 1))
 }
 
@@ -396,10 +479,10 @@ pub fn tint(lang: &str, s: &str) -> Vec<(Range<usize>, Tint)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn plain(w: &Words) -> String { w.marks.iter().map(|(r, m)| { let t = &w.text[r.clone()]; let t = if m.code { format!("`{t}`") } else if m.math { format!("${t}$") } else { t.into() }; let t = if m.bold { format!("<b>{t}</b>") } else { t }; let t = if m.gone { format!("<s>{t}</s>") } else { t }; if m.link > 0 { format!("<{}|{t}>", w.links[m.link as usize - 1]) } else { t } }).collect() }
+    fn plain(w: &Words) -> String { w.marks.iter().map(|(r, m)| { let t = &w.text[r.clone()]; let t = if m.code { format!("`{t}`") } else if m.math { format!("${t}$") } else { t.into() }; let t = if m.bold { format!("<b>{t}</b>") } else { t }; let t = if m.gone { format!("<s>{t}</s>") } else { t }; let t = match m.rise { 1 => format!("^{t}"), -1 => format!("_{t}"), _ => t }; let t = if m.lit { format!("<mark>{t}</mark>") } else { t }; let t = if m.under { format!("<u>{t}</u>") } else { t }; if m.link == 0 || m.rise > 0 { t } else { format!("<{}{}|{t}>", if m.chip { "+" } else { "" }, w.links[m.link as usize - 1]) } }).collect() }
     fn show(v: &[Block]) -> String {
         v.iter().map(|b| match b {
-            Block::Title(n, w) => format!("h{n} {}", plain(w)), Block::Text(w) => plain(w).replace('\n', "/"), Block::Code { lang, text, done } => format!("code {lang}: {}{}", text.replace('\n', "/"), if *done { "" } else { "…" }), Block::Math { text, done } => format!("math {}{}", text.replace('\n', "/"), if *done { "" } else { "…" }), Block::Call(k, t, b) => format!("{k:?} {}: {}", plain(t), show(b)), Block::Fold(t, b) => format!("fold {}: {}", plain(t), show(b)), Block::Foot(n, t) => format!("foot {n}: {}", plain(t)), Block::Line => "---".into(),
+            Block::Title(n, w) => format!("h{n} {}", plain(w)), Block::Text(w) => plain(w).replace('\n', "/"), Block::Code { lang, text, done } => format!("code {lang}: {}{}", text.replace('\n', "/"), if *done { "" } else { "…" }), Block::Math { text, done } => format!("math {}{}", text.replace('\n', "/"), if *done { "" } else { "…" }), Block::Call(k, t, b) => format!("{k:?} {}: {}", plain(t), show(b)), Block::Fold(t, b) => format!("fold {}: {}", plain(t), show(b)), Block::Notes(v) => format!("notes {}", v.iter().map(|(n, t, on)| format!("{n}{}: {}", if *on { "" } else { "?" }, plain(t))).collect::<Vec<_>>().join("; ")), Block::Line => "---".into(),
             Block::List(v) => format!("[{}]", v.iter().map(|(s, b)| format!("{} {}", match s { Sign::Dot => "-".into(), Sign::Number(n) => format!("{n}."), Sign::Box(on) => if *on { "x" } else { "o" }.into() }, show(b))).collect::<Vec<_>>().join("; ")),
             Block::Pics(v) => format!("pics {v:?}"),
             Block::Quote(b) => format!("> {}", show(b)), Block::Table { head, rows, end } => format!("table {} / {} {end:?}", head.iter().map(plain).collect::<Vec<_>>().join(","), rows.iter().map(|r| r.iter().map(plain).collect::<Vec<_>>().join(",")).collect::<Vec<_>>().join(" / ")),
@@ -437,8 +520,8 @@ mod tests {
         is("> [!哪种]\n> 一", "> [!哪种]/一");
         is("<details>\n<summary>更多 `a`</summary>\n\n- 一\n\n</details>\n后", "fold 更多 `a`: [- 一] | 后");
         is("<details><summary>还没", "fold 还没: ");
-        is("说法[^1]和[^a]\n\n[^1]: 出处 *x*\n  接着\n[^a]: 二", "说法¹和[a] | foot 1: 出处 <b>x</b>\n接着 | foot a: 二");
-        is("按 <kbd>Ctrl</kbd>，H<sub>2</sub>O，a < b > c <unknown>", "按 `Ctrl`，H2O，a < b > c <unknown>");
+        is("说法[^b]和[^a]，又[^b]，没有[^c]\n\n[^d]: 没人提\n[^a]: 二[^e]\n后面\n[^b]: 出处 *x*\n  接着\n[^e]: 三", "说法^1和^2，又^1，没有[^c] | 后面 | notes 1: 出处 <b>x</b>\n接着; 2: 二^3; 3: 三; 4?: 没人提");
+        is("按 <kbd>Ctrl</kbd>，H<sub>2</sub>O，x<sup>2</sup>，<mark>亮</mark><u>线</u>，a < b > c <unknown>", "按 `Ctrl`，H_2O，x^2，<mark>亮</mark><u>线</u>，a < b > c <unknown>");
         is("<!-- 看不见\n的 -->\n一", "一");
     }
     #[test]
@@ -457,20 +540,45 @@ mod tests {
         is("说明：\n```rust ignore\nfn a() {}\n\n  b\n```\n后面", "说明： | code rust: fn a() {}//  b | 后面");
         is("```\n还没写完\nx", "code : 还没写完/x…");
         is("> 一\n> 二\n三", "> 一/二 | 三");
-        is("| a | b |\n|---|--:|\n| `x|y` | 2 |\n| 3 \\| 4 |\n完", "table a,b / `x|y`,2 / 3 | 4 [false, true] | 完");
+        is("| a | b |\n|---|--:|\n| `x|y` | 2 |\n| 3 \\| 4 |\n完", "table a,b / `x|y`,2 / 3 | 4 [Left, Right] | 完");
         is("", "");
         is("#不是标题\n# ", "#不是标题 | h1 ");
     }
     #[test]
+    fn links_at_an_end_are_signs() {
+        is("见 [甲](https://a.b)", "见 <+https://a.b|甲>");
+        is("见 [甲](https://a.b) https://c.d/e\n<https://f.g>", "见 <+https://a.b|甲> <+https://c.d/e|https://c.d/e>/<+https://f.g|https://f.g>");
+        is("见 [甲](https://a.b)。", "见 <https://a.b|甲>。");
+        is("见 [甲](https://a.b) 和 [乙](a.md)", "见 <https://a.b|甲> 和 <a.md|乙>");
+        is("- 一 [**甲**乙](https://a.b)", "[- 一 <+https://a.b|<b>甲</b>><+https://a.b|乙>]");
+        is("|源|\n|-|\n|[甲](https://a.b)|\n", "table 源 / <+https://a.b|甲> [Left]");
+        is("# [甲](https://a.b)", "h1 <https://a.b|甲>");
+    }
+    #[test]
+    fn links_go_by_names() {
+        is("看 [Miyu 的站][miyu] 和 [miyu][]，[Miyu] 完，[别的]\n\n[miyu]: https://a.b/c \"标题\"\n[x]: 不是地址", "看 <https://a.b/c|Miyu 的站> 和 <https://a.b/c|miyu>，<https://a.b/c|Miyu> 完，[别的] | [x]: 不是地址");
+        is("一\n[a b]: <https://a.b>\n二 [A  B] 三", "一 | 二 <https://a.b|A  B> 三");
+        is("```\n[a]: https://a.b\n```\n[a]", "code : [a]: https://a.b | [a]");
+        is("[甲](https://a.b '标题') [乙](<a b.md> (标题)) [丙](a b.md)。", "<https://a.b|甲> <a b.md|乙> <a b.md|丙>。");
+    }
+    #[test]
+    fn code_can_be_further_in() {
+        is("看：\n\n    let a = 1;\n\n      b\n\n后面", "看： | code : let a = 1;//  b | 后面");
+        // Under a line of text it goes on, and what looks like a list is one.
+        is("看：\n    接着\n\n    - 一", "看：/接着 | [- 一]");
+        is("```math\nx^2\n```\n```math\ny", "math x^2 | code math: y…");
+        is("|a|b|c|\n|:-|:-:|-:|\n|1|2|3|", "table a,b,c / 1,2,3 [Left, Middle, Right]");
+    }
+    #[test]
     fn a_table_can_be_right_under_a_text() {
-        is("**删掉**\n| 项 | 说明 |\n|----|------|\n| `nest/`（4 文件） | 残留 |\n| `jk/{p1,p2}.jpg` | 图；不欠 commit |\n\n**留下**", "<b>删掉</b> | table 项,说明 / `nest/`（4 文件）,残留 / `jk/{p1,p2}.jpg`,图；不欠 commit [false, false] | <b>留下</b>");
-        is("一\n二\na | b\n--- | :-:\n1 | 2\n后面", "一/二 | table a,b / 1,2 [false, false] | 后面");
-        is("- 项：\n  | a | b |\n  |---|---|\n  | 1 | 2 |\n- 下一项", "[- 项： | table a,b / 1,2 [false, false]; - 下一项]");
-        is("- 项：\n| a | b |\n|---|---|\n| 1 | 2 |", "[- 项：] | table a,b / 1,2 [false, false]");
-        is("> 说明\n> | a | b |\n> |---|---|\n> | 1 | 2 |\n>\n> 完", "> 说明 | table a,b / 1,2 [false, false] | 完");
-        is("| a | b |\n|---|---|\n| 1 | 2 |\n- x | y\n# 三 | 四", "table a,b / 1,2 [false, false] | [- x | y] | h1 三 | 四");
+        is("**删掉**\n| 项 | 说明 |\n|----|------|\n| `nest/`（4 文件） | 残留 |\n| `jk/{p1,p2}.jpg` | 图；不欠 commit |\n\n**留下**", "<b>删掉</b> | table 项,说明 / `nest/`（4 文件）,残留 / `jk/{p1,p2}.jpg`,图；不欠 commit [Left, Left] | <b>留下</b>");
+        is("一\n二\na | b\n--- | :-:\n1 | 2\n后面", "一/二 | table a,b / 1,2 [Left, Middle] | 后面");
+        is("- 项：\n  | a | b |\n  |---|---|\n  | 1 | 2 |\n- 下一项", "[- 项： | table a,b / 1,2 [Left, Left]; - 下一项]");
+        is("- 项：\n| a | b |\n|---|---|\n| 1 | 2 |", "[- 项：] | table a,b / 1,2 [Left, Left]");
+        is("> 说明\n> | a | b |\n> |---|---|\n> | 1 | 2 |\n>\n> 完", "> 说明 | table a,b / 1,2 [Left, Left] | 完");
+        is("| a | b |\n|---|---|\n| 1 | 2 |\n- x | y\n# 三 | 四", "table a,b / 1,2 [Left, Left] | [- x | y] | h1 三 | 四");
         // What's in a cell: signs that stand for themselves, code with lines in it, code without an end.
-        is("| a | b |\n|---|---|\n| C:\\dir\\ | `a \\| b` |\n| ``x`|y`` | 一个 ` 而已 |\n| \\` | | \n| 只有一格 |", "table a,b / C:\\dir\\,`a | b` / `x`|y`,一个 ` 而已 / `, / 只有一格 [false, false]");
+        is("| a | b |\n|---|---|\n| C:\\dir\\ | `a \\| b` |\n| ``x`|y`` | 一个 ` 而已 |\n| \\` | | \n| 只有一格 |", "table a,b / C:\\dir\\,`a | b` / `x`|y`,一个 ` 而已 / `, / 只有一格 [Left, Left]");
         // Neither of these is one.
         is("a | b\n接着", "a | b/接着");
         is("a | b\n| - x |", "a | b/| - x |");

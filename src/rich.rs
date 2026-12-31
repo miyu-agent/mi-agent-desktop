@@ -12,8 +12,8 @@ use crate::figs::Fig;
 
 /// How a part of it looks. It goes on up to a byte of the text, from where the one before it ended.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Span { pub to: u32, pub style: Style, pub color: Color, /** Behind it, with some room at both ends, unless nothing would be seen of it. */ pub back: Color, pub under: bool, pub gone: bool, /** Which link it is, from 1. */ pub link: u16, /** Which thing stands there instead of letters, from 1. */ pub thing: u16 }
-impl Span { pub fn new(to: usize, style: Style, color: Color) -> Self { Span { to: to as u32, style, color, back: [0; 4], under: false, gone: false, link: 0, thing: 0 } } }
+pub struct Span { pub to: u32, pub style: Style, pub color: Color, /** Behind it, with some room at both ends, unless nothing would be seen of it. */ pub back: Color, pub under: bool, pub gone: bool, /** Which link it is, from 1. */ pub link: u16, /** How far above the others it stands. */ pub lift: f32, /** Which thing stands there instead of letters, from 1. */ pub thing: u16 }
+impl Span { pub fn new(to: usize, style: Style, color: Color) -> Self { Span { to: to as u32, style, color, back: [0; 4], under: false, gone: false, link: 0, lift: 0.0, thing: 0 } } }
 /// The height of a line, the room beside what has something behind it, and how round that is.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Set { pub high: f32, pub pad: f32, pub round: f32 }
@@ -160,6 +160,7 @@ impl Rich {
             let more = if sel.start <= to && sel.end > to && self.rows.get(n + 1).is_none_or(|r| r.0 as usize > to) { high * 0.2 } else { 0.0 };
             if let Some((b, e)) = lit.or((more > 0.0).then_some((at, at))) { p.rect([b, top, e - b + more, end - top], 0.0, select); }
             for (l, s, x) in later {
+                let base = base - s.lift;
                 p.text(&l, s.style, x, base, s.color);
                 let thin = (high / 22.0).round().max(1.0);
                 if s.under { p.rect([x, (base + tall * 0.1).round(), l.width, thin], 0.0, [s.color[0], s.color[1], s.color[2], s.color[3] / 2]); }
@@ -181,6 +182,13 @@ impl Rich {
     pub fn below(&self, i: usize) -> Vec<[f32; 4]> {
         let thin = (self.set.high / 22.0).round().max(1.0);
         self.spots.borrow().iter().filter(|s| s.3 == i).map(|s| { let q = self.row(s.0); [s.1, (q.0 + q.1 / 2.0 + self.set.high * 0.31).round(), s.2 - s.1, thin] }).collect()
+    }
+    /// Where the line is that this link begins on, and how high that is.
+    pub fn link_row(&self, n: u16) -> (f32, f32) {
+        let mut from = 0;
+        for s in &self.spans { if s.link == n { break; } from = s.to; }
+        let q = self.row(self.rows.partition_point(|r| r.1 <= from).min(self.rows.len().saturating_sub(1)));
+        (q.0, q.1)
     }
     /// The link at a point from its corner, and where that is on its line.
     pub fn link_at(&self, x: f32, y: f32) -> Option<(u16, [f32; 4])> {
