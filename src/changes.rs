@@ -754,7 +754,7 @@ impl App {
             Go::Onto => { self.pop_more("git-onto"); if let Some(m) = &mut self.menu { (m.find, m.least, m.most) = (Some(qingqi::edit::TextEdit::default()), 280.0, self.look.h32 * 9.5); } }
             Go::Rebase(b) => if let Some(r) = self.git.repo() {
                 let (on, sent) = (r.branch.clone(), r.upstream.as_ref().is_some_and(|u| *u != b));
-                let about = [Some(tr!("{} 自己的提交会重做一遍，接在 {} 的后面。有冲突时会恢复原样。", on, b)), sent.then(|| tr("已经推送过的提交重做以后，要强制推送才能更新远程，这里不做强制推送。").to_owned()), self.at_work()].into_iter().flatten().collect::<Vec<_>>().join("\n");
+                let about = [Some(tr!("{} 自己的提交会重做一遍，接在 {} 的后面。有冲突时什么都不会变。", on, b)), sent.then(|| tr("已经推送过的提交重做以后，要强制推送才能更新远程，这里不做强制推送。").to_owned()), self.at_work()].into_iter().flatten().collect::<Vec<_>>().join("\n");
                 self.ask(tr!("把 {} 变基到 {}？", on, b), about, tr("变基"), false, false, Op::Rebase(b));
             },
             Go::Stash => { self.name = qingqi::edit::TextEdit::default(); let n = self.git.repo().map_or(0, |r| r.staged.iter().chain(&r.files).filter(|f| !f.is_nested()).map(|f| &f.path).collect::<HashSet<_>>().len()); if let Some(at) = self.site() { self.dialog = Some(Dialog::Stash(n, self.loses(&at), at)); } }
@@ -764,7 +764,7 @@ impl App {
             Go::Unstash(id, drop) => self.git_do(Op::Unstash(id, drop)),
             Go::Forget(id) => if let Some(s) = self.git.repo().and_then(|r| r.stashes.iter().find(|s| s.id == id)) { let t = tr!("“{}”里的更改会丢掉，不能恢复。", cropped(&called(s), 60)); self.ask(tr("删除这个贮藏？"), t, tr("删除"), true, false, Op::Forget(id)); },
             Go::Sync => if let Some(r) = self.git.repo() {
-                match r.pushes().map(|(n, g)| (n, g.clone())) { Some((n, g)) => { let about = if let Some(up) = &r.upstream { if r.only { tr!("先从 {} 拉取，再把 {} 个提交推送到 {}，其他人可以看到。Git 设置了 pull.ff=only，两边都有新提交时会停下，什么都不做。", up, n, g.said()) } else if r.rebases { tr!("先从 {} 拉取，这里的提交接在后面，再把 {} 个提交推送到 {}，其他人可以看到。", up, n, g.said()) } else { tr!("先从 {} 拉取，两边都有新提交时会合并，再把这里的 {} 个提交推送到 {}，其他人可以看到。", up, n, g.said()) } } else { tr!("会把这里的 {} 个提交推送到 {}，其他人可以看到。", n, g.said()) }; self.ask(tr("同步更改？"), about, tr("同步"), false, false, Op::Sync(Some(g))) } None if r.goal.is_none() => { let why = r.stuck(); self.tell(why) } None => self.git_do(Op::Sync(None)) }
+                match r.pushes().map(|(n, g)| (n, g.clone())) { Some((n, g)) => { let about = if let Some(up) = &r.upstream { if r.only { tr!("先从 {} 拉取，再把 {} 个提交推送到 {}，其他人可以看到。Git 设置了只快进（ff=only），两边都有新提交时会停下，什么都不做。", up, n, g.said()) } else if r.rebases { tr!("先从 {} 拉取，这里的提交接在后面，再把 {} 个提交推送到 {}，其他人可以看到。", up, n, g.said()) } else { tr!("先从 {} 拉取，两边都有新提交时会合并，再把这里的 {} 个提交推送到 {}，其他人可以看到。", up, n, g.said()) } } else { tr!("会把这里的 {} 个提交推送到 {}，其他人可以看到。", n, g.said()) }; self.ask(tr("同步更改？"), about, tr("同步"), false, false, Op::Sync(Some(g))) } None if r.goal.is_none() => { let why = r.stuck(); self.tell(why) } None => self.git_do(Op::Sync(None)) }
             },
             Go::Fetch => self.git_do(Op::Fetch),
             Go::Undo => if let Some(c) = self.git.repo().and_then(|r| r.log.iter().find(|c| c.id == r.head)) { let about = tr!("“{}”里的改动会回到暂存里，文件不变。{}", cropped(&c.title, 60), if self.words.edit.text.trim().is_empty() { tr("说明会放回输入框。") } else { "" }); let id = c.id.clone(); self.ask(tr("撤销上次提交？"), about, tr("撤销提交"), false, false, Op::Undo(id)); },
@@ -797,8 +797,8 @@ impl App {
     }
     /// Says that sessions are at work here, if any are, before their files are others.
     fn at_work(&self) -> Option<String> { let n = self.git.repo().map_or(0, |r| self.busy_in(&r.root)); (n > 0).then(|| tr!("有 {} 个会话正在这个仓库里工作，它们用到的文件会跟着变。", n)) }
-    /// Says that what sessions write while this is put aside may be lost, if any are at work there.
-    pub fn loses(&self, at: &Site) -> Option<String> { let n = at.seen.as_ref().map_or(0, |r| self.busy_in(&r.root)); (n > 0).then(|| tr!("有 {} 个会话正在这个仓库里工作。它们在贮藏的那一刻写进文件的内容会丢掉，不能恢复，最好先等它们停下。", n)) }
+    /// Says that what sessions are at work on goes as well, if any are there.
+    pub fn loses(&self, at: &Site) -> Option<String> { let n = at.seen.as_ref().map_or(0, |r| self.busy_in(&r.root)); (n > 0).then(|| tr!("有 {} 个会话正在这个仓库里工作。它们没提交的更改也会一起收起来，最好先等它们停下。", n)) }
     /// Brings both parts back, or folds one of them.
     fn fold_log(&mut self, back: bool, to: u16) {
         if back { self.keep.log = self.panel.bench.was.take().filter(|w| (1..1000).contains(w)); } else { if self.keep.log.is_none_or(|l| (1..1000).contains(&l)) { self.panel.bench.was = self.keep.log; } self.keep.log = Some(to); }
