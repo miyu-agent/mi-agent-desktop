@@ -59,7 +59,7 @@ pub struct Session {
     before: Option<String>, /** There's more before what's loaded, and whether it's on its way. */ pub more: bool, pub loads: bool,
     pub model: Choice, pub effort: Choice, pub preset: (String, String), pub usage: Use, /** Name and what it does. */ pub commands: Vec<(String, String)>,
     pub jobs: u64, pub timer: Option<Timer>, /** What LiteMiyu passes on as soon as it can, and what's said once the turn is over. */ pub handed: Vec<Handed>, pub queue: Vec<Note>, pub draft: Note, /** Its last turn failed, and nobody has looked at it. */ pub mark: bool,
-    /** It was begun here, and nothing has been said in it. */ pub fresh: bool,
+    /** It was begun here, and nothing has been said in it. */ pub fresh: bool, /** Its title was taken away, and it's asked what it's called now. */ unnamed: bool,
     /** What goes on in the background, or did, and how much more of that there was. */ pub tasks: Vec<Job>, pub lost_tasks: u64, pub outs: HashMap<String, Out>, /** What ended and hasn't found its place in the text yet. */ reports: Vec<(String, String)>, /** It's a subagent: whose, and which one. */ pub agent: Option<(String, String)>,
 }
 impl Session {
@@ -95,7 +95,7 @@ impl Session {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Preset { pub id: String, pub name: String }
 
-pub enum About { Hello, List, /** Where, and with which preset. */ New(String, String), Load(String), More(String), Say(String, u32), /** Which session, what of it, and what that was before. */ Set(String, String, String), /** It's to be said in the middle of a turn there. */ Hand(String, u32), /** That's to be taken back. */ Back(String, u32), Undo(String), /** And what was typed for it, if that was. */ Rename(String, Option<String>), Delete(String), Presets, Preset(String, String), /** Only what went wrong matters. */ Aid, /** It says itself what came of it. */ Says, Stopped, Spoken(String), /** What goes on in this one in the background. */ Jobs(String), /** What one of those wrote. */ Output(String, String), /** This subagent is looked at. */ View(String), /** What's in the context of this one. */ Context(String), /** Something about settings, by its number. */ Config(u64), /** The window of this one was set, by what was typed. */ Window(String, String), /** It says itself what came of what was typed. */ Typed(String, String), Nothing }
+pub enum About { Hello, List, /** All of them again, for what this one is called without a title of its own. */ Called(String), /** Where, and with which preset. */ New(String, String), Load(String), More(String), Say(String, u32), /** Which session, what of it, and what that was before. */ Set(String, String, String), /** It's to be said in the middle of a turn there. */ Hand(String, u32), /** That's to be taken back. */ Back(String, u32), Undo(String), /** And what was typed for it, if that was. */ Rename(String, Option<String>), Delete(String), Presets, Preset(String, String), /** Only what went wrong matters. */ Aid, /** It says itself what came of it. */ Says, Stopped, Spoken(String), /** What goes on in this one in the background. */ Jobs(String), /** What one of those wrote. */ Output(String, String), /** This subagent is looked at. */ View(String), /** What's in the context of this one. */ Context(String), /** Something about settings, by its number. */ Config(u64), /** The window of this one was set, by what was typed. */ Window(String, String), /** It says itself what came of what was typed. */ Typed(String, String), Nothing }
 /// What whoever shows it should know.
 #[derive(Clone, PartialEq, Debug)]
 pub enum News { /** Say this for a moment. */ Tell(String), /** This session has ended a turn. */ Ended(String), /** Something was done in this one that may have changed files. */ Did(String), /** It has been opened, begun or loaded again: what was known of its turns means nothing now. */ Opened(String), /** This one is gone, and whether it was looked at. */ Gone(String, bool), /** There's no new session, though one was wanted. */ Unbegun, /** Its message is to be written again. */ Draft(String), /** Changing to this preset has a price, as is said here, with what can be done. */ Costs { session: String, preset: String, text: String }, /** What's in the context of this one, if that can be told. */ Context(String, Option<Value>), /** All sessions are known. */ Listed, /** What was typed in this session has been done, and what's to be said of that. Else why not. */ Ran { id: String, typed: String, said: Result<String, String> }, /** What came of what was asked about settings. */ Config(u64, Result<Value, Fault>), /** What was said in this one: which turn, when, and the beginning of it. */ Spoken(String, Vec<(i64, i64, String)>) }
@@ -119,6 +119,8 @@ pub fn time(s: &str) -> i64 {
     days * 86400 + h * 3600 + i * 60 + e
 }
 pub fn unix() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64) }
+/// What a session is called after its first message.
+fn heading(text: &str, file: Option<&talk::File>) -> String { if text.trim().is_empty() { file.map_or(String::new(), |f| f.said().into()) } else { title(text) } }
 /// What it will be called until LiteMiyu says so: the beginning of what was said, as long as there.
 fn title(s: &str) -> String { let l = s.trim().lines().next().unwrap_or_default(); match l.char_indices().nth(50) { Some((n, _)) => format!("{}…", l[..n].trim_end()), None => l.into() } }
 
@@ -277,7 +279,7 @@ impl Desk {
         if s.busy.is_some() || s.stage != Stage::Open { if self.says && self.takes(id, &n) { return self.hand(id, n, false); } self.get_mut(id).unwrap().queue.push(n); return; }
         let text = n.text.trim().to_owned();
         let command = s.is_command(&n);
-        if s.title.is_empty() { s.title = if text.is_empty() { n.files[0].file.said().into() } else { title(&text) }; }
+        if s.title.is_empty() { s.title = heading(&text, n.files.first().map(|f| &f.file)); }
         (s.busy, s.lost, s.mark, s.at) = (Some(Instant::now()), None, false, unix());
         let from = if command { From::Nobody } else { From::User { text: text.clone(), files: n.files.iter().map(|f| f.file.clone()).collect() } };
         let key = if let Some(t) = s.turns.iter_mut().find(|t| Some(t.key) == at) { t.from = from; t.anew(); t.key } else { let t = Turn::new(from); let k = t.key; s.turns.push(t); k };
@@ -340,6 +342,18 @@ impl Desk {
         self.ask("session/set_config_option", json!({"sessionId": id, "configId": what, "value": value}), About::Set(id.into(), what.into(), was));
     }
     pub fn undo(&mut self, id: &str, turn: i64) { self.ask("_litemiyu/session/undo", json!({"sessionId": id, "turn": turn}), About::Undo(id.into())); }
+    /// It has this title now, or none of its own: then it's called after the first message, as LiteMiyu does it.
+    fn called(&mut self, id: &str, to: &str) {
+        let Some(s) = self.get_mut(id) else { return };
+        if !to.is_empty() { (s.unnamed, s.title) = (false, to.into()); return; }
+        // What came in by itself isn't a message. A command can be one, but what was typed isn't known any more.
+        let all = s.stage == Stage::Open && !s.more && s.before.is_none();
+        match s.turns.iter().find(|t| !matches!(t.from, From::Woke(_))).map(|t| &t.from) {
+            Some(From::User { text, files }) if all => (s.unnamed, s.title) = (false, heading(text, files.first())),
+            None if all => (s.unnamed, s.title) = (false, String::new()),
+            _ => if !std::mem::replace(&mut s.unnamed, true) { self.ask("session/list", json!({}), About::Called(id.into())); }
+        }
+    }
     /// Gives it another title, or none. `typed` is the command that says so, and is told of once it's done.
     pub fn rename(&mut self, id: &str, to: &str, typed: Option<&str>) {
         if self.get(id).is_some_and(|s| matches!(s.stage, Stage::Locked | Stage::Bad(_))) { return self.news.push(News::Tell(tr("会话未打开，无法重命名").into())); }
@@ -450,7 +464,7 @@ impl Desk {
                 match str(&u["sessionUpdate"]) {
                     "available_commands_update" => s.commands = u["availableCommands"].as_array().into_iter().flatten().map(|c| (str(&c["name"]).to_owned(), str(&c["description"]).to_owned())).collect(),
                     "config_option_update" => options(s, &u["configOptions"]),
-                    "session_info_update" => { if let Some(t) = u["title"].as_str() { s.title = t.into(); } if let Some(t) = u["updatedAt"].as_str() { s.at = time(t); } }
+                    "session_info_update" => { if let Some(t) = u["updatedAt"].as_str() { s.at = time(t); } if let Some(t) = u.get("title") { self.called(&id, str(t)); } }
                     what => {
                         if what == "usage_update" { usage(s, u); }
                         let live = s.stage == Stage::Open;
@@ -726,9 +740,14 @@ impl Desk {
                 self.news.push(News::Tell(e.text));
             }
             (About::Rename(id, typed), Ok(v)) => {
-                let t = str(&v["title"]).to_owned();
                 if let Some(t) = typed { let said = if to_none(&t) { tr("已清除标题").to_owned() } else { tr!("已改名：{}", str(&v["title"])) }; self.news.push(News::Ran { id: id.clone(), typed: t, said: Ok(said) }); }
-                if let Some(s) = self.get_mut(&id) { s.title = t; }
+                self.called(&id, str(&v["title"]));
+            }
+            (About::Called(id), r) => {
+                // It may have got another title meanwhile.
+                let Some(s) = self.get_mut(&id).filter(|s| s.unnamed) else { return };
+                let v = r.unwrap_or_default();
+                (s.unnamed, s.title) = (false, v["sessions"].as_array().into_iter().flatten().find(|i| i["sessionId"] == *id).map_or("", |i| str(&i["title"])).into());
             }
             (About::Rename(id, Some(typed)), Err(e)) => self.news.push(News::Ran { id, typed, said: Err(unnamed(&e)) }),
             (About::Typed(id, typed), r) => self.news.push(News::Ran { id, typed, said: r.map(|v| str(&v["said"]).to_owned()).map_err(|e| e.text) }),
@@ -1135,6 +1154,45 @@ mod tests {
         assert_eq!(told(Some("rename x"), no(-32002)).0, not("rename x"));
         assert_eq!((told(None, no(-32600)).0, told(None, no(-32002)).0), (Some(News::Tell("重命名失败：不行".into())), None));
         assert_eq!(told(Some("rename -"), ok("说过的话")), (ran("rename -", "已清除标题"), "说过的话".into()));
+    }
+    #[test]
+    fn without_a_title_it_is_called_after_its_first_message() {
+        let user = |t: &str| Turn::user(t, vec![]);
+        let woke = || Turn::new(From::Woke(vec!["后台命令完成".into()]));
+        // What's there, whether that's all, and what it's called then: `None` if that has to be asked for.
+        let cases = [
+            (vec![user("第一句\n第二行"), user("第二句")], false, Some("第一句")), (vec![woke(), user("人说的")], false, Some("人说的")), (vec![], false, Some("")),
+            (vec![Turn::user("", vec![talk::File { name: "b.rs".into(), picture: false, src: None }])], false, Some("b.rs")),
+            (vec![user("后来的")], true, None), (vec![Turn::new(From::Nobody), user("后来的")], false, None),
+        ];
+        for (n, (turns, more, want)) in cases.into_iter().enumerate() {
+            for way in 0..3 {
+                let mut d = begun();
+                d.asks.clear();
+                { let s = d.get_mut("n").unwrap(); (s.title, s.turns, s.more) = ("自己起的".into(), turns.clone(), more); }
+                // LiteMiyu says it in both ways, one right after the other.
+                if way != 1 { update(&mut d, "n", json!({"sessionUpdate": "session_info_update", "title": null})); }
+                if way != 0 { d.answer(About::Rename("n".into(), None), Ok(json!({"title": null}))); }
+                let asked = d.asked("session/list").len();
+                if let Some(want) = want { assert_eq!((asked, d.get("n").unwrap().title.as_str()), (0, want), "{n} {way}"); continue; }
+                // Until that's known it isn't called after another message.
+                assert_eq!((asked, d.get("n").unwrap().title.as_str()), (1, "自己起的"), "{n} {way}");
+                d.reply("session/list", Ok(json!({"sessions": [{"sessionId": "m", "title": "别的会话"}, {"sessionId": "n", "title": "最早的"}]})));
+                assert_eq!(d.get("n").unwrap().title, "最早的", "{n} {way}");
+            }
+        }
+        // One that isn't open has none of its messages here.
+        let mut d = begun();
+        d.asks.clear();
+        { let s = d.get_mut("n").unwrap(); (s.title, s.stage) = ("自己起的".into(), Stage::Shut); }
+        d.answer(About::Rename("n".into(), None), Ok(json!({"title": null})));
+        // It gets another one before the answer is there, which is about what was.
+        d.answer(About::Rename("n".into(), None), Ok(json!({"title": "又起的"})));
+        d.reply("session/list", Ok(json!({"sessions": [{"sessionId": "n", "title": "最早的"}]})));
+        assert_eq!(d.get("n").unwrap().title, "又起的");
+        // Something else about it says nothing of its title.
+        update(&mut d, "n", json!({"sessionUpdate": "session_info_update", "updatedAt": "2026-12-29T06:36:14.889Z"}));
+        assert_eq!((d.get("n").unwrap().title.as_str(), d.asked("session/list").len()), ("又起的", 1));
     }
     #[test]
     fn a_session_has_a_window_of_its_own() {
