@@ -23,9 +23,9 @@ use crate::words::tr;
 const ROW: f32 = 54.0;
 const FEW: usize = 20;
 
-pub struct Hunt { pub find: TextEdit, search: Search, /** What was found last. It stays until there's something newer. */ hits: Vec<Hit>, /** What it was looked for. */ of: String, /** What's looked for now. */ asked: String, /** The first is to be gone to once it's known. */ waits: bool, /** Which of the list is chosen. */ at: usize, pub scroll: Scroll, /** The chosen one is to be in sight. */ shows: bool }
+pub struct Hunt { pub find: TextEdit, search: Search, /** What was found last. It stays until there's something newer. */ hits: Vec<Hit>, /** What it was looked for. */ of: String, /** What's looked for now. */ asked: String, /** The first is to be gone to once it's known. */ waits: bool, /** Which of the list is chosen. */ at: usize, pub scroll: Scroll, /** The chosen one is to be in sight. */ shows: bool, /** So often something else was looked for: what's chosen doesn't slide from one list to the next. */ turn: u32 }
 impl Hunt {
-    pub fn new(waker: Option<Waker>) -> Self { Hunt { find: TextEdit::new(""), search: Search::new(waker), hits: vec![], of: String::new(), asked: String::new(), waits: false, at: 0, scroll: Scroll::default(), shows: false } }
+    pub fn new(waker: Option<Waker>) -> Self { Hunt { find: TextEdit::new(""), search: Search::new(waker), hits: vec![], of: String::new(), asked: String::new(), waits: false, at: 0, scroll: Scroll::default(), shows: false, turn: 0 } }
     pub fn hit(&self, id: &str) -> Option<&Hit> { self.hits.iter().find(|h| h.session == id) }
     fn step(&mut self, by: isize, n: usize) { if n > 0 { self.at = if by.abs() == 1 { (self.at as isize + by).rem_euclid(n as isize) as usize } else { self.at.saturating_add_signed(by).min(n - 1) }; self.shows = true; } }
 }
@@ -46,6 +46,7 @@ impl App {
     /// Looks for what's written now.
     pub(super) fn hunt_wrote(&mut self) {
         (self.hunt.at, self.hunt.shows, self.hunt.waits) = (0, true, false);
+        self.hunt.turn = self.hunt.turn.wrapping_add(1);
         let q = self.hunted().to_owned();
         if q == self.hunt.asked { return; }
         if q.is_empty() { self.hunt.search.stop(); self.hunt.hits.clear(); self.hunt.of.clear(); } else { let v = self.desk.listed().map(|s| s.id.clone()).collect(); self.hunt.search.ask(&q, v); }
@@ -136,7 +137,7 @@ impl App {
                 .children(hit.filter(|h| h.more > 0).map(|h| self.small(tr!("另有 {} 处", h.more), t.faint))).child(self.small(when(s.at, day, year), t.faint))
         });
         let on = (from..to).contains(&self.hunt.at).then(|| format!("h-{}", self.hunt.at));
-        let list = col().key("hunt-list").w_full().h(room.min(v.len() as f32 * ROW + 12.0)).px(6.0).py(6.0).scroll(self.hunt.scroll.at).child(mark("hunt", on.as_deref(), l.r10, t.pick)).child(el::el().h(from as f32 * ROW).w_full()).children(rows).child(el::el().h((v.len() - to) as f32 * ROW).w_full());
+        let list = col().key("hunt-list").w_full().h(room.min(v.len() as f32 * ROW + 12.0)).px(6.0).py(6.0).scroll(self.hunt.scroll.at).child(mark(&format!("hunt{}", self.hunt.turn), on.as_deref(), l.r10, t.pick)).child(el::el().h(from as f32 * ROW).w_full()).children(rows).child(el::el().h((v.len() - to) as f32 * ROW).w_full());
         let empty = v.is_empty().then(|| row().w_full().h(72.0).center().child(self.small(if self.hunt.search.busy || !self.desk.listed { tr("正在查找") } else if q.is_empty() { tr("还没有会话") } else { tr("没有找到") }, t.faint)));
         let e = col().key("hunt").w(w).radius(l.r16).fill(t.menu).border(t.edge).shadow(t.lift(40.0)).on_press(Do::Nothing)
             .child(row().w_full().h(self.hunt_head() - 1.0).px(16.0).gap(10.0).center_y().key("hunt-find").on_press(Do::Find).child(self.sign(Sign::Find, 16.0, t.dim)).child(field(&self.hunt.find, tr("搜索会话的标题、目录和说过的话"), l.t3, t.ink, t.faint, t.select).key("hunt-text").grow(1.0)).children((self.hunt.search.busy && !v.is_empty()).then(|| self.spin(14.0))))

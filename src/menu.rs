@@ -33,7 +33,7 @@ pub enum From { /** The button with this key. */ Button(String), Place, /** What
 /// What it is, and what there is to choose from, with the one that's chosen.
 pub type Foot = (&'static str, Vec<(String, bool, Cmd)>);
 
-pub struct Menu { /** Tells one from the next. */ pub id: u64, pub from: From, pub at: [f32; 4], pub side: Side, pub rows: Vec<Row>, /** What's chosen with the keys. */ pub at_row: Option<usize>, /** What's looked for, if that can be done in it. */ pub find: Option<TextEdit>, /** What's always in sight below the rest: what it is, and the choices, which are in a menu beside it. */ pub foot: Option<Foot>, /** That one, once it's open. */ pub sub: Option<Box<Menu>>, /** This is such a one. */ under: bool, /** No more of the rows than this are in sight at once, in points. */ pub most: f32, /** What's chosen comes into sight step by step. */ rolls: bool, /** It has begun to. */ pub goes: bool, pub least: f32, pub size: Option<(f32, f32)>, pub scroll: Scroll, pub wanted: bool }
+pub struct Menu { /** Tells one from the next. */ pub id: u64, pub from: From, pub at: [f32; 4], pub side: Side, pub rows: Vec<Row>, /** What's chosen with the keys. */ pub at_row: Option<usize>, /** What's looked for, if that can be done in it. */ pub find: Option<TextEdit>, /** It's about neither models nor branches. */ pub plain: bool, /** What's always in sight below the rest: what it is, and the choices, which are in a menu beside it. */ pub foot: Option<Foot>, /** That one, once it's open. */ pub sub: Option<Box<Menu>>, /** This is such a one. */ under: bool, /** Others that it's as wide as if they were in it too, so that it stays as wide while something is looked for. */ pub also: Vec<Row>, /** Which list it is, one after the other: what's chosen doesn't slide from one to the next. */ list: u32, /** No more of the rows than this are in sight at once, in points. */ pub most: f32, /** What's chosen comes into sight step by step. */ rolls: bool, /** It has begun to. */ pub goes: bool, pub least: f32, pub size: Option<(f32, f32)>, pub scroll: Scroll, pub wanted: bool }
 
 pub fn entry(label: impl Into<String>, sign: Sign, cmd: Cmd) -> Row { Row::Do(Entry { label: label.into(), sign: Some(sign), key: String::new(), tick: None, bad: false, off: false, cmd }) }
 fn tick(label: impl Into<String>, on: bool, cmd: Cmd) -> Row { Row::Do(Entry { label: label.into(), sign: None, key: String::new(), tick: Some(on), bad: false, off: false, cmd }) }
@@ -177,14 +177,16 @@ pub fn status(s: &Session) -> Vec<Row> {
 }
 pub fn words(sel: bool, field: bool) -> Vec<Row> { let mut v = vec![with(entry(tr("复制"), Sign::Copy, Cmd::Copy), |e| { e.off = !sel; e.key = "Ctrl+C".into(); })]; if field { v.push(with(entry(tr("粘贴"), Sign::File, Cmd::Paste), |e| e.key = "Ctrl+V".into())); } v.push(with(entry(tr("全选"), Sign::All, Cmd::All(field)), |e| e.key = "Ctrl+A".into())); v }
 
+/// How much of something is left that's so near to an end.
+fn near(d: f32, k: f32) -> f32 { ((d / k - 5.0) / LONG).clamp(0.0, 1.0) }
+const LONG: f32 = 26.0;
 /// What's cut off at an end of the list fades away towards it. `r` is where the list is, in pixels, and `more` whether there's more above and below.
 pub fn fade(v: &mut [qingqi::paint::Quad], r: [f32; 4], more: (bool, bool), k: f32) {
-    let long = 26.0 * k;
+    let long = LONG * k;
     // What's behind several rows stays: it would go as a whole, by where its middle is.
     for q in v.iter_mut().filter(|q| q.rect[3] < 3.0 * long && q.clip[1] >= r[1] - 0.5 && q.clip[3] <= r[1] + r[3] + 0.5) {
         let y = q.rect[1] + q.rect[3] / 2.0;
-        let near = |d: f32| ((d - 5.0 * k) / long).clamp(0.0, 1.0);
-        let shown = if more.0 { near(y - r[1]) } else { 1.0 } * if more.1 { near(r[1] + r[3] - y) } else { 1.0 };
+        let shown = if more.0 { near(y - r[1], k) } else { 1.0 } * if more.1 { near(r[1] + r[3] - y, k) } else { 1.0 };
         q.color[3] = (q.color[3] as f32 * shown) as u8;
     }
 }
@@ -192,13 +194,15 @@ pub fn fade(v: &mut [qingqi::paint::Quad], r: [f32; 4], more: (bool, bool), k: f
 /// Names of models that are longer than this has room for are cut in the middle.
 const MODELS: f32 = 316.0;
 pub const EDGE: f32 = 6.0;
+/// What the list of commands is found by. It's in the window itself: a surface of its own can't change its size at once.
+pub const SLASH: &str = "slash";
 /// The number of a menu beside another is as much more than that one's.
 const UNDER: u64 = 1 << 32;
 /// What's between it and the one it's beside, or the end of the screen. That's a part of it, on whichever side it is, so that the pointer gets there.
 pub const APART: f32 = 4.0;
 fn beside(f: &Foot) -> Vec<Row> { f.1.iter().map(|(s, on, c)| tick(s, *on, c.clone())).collect() }
 impl Menu {
-    pub fn new(id: u64, from: From, at: [f32; 4], side: Side, rows: Vec<Row>) -> Menu { Menu { id, from, at, side, rows, at_row: None, find: None, foot: None, sub: None, under: false, most: 508.0, rolls: false, goes: false, least: 0.0, size: None, scroll: Scroll::default(), wanted: false } }
+    pub fn new(id: u64, from: From, at: [f32; 4], side: Side, rows: Vec<Row>) -> Menu { Menu { id, from, at, side, rows, at_row: None, find: None, plain: false, foot: None, sub: None, under: false, also: vec![], list: 0, most: 508.0, rolls: false, goes: false, least: 0.0, size: None, scroll: Scroll::default(), wanted: false } }
     /// What's looked for, if that can be done.
     fn sought(&self) -> &str { self.find.as_ref().map_or("", |f| &f.text) }
     /// The next one in this direction that can be chosen, around the ends.
@@ -208,6 +212,13 @@ impl Menu {
         let now = || self.rows.iter().position(|r| matches!(r, Row::Do(e) if e.tick == Some(true))).filter(|_| self.sought().is_empty());
         let from = self.at_row.or_else(now).map_or(if by > 0 { -1 } else { n }, |i| i as isize);
         if let Some(i) = (1..=n).map(|k| (from + by * k).rem_euclid(n) as usize).find(|i| self.rows.get(*i).is_none_or(|r| matches!(r, Row::Do(e) if !e.off))) { self.at_row = Some(i); if i < self.rows.len() { (self.wanted, self.rolls) = (true, true); } }
+    }
+    /// Something else is looked for. The list for that is there at once, from its beginning, with the first one chosen if that's wanted.
+    pub fn turn(&mut self, first: bool) {
+        (self.at_row, self.list, self.wanted) = (None, self.list.wrapping_add(1), true);
+        if first { self.step(1); }
+        self.rolls = false;
+        self.scroll.to(0.0);
     }
     pub fn cmd(&self, i: usize) -> Option<Cmd> { match self.rows.get(i)? { Row::Do(e) if !e.off => Some(e.cmd.clone()), _ => None } }
     /// Where the line is that opens the menu beside it, counted like the rows.
@@ -243,7 +254,7 @@ impl Menu {
     pub fn measure(&mut self, p: &mut Painter, k: f32, l: &Look, window: f32) {
         let wide = |p: &mut Painter, s: &str, size: f32| p.line(s, Style { size: (size * k * 64.0) as i32, bold: false, mono: false }).width / k;
         let foot = self.foot.as_ref().map(|(name, v)| wide(p, name, l.t3) + v.iter().map(|v| wide(p, &v.0, l.t4)).fold(0.0, f32::max) + 24.0 + 24.0 + 20.0);
-        let w = self.rows.iter().map(|r| match r {
+        let w = self.rows.iter().chain(&self.also).map(|r| match r {
             Row::Do(e) => wide(p, &e.label, l.t3) + if e.key.is_empty() { 0.0 } else { 24.0 + wide(p, &e.key, l.t4) } + if e.sign.is_some() { 26.0 } else { 0.0 } + if e.tick.is_some() { 26.0 } else { 0.0 } + 20.0,
             Row::Head(s) => wide(p, s, l.t4) + 20.0,
             Row::Pair(a, b) => wide(p, a, l.t3) + wide(p, b, l.t3) + 20.0 + 32.0,
@@ -277,12 +288,15 @@ impl Menu {
             if std::mem::take(&mut self.rolls) && qingqi::design::motion() && by.abs() > 0.5 { self.scroll.to(was); self.scroll.wheel(by / 6.0, true, false); self.goes = true; } }
         let pic = |s: Sign, size: f32, c: Color| qingqi::el::picture(Some(signs.get(s, (size * k).round() as u32)), size, c);
         let say = |s: &str, size: f32, c: Color| text(s, size, c).cut(Cut::End);
-        let mut e = col().key("menu").radius(l.r16).fill(t.menu).border(t.edge).shadow(t.lift(28.0)).on_press(Do::Nothing);
+        let mut e = col().key(if self.from == From::Words { SLASH } else { "menu" }).radius(l.r16).fill(t.menu).border(t.edge).shadow(t.lift(28.0)).on_press(Do::Nothing);
         if let Some(f) = &self.find {
             e = e.child(row().h(head).w_full().px(EDGE).pt(EDGE).child(row().w_full().h(l.h36).radius(l.r10).fill(t.used).px(10.0).gap(8.0).center_y().key("menu-seek").on_press(Do::Seek).child(pic(Sign::Find, 14.0, t.dim)).child(el::field(f, if self.from == From::Button("branch".into()) { tr("搜索，或者输入新分支的名字") } else { tr("搜索模型") }, l.t3, t.ink, t.faint, t.select).key("menu-find").w_full())));
         }
         let over = self.scroll.most() > 0.5;
-        let mut e = e.child(col().key("menu-rows").w_full().h(h - head).px(EDGE).py(EDGE).scroll(if over { self.scroll.at } else { 0.0 }).child(crate::bend::mark("rows", self.at_row.map(|i| self.key(i)).as_deref(), l.r10, t.over)).children(self.rows.iter().enumerate().map(|(i, r)| match r {
+        // One in the window itself may be on a surface of its own, where nothing gets at it any more once it's drawn: so its rows know by themselves how near to an end they are.
+        let (more, at, mut end) = (if self.from == From::Words { self.more() } else { (false, false) }, self.scroll.at, EDGE);
+        let mut clear = |r: &Row| { let y = end + row_high(r, l) / 2.0 - at; end += row_high(r, l); (if more.0 { near(y, 1.0) } else { 1.0 }) * if more.1 { near(h - head - y, 1.0) } else { 1.0 } };
+        let mut e = e.child(col().key("menu-rows").w_full().h(h - head).px(EDGE).py(EDGE).scroll(if over { self.scroll.at } else { 0.0 }).child(crate::bend::mark(&format!("rows{}", self.list), self.at_row.map(|i| self.key(i)).as_deref(), l.r10, t.over)).children(self.rows.iter().enumerate().map(|(i, r)| (match r {
             Row::Line => col().h(9.0).w_full().px(10.0).pt(4.0).child(el::el().h(1.0).w_full().fill(t.line)),
             Row::Head(s) => row().h(28.0).w_full().px(10.0).pt(4.0).center_y().child(say(s, l.t4, t.dim)),
             Row::Pair(a, b) => row().h(28.0).w_full().px(10.0).gap(12.0).center_y().child(say(a, l.t3, t.dim).grow(1.0)).child(text(b.as_str(), l.t3, t.ink)),
@@ -298,7 +312,7 @@ impl Menu {
                 if let Some(on) = e.tick { o = o.child(if on { pic(Sign::Tick, 16.0, t.accent) } else { el::el().size(16.0, 16.0) }); }
                 o
             }
-        })));
+        }).shown(clear(r)))));
         if let Some((name, v)) = &self.foot {
             let i = self.rows.len();
             let now = v.iter().find(|v| v.1).map_or("", |v| &v.0);

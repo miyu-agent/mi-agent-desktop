@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use qingqi::area::{Area, Ink};
 use qingqi::edit::{Did, TextEdit};
+use qingqi::fade::Fade;
 use qingqi::font::Style;
 use qingqi::hint::{About, Hint};
 use qingqi::keys::{Key, Mods};
@@ -87,7 +88,7 @@ pub struct App {
     pub panel: Panel, /** The menu is about what's at the right. */ in_leaf: bool, mid: El, mid_marks: Marks,
     base: El, over: El, shown: Option<(u64, [f32; 4], El)>, /** The same of the one beside it. */ shown_by: Option<(u64, [f32; 4], El)>, /** When that closes, with the pointer on another line. */ strays: Option<Instant>, /** Which menu the window knows of. */ popped: Option<(u64, bool)>, /** What's in it has changed since. */ repop: bool, pub hint: Hint, pub mouse: Option<(f32, f32)>, pub held: Option<Held>, queue: Vec<In>, drawn: Instant, size: (f32, f32), pub focused: bool, reads: HashMap<u64, Kind>, /** Files that are still being read, by whose they are. */ adds: Vec<Option<String>>, /** It's to be sent once they have been. */ sends: bool, listed: Instant,
     /** Projects in the sidebar, and how far they're open. */ pub opens: HashMap<String, Bend>, /** The sidebar over the rest, a dialog, the user's messages at the right: how far they're there. */ pub drawer: Bend, pub dialog_in: Bend, pub rail_in: Bend, /** The button in the field stops something, and it sends something. */ pub stops: Bend, pub sends_now: Bend,
-    marks: (Marks, Marks, Marks, Marks), /** The field's box comes down from there. */ lands: Option<(f32, Bend)>, leaves: Option<Leaves>, pub edit: Option<Edit>, /** When the menu was last drawn. */ menu_at: Instant,
+    marks: (Marks, Marks, Marks, Marks), /** The field's box comes down from there. */ lands: Option<(f32, Bend)>, leaves: Option<Leaves>, pub edit: Option<Edit>, /** The list of commands comes and goes. */ fade: Fade<Do>, /** When the menu was last drawn. */ menu_at: Instant,
     /** Something in the frame turns, and a picture comes. */ pub turns: Cell<bool>, pub comes: Cell<bool>,
     /** The folder that's worked in, and which branch that's on. */ pub head: (String, Option<Head>), /** That's being read, and whether it's to be read again after that. */ heeds: Option<bool>, /** The session it was read for last. */ head_of: Option<String>,
     /** What was typed before: the list of it, and what the arrows bring back. */ pub picker: Option<Picker>, recall: Option<Recall>, /** This turn is to be gone to once it's there. */ seeks: Option<(String, i64)>, /** This session is to be saved as a document once all of it is there. */ exports: Option<String>, /** What the clipboard is to get, and whether the window is to close. */ clip: Option<Formats>, quits: bool, /** The window for settings is to open. */ opens_sets: bool, pub help: Scroll,
@@ -105,6 +106,9 @@ enum Kind { Text, Uris, Picture }
 const RUNS: &str = zh!("这个文件能运行，所以只打开了它所在的目录");
 /// So long something is waited for before that's shown.
 const LATE: Duration = Duration::from_millis(300);
+/// Between the field and the list of commands, and as much room as that has to have below it.
+const APART: f32 = 6.0;
+const ENOUGH: f32 = 240.0;
 /// With the pointer on another line, the menu beside one stays for this long, so that one gets there across the corner.
 const STRAY: Duration = Duration::from_millis(300);
 /// So long after something was done it's looked at what has become of files.
@@ -147,7 +151,7 @@ impl App {
             page: Page::Talk, focus: Focus::Say, over_side: false, slide: Way::new(keep.side as u8 as f32, SLIDE), peek: false, peek_at: None, peek_off: false, pins: Bend::new(1.0, SLIDE), area: Area::default(), files: vec![], home: Note::default(), find: TextEdit::default(), name: TextEdit::default(), filter: 0,
             flow: Flow::default(), list: Scroll::default(), pages: Scroll::default(), hot: String::new(), picked: vec![], anchor: None, menu: None, menus: 0, dialog: None, toast: None, dropping: false,
             first: None, preset: String::new(), since: Instant::now(), begun: Instant::now(), escape: None, panel: Panel::new(keep.panel), in_leaf: false, mid: qingqi::el::el(), mid_marks: Marks::default(), base: qingqi::el::el(), over: qingqi::el::el(), shown: None, shown_by: None, strays: None, popped: None, repop: false, hint: Hint::default(), mouse: None, held: None, queue: vec![], drawn: Instant::now(), size: (0.0, 0.0), focused: true, reads: HashMap::new(), adds: vec![], sends: false, listed: Instant::now(),
-            opens: HashMap::new(), drawer: Bend::new(0.0, 0.26), dialog_in: Bend::new(0.0, 0.14), rail_in: Bend::new(0.0, 0.16), stops: Bend::new(0.0, 0.18), sends_now: Bend::new(0.0, 0.14), marks: Default::default(), lands: None, leaves: None, edit: None, menu_at: Instant::now(),
+            opens: HashMap::new(), drawer: Bend::new(0.0, 0.26), dialog_in: Bend::new(0.0, 0.14), rail_in: Bend::new(0.0, 0.16), stops: Bend::new(0.0, 0.18), sends_now: Bend::new(0.0, 0.14), marks: Default::default(), lands: None, leaves: None, edit: None, fade: Fade::default(), menu_at: Instant::now(),
             head: Default::default(), heeds: None, head_of: None, turns: Cell::new(false), comes: Cell::new(false), picker: None, recall: None, seeks: None, exports: None, clip: None, quits: false, opens_sets: false, git: Git::new(start.then(|| waker.clone())), hunt: hunt::Hunt::new(start.then(|| waker.clone())), words: Area::default(), begun_words: HashMap::new(), words_of: String::new(), stale: None, at_row: None, cleared: vec![], aside: None, watch: HashMap::new(), asks: 0, made: 0, listing: None, ctx: None, sets: None, ctx_key: None, raw: Raw::default(), handle: String::new(), help: Scroll::default(), saved: keep.clone(), cost: Duration::ZERO, waker, to, from, saves: start, left,
         };
         s.git.wide = s.keep.every;
@@ -820,18 +824,34 @@ impl App {
         let begun = t.starts_with('/') && !t[1..].contains(|c: char| !(c.is_alphanumeric() || matches!(c, '-' | '_'))) && self.has_field() && self.desk.current().is_none_or(|s| s.agent.is_none());
         let of = self.written();
         let rows = if begun { of.and_then(|id| self.desk.get(&id)).map(|s| if self.edit.is_some() { vec![] } else { menu::slash(&s.commands, t, self.is_home()) }).unwrap_or_default() } else { vec![] };
+        self.hot.clear();
+        // The list that's there already has other rows from now on, and is as high as they are.
+        if let Some(m) = self.menu.as_mut().filter(|m| m.from == menu::From::Words && !rows.is_empty()) { (m.rows, m.size) = (rows, None); return m.turn(true); }
         if self.menu.as_ref().is_some_and(|m| m.from == menu::From::Words) || !rows.is_empty() { self.menu = None; }
         if !rows.is_empty() && let Some(r) = self.rect("box") {
-            self.pop(menu::From::Words, [r[0], r[1] - 6.0, r[2], r[3] + 12.0], if self.is_home() { Side::Below } else { Side::Above }, rows);
-            if let Some(m) = &mut self.menu { m.least = 300.0; m.step(1); }
+            let all = self.written().and_then(|id| self.desk.get(&id)).map(|s| menu::slash(&s.commands, "/", self.is_home())).unwrap_or_default();
+            self.pop(menu::From::Words, r, if self.is_home() { Side::Below } else { Side::Above }, rows);
+            if let Some(m) = &mut self.menu { (m.least, m.also) = (300.0, all); m.turn(true); }
         }
+    }
+    fn has_slash(&self) -> bool { self.menu.as_ref().is_some_and(|m| m.from == menu::From::Words) }
+    /// The list of commands at the field, laid out for a window so large: it ends where the field begins, or begins below that where nothing has been said yet and there's room.
+    fn slash(&mut self, p: &mut Painter) -> Option<El> {
+        let ([x, y, _, h], (w, all)) = (self.rect("box").filter(|_| self.has_slash())?, self.size);
+        let m = self.menu.as_mut()?;
+        let (up, down) = (y - APART - 8.0, all - y - h - APART - 8.0);
+        let below = m.side == Side::Below && (down >= ENOUGH || down >= up);
+        let most = if below { down } else { up }.clamp(80.0, 508.0);
+        if m.most != most { (m.most, m.size, m.wanted) = (most, None, true); }
+        if !m.is_measured() { m.measure(p, self.k, &self.look, all); }
+        let (wide, high) = m.size?;
+        let e = m.view(self.k, &self.look, &self.tone, &self.signs, high);
+        Some(e.floats().shown(self.fade.shown()).pin(Some(x.min(w - wide - 8.0).max(8.0)), Some(if below { y + h + APART } else { y - APART - high }), None, None).size(wide, high))
     }
     fn filter_menu(&mut self) {
         self.renew_menu();
         let Some(m) = &mut self.menu else { return };
-        m.at_row = None;
-        if m.find.as_ref().is_some_and(|f| !f.text.is_empty()) { m.step(1); } else { m.wanted = true; }
-        m.scroll.to(0.0);
+        m.turn(m.find.as_ref().is_some_and(|f| !f.text.is_empty()));
     }
     /// The models, when that's what the menu holds, as they are by now. It stays where and as large as it is. The same goes for branches.
     /// Opens the menu that's beside the last line of the first.
@@ -1399,6 +1419,7 @@ impl App {
     pub fn hit(&self, x: f32, y: f32) -> Option<&El> { let want = |e: &El| e.action.is_some(); self.over.hit(x, y, &want).or_else(|| self.mid.hit(x, y, &want)).or_else(|| self.base.hit(x, y, &want)) }
     fn in_menu(&self, x: f32, y: f32) -> Option<Option<&El>> {
         let m = self.menu.as_ref()?;
+        if self.has_slash() { let r = self.over.find(&|e| e.key == menu::SLASH)?.rect; return (x >= r[0] && y >= r[1] && x < r[0] + r[2] && y < r[1] + r[3]).then(|| self.over.hit(x, y, &|e| e.action.is_some())); }
         let on = |s: &'_ Option<(u64, [f32; 4], El)>, id: u64| s.as_ref().is_some_and(|(of, r, _)| *of == id && x >= r[0] && y >= r[1] && x < r[0] + r[2] && y < r[1] + r[3]);
         let at = if m.sub.as_ref().is_some_and(|s| on(&self.shown_by, s.id)) { &self.shown_by } else if on(&self.shown, m.id) { &self.shown } else { return None };
         at.as_ref().map(|(_, r, e)| e.hit(x - r[0] + AROUND, y - r[1] + AROUND, &|e| e.action.is_some()))
@@ -1638,7 +1659,8 @@ impl Program for App {
             Event::Key(k) => self.queue.push(In::Key(k, w.key_mods())),
             Event::Focus(on) => {
                 self.focused = on;
-                if !on { return; }
+                // A menu would be shut by the compositor.
+                if !on { if self.has_slash() { self.menu = None; w.redraw_briefly(); } return; }
                 self.reread();
                 // Sessions may have come and gone in a terminal.
                 self.heads(true);
@@ -1673,7 +1695,7 @@ impl Program for App {
                 let (flow, leaf) = (self.on_flow(x, y), self.on_leaf(x, y));
                 let new = self.point(w);
                 match self.peep() { Some(Duration::ZERO) => return w.redraw_briefly(), Some(d) => w.wake_after(d), None => {} }
-                if self.menu.is_some() { if new { if let Some(m) = &mut self.menu { m.at_row = None; if let Some(s) = &mut m.sub { s.at_row = None; } } w.redraw_popups(); } return self.stray(w); }
+                if self.menu.is_some() { if new { if let Some(m) = &mut self.menu { m.at_row = None; if let Some(s) = &mut m.sub { s.at_row = None; } } if self.has_slash() { w.redraw_briefly(); } w.redraw_popups(); } return self.stray(w); }
                 // What's lit in the conversation is known only once it's drawn.
                 let mut lit = flow && self.flow.lights(x, y);
                 lit |= if leaf { self.panel.flow.lights(x, y) } else { self.panel.flow.lights(-1.0, -1.0) };
@@ -1845,9 +1867,12 @@ impl Program for App {
         glides |= self.hunt_ready();
         self.raw_ready(p);
         let mut over = self.over(&shape, talk);
+        let open = self.menu.as_ref().filter(|m| m.from == menu::From::Words).map(|m| m.id);
+        moves |= self.fade.update(open, |_| menu::SLASH.into(), &self.over, &self.hot);
+        over = over.children(self.fade.old()).children(self.slash(p));
         over.layout(p, k, [0.0, 0.0, self.size.0, self.size.1]);
         moves |= self.marks.1.place(&mut over, dt, 0.14 * self.set.nums.motion);
-        over.paint(p, k, if self.menu.is_some() { "" } else { &self.hot }, self.held.is_some());
+        over.paint(p, k, if self.menu.is_some() && !self.has_slash() { "" } else { &self.hot }, self.held.is_some());
         self.over = over;
         let (c, again) = self.sets_drawn(p, top);
         caret = caret.or(c);
@@ -1872,7 +1897,7 @@ impl Program for App {
 
         if let Some(m) = &mut self.menu { if !m.is_measured() { m.measure(p, k, &self.look, self.size.1); w.redraw_popups(); } if let Some(s) = m.sub.as_mut().filter(|s| !s.is_measured()) { s.measure(p, k, &self.look, self.size.1); w.redraw_popups(); } }
         // It may have come or gone just now.
-        if self.menu.as_ref().map(|m| (m.id, m.sub.is_some())) != self.popped { w.redraw_popups(); }
+        if self.menu.as_ref().filter(|m| m.from != menu::From::Words).map(|m| (m.id, m.sub.is_some())) != self.popped { w.redraw_popups(); }
         if let Some(m) = &mut self.menu && (m.scroll.glide() | m.sub.as_mut().is_some_and(|s| s.scroll.glide())) { w.redraw_popups(); sooner(Duration::ZERO); }
 
         if self.turns.get() && qingqi::design::motion() { sooner(turning(self.born).1); }
@@ -1888,7 +1913,7 @@ impl Program for App {
     }
 
     fn popups(&mut self) -> Vec<Popup> {
-        let mut v: Vec<Popup> = self.menu.as_ref().and_then(|m| Some(Popup { id: m.id, at: m.at, side: m.side, size: m.size? })).into_iter().collect();
+        let mut v: Vec<Popup> = self.menu.as_ref().filter(|m| m.from != menu::From::Words).and_then(|m| Some(Popup { id: m.id, at: m.at, side: m.side, size: m.size? })).into_iter().collect();
         // The one beside it has its first line level with the one it belongs to. That's known once the first has been drawn.
         if let (Some(m), Some(of), Some((id, _, e))) = (&self.menu, v.first().copied(), &self.shown) && *id == m.id && let Some(s) = &m.sub && let (Some((w, h)), Some(r)) = (s.size, m.foot_at().and_then(|i| e.find(&|e| e.key == m.key(i))).map(|e| e.rect)) {
             v.push(Popup { id: s.id, at: [0.0, r[1] - AROUND - menu::EDGE - menu::APART, of.size.0, r[3] + (menu::EDGE + menu::APART) * 2.0], side: Side::Beside, size: (w + menu::APART * 2.0, h + menu::APART * 2.0) });
@@ -2028,4 +2053,48 @@ impl App {
     /// The window is so wide, and all is where it goes.
     pub fn sized(&mut self, w: f32) { self.size = (w, 900.0); self.rests(); }
     pub fn rests(&mut self) { self.slides(); self.slide = Way::new(self.slide.end(), SLIDE); for b in [&mut self.panel.slide, &mut self.panel.kind, &mut self.panel.drawer] { b.put(b.end()); } self.slides(); let k = &mut self.panel.kind; k.put(k.end()); }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::desk::Session;
+    fn talks() -> App {
+        let mut s = app();
+        let mut one = Session::default();
+        (one.id, one.stage, one.commands) = ("a".into(), Stage::Open, [("clear", ""), ("compact", ""), ("loop", ""), ("review", "看看")].map(|(a, b)| (a.into(), b.into())).into());
+        (s.desk.sessions, s.desk.now) = (vec![one], Some("a".into()));
+        s.sized(1300.0);
+        let mut e = qingqi::el::el().key("box");
+        e.rect = [300.0, 700.0, 700.0, 80.0];
+        s.base = e;
+        s
+    }
+    #[test]
+    fn the_list_of_commands_stays_at_the_field() {
+        let (mut s, mut p) = (talks(), Painter::new("sans"));
+        let mut place = |s: &mut App| { let mut e: El = qingqi::el::el().size(1300.0, 900.0).children(s.slash(&mut p)); e.layout(&mut p, 1.0, [0.0, 0.0, 1300.0, 900.0]); e.kids.first().map(|e| e.rect) };
+        let typed = |s: &mut App, t: &str| { s.area.set(t); s.wrote(); s.menu.as_ref().map(|m| (m.id, m.rows.len(), m.at_row)) };
+        let Some((id, all, Some(0))) = typed(&mut s, "/") else { panic!() };
+        let r = place(&mut s).unwrap();
+        // Something else is chosen, and once more is typed that's the first again, in the same list, which ends where it did and is as wide.
+        for _ in 0..3 { s.menu.as_mut().unwrap().step(1); }
+        for (t, n) in [("/c", 5), ("/co", 4), ("/con", 2), ("/co", 4), ("/", all)] {
+            assert_eq!(typed(&mut s, t), Some((id, n, Some(0))), "{t}");
+            let q = place(&mut s).unwrap();
+            assert_eq!((q[0], q[2], q[1] + q[3]), (300.0, r[2], 694.0), "{t}");
+            assert!(q[3] <= r[3] && (n == all || q[3] == n as f32 * s.look.h32 + menu::EDGE * 2.0), "{t}");
+        }
+        // The first key goes from there, and it's no menu of the compositor's.
+        s.menu.as_mut().unwrap().step(1);
+        assert_eq!((s.menu.as_ref().unwrap().at_row, s.popups().len()), (Some(1), 0));
+        assert_eq!((typed(&mut s, "/cox"), place(&mut s)), (None, None));
+        assert!(typed(&mut s, "/co").is_some_and(|m| m.0 != id));
+        // Where nothing has been said yet it's below, as long as there's room.
+        s.desk.now = None; s.desk.fresh = Some("a".into()); s.page = Page::Talk;
+        s.base.rect[1] = 400.0; s.menu = None; typed(&mut s, "/");
+        assert_eq!(place(&mut s).unwrap()[1], 486.0);
+        s.base.rect[1] = 700.0;
+        let q = place(&mut s).unwrap(); assert_eq!(q[1] + q[3], 694.0);
+    }
 }

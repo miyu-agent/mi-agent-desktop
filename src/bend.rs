@@ -76,6 +76,8 @@ impl Marks {
             moves |= o.t < 1.0 || o.shown != want;
             let q = o.now();
             let mut m = std::mem::replace(&mut e.kids[i], col()).shown(o.shown);
+            // Laid out once more, as what's left of something that has closed is, it's in the same place.
+            m = m.pin(Some(q[0]), Some(q[1]), None, None).size(q[2], q[3]);
             m.rect = [r[0] + q[0], r[1] + q[1] - at, q[2], q[3]];
             if o.t >= 1.0 { let (a, z) = (m.rect[1].max(sight.0), (m.rect[1] + m.rect[3]).min(sight.1)); m.rect[1] = a; m.rect[3] = (z - a).max(0.0); }
             e.kids[i] = m;
