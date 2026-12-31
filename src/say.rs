@@ -41,7 +41,7 @@ pub fn context(used: u64, size: u64) -> String { if size > 0 { format!("{}/{}({}
 /// What the user has set for a session, and what it would be without that.
 pub fn window(set: Option<u64>, usual: Option<u64>) -> Option<String> { let n = count(set?); Some(match usual { Some(u) => tr!("{}（本会话设置，默认 {}）", n, count(u)), None => tr!("{}（本会话设置）", n) }) }
 /// The model's service has told that less fits than was set.
-pub fn smaller(set: Option<u64>, size: u64) -> Option<String> { (size > 0 && set.is_some_and(|n| size < n)).then(|| tr!("模型服务的实际窗口更小，只有 {}", count(size))) }
+pub fn smaller(set: Option<u64>, size: u64) -> Option<String> { (size > 0 && set.is_some_and(|n| size < n)).then(|| tr!("模型服务的实际窗口较小，为 {}", count(size))) }
 /// How many tokens somebody has written, as LiteMiyu's terminal reads it: `200000`, `200k`, `1.5m`. 0 for `default`.
 pub fn meant(s: &str) -> Option<u64> {
     if s.eq_ignore_ascii_case("default") { return Some(0); }

@@ -14,7 +14,7 @@ impl Head {
     pub fn about(&self) -> String {
         let mut v = vec![if self.loose { tr!("HEAD 在提交 {}，不在分支上", self.name) } else { tr!("分支 {}", self.name) }];
         if let Some(d) = self.doing { v.push(tr!("正在 {}", d)); }
-        if self.dirty { v.push(tr("有没提交的改动").into()); }
+        if self.dirty { v.push(tr("有未提交的改动").into()); }
         v.join(tr("，"))
     }
 }

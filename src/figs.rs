@@ -61,7 +61,7 @@ impl Figs {
         let id = { let mut h = DefaultHasher::new(); (HOW, kind, text, c).hash(&mut h); h.finish() };
         if let Some(n) = self.kept.borrow().get(&id) { return n.clone(); }
         let to = file(id);
-        let n = if text.len() > LONG { Now::Bad(zh!("太长，没有画").into()) } else if let Some(v) = read(&to) { std::fs::File::open(&to).and_then(|f| f.set_modified(std::time::SystemTime::now())).ok(); here(id, v) } else { Now::Waits };
+        let n = if text.len() > LONG { Now::Bad(zh!("内容过长").into()) } else if let Some(v) = read(&to) { std::fs::File::open(&to).and_then(|f| f.set_modified(std::time::SystemTime::now())).ok(); here(id, v) } else { Now::Waits };
         self.kept.borrow_mut().insert(id, n.clone());
         if matches!(n, Now::Waits) && let Some(w) = &self.waker {
             let hex = |c: Color| format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
@@ -95,7 +95,7 @@ fn program() -> Option<PathBuf> {
 }
 /// What `figures` says of what it can't draw. It only speaks Chinese, and that's said in the window's language where it's shown.
 #[cfg(test)]
-pub const THEIRS: [&str; 3] = [zh!("公式太大"), zh!("公式里没有内容"), zh!("不认识这种图")];
+pub const THEIRS: [&str; 3] = [zh!("公式过大"), zh!("公式为空"), zh!("不支持的图表类型")];
 struct Helper { child: Child, out: BufReader<ChildStdout> }
 impl Helper {
     fn start() -> Option<Helper> {
@@ -104,12 +104,12 @@ impl Helper {
         Some(Helper { child, out })
     }
     fn ask(&mut self, line: &str) -> Result<Value, String> {
-        writeln!(self.child.stdin.as_mut().unwrap(), "{line}").map_err(|_| zh!("画图的程序停止了"))?;
+        writeln!(self.child.stdin.as_mut().unwrap(), "{line}").map_err(|_| zh!("绘图程序意外退出"))?;
         let mut p = libc::pollfd { fd: self.out.get_ref().as_raw_fd(), events: libc::POLLIN, revents: 0 };
-        if unsafe { libc::poll(&mut p, 1, MOST) } <= 0 { return Err(zh!("画的时间太长，已经停止").into()); }
+        if unsafe { libc::poll(&mut p, 1, MOST) } <= 0 { return Err(zh!("绘制超时，已停止").into()); }
         let mut s = String::new();
         self.out.read_line(&mut s).ok();
-        serde_json::from_str(&s).map_err(|_| zh!("太大或者太复杂，画不出来").into())
+        serde_json::from_str(&s).map_err(|_| zh!("图表过大或过于复杂").into())
     }
 }
 impl Drop for Helper { fn drop(&mut self) { self.child.kill().ok(); self.child.wait().ok(); } }
@@ -123,7 +123,7 @@ fn work(rx: &Receiver<Ask>, news: &News, waker: &Waker) {
             helper = Helper::start();
         }
         let r = match &mut helper {
-            None => Err(zh!("没有找到画图的程序 litemiyu-desktop-figures").into()),
+            None => Err(zh!("未找到绘图程序 litemiyu-desktop-figures").into()),
             Some(h) => h.ask(&a.line),
         };
         let r = match r {

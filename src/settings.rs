@@ -66,40 +66,40 @@ const VIEW: &str = zh!("显示");
 const LINE: &str = zh!("时间线");
 pub const OWN: [Own; 16] = [
     own(Topic::Common, "", "language", zh!("界面语言"), "", Can::One(&[("system", zh!("跟随系统")), ("zh", "中文"), ("en", "English")])),
-    own(Topic::Common, "", "stop-at-start", zh!("停在回答开头"), zh!("回答超过一屏时停在开头，关闭时一直跟到最后一行"), Can::Switch),
-    own(Topic::Common, "", "link-titles", zh!("链接显示网页标题"), zh!("自动打开回答末尾的链接，取标题和图标，关闭时只写网站的名称"), Can::Switch),
-    own(Topic::Common, "", "notify", zh!("完成时发通知"), zh!("回答完成或出错时，如果窗口没有焦点，就发桌面通知"), Can::Switch),
+    own(Topic::Common, "", "stop-at-start", zh!("停在回答开头"), zh!("回答超过一屏时停在开头，关闭时跟随到最后一行"), Can::Switch),
+    own(Topic::Common, "", "link-titles", zh!("链接显示网页标题"), zh!("自动访问回答末尾的链接以获取标题和图标，关闭时仅显示网站名称"), Can::Switch),
+    own(Topic::Common, "", "notify", zh!("完成时发送通知"), zh!("窗口没有焦点时，回答完成或出错后发送桌面通知"), Can::Switch),
     own(Topic::Look, VIEW, "colors", zh!("明暗"), "", Can::One(&[("system", zh!("跟随系统")), ("dark", zh!("深色")), ("light", zh!("浅色"))])),
     own(Topic::Look, VIEW, "text-size", zh!("字号"), "", Can::One(&[("13", zh!("小")), ("14", zh!("默认")), ("15", zh!("大")), ("17", zh!("特大"))])),
     own(Topic::Look, VIEW, "motion", zh!("动画"), "", Can::One(&[("0", zh!("关")), ("0.6", zh!("快")), ("1", zh!("默认"))])),
-    own(Topic::Look, VIEW, GROUND, zh!("菜单背景"), zh!("磨砂会隐约透出后面的内容，桌面不支持时仍是实色"), Can::One(&[("", zh!("跟随系统")), ("0.6", zh!("磨砂")), ("1", zh!("实色"))])),
-    own(Topic::Look, LINE, "fold-steps", zh!("自动折叠时间线"), zh!("回答开始以后，把步骤折叠为一行概要，关闭时一直展开"), Can::Switch),
-    own(Topic::Look, LINE, "expand-thoughts", zh!("自动展开思考内容"), zh!("直接显示思考的全文，关闭时只显示最后几行"), Can::Switch),
+    own(Topic::Look, VIEW, GROUND, zh!("菜单背景"), zh!("磨砂会透出背后的内容，桌面不支持时显示为实色"), Can::One(&[("", zh!("跟随系统")), ("0.6", zh!("磨砂")), ("1", zh!("实色"))])),
+    own(Topic::Look, LINE, "fold-steps", zh!("自动折叠时间线"), zh!("回答开始后将步骤折叠为一行概要，关闭时保持展开"), Can::Switch),
+    own(Topic::Look, LINE, "expand-thoughts", zh!("自动展开思考内容"), zh!("显示思考全文，关闭时仅显示最后几行"), Can::Switch),
     own(Topic::Look, LINE, "thinking-lines", zh!("思考预览行数"), zh!("最多显示思考的最后几行，0 为不显示"), Can::Count(zh!("行"))),
     own(Topic::Look, LINE, "command-lines", zh!("命令预览行数"), zh!("一条命令最多显示开头的几行，0 为不显示"), Can::Count(zh!("行"))),
     own(Topic::Look, LINE, "output-lines", zh!("输出预览行数"), zh!("命令的输出最多显示最后几行，0 为不显示"), Can::Count(zh!("行"))),
-    own(Topic::Desk, zh!("浏览器"), "browser", zh!("使用的浏览器"), zh!("右栏的浏览器页用它显示网页"), Can::Browser),
-    own(Topic::Desk, zh!("浏览器"), "browser-ai", zh!("允许 AI 操作"), zh!("AI 可以在浏览器页里打开网页、点击和填写，从新会话开始生效"), Can::Switch),
-    own(Topic::Desk, zh!("浏览器"), "search", zh!("搜索引擎"), zh!("自动：时区是上海时用必应，其他用谷歌"), Can::Search),
+    own(Topic::Desk, zh!("浏览器"), "browser", zh!("使用的浏览器"), zh!("用于在右栏中显示网页"), Can::Browser),
+    own(Topic::Desk, zh!("浏览器"), "browser-ai", zh!("允许 AI 操作"), zh!("AI 可在浏览器页中打开网页、点击和填写，对新会话生效"), Can::Switch),
+    own(Topic::Desk, zh!("浏览器"), "search", zh!("搜索引擎"), zh!("自动：上海时区使用必应，其他使用谷歌"), Can::Search),
 ];
 /// Those about git, which the page for it goes by.
-pub const GIT: [Own; 1] = [own(Topic::Desk, "Git", "unstaged", zh!("没有暂存时提交"), zh!("一个文件都没有暂存就按下提交时，先问你还是全部暂存再提交"), Can::One(&[("ask", zh!("先问")), ("all", zh!("全部暂存"))]))];
+pub const GIT: [Own; 1] = [own(Topic::Desk, "Git", "unstaged", zh!("无暂存内容时提交"), zh!("没有暂存任何文件时，提交前询问，或暂存全部后提交"), Can::One(&[("ask", zh!("询问")), ("all", zh!("全部暂存"))]))];
 /// Where the address is written that's searched with, if it's none of those in the list.
 pub const SEEK: &str = "search-address";
 /// Where LiteMiyu's own are, by how their names begin, and how they're said here. An empty text is LiteMiyu's own. Those that aren't in this list are on the first page, as LiteMiyu has them.
 pub const LITE: [(&str, Topic, &str, &str, &str); 8] = [
     ("sessions.default", Topic::Common, zh!("会话"), zh!("默认预设"), zh!("新会话使用的预设")),
-    ("compaction.line", Topic::Common, zh!("会话"), zh!("压缩触发线"), zh!("上下文用到窗口的多少时自动压缩，0 为不自动压缩")),
-    ("jobs.max_running", Topic::Common, zh!("会话"), zh!("后台命令最长运行时间"), zh!("到了时间就终止，并且告诉 AI，0 为不限制")),
+    ("compaction.line", Topic::Common, zh!("会话"), zh!("压缩触发线"), zh!("上下文占用达到此比例时自动压缩，0 为不自动压缩")),
+    ("jobs.max_running", Topic::Common, zh!("会话"), zh!("后台命令最长运行时间"), zh!("超时后终止并告知 AI，0 为不限制")),
     ("profile.", Topic::Prompt, "", "", ""),
-    ("tool.block_dangerous", Topic::Tools, zh!("工具"), zh!("拦截危险命令"), zh!("不运行删除家目录、结束全部进程这类命令，只能防止失误")),
+    ("tool.block_dangerous", Topic::Tools, zh!("工具"), zh!("拦截危险命令"), zh!("拦截删除家目录、结束全部进程等命令，仅用于防止误操作")),
     ("tool.", Topic::Tools, zh!("工具"), "", ""),
     ("features.", Topic::Tools, zh!("工具"), "", ""),
     ("skills.", Topic::Skills, "", "", ""),
 ];
 /// What it means to switch one of LiteMiyu's own tools or skills, where its line only names what that does.
 pub fn told(of: &Value) -> Option<&'static str> {
-    match (str(&of["name"]), str(&of["source"])) { ("web", "") => Some(tr("开启后 AI 可以搜索和读取网页")), ("skill-creator", "builtin") => Some(tr("教 AI 怎样新建和修改技能，关闭后 AI 不再知道这些步骤")), _ => None }
+    match (str(&of["name"]), str(&of["source"])) { ("web", "") => Some(tr("开启后 AI 可以搜索和读取网页")), ("skill-creator", "builtin") => Some(tr("向 AI 说明如何新建和修改技能")), _ => None }
 }
 /// On which page one of LiteMiyu's is.
 pub fn place(key: &str) -> Topic { LITE.iter().find(|l| key.starts_with(l.0)).map_or(Topic::Common, |l| l.1) }
@@ -333,7 +333,7 @@ impl Settings {
         let v = match r { Ok(v) => v, Err(mut e) => {
             // What was chosen stays there with what's wrong, so that it's plain that it isn't saved.
             if let Ask::Put(at @ (At::Chat | At::Sight | At::Tier(_))) = &a {
-                e.text = if e.data["reason"] == "tier_unset" { tr!("没有保存：{}，先到模型分级里选", e.text) } else { tr!("没有保存：{}", e.text) };
+                e.text = if e.data["reason"] == "tier_unset" { tr!("保存失败：{}，请先在模型分级中选择", e.text) } else { tr!("保存失败：{}", e.text) };
                 // What's known of the tiers here isn't so any more.
                 if e.data["reason"] == "tier_unset" { self.read(List::Providers, true); }
                 if let Some(v) = kept { self.hopes.entry(at.clone()).or_insert(v); }
@@ -453,7 +453,7 @@ impl Settings {
         self.came.push((a, false, e.text));
     }
     /// LiteMiyu isn't there to be asked.
-    pub fn unasked(&mut self, a: Ask) { self.failed(a, Fault { code: 0, text: tr("LiteMiyu 没有在运行").into(), data: Value::Null }); }
+    pub fn unasked(&mut self, a: Ask) { self.failed(a, Fault { code: 0, text: tr("LiteMiyu 未运行").into(), data: Value::Null }); }
 
     // ---------- Where one is, and what's written there ----------
 
@@ -709,7 +709,7 @@ mod tests {
         assert_eq!([At::Chat, At::Sight, At::Tier(1)].map(|a| of(&s, a)), ["@flagship @lite relay/a relay/b relay/c", "@flagship relay/a", "relay/a relay/b relay/c"]);
         s.put(At::Tier(1), "relay/c".into());
         answer(&mut s, |_, p| { assert_eq!(p, &json!({"normal": "relay/c"})); Err(fault("normal", "应为列表中的模型")) });
-        assert_eq!((now(&s).as_str(), s.came(&Ask::Put(At::Tier(1)))), ("@lite  relay/a relay/c relay/b*", Some((false, "没有保存：应为列表中的模型"))));
+        assert_eq!((now(&s).as_str(), s.came(&Ask::Put(At::Tier(1)))), ("@lite  relay/a relay/c relay/b*", Some((false, "保存失败：应为列表中的模型"))));
         s.turn(Topic::Common);
         s.turn(Topic::Models);
         s.wants.clear();
@@ -724,7 +724,7 @@ mod tests {
         assert_eq!([At::Chat, At::Sight, At::Tier(0), At::Tier(1), At::Tier(2)].map(|a| s.is_lost(&a)), [true, false, false, false, true]);
         s.put(At::Sight, "@normal".into());
         answer(&mut s, |m, _| if m == "_litemiyu/providers/list" { Ok(list.clone()) } else { Err(Fault { code: -32602, text: "@普通 未设置模型".into(), data: json!({"field": "vision", "reason": "tier_unset"}) }) });
-        assert_eq!((s.now(&At::Sight).as_str(), s.came(&Ask::Put(At::Sight))), ("@normal", Some((false, "没有保存：@普通 未设置模型，先到模型分级里选"))));
+        assert_eq!((s.now(&At::Sight).as_str(), s.came(&Ask::Put(At::Sight))), ("@normal", Some((false, "保存失败：@普通 未设置模型，请先在模型分级中选择"))));
     }
     #[test]
     fn a_preset_can_begin_like_another_one() {

@@ -75,7 +75,7 @@ struct Picture { shot: Option<Rc<Shot>>, about: String }
 fn picture(p: &Path, pics: &Pics) -> Picture {
     let kind = |s: &Shot| { let mut b = [0; 12]; std::fs::File::open(&s.file).and_then(|mut f| std::io::Read::read(&mut f, &mut b)).ok(); match &b { [0x89, b'P', b'N', b'G', ..] => "PNG", [0xff, 0xd8, ..] => "JPEG", [b'G', b'I', b'F', ..] => "GIF", [b'R', b'I', b'F', b'F', .., b'W', b'E', b'B', b'P'] => "WebP", _ if s.any => "SVG", _ => "" } };
     let shot = pics.of(p);
-    let about = match &shot { Some(s) => [kind(s).to_owned(), std::fs::metadata(p).map(|m| size(m.len())).unwrap_or_default(), format!("{}×{}", s.w, s.h)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(SEP), None => tr("图片文件已经不在了").into() };
+    let about = match &shot { Some(s) => [kind(s).to_owned(), std::fs::metadata(p).map(|m| size(m.len())).unwrap_or_default(), format!("{}×{}", s.w, s.h)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(SEP), None => tr("图片文件不存在").into() };
     Picture { shot, about }
 }
 /// Something in the text, from top to bottom.
@@ -165,7 +165,7 @@ impl Page {
         for (i, (of, r)) in self.parts.iter().enumerate() {
             // Only what went wrong is set apart by a line. What the others are is said above them.
             if several { if i > 0 { if *of == Of::Bad { put(&mut v, 29.0, What::Rule); } else { put(&mut v, 14.0, What::Word(String::new())); } } put(&mut v, 26.0, What::Label(*of)); }
-            if r.is_empty() { put(&mut v, 26.0, What::Word(if *of == Of::Out { tr("没有输出") } else { tr("没有内容") }.into())); }
+            if r.is_empty() { put(&mut v, 26.0, What::Word(if *of == Of::Out { tr("无输出") } else { tr("无内容") }.into())); }
             else {
                 let from = self.rows.len();
                 let wide = &mut self.wide;
@@ -328,7 +328,7 @@ impl App {
             // The room between two of them is theirs, so that there's always one the pointer is on.
             let (l, r) = (if at > 0 { GAP / 2.0 } else { 0.0 }, if at < last { GAP / 2.0 } else { 0.0 });
             let of = |e: El| row().w(l + b.w + r).h(STRIP).pl(l).center_y().child(el::el().key(format!("rm-{}", b.from)).pin(Some(l - 2.0), Some((STRIP - 16.0) / 2.0), None, None).size(b.w + 4.0, 16.0)).child(e);
-            if b.from < n { return of(el::el().w(b.w).h(8.0).radius(2.0).fill(Sort::Rest.colour(dark))).key("rt-lack").on_press(Do::Nothing).hint(tr!("{}：没有列出，约 {}", c.lack.as_ref().map_or("", |l| &l.0), count(sizes[0].0))); }
+            if b.from < n { return of(el::el().w(b.w).h(8.0).radius(2.0).fill(Sort::Rest.colour(dark))).key("rt-lack").on_press(Do::Nothing).hint(tr!("{}：未列出，约 {}", c.lack.as_ref().map_or("", |l| &l.0), count(sizes[0].0))); }
             let (from, to, most) = (b.from - n, b.to - n, b.most - n);
             let q = &c.bits[most];
             let on = (from..=to).contains(&self.raw.at);
@@ -359,7 +359,7 @@ impl App {
         let line = || row().w_full().px(EDGE);
         let mut e = e.child(line().h(32.0).center_y().child(ways).child(el::el().grow(1.0)).child(self.small(tr!("{} 部分{}{} token", c.bits.len(), SEP, count(c.all)), t.dim)));
         let mut left = h - 54.0 - 32.0 - 40.0;
-        if let Some((what, n)) = &c.lack { e = e.child(line().pt(8.0).h(28.0).child(self.small(if *n > 0 { tr!("这个版本的 LiteMiyu 没有列出{}，约 {} token", what, count(*n)) } else { tr!("这个版本的 LiteMiyu 没有列出{}", what) }, t.dim))); left -= 28.0; }
+        if let Some((what, n)) = &c.lack { e = e.child(line().pt(8.0).h(28.0).child(self.small(if *n > 0 { tr!("当前版本的 LiteMiyu 未列出{}，约 {} token", what, count(*n)) } else { tr!("当前版本的 LiteMiyu 未列出{}", what) }, t.dim))); left -= 28.0; }
         e = e.child(line().h(40.0).center_y().child(self.strip(c, room)));
         // Where there's no room for the list, the strip and the arrows lead from one to the next.
         let side = if w < 560.0 { 0.0 } else if w < 860.0 { 220.0 } else { 276.0 };
@@ -391,7 +391,7 @@ impl App {
     fn reader(&self, w: f32, h: f32) -> El {
         let (l, t) = (&self.look, &self.tone);
         let e = col().w(w).h(h).radius(l.r12).fill(a(t.ink, 0.03)).border(t.line);
-        let Some(b) = self.raw_bit() else { return e.center().child(self.small(tr("没有内容"), t.dim)) };
+        let Some(b) = self.raw_bit() else { return e.center().child(self.small(tr("无内容"), t.dim)) };
         let v = self.raw_order();
         let n = v.iter().position(|i| *i == self.raw.at);
         let step = |s: Sign, key: &str, hint: &str, to: Option<&usize>| match to { Some(i) => self.button(s, l.h32, l.r6, 15.0, key, hint, Do::RawAt(*i)), None => row().size(l.h32, l.h32).center().child(self.sign(s, 15.0, a(t.ink, 0.25))) };

@@ -990,12 +990,12 @@ fn about(c: &crate::cards::Card, u: &str) -> String {
 pub fn is_net(u: &str) -> bool { ["https://", "http://", "mailto:"].iter().any(|p| u.starts_with(p)) }
 /// Which file a link opens, seen from a folder, and where in it.
 fn near(u: &str, dir: &std::path::Path) -> String {
-    if u.starts_with('#') { return tr("跳到这个标题").into(); }
-    if u.starts_with(NOTE) { return tr("看这条脚注").into(); }
-    if u.starts_with(BACK) { return tr("回到正文").into(); }
+    if u.starts_with('#') { return tr("跳转到标题").into(); }
+    if u.starts_with(NOTE) { return tr("查看脚注").into(); }
+    if u.starts_with(BACK) { return tr("返回正文").into(); }
     let v = paths::aims(u, dir);
     let Some((p, s)) = paths::likely(&v) else { return shown(u) };
-    format!("{}{}", crate::keep::short(&paths::plainly(p).to_string_lossy()), match s { Some(paths::Spot::Line(n)) => tr!("，第 {} 行", n), Some(paths::Spot::Title(_)) => tr("，跳到标题").into(), None => String::new() })
+    format!("{}{}", crate::keep::short(&paths::plainly(p).to_string_lossy()), match s { Some(paths::Spot::Line(n)) => tr!("，第 {} 行", n), Some(paths::Spot::Title(_)) => tr("，跳转到标题").into(), None => String::new() })
 }
 /// Where a link leads, so that it can be seen before it's pressed. A name before the host only makes it look like another one.
 fn shown(u: &str) -> String {

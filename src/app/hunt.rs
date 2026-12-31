@@ -138,9 +138,9 @@ impl App {
         });
         let on = (from..to).contains(&self.hunt.at).then(|| format!("h-{}", self.hunt.at));
         let list = col().key("hunt-list").w_full().h(room.min(v.len() as f32 * ROW + 12.0)).px(6.0).py(6.0).scroll(self.hunt.scroll.at).child(mark(&format!("hunt{}", self.hunt.turn), on.as_deref(), l.r10, t.pick)).child(el::el().h(from as f32 * ROW).w_full()).children(rows).child(el::el().h((v.len() - to) as f32 * ROW).w_full());
-        let empty = v.is_empty().then(|| row().w_full().h(72.0).center().child(self.small(if self.hunt.search.busy || !self.desk.listed { tr("正在查找") } else if q.is_empty() { tr("还没有会话") } else { tr("没有找到") }, t.faint)));
+        let empty = v.is_empty().then(|| row().w_full().h(72.0).center().child(self.small(if self.hunt.search.busy || !self.desk.listed { tr("正在查找") } else if q.is_empty() { tr("暂无会话") } else { tr("无匹配项") }, t.faint)));
         let e = col().key("hunt").w(w).radius(l.r16).fill(t.menu).border(t.edge).shadow(t.lift(40.0)).on_press(Do::Nothing)
-            .child(row().w_full().h(self.hunt_head() - 1.0).px(16.0).gap(10.0).center_y().key("hunt-find").on_press(Do::Find).child(self.sign(Sign::Find, 16.0, t.dim)).child(field(&self.hunt.find, tr("搜索会话的标题、目录和说过的话"), l.t3, t.ink, t.faint, t.select).key("hunt-text").grow(1.0)).children((self.hunt.search.busy && !v.is_empty()).then(|| self.spin(14.0))))
+            .child(row().w_full().h(self.hunt_head() - 1.0).px(16.0).gap(10.0).center_y().key("hunt-find").on_press(Do::Find).child(self.sign(Sign::Find, 16.0, t.dim)).child(field(&self.hunt.find, tr("搜索标题、目录和对话内容"), l.t3, t.ink, t.faint, t.select).key("hunt-text").grow(1.0)).children((self.hunt.search.busy && !v.is_empty()).then(|| self.spin(14.0))))
             .child(el::el().w_full().h(1.0).fill(t.edge));
         let e = if let Some(m) = empty { e.child(m) } else { e.child(list) };
         col().key("shade").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).pt(y).center_x().fill(t.shade).on_press(Do::No).child(e)

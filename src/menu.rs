@@ -62,7 +62,7 @@ pub fn models(m: &Choice, find: &str) -> Vec<Row> {
         of = Some(head);
         v.push(with(tick(name, *value == m.now, Cmd::Model(value.clone())), |e| if tier { e.key = about.rsplit('/').next().unwrap_or_default().into(); }));
     }
-    if v.is_empty() { v.push(Row::Head(if m.all.is_empty() { tr("没有可以选择的模型").into() } else { tr("无匹配的模型").into() })); }
+    if v.is_empty() { v.push(Row::Head(if m.all.is_empty() { tr("暂无可用模型").into() } else { tr("无匹配的模型").into() })); }
     v
 }
 pub fn efforts(e: &Choice) -> Option<Foot> { (!e.all.is_empty()).then(|| (tr("思考强度"), e.all.iter().map(|(v, n, _)| (n.clone(), *v == e.now, Cmd::Effort(v.clone()))).collect())) }
@@ -76,21 +76,21 @@ pub fn dirs(now: &str, k: &Keep) -> Vec<Row> {
     v.extend([Row::Line, entry(tr("选择其他目录…"), Sign::Dir, Cmd::OtherDir)]);
     v
 }
-pub fn dir(d: &str, k: &Keep) -> Vec<Row> { vec![entry(tr("在这里新建会话"), Sign::Plus, Cmd::NewIn(d.into())), entry(tr("打开目录"), Sign::Dir, Cmd::Show(d.into())), entry(tr("复制路径"), Sign::Copy, Cmd::CopyDir(d.into())), Row::Line, entry(if k.projects.iter().any(|p| p == d) { tr("从项目里移除") } else { tr("添加到项目") }, Sign::Dirs, Cmd::Project(d.into()))] }
+pub fn dir(d: &str, k: &Keep) -> Vec<Row> { vec![entry(tr("在此新建会话"), Sign::Plus, Cmd::NewIn(d.into())), entry(tr("打开目录"), Sign::Dir, Cmd::Show(d.into())), entry(tr("复制路径"), Sign::Copy, Cmd::CopyDir(d.into())), Row::Line, entry(if k.projects.iter().any(|p| p == d) { tr("从项目中移除") } else { tr("添加到项目") }, Sign::Dirs, Cmd::Project(d.into()))] }
 pub fn presets(v: &[Preset], now: &str) -> Vec<Row> { v.iter().map(|p| tick(&p.name, p.id == now, Cmd::Preset(p.id.clone()))).collect() }
 /// `said` is whether there's something in the conversation.
 pub fn attach(said: bool) -> Vec<Row> { vec![entry(tr("添加附件…"), Sign::Clip, Cmd::Files), Row::Line, with(entry(tr("导出会话…"), Sign::Out, Cmd::Export), |e| e.off = !said)] }
 /// The branches there are, those that were used last first, and what's typed as a new one.
 pub fn branches(g: &Git, find: &str) -> Vec<Row> {
-    let r = match &g.found { Some(Found::Repo(r)) => r, Some(Found::Bad(e)) => return vec![Row::Head(e.lines().next().unwrap_or_default().into())], Some(Found::None) => return vec![Row::Head(tr("这里不是 Git 仓库").into())], None => return vec![Row::Head(tr("正在读取").into())] };
+    let r = match &g.found { Some(Found::Repo(r)) => r, Some(Found::Bad(e)) => return vec![Row::Head(e.lines().next().unwrap_or_default().into())], Some(Found::None) => return vec![Row::Head(tr("不是 Git 仓库").into())], None => return vec![Row::Head(tr("正在读取").into())] };
     let f = find.trim();
     let has = |b: &&String| f.is_empty() || b.to_lowercase().contains(&f.to_lowercase());
     let mut v: Vec<Row> = r.branches.iter().filter(has).map(|b| tick(b, *b == r.branch, Cmd::Switch(b.clone()))).collect();
     let far: Vec<Row> = r.far.iter().filter(has).map(|b| tick(b, false, Cmd::Switch(b.clone()))).collect();
-    if !far.is_empty() { v.push(Row::Head(tr("只在远程仓库里").into())); v.extend(far); }
+    if !far.is_empty() { v.push(Row::Head(tr("仅在远程仓库").into())); v.extend(far); }
     if !f.is_empty() && !r.branches.iter().any(|b| b == f) { if !v.is_empty() { v.push(Row::Line); } v.push(entry(tr!("新建分支 {}", f), Sign::Plus, Cmd::NewBranch(f.into()))); }
     let n = r.staged.len() + r.torn.len() + r.files.len();
-    if f.is_empty() && n > 0 { if !v.is_empty() { v.push(Row::Line); } v.push(with(entry(tr("没提交的改动"), Sign::Diff, Cmd::Changes), |e| e.key = tr!("{} 个文件", n))); }
+    if f.is_empty() && n > 0 { if !v.is_empty() { v.push(Row::Line); } v.push(with(entry(tr("未提交的改动"), Sign::Diff, Cmd::Changes), |e| e.key = tr!("{} 个文件", n))); }
     v
 }
 pub fn usage(s: &Session) -> Vec<Row> {
@@ -118,8 +118,8 @@ pub fn usage(s: &Session) -> Vec<Row> {
 pub fn timer(id: &str, t: &Timer) -> Vec<Row> {
     let pair = |a: &str, b: String| Row::Pair(a.into(), b);
     let mut v = vec![Row::Head(if t.once { tr("定时触发") } else { tr("循环") }.into()), Row::Words(if t.what.is_empty() { tr("由 AI 决定").into() } else { t.what.clone() }, 0), Row::Line];
-    v.push(pair(tr("下一次"), t.next.map_or(tr("还没有确定").into(), |n| crate::view::moment(n, true))));
-    if !t.once { v.push(pair(tr("间隔"), t.every.map_or(tr("由 AI 决定").into(), |s| if s.is_multiple_of(3600) { format!("{}h", s / 3600) } else if s.is_multiple_of(60) { format!("{}m", s / 60) } else { clock(s) }))); v.push(pair(tr("已经执行"), tr!("{} 次", t.count))); }
+    v.push(pair(tr("下一次"), t.next.map_or(tr("未确定").into(), |n| crate::view::moment(n, true))));
+    if !t.once { v.push(pair(tr("间隔"), t.every.map_or(tr("由 AI 决定").into(), |s| if s.is_multiple_of(3600) { format!("{}h", s / 3600) } else if s.is_multiple_of(60) { format!("{}m", s / 60) } else { clock(s) }))); v.push(pair(tr("已执行"), tr!("{} 次", t.count))); }
     v.extend([Row::Line, entry(if t.once { tr("停止定时触发") } else { tr("停止循环") }, Sign::Close, Cmd::StopTimer(id.into()))]);
     v
 }
@@ -294,7 +294,7 @@ impl Menu {
         let say = |s: &str, size: f32, c: Color| text(s, size, c).cut(Cut::End);
         let mut e = col().key(if self.from == From::Words { SLASH } else { "menu" }).radius(l.r16).fill(t.menu).border(t.edge).shadow(t.lift(28.0)).on_press(Do::Nothing);
         if let Some(f) = &self.find {
-            e = e.child(row().h(head).w_full().px(EDGE).pt(EDGE).child(row().w_full().h(l.h36).radius(l.r10).fill(t.used).px(10.0).gap(8.0).center_y().key("menu-seek").on_press(Do::Seek).child(pic(Sign::Find, 14.0, t.dim)).child(el::field(f, if self.from == From::Button("branch".into()) { tr("搜索，或者输入新分支的名字") } else if self.plain { tr("搜索") } else { tr("搜索模型") }, l.t3, t.ink, t.faint, t.select).key("menu-find").w_full())));
+            e = e.child(row().h(head).w_full().px(EDGE).pt(EDGE).child(row().w_full().h(l.h36).radius(l.r10).fill(t.used).px(10.0).gap(8.0).center_y().key("menu-seek").on_press(Do::Seek).child(pic(Sign::Find, 14.0, t.dim)).child(el::field(f, if self.from == From::Button("branch".into()) { tr("搜索或新建分支") } else if self.plain { tr("搜索") } else { tr("搜索模型") }, l.t3, t.ink, t.faint, t.select).key("menu-find").w_full())));
         }
         let over = self.scroll.most() > 0.5;
         // One in the window itself may be on a surface of its own, where nothing gets at it any more once it's drawn: so its rows know by themselves how near to an end they are.

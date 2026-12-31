@@ -55,7 +55,7 @@ impl Go {
 }
 /// What a difference is of, for people: a commit with this title, or what isn't in one yet.
 fn stands(of: &Of, title: &str) -> String {
-    match &of.commit { Some(c) => tr!("提交 {}{}{}", &c[..c.len().min(7)], if title.is_empty() { "" } else { SEP }, title), None => if of.staged { tr("暂存的更改") } else { tr("没提交的改动") }.into() }
+    match &of.commit { Some(c) => tr!("提交 {}{}{}", &c[..c.len().min(7)], if title.is_empty() { "" } else { SEP }, title), None => if of.staged { tr("暂存的更改") } else { tr("未提交的改动") }.into() }
 }
 /// It's there now: what it's called, where it's from, how many lines are new and gone in all of it, where it is if it's a file, and its text, unless it's a picture.
 pub struct Got { pub go: Go, pub name: String, pub about: String, pub lines: Option<(u32, u32)>, pub file: Option<PathBuf>, pub text: Option<String> }
@@ -92,8 +92,8 @@ pub fn get(go: Go, with: &str) -> Came {
         Go::Session { whence, goes } => {
             let (v, lost) = matched_in(&whence.session, *goes);
             let m = turns::sum(&v.iter().map(|p| &p.1).collect::<Vec<_>>(), &turns::stores()).made;
-            let s = if m.is_empty() && !v.is_empty() { tr("改过的文件都变回了原来的样子。\n").into() } else { turns::told(&m, None, &turns::stores()) };
-            let (n, about) = (tr!("{} 个文件的改动", m.items.len()), join([tr("整个会话").into(), if v.len() > 1 { tr!("{} 轮合在一起", v.len()) } else { tr!("{} 轮", v.len()) }]));
+            let s = if m.is_empty() && !v.is_empty() { tr("文件已全部恢复原状。\n").into() } else { turns::told(&m, None, &turns::stores()) };
+            let (n, about) = (tr!("{} 个文件的改动", m.items.len()), join([tr("整个会话").into(), if v.len() > 1 { tr!("{} 轮合并", v.len()) } else { tr!("{} 轮", v.len()) }]));
             with_lines(here(go, n, about, None, Some(if lost.is_empty() { s } else { format!("{s}\n\n> {lost}\n") })), m.lines())
         }
         Go::Git { root, file: Some(f), of, from } => {
@@ -101,14 +101,14 @@ pub fn get(go: Go, with: &str) -> Came {
             let at = Some(root.join(&f.path)).filter(|p| of.commit.is_none() && p.is_file());
             let (n, about) = (name(Path::new(&f.path)), stands(of, from));
             let lines = f.lines;
-            with_lines(here(go, n, about, at, Some(if s.is_empty() { tr("没有可以显示的 Diff。\n").into() } else { s })), lines)
+            with_lines(here(go, n, about, at, Some(if s.is_empty() { tr("无可显示的 Diff。\n").into() } else { s })), lines)
         }
         Go::Git { root, file: None, of, from } => {
             let v = of.commit.as_ref().and_then(|c| crate::git::inside(root, c).ok()).unwrap_or_default();
             let (n, about, s) = (tr!("{} 个文件的改动", v.len()), stands(of, from), crate::git::told(root, &v, of, true));
-            with_lines(here(go, n, about, None, Some(if s.is_empty() { tr("没有改动文件。\n").into() } else { s })), sum(&mut v.iter()))
+            with_lines(here(go, n, about, None, Some(if s.is_empty() { tr("无改动文件。\n").into() } else { s })), sum(&mut v.iter()))
         }
-        Go::Changes(r) => { let (n, s) = (r.staged.len() + r.torn.len() + r.files.len(), crate::git::all(r)); let lines = sum(&mut r.staged.iter().chain(&r.torn).chain(&r.files)); with_lines(here(go, tr!("{} 个文件的改动", n), tr("没提交的改动").into(), None, Some(s)), lines) }
+        Go::Changes(r) => { let (n, s) = (r.staged.len() + r.torn.len() + r.files.len(), crate::git::all(r)); let lines = sum(&mut r.staged.iter().chain(&r.torn).chain(&r.files)); with_lines(here(go, tr!("{} 个文件的改动", n), tr("未提交的改动").into(), None, Some(s)), lines) }
         Go::Output(_) => Came::None(PathBuf::new()),
     }
 }
@@ -176,7 +176,7 @@ fn matched(told: Vec<Told>, mut kept: std::collections::HashMap<i64, (f64, Made)
     }
     let all = lost.len();
     if all > 6 { lost.truncate(5); }
-    let lost = if all == 0 { String::new() } else { { let v = lost.join(tr("、")); tr!("第 {} 轮没有记录，可能改过文件", if all > 6 { tr!("{} 等 {}", v, all) } else { v }) } };
+    let lost = if all == 0 { String::new() } else { { let v = lost.join(tr("、")); tr!("第 {} 轮无记录，可能修改过文件", if all > 6 { tr!("{} 等 {}", v, all) } else { v }) } };
     (out, lost)
 }
 
@@ -259,7 +259,7 @@ pub fn fenced(s: &str, of: &str, long: bool) -> String {
     let fence = "`".repeat(most + 1);
     let end = s.match_indices('\n').nth(LINES - 1).map_or(s.len(), |i| i.0);
     let cut = long || end < s.len();
-    format!("{}{fence}{of}\n{}\n{fence}\n", if cut { tr!("> 文件太长，只显示前 {} 行。\n\n", s[..end].lines().count()) } else { String::new() }, s[..end].trim_end_matches('\n'))
+    format!("{}{fence}{of}\n{}\n{fence}\n", if cut { tr!("> 文件过长，仅显示前 {} 行。\n\n", s[..end].lines().count()) } else { String::new() }, s[..end].trim_end_matches('\n'))
 }
 pub fn page(s: String) -> Holds { let mut t = Turn::new(From::Nobody); t.parts.push(Part::Say(s)); Holds::Text(vec![t]) }
 /// The name of a file.
@@ -350,7 +350,7 @@ impl App {
                 let p = f.file.as_deref().unwrap_or(Path::new(""));
                 e.child(col().w_full().grow(1.0).center().child(match self.pics.of(p) {
                     Some(o) => { let (pw, ph) = o.fit((w - 32.0) * self.k, (h - HEAD - 46.0 - 32.0 - low).max(40.0) * self.k); self.shot(&o, pw, ph, l.r10).key("leaf-pic").label(tr("查看大图")).hint(tr("查看大图")).on_press(Do::Show(p.into())) }
-                    None => self.t(tr("这个文件已经不在了"), t.dim),
+                    None => self.t(tr("文件不存在"), t.dim),
                 }))
             }
         }
@@ -361,7 +361,7 @@ impl App {
         let Some((_, _, lost)) = &self.panel.past else { return e };
         let Some(p) = self.listed() else { 
             // Of turns that nothing is known about it can't be said that they changed nothing.
-            return e.child(if lost.is_empty() { self.nothing(tr("还没有改动"), None) } else { col().w_full().grow(1.0).center().child(row().key("past-lost").on_press(Do::Nothing).hint(lost.as_str()).px(10.0).py(6.0).child(self.small(tr("没有改动记录"), self.tone.faint))) })
+            return e.child(if lost.is_empty() { self.nothing(tr("暂无改动"), None) } else { col().w_full().grow(1.0).center().child(row().key("past-lost").on_press(Do::Nothing).hint(lost.as_str()).px(10.0).py(6.0).child(self.small(tr("无改动记录"), self.tone.faint))) })
         };
         let head = 46.0;
         let e = e.child(self.about_all(p, lost, w).h(head));
@@ -375,7 +375,7 @@ impl App {
             if above + below + high < at && rows.is_empty() { above += high; } else if above + rows.len() as f32 * HIGH > at + room { below += high; } else { rows.push(self.shelf_row(p, x, c, w - 16.0).h(high)); }
         }
         let mut s = col().w_full().grow(1.0).key("shelf").px(8.0).scroll(at);
-        if p.made.is_empty() { s = s.child(self.nothing(tr("改过的文件都变回了原来的样子"), None)); }
+        if p.made.is_empty() { s = s.child(self.nothing(tr("文件已全部恢复原状"), None)); }
         s = s.child(el::el().w_full().h(above)).children(rows).child(el::el().w_full().h(below));
         e.child(s.child(el::el().h(14.0)))
     }
@@ -517,9 +517,9 @@ mod tests {
         assert!(matches!(read(&d), Read::Outside) && matches!(read(&d.join("none")), Read::Outside));
         let long = "好\n".repeat(5000);
         let s = of("long.txt", long.as_bytes());
-        assert!(s.starts_with("> 文件太长，只显示前 4000 行。") && s.lines().count() < 4010);
+        assert!(s.starts_with("> 文件过长，仅显示前 4000 行。") && s.lines().count() < 4010);
         let s = of("wide.txt", "好".repeat(READS).as_bytes());
-        assert!(s.starts_with("> 文件太长") && s.len() < READS + 200);
+        assert!(s.starts_with("> 文件过长") && s.len() < READS + 200);
         std::fs::remove_dir_all(d).unwrap();
     }
     #[test]
@@ -531,8 +531,8 @@ mod tests {
         let kept = || [(1, (1500.0, made("a"))), (6, (2000.0, made("b"))), (20, (121_000.0, made("c"))), (30, (1.0, made("d")))].into_iter().collect();
         let (v, lost) = matched(told(), kept());
         assert_eq!(v.iter().map(|p| p.0).collect::<Vec<_>>(), [1, 20]);
-        assert!(lost.starts_with("第 2、3 轮没有记录"), "{lost}");
-        assert!(matched((1..20).map(|i| t(i, 0.0, true)).collect(), Default::default()).1.starts_with("第 1、2、3、4、5 等 19 轮没有记录"));
+        assert!(lost.starts_with("第 2、3 轮无记录"), "{lost}");
+        assert!(matched((1..20).map(|i| t(i, 0.0, true)).collect(), Default::default()).1.starts_with("第 1、2、3、4、5 等 19 轮无记录"));
         let (v, lost) = matched(vec![], kept());
         assert!(v.is_empty() && lost.is_empty());
     }

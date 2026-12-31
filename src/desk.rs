@@ -342,7 +342,7 @@ impl Desk {
     pub fn undo(&mut self, id: &str, turn: i64) { self.ask("_litemiyu/session/undo", json!({"sessionId": id, "turn": turn}), About::Undo(id.into())); }
     /// Gives it another title, or none. `typed` is the command that says so, and is told of once it's done.
     pub fn rename(&mut self, id: &str, to: &str, typed: Option<&str>) {
-        if self.get(id).is_some_and(|s| matches!(s.stage, Stage::Locked | Stage::Bad(_))) { return self.news.push(News::Tell(tr("会话没有打开，现在不能改名").into())); }
+        if self.get(id).is_some_and(|s| matches!(s.stage, Stage::Locked | Stage::Bad(_))) { return self.news.push(News::Tell(tr("会话未打开，无法重命名").into())); }
         if let Some(t) = typed && self.asks_already(id, t) { return; }
         // Only an open one can be, and this one may not be.
         let shut = self.get(id).is_some_and(|s| s.stage == Stage::Shut);
@@ -424,7 +424,7 @@ impl Desk {
                 Heard::Gone => {
                     let left = self.link.take().map(|mut l| l.left()).unwrap_or_default();
                     for a in left { if !matches!(a, About::Hello) { self.answer(a, Err(Fault::gone())); } }
-                    self.down = Some(zh!("LiteMiyu 已经退出，没有回答完的内容已中断。").into());
+                    self.down = Some(zh!("LiteMiyu 已退出，未完成的回答已中断。").into());
                     self.died = self.ready;
                     self.ready = false;
                     (self.fresh, self.coming) = (None, None);
@@ -581,7 +581,7 @@ impl Desk {
                 self.says = can["say"].is_u64();
                 self.can = can.clone();
                 if let (Some(b), Some(s)) = (can["picture"]["maxBytes"].as_u64(), can["picture"]["maxSide"].as_u64()) { self.limit = Limit { bytes: b as usize, side: s as u32 }; }
-                if !can.is_object() { self.down = Some(zh!("这个 LiteMiyu 太旧，桌面版不能使用，请先更新。").into()); self.ready = false; return; }
+                if !can.is_object() { self.down = Some(zh!("LiteMiyu 版本过旧，请更新后使用。").into()); self.ready = false; return; }
                 self.list();
                 self.ask("_litemiyu/presets/list", json!({}), About::Presets);
                 // What was looked at when the one before ended.
@@ -629,7 +629,7 @@ impl Desk {
                 if self.next.as_deref() == Some(&id) {} else if self.now.as_deref() != Some(&id) { self.leave(&id); } else if let Some(s) = self.get_mut(&id) && !s.queue.is_empty() { let n = s.queue.remove(0); self.say(&id, n); }
             }
             (About::Load(id), Err(e)) => {
-                if e.code == -32002 { self.sessions.retain(|s| s.id != id); let shown = self.now.as_ref() == Some(&id); self.news.extend([News::Tell(tr("这个会话已经被删除").into()), News::Gone(id, shown)]); return; }
+                if e.code == -32002 { self.sessions.retain(|s| s.id != id); let shown = self.now.as_ref() == Some(&id); self.news.extend([News::Tell(tr("会话已删除").into()), News::Gone(id, shown)]); return; }
                 let Some(s) = self.get_mut(&id) else { return };
                 // It has no other sign than its words.
                 s.stage = if e.code == -32603 && !e.data.is_object() && (e.text.contains("其他窗口") || e.text.contains("another window")) { Stage::Locked } else { Stage::Bad(e.text) };
@@ -666,7 +666,7 @@ impl Desk {
                 if let Some(t) = i.map(|i| &mut s.turns[i]) {
                     t.id = turn.or(t.id);
                     if cut { t.end = Some(End { cut, line: String::new(), took: None }); }
-                    if let Ok(v) = &r && v["stopReason"] == "max_turn_requests" { t.parts.push(Part::Note { how: talk::Tell::Warn, text: zh!("请求模型的次数达到了上限，可以让它继续").into(), id: String::new() }); }
+                    if let Ok(v) = &r && v["stopReason"] == "max_turn_requests" { t.parts.push(Part::Note { how: talk::Tell::Warn, text: zh!("请求模型次数已达上限，可继续").into(), id: String::new() }); }
                     if let Err(e) = &r { t.fail = Some(fail(&e.text, str(&e.data["class"]))); (bad, s.mark) = (true, true); if t.id.is_none() { s.lost = note; } }
                 }
                 over(s, key, cut);
@@ -761,7 +761,7 @@ impl Desk {
                 let mut all = vec![if u.size == 0 { tr("上下文窗口未知").to_owned() } else { tr!("上下文窗口 {}", crate::say::window(u.set, u.usual).unwrap_or_else(|| crate::say::count(u.size))) }];
                 all.extend(crate::say::smaller(u.set, u.size));
                 // It has no line to tell where nothing is packed by itself, or where it didn't know how much fits.
-                if u.set.is_some() && u.line.or((was == 0).then_some(100)).is_some_and(|l| u.used * 100 > u.size * l) { all.push(tr("现在的内容放不下，下一次请求以前会自动压缩").into()); }
+                if u.set.is_some() && u.line.or((was == 0).then_some(100)).is_some_and(|l| u.used * 100 > u.size * l) { all.push(tr("当前内容超出窗口，下次请求前自动压缩").into()); }
                 self.news.push(News::Ran { id, typed, said: Ok(all.join("\n")) });
             }
             (About::Window(id, typed), Err(e)) => self.news.push(News::Ran { id, typed, said: Err(e.text) }),
@@ -786,7 +786,7 @@ impl Desk {
     }
 }
 /// Why it has no other title, said so that one knows what that's about.
-fn unnamed(e: &Fault) -> String { tr!("改名没有成功：{}", e.text) }
+fn unnamed(e: &Fault) -> String { tr!("重命名失败：{}", e.text) }
 /// This turn is over, and something else may go on.
 fn over(s: &mut Session, key: u32, cut: bool) {
     s.stops = false;
@@ -1125,7 +1125,7 @@ mod tests {
         let mut told = |typed: Option<&str>, r: Result<Value, Fault>| { d.news.clear(); d.answer(About::Rename("n".into(), typed.map(Into::into)), r); (d.news.pop(), d.get("n").unwrap().title.clone()) };
         let ok = |t: &str| Ok(json!({"title": t}));
         let ran = |t: &str, s: &str| Some(News::Ran { id: "n".into(), typed: t.into(), said: Ok(s.into()) });
-        let not = |t: &str| Some(News::Ran { id: "n".into(), typed: t.into(), said: Err("改名没有成功：不行".into()) });
+        let not = |t: &str| Some(News::Ran { id: "n".into(), typed: t.into(), said: Err("重命名失败：不行".into()) });
         assert_eq!(told(Some("rename 新的"), ok("新的")), (ran("rename 新的", "已改名：新的"), "新的".into()));
         assert_eq!(told(Some("rename 计划 -"), ok("计划 -")), (ran("rename 计划 -", "已改名：计划 -"), "计划 -".into()));
         // In a window of its own one sees that it's done.
@@ -1133,7 +1133,7 @@ mod tests {
         let no = |code: i64| Err(Fault { code, text: "不行".into(), data: Value::Null });
         assert_eq!(told(Some("rename x"), no(-32600)), (not("rename x"), "别的".into()));
         assert_eq!(told(Some("rename x"), no(-32002)).0, not("rename x"));
-        assert_eq!((told(None, no(-32600)).0, told(None, no(-32002)).0), (Some(News::Tell("改名没有成功：不行".into())), None));
+        assert_eq!((told(None, no(-32600)).0, told(None, no(-32002)).0), (Some(News::Tell("重命名失败：不行".into())), None));
         assert_eq!(told(Some("rename -"), ok("说过的话")), (ran("rename -", "已清除标题"), "说过的话".into()));
     }
     #[test]
@@ -1155,10 +1155,10 @@ mod tests {
         assert_eq!(told(&mut d, says(1_000_000, json!(1_000_000), json!(null))), "上下文窗口 1M");
         assert_eq!(told(&mut d, Ok(json!({"window": null, "default": null, "set": null}))), "上下文窗口未知");
         // The model's service has told of a smaller one. That isn't the user's.
-        assert_eq!(told(&mut d, says(128_000, json!(1_000_000), json!(200_000))), "上下文窗口 200k（本会话设置，默认 1M）\n模型服务的实际窗口更小，只有 128k");
+        assert_eq!(told(&mut d, says(128_000, json!(1_000_000), json!(200_000))), "上下文窗口 200k（本会话设置，默认 1M）\n模型服务的实际窗口较小，为 128k");
         // More is there than fits before it's packed.
         used(&mut d, 7000, json!(1_000_000));
-        assert_eq!(told(&mut d, says(8000, json!(1_000_000), json!(8000))), "上下文窗口 8k（本会话设置，默认 1M）\n现在的内容放不下，下一次请求以前会自动压缩");
+        assert_eq!(told(&mut d, says(8000, json!(1_000_000), json!(8000))), "上下文窗口 8k（本会话设置，默认 1M）\n当前内容超出窗口，下次请求前自动压缩");
         assert_eq!(told(&mut d, Err(Fault { code: -32602, text: "应为 0，或者 8000 到 100000000 的整数".into(), data: Value::Null })), "! 应为 0，或者 8000 到 100000000 的整数");
         assert_eq!(d.get("n").unwrap().usage.set, Some(8000));
     }

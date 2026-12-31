@@ -20,7 +20,7 @@ use crate::words::{tr, tr_as, zh};
 pub enum Sort { Prompt, Tools, Past, User, Say, Think, Run, View, Tool, Note, Picture, /** What nobody has told us. */ Rest }
 const SORTS: [Sort; 11] = [Sort::Prompt, Sort::Tools, Sort::Past, Sort::User, Sort::Say, Sort::Think, Sort::Run, Sort::View, Sort::Tool, Sort::Note, Sort::Picture];
 impl Sort {
-    pub fn name(self) -> &'static str { tr_as(match self { Sort::Prompt => zh!("提示词"), Sort::Tools => zh!("工具的说明"), Sort::Past => zh!("压缩以后的历史"), Sort::User => zh!("你的消息"), Sort::Say => zh!("回答"), Sort::Think => zh!("思考"), Sort::Run => zh!("执行命令"), Sort::View => zh!("查看"), Sort::Tool => zh!("其他工具"), Sort::Note => zh!("自动附带的信息"), Sort::Picture => zh!("图片"), Sort::Rest => zh!("没有列出的部分") }, "kind") }
+    pub fn name(self) -> &'static str { tr_as(match self { Sort::Prompt => zh!("提示词"), Sort::Tools => zh!("工具说明"), Sort::Past => zh!("压缩后的历史"), Sort::User => zh!("你的消息"), Sort::Say => zh!("回答"), Sort::Think => zh!("思考"), Sort::Run => zh!("执行命令"), Sort::View => zh!("查看"), Sort::Tool => zh!("其他工具"), Sort::Note => zh!("自动附带的信息"), Sort::Picture => zh!("图片"), Sort::Rest => zh!("未列出的部分") }, "kind") }
     pub fn sign(self) -> Sign { match self { Sort::Prompt => Sign::Paper, Sort::Tools => Sign::Wrench, Sort::Past => Sign::Zip, Sort::User => Sign::Person, Sort::Say => Sign::Chats, Sort::Think => Sign::Atom, Sort::Run => Sign::Shell, Sort::View => Sign::Eye, Sort::Tool => Sign::Wrench, Sort::Note => Sign::Info, Sort::Picture => Sign::Pic, Sort::Rest => Sign::More } }
     /// Far enough from each other, on a dark ground and on a light one.
     pub fn colour(self, dark: bool) -> Color {
@@ -87,10 +87,10 @@ impl Bit {
 
 /// What LiteMiyu puts around things that it tells the model, and what each of them is.
 const TAGS: &[(&str, &str)] = &[("user", zh!("个人资料")), ("command-ended", zh!("后台命令结束")), ("scheduled-task", zh!("定时触发")), ("loop-wakeup", zh!("定时触发")), ("turn-ended", zh!("上一轮的结果")), ("session-message", zh!("其他会话的消息")), ("user-shell", zh!("你执行的命令")), ("subagent-report", zh!("子代理的报告")), ("subagent-message", zh!("子代理的消息")),
-    ("skills-changed", zh!("技能的变化")), ("memory", zh!("记忆")), ("tool-guide", zh!("工具的用法")), ("image-description", zh!("图片的描述")), ("reply-cut", zh!("回答被中断")), ("reply-empty", zh!("回答是空的")), ("output-limit", zh!("达到输出上限")), ("log-damaged", zh!("记录损坏")), ("fork", zh!("分出来的对话")),
-    ("active-command", zh!("正在运行的任务")), ("active-subagent", zh!("正在运行的任务")), ("active-jobs", zh!("正在运行的任务")), ("active-wakeup", zh!("正在运行的任务")), ("active-loop", zh!("正在运行的任务")), ("conversation-checkpoint", zh!("压缩以后的历史"))];
+    ("skills-changed", zh!("技能变化")), ("memory", zh!("记忆")), ("tool-guide", zh!("工具用法")), ("image-description", zh!("图片描述")), ("reply-cut", zh!("回答被中断")), ("reply-empty", zh!("回答为空")), ("output-limit", zh!("达到输出上限")), ("log-damaged", zh!("记录损坏")), ("fork", zh!("派生的对话")),
+    ("active-command", zh!("正在运行的任务")), ("active-subagent", zh!("正在运行的任务")), ("active-jobs", zh!("正在运行的任务")), ("active-wakeup", zh!("正在运行的任务")), ("active-loop", zh!("正在运行的任务")), ("conversation-checkpoint", zh!("压缩后的历史"))];
 /// What it tells in single lines, by how they begin. Those that follow each other belong together.
-const LINES: &[(&str, &str)] = &[("The local machine runs ", zh!("本机")), ("You run in ", zh!("本机")), ("<env ", zh!("环境")), ("<env/", zh!("环境")), ("<session id=", zh!("环境")), ("<model ", zh!("环境")), ("Need the result of a ", zh!("工具的用法")), ("Before doing a job by hand", zh!("工具的用法")), ("The user profile above no longer applies.", zh!("个人资料")), ("No skills are available now.", zh!("技能"))];
+const LINES: &[(&str, &str)] = &[("The local machine runs ", zh!("本机")), ("You run in ", zh!("本机")), ("<env ", zh!("环境")), ("<env/", zh!("环境")), ("<session id=", zh!("环境")), ("<model ", zh!("环境")), ("Need the result of a ", zh!("工具用法")), ("Before doing a job by hand", zh!("工具用法")), ("The user profile above no longer applies.", zh!("个人资料")), ("No skills are available now.", zh!("技能"))];
 const SKILLS: &str = "Skills you can use, each with its instructions in the file:";
 /// What comes before the words of the user: which of these it is, how far it goes, and whether that's a line of several.
 fn told(t: &str) -> Option<(&'static str, usize, bool)> {
@@ -306,7 +306,7 @@ fn logged(f: impl Read, mut t: Taker) -> Option<(Vec<Bit>, bool)> {
         let at = tr!("日志第 {} 行", row + 1);
         if v["k"] == "compact" {
             let past = s(&v["summary"]);
-            if !past.is_empty() { t.out.push(Bit::new(Sort::Past, tr("压缩以后的历史"), &at, past.trim())); } else if v["trigger"] != "clear" { listed = true; }
+            if !past.is_empty() { t.out.push(Bit::new(Sort::Past, tr("压缩后的历史"), &at, past.trim())); } else if v["trigger"] != "clear" { listed = true; }
             notes(s(&v["context"]), &at, &t.own, &mut t.out);
         } else { t.logged(v, &at); }
     }
@@ -346,7 +346,7 @@ impl Context {
         let taker = || Taker { dir, own: own.clone(), out: vec![], calls: vec![], waits: vec![] };
         if let Some(bits) = told.map(|v| taker().whole(v)).filter(|b| !b.is_empty()) { return Context { of: id.into(), bits, all: 0, lack: None }.share(used); }
         let (bits, listed) = log.and_then(|f| logged(f, taker())).filter(|b| !b.0.is_empty()).unwrap_or_else(|| (guess(turns), false));
-        let lack = if listed { tr("提示词、工具的说明和压缩以后的历史") } else { tr("提示词和工具的说明") };
+        let lack = if listed { tr("提示词、工具说明和压缩后的历史") } else { tr("提示词和工具说明") };
         Context { of: id.into(), bits, all: 0, lack: Some((lack.into(), 0)) }.share(used)
     }
     /// So many tokens there are in all, as the model has counted them. Each part is only an estimate, and together they're that.
@@ -407,8 +407,8 @@ impl App {
         let idle = s.agent.is_none() && s.busy.is_none();
         let line = || row().w_full().px(SIDE - OUT);
         let room = w - SIDE * 2.0;
-        e = e.child(line().pr(0.0).h(36.0).gap(8.0).center_y().child(row().key("ctx-all").hint(tr("总数由模型报告，各部分是估算的")).on_press(Do::Nothing).grow(1.0).child(self.t(context(used, u.size), if near || u.bad { t.warn } else { t.ink })))
-            .child(row().key("raw").label(tr("明细")).hint(tr("按发送的顺序看每一部分的原文")).h(28.0).px(8.0).gap(6.0).radius(l.r6).center_y().hover(t.over).on_press(Do::Raw(0)).child(self.sign(Sign::Lines, 14.0, t.dim)).child(self.small(tr("明细"), t.dim))));
+        e = e.child(line().pr(0.0).h(36.0).gap(8.0).center_y().child(row().key("ctx-all").hint(tr("总数由模型报告，各部分为估算值")).on_press(Do::Nothing).grow(1.0).child(self.t(context(used, u.size), if near || u.bad { t.warn } else { t.ink })))
+            .child(row().key("raw").label(tr("明细")).hint(tr("按发送顺序查看各部分原文")).h(28.0).px(8.0).gap(6.0).radius(l.r6).center_y().hover(t.over).on_press(Do::Raw(0)).child(self.sign(Sign::Lines, 14.0, t.dim)).child(self.small(tr("明细"), t.dim))));
         // How full it is, and of what.
         let sums = c.sums();
         let of = u.size.max(used).max(1) as f32;
@@ -426,7 +426,7 @@ impl App {
         if let Some(p) = u.line.filter(|_| u.size > 0) { bar = bar.child(el::el().size(2.0, 14.0).pin(Some(p as f32 / 100.0 * room - 1.0), Some(-3.0), None, None).fill(a(t.ink, 0.55))); }
         e = e.child(line().child(bar));
         // Whether it's time to pack it.
-        let left = u.line.filter(|_| u.size > 0).map(|p| match (u.size * p / 100).saturating_sub(used) { 0 => tr("下一条消息以前会自动压缩").into(), n => tr!("再用 {} 自动压缩", count(n)) });
+        let left = u.line.filter(|_| u.size > 0).map(|p| match (u.size * p / 100).saturating_sub(used) { 0 => tr("发送下一条消息前自动压缩").into(), n => tr!("再使用 {} 后自动压缩", count(n)) });
         if let Some(left) = left {
             let mut r = line().h(32.0).center_y().child(self.small(left, if near { t.warn } else { t.dim }).grow(1.0));
             // LiteMiyu counts both as one.
@@ -452,7 +452,7 @@ impl App {
             let mut r = row().key(format!("cs-{s:?}")).label(s.name()).w_full().h(l.h32).px(SIDE - OUT).gap(8.0).radius(l.r10).center_y()
                 .child(el::el().size(8.0, 8.0).radius(2.5).fill(s.colour(self.is_dark()))).child(row().grow(1.0).gap(8.0).center_y().child(self.t(s.name(), t.ink)).children((*many > 1).then(|| self.t(many.to_string(), t.dim))))
                 .child(row().child(cell(52.0, count(*n))).child(cell(56.0, if tenth == 0 && *n > 0 { "<0.1%".into() } else { tenths(tenth) + "%" })));
-            r = if *s == Sort::Rest { r.on_press(Do::Nothing).hint(tr!("这个版本的 LiteMiyu 没有列出{}", c.lack.as_ref().map_or("", |l| &l.0))) } else { r.hover(t.over).on_press(Do::RawSort(*s)) };
+            r = if *s == Sort::Rest { r.on_press(Do::Nothing).hint(tr!("当前版本的 LiteMiyu 未列出{}", c.lack.as_ref().map_or("", |l| &l.0))) } else { r.hover(t.over).on_press(Do::RawSort(*s)) };
             e = e.child(r);
         }
         // What each turn took, and all of them.
@@ -476,7 +476,7 @@ impl App {
             e = e.child(line().h(high).children(v.iter().enumerate().map(|(at, (k, [i, c, o]))| {
                 let h = |n: u64| (n as f32 / most * high).max(if n > 0 { 1.0 } else { 0.0 });
                 let (l, r) = (if at > 0 { 1.0 } else { 0.0 }, if at + 1 < v.len() { 1.0 } else { 0.0 });
-                col().key(format!("cu-{k}")).w(l + wide + r).pl(l).pr(r).h(high).on_press(Do::Jump(*k)).hint(tr!("输入 {}，缓存命中 {}，输出 {}，点击跳到这一轮", count(*i), part(*c, (*i).max(1)), count(*o))).child(el::el().grow(1.0))
+                col().key(format!("cu-{k}")).w(l + wide + r).pl(l).pr(r).h(high).on_press(Do::Jump(*k)).hint(tr!("输入 {}，缓存命中 {}，输出 {}，点击跳转到此轮", count(*i), part(*c, (*i).max(1)), count(*o))).child(el::el().grow(1.0))
                     .child(col().w_full().radius(2.0).child(el::el().w_full().h(h(*o)).fill(out)).child(el::el().w_full().h(h(i.saturating_sub(*c))).fill(new)).child(el::el().w_full().h(h(*c)).fill(old)))
             })));
             let key = |c: Color, s: &str| row().gap(6.0).center_y().child(el::el().size(8.0, 8.0).radius(2.5).fill(c)).child(self.small(s, t.dim));
@@ -511,7 +511,7 @@ mod tests {
         let responses = json!({"request": {"instructions": "你是", "input": [{"role": "user", "content": "看看"}, {"type": "reasoning", "summary": [{"text": "想"}], "encrypted_content": "密"}, {"type": "function_call", "call_id": "a", "name": "shell", "arguments": "{\"command\":\"ls\"}"}, {"type": "function_call_output", "call_id": "a", "output": [{"type": "input_text", "text": "一"}, {"type": "input_image", "image_url": ""}]}, {"role": "assistant", "content": "好"}], "tools": [tool]}});
         assert_eq!(seen(&whole(&responses, &[])), ["Prompt  @instructions 你是", "Tools shell @tools[0] About=跑 Takes={}", "User 看看 @input[0] 看看", "Think 想 @input[1] 想", "Run ls @input[2] In=ls Out=一", "Picture ls @input[3] ", "Say 好 @input[4] 好"]);
         let anthropic = json!({"request": {"system": [{"type": "text", "text": "你是"}, {"type": "text", "text": "# 规则\n先看"}], "messages": [{"role": "user", "content": [{"type": "text", "text": "<conversation-checkpoint>\n早\n</conversation-checkpoint>\n看看"}]}, {"role": "assistant", "content": [{"type": "thinking", "thinking": "想", "signature": "x"}, {"type": "tool_use", "id": "a", "name": "别的", "input": {"n": 1}}]}, {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "a", "is_error": true, "content": "不行"}, {"type": "text", "text": "接着"}]}], "tools": [{"name": "shell", "description": "跑", "input_schema": {}}]}});
-        assert_eq!(seen(&whole(&anthropic, &[])), ["Prompt 你是 @system[0] 你是", "Prompt # 规则 @system[1] # 规则↵先看", "Tools shell @tools[0] About=跑 Takes={}", "Past 压缩以后的历史 @messages[0] <conversation-checkpoint>↵早↵</conversation-checkpoint>", "User 看看 @messages[0] 看看", "Think 想 @messages[1] 想", "Tool 别的 @messages[1] In={↵  \"n\": 1↵} Bad=不行", "User 接着 @messages[2] 接着"]);
+        assert_eq!(seen(&whole(&anthropic, &[])), ["Prompt 你是 @system[0] 你是", "Prompt # 规则 @system[1] # 规则↵先看", "Tools shell @tools[0] About=跑 Takes={}", "Past 压缩后的历史 @messages[0] <conversation-checkpoint>↵早↵</conversation-checkpoint>", "User 看看 @messages[0] 看看", "Think 想 @messages[1] 想", "Tool 别的 @messages[1] In={↵  \"n\": 1↵} Bad=不行", "User 接着 @messages[2] 接着"]);
         let c = Context::of("a", Some(&chat), &[], 2000, Path::new("/x"), NO);
         assert!(c.lack.is_none() && c.all.abs_diff(2000) < 12, "{}", c.all);
         assert!(c.bits[0].before == 0 && c.bits.windows(2).all(|w| w[0].before + w[0].tokens == w[1].before));
@@ -520,7 +520,7 @@ mod tests {
     #[test]
     fn what_comes_along_is_known_and_the_words_of_the_user_are_theirs() {
         let of = |t: &str, turns: &[Turn]| whole(&json!({"request": {"messages": [{"role": "user", "content": t}]}}), turns).into_iter().map(|b| (b.name, b.text[0].1.lines().count())).collect::<Vec<_>>();
-        let facts = [("本机", 2), ("个人资料", 3), ("环境", 3), ("工具的用法", 2), ("全局记忆", 3), ("项目记忆", 3), ("技能", 2)].map(|(n, l)| (n.to_owned(), l));
+        let facts = [("本机", 2), ("个人资料", 3), ("环境", 3), ("工具用法", 2), ("全局记忆", 3), ("项目记忆", 3), ("技能", 2)].map(|(n, l)| (n.to_owned(), l));
         assert_eq!(of(&format!("{FACTS}- 改一改\n- 测试"), &[]), [&facts[..], &[("- 改一改".into(), 2)]].concat());
         // Something that isn't known here yet, but what the user said is.
         let mut turns = vec![];
@@ -535,17 +535,17 @@ mod tests {
         let first = [l(json!({"k": "user", "context": FACTS, "text": "早的"})), l(json!({"k": "assistant", "text": "好"})), "坏的一行\n".into(), l(json!({"k": "user", "text": "看图", "images": [{"name": "图片 1", "path": "/b/1"}]})),
             l(json!({"k": "assistant", "reasoning": "想", "calls": [{"id": "c", "name": "view", "args": "{\"path\":\"a.png\"}"}, {"id": "d", "name": "shell", "args": "{\"command\":\"x\"}"}]})), l(json!({"k": "tool", "id": "c", "ok": true, "output": "", "images": [{"path": "/x/a.png"}]})), l(json!({"k": "tool", "id": "d", "ok": false, "output": "没有\nExit status 1\n"}))].concat();
         let c = from_log(&first);
-        assert_eq!(c.lack.as_ref().unwrap().0, "提示词和工具的说明");
+        assert_eq!(c.lack.as_ref().unwrap().0, "提示词和工具说明");
         assert_eq!(seen(&c.bits)[7..], ["User 早的 @日志第 1 行 早的", "Say 好 @日志第 2 行 好", "User 看图 @日志第 4 行 看图", "Picture 图片 1 @日志第 4 行 /b/1 [/b/1]", "Think 想 @日志第 5 行 想", "View a.png @日志第 5 行 In={↵  \"path\": \"a.png\"↵} Out= [/x/a.png]", "Run x @日志第 5 行 In=x Out=没有 Bad=Exit status 1", "Picture a.png @日志第 6 行 /x/a.png [/x/a.png]"]);
         // Once it's packed there's what was written down of it, what's told again, and what came after.
         let pack = |more: Value| { let mut v = json!({"k": "compact", "upto": 3, "context": "<env cwd=\"/x\"/>\n", "summary": ""}); v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone()); format!("{first}{}", l(v)) };
         let names = |c: &Context| c.bits.iter().map(|b| b.name.clone()).collect::<Vec<_>>();
         let c = from_log(&pack(json!({"summary": "做了一半"})));
-        assert_eq!(names(&c)[..3], ["压缩以后的历史", "环境", "看图"]);
+        assert_eq!(names(&c)[..3], ["压缩后的历史", "环境", "看图"]);
         let c = from_log(&pack(json!({"list": 1})));
-        assert_eq!((c.lack.as_ref().unwrap().0.as_str(), &names(&c)[..2]), ("提示词、工具的说明和压缩以后的历史", &["环境".to_owned(), "看图".to_owned()][..]));
+        assert_eq!((c.lack.as_ref().unwrap().0.as_str(), &names(&c)[..2]), ("提示词、工具说明和压缩后的历史", &["环境".to_owned(), "看图".to_owned()][..]));
         let c = from_log(&pack(json!({"trigger": "clear", "upto": 7})));
-        assert_eq!((c.lack.as_ref().unwrap().0.as_str(), names(&c)), ("提示词和工具的说明", vec!["环境".to_owned()]));
+        assert_eq!((c.lack.as_ref().unwrap().0.as_str(), names(&c)), ("提示词和工具说明", vec!["环境".to_owned()]));
         // What was taken back isn't sent.
         assert_eq!(names(&from_log(&format!("{first}{}", l(json!({"k": "withdraw", "skip": [[3, 7]]}))))).last().unwrap(), "好");
     }

@@ -19,29 +19,29 @@ macro_rules! keys { ($($at:ident = $name:literal, $least:literal, $most:literal,
     }
 } }
 keys! {
-    radius = "radius", 0.0, 32.0, 16.0, zh!("圆角。菜单和对话框用它，卡片、输入框、按钮从它算出来");
+    radius = "radius", 0.0, 32.0, 16.0, zh!("圆角。菜单和对话框直接使用，卡片、输入框和按钮据此计算");
     dense = "density", -8.0, 16.0, 0.0, zh!("疏密，加到菜单、列表、按钮和输入框每一项的高度上");
-    text = "text-size", 10.0, 24.0, 14.0, zh!("正文的大小。大标题、标题和小字从它算出来");
-    motion = "motion", 0.0, 4.0, 1.0, zh!("动画的时间乘以它，0 为没有动画");
+    text = "text-size", 10.0, 24.0, 14.0, zh!("正文字号。标题和小字据此计算");
+    motion = "motion", 0.0, 4.0, 1.0, zh!("动画时长的倍数，0 为关闭动画");
     side = "sidebar-width", 180.0, 420.0, 252.0, zh!("左栏的宽度");
-    panel = "panel-width", 240.0, 900.0, 360.0, zh!("右栏平时的宽度。没有写时在很宽的窗口里会宽一些，最多 560。浏览器页平时占一半。拖动过右栏的边以后按拖动的比例");
-    column = "column-width", 480.0, 1600.0, 800.0, zh!("对话最宽多少");
-    narrow = "narrow-below", 400.0, 1600.0, 800.0, zh!("窗口比它窄时，左栏平时收起，打开时浮在对话上面");
-    turns = "turns-at-once", 1.0, 200.0, 12.0, zh!("打开会话时载入最近几轮，往上翻时每次再载入几轮");
+    panel = "panel-width", 240.0, 900.0, 360.0, zh!("右栏的默认宽度。未设置时在较宽的窗口中自动加宽，最多 560；浏览器页默认占一半。拖动右栏边缘后按拖动的比例");
+    column = "column-width", 480.0, 1600.0, 800.0, zh!("对话的最大宽度");
+    narrow = "narrow-below", 400.0, 1600.0, 800.0, zh!("窗口窄于此值时左栏自动收起，打开时浮在对话上方");
+    turns = "turns-at-once", 1.0, 200.0, 12.0, zh!("打开会话和向上滚动时，每次载入的轮数");
     lines = "command-lines", -1.0, 60.0, -1.0, zh!("时间线里每条命令显示前几行，点开可以看全部。-1 为照 LiteMiyu 的 tui.timeline_preview_rows，0 为不显示");
     think = "thinking-lines", -1.0, 60.0, -1.0, zh!("时间线里每段思考显示最后几行，点开可以看全部。-1 为照 LiteMiyu 的 tui.timeline_thought_rows，0 为不显示");
     outs = "output-lines", -1.0, 60.0, -1.0, zh!("时间线里每条命令的输出显示最后几行。-1 为照 LiteMiyu 的 tui.timeline_output_rows，0 为不显示");
-    output = "output-height", 80.0, 4000.0, 280.0, zh!("点开一步以后，输出最高多少，更长的可以在里面滚动");
+    output = "output-height", 80.0, 4000.0, 280.0, zh!("展开步骤后输出的最大高度，超出时可滚动");
     tail = "background-lines", 1.0, 60.0, 12.0, zh!("右栏里点开一条后台命令，显示输出的最后几行");
-    thumb = "thumbnail-height", 0.0, 1000.0, 120.0, zh!("时间线里的图片，没有点开时最高多少，0 为不显示");
-    sent = "sent-picture-height", 40.0, 2000.0, 200.0, zh!("发送的图片最高多少");
-    picture = "picture-height", 40.0, 4000.0, 420.0, zh!("回答里和点开以后的图片最高多少");
-    diagram = "diagram-height", 60.0, 4000.0, 600.0, zh!("回答里的 mermaid 图最高多少，更高的缩小显示");
-    composer = "composer-height", 60.0, 1000.0, 220.0, zh!("输入框最高多少");
+    thumb = "thumbnail-height", 0.0, 1000.0, 120.0, zh!("时间线中图片未展开时的最大高度，0 为不显示");
+    sent = "sent-picture-height", 40.0, 2000.0, 200.0, zh!("已发送图片的最大高度");
+    picture = "picture-height", 40.0, 4000.0, 420.0, zh!("回答中和展开后图片的最大高度");
+    diagram = "diagram-height", 60.0, 4000.0, 600.0, zh!("回答中 mermaid 图的最大高度，超出时缩小显示");
+    composer = "composer-height", 60.0, 1000.0, 220.0, zh!("输入框的最大高度");
     fold = "fold-ms", 0.0, 2000.0, 180.0, zh!("步骤收起和展开的时间，毫秒");
     twice = "double-click-ms", 0.0, 1000.0, 160.0, zh!("单击展开的文字后等待多少毫秒再收起，这段时间内再次点击为双击选词");
-    frames = "answer-frames", 5.0, 240.0, 60.0, zh!("回答逐步显示时每秒最多画几次");
-    escape = "stop-ms", 200.0, 5000.0, 1500.0, zh!("两次 Esc 相隔不超过多少毫秒时中断回答");
+    frames = "answer-frames", 5.0, 240.0, 60.0, zh!("回答逐步显示时每秒的最大刷新次数");
+    escape = "stop-ms", 200.0, 5000.0, 1500.0, zh!("按两次 Esc 中断回答的最长间隔，毫秒");
 }
 
 /// Which colours: those of the desktop's theme, or one of the two made here.
@@ -118,22 +118,22 @@ pub fn read(s: &str) -> (Set, Vec<String>) {
         let Some((k, v)) = l.split_once('=').map(|(k, v)| (k.trim(), v.trim())) else { wrong.push(tr!("第 {} 行：应写成“名称 = 值”", n)); continue };
         let on = match v { "yes" => Some(Some(true)), "no" => Some(Some(false)), "litemiyu" => Some(None), _ => None };
         match k {
-            "language" => match v { "system" => set.tongue = None, "zh" => set.tongue = Some(Tongue::Zh), "en" => set.tongue = Some(Tongue::En), _ => wrong.push(tr!("第 {} 行：{} 可以写 system、zh 或 en", n, k)) },
-            "colors" => if let Some(s) = Shade::ALL.iter().find(|s| s.1 == v) { set.shade = s.0; } else { wrong.push(tr!("第 {} 行：{} 可以写 system、dark 或 light", n, k)); },
-            "stop-at-start" => if let Some(b) = on { set.stop = b; } else { wrong.push(tr!("第 {} 行：{} 可以写 yes、no 或 litemiyu", n, k)); },
-            "fold-steps" => if let Some(b) = on { set.tuck = b; } else { wrong.push(tr!("第 {} 行：{} 可以写 yes、no 或 litemiyu", n, k)); },
-            "expand-thoughts" => if let Some(b) = on { set.whole = b; } else { wrong.push(tr!("第 {} 行：{} 可以写 yes、no 或 litemiyu", n, k)); },
-            "link-titles" => if let Some(Some(b)) = on { set.pages = b; } else { wrong.push(tr!("第 {} 行：{} 可以写 yes 或 no", n, k)); },
-            "browser-ai" => if let Some(Some(b)) = on { set.lends = b; } else { wrong.push(tr!("第 {} 行：{} 可以写 yes 或 no", n, k)); },
-            "notify" => if let Some(Some(b)) = on { set.notify = b; } else { wrong.push(tr!("第 {} 行：{} 可以写 yes 或 no", n, k)); },
+            "language" => match v { "system" => set.tongue = None, "zh" => set.tongue = Some(Tongue::Zh), "en" => set.tongue = Some(Tongue::En), _ => wrong.push(tr!("第 {} 行：{} 应为 system、zh 或 en", n, k)) },
+            "colors" => if let Some(s) = Shade::ALL.iter().find(|s| s.1 == v) { set.shade = s.0; } else { wrong.push(tr!("第 {} 行：{} 应为 system、dark 或 light", n, k)); },
+            "stop-at-start" => if let Some(b) = on { set.stop = b; } else { wrong.push(tr!("第 {} 行：{} 应为 yes、no 或 litemiyu", n, k)); },
+            "fold-steps" => if let Some(b) = on { set.tuck = b; } else { wrong.push(tr!("第 {} 行：{} 应为 yes、no 或 litemiyu", n, k)); },
+            "expand-thoughts" => if let Some(b) = on { set.whole = b; } else { wrong.push(tr!("第 {} 行：{} 应为 yes、no 或 litemiyu", n, k)); },
+            "link-titles" => if let Some(Some(b)) = on { set.pages = b; } else { wrong.push(tr!("第 {} 行：{} 应为 yes 或 no", n, k)); },
+            "browser-ai" => if let Some(Some(b)) = on { set.lends = b; } else { wrong.push(tr!("第 {} 行：{} 应为 yes 或 no", n, k)); },
+            "notify" => if let Some(Some(b)) = on { set.notify = b; } else { wrong.push(tr!("第 {} 行：{} 应为 yes 或 no", n, k)); },
             "browser" => set.web.program = v.into(),
             "browser-args" => set.web.args = v.into(),
-            "search" => if v == "auto" || v.contains("%s") && (v.starts_with("https://") || v.starts_with("http://")) { set.web.search = v.into(); } else { wrong.push(tr!("第 {} 行：{} 是一个网址，里面有 %s", n, k)); },
+            "search" => if v == "auto" || v.contains("%s") && (v.starts_with("https://") || v.starts_with("http://")) { set.web.search = v.into(); } else { wrong.push(tr!("第 {} 行：{} 应为包含 %s 的网址", n, k)); },
             "agent" => if v.is_empty() { wrong.push(tr!("第 {} 行：{} 不能为空", n, k)); } else { set.agent = v.into(); },
             _ => match (KEYS.iter().find(|x| x.name == k), v.parse::<f32>()) {
-                (None, _) => wrong.push(tr!("第 {} 行：没有 {} 这一项", n, k)),
+                (None, _) => wrong.push(tr!("第 {} 行：设置项 {} 不存在", n, k)),
                 (Some(x), Ok(f)) if (x.least..=x.most).contains(&f) => *set.nums.of(k).unwrap() = f,
-                (Some(x), _) => wrong.push(tr!("第 {} 行：{} 可以写 {} 到 {}", n, k, x.least, x.most)),
+                (Some(x), _) => wrong.push(tr!("第 {} 行：{} 应为 {} 到 {}", n, k, x.least, x.most)),
             },
         }
     }

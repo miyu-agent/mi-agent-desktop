@@ -128,12 +128,12 @@ impl App {
         for (d, all) in projects {
             let (key, new, open) = (format!("p-{d}"), format!("pn-{d}"), k.open.contains(d));
             let hot = self.hot == key || self.hot == new;
-            v.push(col().w_full().pb(1.0).child(row().key(&*key).label(name(d)).w_full().h(l.h34).pl(10.0).pr(4.0).gap(10.0).radius(l.r10).center_y().fill(if hot && self.hot != key { t.over } else { [0; 4] }).hover(t.over).on_press(Do::Project(d.clone())).child(self.sign(if open { Sign::Dirs } else { Sign::Dir }, 16.0, t.dim)).child(self.t(name(d), t.ink).grow(1.0)).children(hot.then(|| self.button(Sign::Plus, 26.0, l.r6, 14.0, &new, tr("在这个项目里新建会话"), Do::New(Some(d.clone())))))));
+            v.push(col().w_full().pb(1.0).child(row().key(&*key).label(name(d)).w_full().h(l.h34).pl(10.0).pr(4.0).gap(10.0).radius(l.r10).center_y().fill(if hot && self.hot != key { t.over } else { [0; 4] }).hover(t.over).on_press(Do::Project(d.clone())).child(self.sign(if open { Sign::Dirs } else { Sign::Dir }, 16.0, t.dim)).child(self.t(name(d), t.ink).grow(1.0)).children(hot.then(|| self.button(Sign::Plus, 26.0, l.r6, 14.0, &new, tr("在此项目中新建会话"), Do::New(Some(d.clone())))))));
             // They come out from below it.
             let f = self.opens.get(d).map_or(open as u8 as f32, |b| b.now());
             if f <= 0.0 { continue; }
             let high = if all.is_empty() { 28.0 } else { all.len() as f32 * (l.h34 + 1.0) };
-            let c: Vec<El> = if all.is_empty() { vec![row().w_full().h(28.0).pl(10.0 + INSIDE).center_y().child(self.small(tr("还没有会话"), t.faint))] } else { all.iter().map(|s| self.session(s, INSIDE)).collect() };
+            let c: Vec<El> = if all.is_empty() { vec![row().w_full().h(28.0).pl(10.0 + INSIDE).center_y().child(self.small(tr("暂无会话"), t.faint))] } else { all.iter().map(|s| self.session(s, INSIDE)).collect() };
             if f >= 1.0 { v.extend(c); } else { v.push(col().w_full().h((high * f).round()).scroll(0.0).children(c).shown(f)); }
         }
         let mut of = None;
@@ -141,7 +141,7 @@ impl App {
             if of != Some(g) { of = Some(g); v.push(self.group([tr("今天"), tr("近 7 天"), tr("更早")][g])); }
             v.push(self.session(s, 0.0));
         }
-        if v.is_empty() && self.desk.listed { v.push(row().w_full().h(60.0).pl(10.0).center_y().child(self.t(tr("还没有会话"), t.faint))); }
+        if v.is_empty() && self.desk.listed { v.push(row().w_full().h(60.0).pl(10.0).center_y().child(self.t(tr("暂无会话"), t.faint))); }
         let dark = self.is_dark();
         let on = match self.page { Page::Talk if self.is_home() => Some("nav-new".into()), Page::Talk => self.desk.now.as_ref().map(|n| format!("s-{n}")), Page::All => Some("nav-all".into()), Page::Projects => Some("nav-projects".into()) };
         col().w(w).h(h).key("side").on_press(Do::Nothing).child(mark("side", on.as_deref(), l.r10, t.pick))
@@ -154,7 +154,7 @@ impl App {
             .child(col().w_full().grow(1.0).key("list").px(8.0).pb(14.0).scroll(self.list.at).children(v))
             .children((!self.picked.is_empty() && self.page != Page::All).then(|| row().w_full().px(8.0).child(self.several())))
             // As near to each other as the tabs of the panel are.
-            .child(row().w_full().h(l.h38 + 16.0).px(12.0).center_y().child(el::el().grow(1.0)).child(self.button(Sign::Gear, 30.0, l.r10 - 2.0, 17.0, "settings", tr("设置（Ctrl+,）"), Do::Set(Press::Begin(Topic::Common)))).child(self.button(if dark { Sign::Sun } else { Sign::Moon }, 30.0, l.r10 - 2.0, 17.0, "look", if dark { tr("换成浅色") } else { tr("换成深色") }, Do::Look)))
+            .child(row().w_full().h(l.h38 + 16.0).px(12.0).center_y().child(el::el().grow(1.0)).child(self.button(Sign::Gear, 30.0, l.r10 - 2.0, 17.0, "settings", tr("设置（Ctrl+,）"), Do::Set(Press::Begin(Topic::Common)))).child(self.button(if dark { Sign::Sun } else { Sign::Moon }, 30.0, l.r10 - 2.0, 17.0, "look", if dark { tr("切换到浅色") } else { tr("切换到深色") }, Do::Look)))
     }
 
     // ---------- The line at the top ----------
@@ -166,7 +166,7 @@ impl App {
         if self.page == Page::Talk && let Some(n) = self.desk.current().filter(|n| !n.fresh) {
             if let Some(r) = self.desk.root().filter(|r| r.id != n.id) {
                 // A subagent, and what sent it.
-                e = e.child(row().key("back").label(tr("主会话")).hint(tr("回到主会话")).h(l.h38).px(10.0).gap(7.0).radius(l.r12).center_y().hover(t.over).on_press(Do::Into(String::new())).child(self.sign(Sign::Left, 13.0, t.dim)).child(text(self.titled(r), l.t3, t.dim).cut(Cut::Middle)))
+                e = e.child(row().key("back").label(tr("主会话")).hint(tr("返回主会话")).h(l.h38).px(10.0).gap(7.0).radius(l.r12).center_y().hover(t.over).on_press(Do::Into(String::new())).child(self.sign(Sign::Left, 13.0, t.dim)).child(text(self.titled(r), l.t3, t.dim).cut(Cut::Middle)))
                     .child(self.t("/", t.faint)).child(row().h(l.h38).px(8.0).center_y().child(self.t(named(&n.title), t.ink)));
                 return self.aside(e);
             }
@@ -220,7 +220,7 @@ impl App {
         let room = col().w_full().grow(1.0).center();
         e.child(match about {
             Some(o) => { let (w, h) = o.fit((s.w - 32.0).max(40.0) * self.k, (s.h - TOP - 32.0).max(40.0) * self.k); room.child(self.shot(&o, w, h, l.r10).key("picture").on_press(Do::Nothing)) }
-            None => room.child(self.t(tr("这个文件已经不在了"), t.dim)),
+            None => room.child(self.t(tr("文件不存在"), t.dim)),
         })
     }
     fn dock(&self, p: &mut Painter, w: f32, high: f32, home: bool) -> El {
@@ -295,7 +295,7 @@ impl App {
         let (f, g) = (self.stops.now(), self.sends_now.now());
         let mut o = row().size(d, d).radius(d / 2.0).fill(mix(mix(t.soft, t.accent, g), a(t.bad, 0.2), f));
         if stops { o = o.key("send").label(tr("中断")).hint(tr("中断（按两次 Esc）")).hover(a(t.bad, 0.1)).press(a(t.bad, 0.18)).on_press(Do::Stop); }
-        else if !empty { o = o.key("send").label(tr("发送")).hint(match (busy, s.is_some_and(|s| s.runs())) { (false, _) => tr("发送（Enter）"), (_, true) if self.desk.says => tr("命令结束后发送（Ctrl+Enter 不等命令）"), (_, true) => tr("这一轮结束后发送（Ctrl+Enter 不等命令）"), _ if self.desk.says => tr("立即发送（Enter）"), _ => tr("这一轮结束后发送") }).hover(a(t.on, 0.1)).press(a(t.on, 0.18)).on_press(Do::Send); }
+        else if !empty { o = o.key("send").label(tr("发送")).hint(match (busy, s.is_some_and(|s| s.runs())) { (false, _) => tr("发送（Enter）"), (_, true) if self.desk.says => tr("命令结束后发送（Ctrl+Enter 立即发送）"), (_, true) => tr("这一轮结束后发送（Ctrl+Enter 立即发送）"), _ if self.desk.says => tr("立即发送（Enter）"), _ => tr("这一轮结束后发送") }).hover(a(t.on, 0.1)).press(a(t.on, 0.18)).on_press(Do::Send); }
         let (i, q) = ((d - 16.0) / 2.0, 10.0 * (0.5 + 0.5 * f));
         if f < 1.0 { o = o.child(self.sign(Sign::Send, 16.0, mix(t.faint, t.on, g)).pin(Some(i), Some(i), None, None).shown(1.0 - f)); }
         if f > 0.0 { o = o.child(el::el().size(q, q).radius(q * 0.28).fill(t.bad).pin(Some((d - q) / 2.0), Some((d - q) / 2.0), None, None).shown(f)); }
@@ -364,7 +364,7 @@ impl App {
             .child(col().w_full().h(top).child(row().h(l.t1 * 1.5 + 18.0).pb(14.0).pt(8.0).pl(12.0).center_y().child(text(tr("全部会话"), l.t1, t.ink).bold()))
                 .child(row().w_full().h(l.h38).px(12.0).radius(l.r12).center_y().fill(if used { t.used } else { t.soft }).key("find").on_press(Do::Find).child(field(&self.find, tr("搜索会话"), l.t3, t.ink, t.faint, t.select).key("find-text").w_full()))
                 .child(row().h(l.h32 + 28.0).pt(12.0).pb(12.0).child(row().h(l.h32 + 4.0).padding(2.0).radius(l.r10).fill(t.soft).child(mark("filter", Some(&format!("filter-{}", self.filter)), (l.r10 - 2.0).max(0.0), t.pick)).child(seg(0, tr("全部"))).child(seg(1, tr("运行中"))).child(seg(2, tr("未读"))).child(seg(3, tr("定时"))))));
-        if v.is_empty() { return col().w_full().grow(1.0).key("page").center_x().child(e.child(row().w_full().h(80.0).center().child(self.small(if !self.desk.listed { tr("正在读取") } else if self.find.text.trim().is_empty() && self.desk.sessions.iter().all(|s| s.fresh) { tr("还没有会话") } else { tr("无匹配项") }, t.faint)))); }
+        if v.is_empty() { return col().w_full().grow(1.0).key("page").center_x().child(e.child(row().w_full().h(80.0).center().child(self.small(if !self.desk.listed { tr("正在读取") } else if self.find.text.trim().is_empty() && self.desk.sessions.iter().all(|s| s.fresh) { tr("暂无会话") } else { tr("无匹配项") }, t.faint)))); }
         // Only those in sight are there.
         let from = (((self.pages.at - top) / ROW).floor().max(0.0) as usize).min(v.len());
         let to = (from + (h / ROW) as usize + 2).min(v.len());
@@ -386,7 +386,7 @@ impl App {
         let n = across(w);
         let one = (w - 48.0 - 12.0 * (n - 1) as f32) / n as f32;
         let mut e = col().w(w).px(24.0).gap(12.0).pb(32.0).child(row().w_full().h(l.t1 * 1.5 + 8.0).pt(4.0).pl(12.0).center_y().child(text(tr("项目"), l.t1, t.ink).bold().grow(1.0)).child(self.plain(tr("添加项目…"), Some(Sign::Plus), "add-project", Do::AddProject)));
-        if self.keep.projects.is_empty() { e = e.child(text(tr("把常用的目录添加到这里，左栏会把它的会话放在一起。"), l.t3, t.dim).cut(Cut::Wrap(4)).line(l.t3 * 1.6).w_full()); }
+        if self.keep.projects.is_empty() { e = e.child(text(tr("添加常用目录后，左栏按项目显示会话。"), l.t3, t.dim).cut(Cut::Wrap(4)).line(l.t3 * 1.6).w_full()); }
         for c in self.keep.projects.chunks(n) {
             e = e.child(row().w_full().gap(12.0).children(c.iter().map(|d| {
                 let v = self.desk.listed().filter(|s| s.dir == *d).count();
@@ -414,10 +414,10 @@ impl App {
             Page::All => o.child(self.all(w, s.h - HEAD)).children((!self.picked.is_empty()).then(|| row().w_full().center_x().px(24.0).pt(6.0).pb(14.0).child(row().w((w - 48.0).min(360.0)).child(self.several())))),
             Page::Projects => o.child(self.projects(w)),
             Page::Talk => match self.shows() {
-                Shows::Down(why) => o.child(self.middle(w, tr("LiteMiyu 没有在运行"), known(why), vec![self.main(tr("重新启动"), "restart", Do::Restart)])),
-                Shows::Bare => o.child(self.middle(w, tr("还没有可以使用的模型"), tr("添加一个供应商和它的密钥，就可以开始对话。"), vec![self.main(tr("添加供应商"), "vendors", Do::Set(Press::Begin(Topic::Models))), self.plain(tr("再试一次"), None, "retry", Do::New(None))])),
-                Shows::Locked => o.child(self.middle(w, tr("会话已在其他窗口打开"), tr("同一个会话只能在一个地方打开。在终端或者编辑器里关闭它以后再试。"), vec![self.main(tr("再试一次"), "retry", Do::Again)])),
-                Shows::Bad(why) => o.child(self.middle(w, tr("会话没有打开"), why, vec![self.main(tr("再试一次"), "retry", Do::Again)])),
+                Shows::Down(why) => o.child(self.middle(w, tr("LiteMiyu 未运行"), known(why), vec![self.main(tr("重新启动"), "restart", Do::Restart)])),
+                Shows::Bare => o.child(self.middle(w, tr("暂无可用模型"), tr("添加供应商和密钥后即可开始对话。"), vec![self.main(tr("添加供应商"), "vendors", Do::Set(Press::Begin(Topic::Models))), self.plain(tr("重试"), None, "retry", Do::New(None))])),
+                Shows::Locked => o.child(self.middle(w, tr("会话已在其他窗口打开"), tr("一个会话只能在一处打开。请在终端或编辑器中关闭后重试。"), vec![self.main(tr("重试"), "retry", Do::Again)])),
+                Shows::Bad(why) => o.child(self.middle(w, tr("无法打开会话"), why, vec![self.main(tr("重试"), "retry", Do::Again)])),
                 Shows::Waits => o.child(col().w_full().grow(1.0).center().children(self.late().then(|| self.spin(18.0)))),
                 Shows::Home => o.child(col().w_full().grow(1.0).center().pb(HEAD * 0.6).child(self.dock(p, s.dock, s.field, true))),
                 Shows::Talk => o.child(el::el().key("talk").w_full().grow(1.0)).child(row().w_full().center_x().pb(8.0).child(self.dock(p, s.dock, s.field, false))),
@@ -553,23 +553,23 @@ impl App {
         let (l, t) = (&self.look, &self.tone);
         let w = 420.0f32.min(s.w - 28.0);
         let (title, about, yes, bad): (String, String, &str, bool) = match d {
-            Dialog::Undo { turns, .. } => (tr("撤回这条消息？").into(), if *turns > 1 { tr!("它和后面的 {} 轮会从对话里移除，消息放回输入框。AI 已经改过的文件不会恢复。", turns - 1) } else { tr("这一轮会从对话里移除，消息放回输入框。AI 已经改过的文件不会恢复。").into() }, tr("撤回"), false),
-            Dialog::Redo { turns, .. } => (tr("重新运行这条消息？").into(), tr!("它后面的 {} 轮会从对话里移除，然后重新回答。AI 已经改过的文件不会恢复。", turns - 1), tr("重新运行"), false),
-            Dialog::Delete(i) => (tr!("删除“{}”？", named(self.desk.get(i).map_or("", |s| &s.title)).chars().take(40).collect::<String>()), tr("会话和它派出的子代理的会话会从硬盘上删除，不能恢复。项目里的文件不受影响。").into(), tr("删除"), true),
-            Dialog::DeleteAll(v) => (tr!("删除这 {} 个会话？", v.len()), tr("这些会话和它们派出的子代理的会话会从硬盘上删除，不能恢复。项目里的文件不受影响。").into(), tr("删除"), true),
-            Dialog::Rename(_) => (tr("重命名").into(), String::new(), tr("改名"), false),
+            Dialog::Undo { turns, .. } => (tr("撤回这条消息？").into(), if *turns > 1 { tr!("此消息及之后的 {} 轮将从对话中移除，消息退回输入框。AI 已修改的文件不会恢复。", turns - 1) } else { tr("此轮将从对话中移除，消息退回输入框。AI 已修改的文件不会恢复。").into() }, tr("撤回"), false),
+            Dialog::Redo { turns, .. } => (tr("重新运行这条消息？").into(), tr!("之后的 {} 轮将从对话中移除，然后重新回答。AI 已修改的文件不会恢复。", turns - 1), tr("重新运行"), false),
+            Dialog::Delete(i) => (tr!("删除“{}”？", named(self.desk.get(i).map_or("", |s| &s.title)).chars().take(40).collect::<String>()), tr("会话及其子代理的会话将从硬盘中删除，无法恢复。项目文件不受影响。").into(), tr("删除"), true),
+            Dialog::DeleteAll(v) => (tr!("删除这 {} 个会话？", v.len()), tr("这些会话及其子代理的会话将从硬盘中删除，无法恢复。项目文件不受影响。").into(), tr("删除"), true),
+            Dialog::Rename(_) => (tr("重命名").into(), String::new(), tr("重命名"), false),
             Dialog::Costs { text, .. } => (tr("切换预设").into(), text.clone(), tr("切换"), false),
             Dialog::Picture(_) | Dialog::Help | Dialog::Raw | Dialog::Settings | Dialog::Hunt => Default::default(),
-            Dialog::Switch(op, n, _) => (if matches!(op, Op::Branch(_) | Op::BranchAt(..)) { tr("新建并切换分支？") } else { tr("切换分支？") }.into(), tr!("有 {} 个会话正在这个仓库里工作，切换以后它们用到的文件会跟着变。", n), tr("切换"), false),
+            Dialog::Switch(op, n, _) => (if matches!(op, Op::Branch(_) | Op::BranchAt(..)) { tr("新建并切换分支？") } else { tr("切换分支？") }.into(), tr!("{} 个会话正在此仓库中工作，切换后使用的文件会随之改变。", n), tr("切换"), false),
             Dialog::BranchAt(id, _) => (tr("新建分支").into(), tr!("从提交 {} 开始，建好以后切换过去。", &id[..id.len().min(7)]), tr("新建"), false),
             Dialog::Git { title, about, yes, bad, .. } => (title.clone(), about.clone(), yes, *bad),
-            Dialog::Said(s) => (tr("Git 没有完成").into(), s.clone(), tr("好"), false),
+            Dialog::Said(s) => (tr("Git 没有完成").into(), s.clone(), tr("确定"), false),
             Dialog::Quit(n) => {
                 let mut v = vec![];
-                if *n > 0 { v.push(tr!("还有 {} 个会话在工作，退出以后它们会停止。已经完成的内容不会丢失。", n)); }
+                if *n > 0 { v.push(tr!("{} 个会话正在工作，退出后将停止。已完成的内容不会丢失。", n)); }
                 if let Some(b) = self.git.busy.filter(|_| self.git.mends) { v.push(tr!("Git {}，现在退出可能会停在一半，最好等它完成。", b)); }
                 if v.is_empty() { v.push(tr("Git 已经完成了，可以退出。").into()); }
-                (tr("现在退出？").into(), v.join("\n"), tr("退出"), true)
+                (tr("确认退出？").into(), v.join("\n"), tr("退出"), true)
             }
         };
         if let Dialog::Help = d { return self.help(s); }
@@ -578,16 +578,16 @@ impl App {
         if let Dialog::Hunt = d { return self.hunt_view(s); }
         let mut e = col().key("dialog").w(w).padding(22.0).radius(l.r16).fill(t.menu).border(t.edge).shadow(t.lift(40.0)).on_press(Do::Nothing).child(text(title, l.t2, t.ink).bold().cut(Cut::Wrap(3)).w_full());
         if !about.is_empty() { e = e.child(text(about, l.t3, t.dim).cut(Cut::Wrap(12)).line(l.t3 * 1.5).w_full().pt(8.0)); }
-        if let Dialog::Rename(_) | Dialog::BranchAt(..) = d { let hint = if matches!(d, Dialog::Rename(_)) { tr("标题") } else { tr("分支的名字") }; e = e.child(col().w_full().pt(12.0).child(row().w_full().h(l.h38).px(12.0).radius(l.r10).center_y().fill(t.used).key("name").on_press(Do::Name).child(field(&self.name, hint, l.t3, t.ink, t.faint, t.select).key("name-text").w_full()))); }
+        if let Dialog::Rename(_) | Dialog::BranchAt(..) = d { let hint = if matches!(d, Dialog::Rename(_)) { tr("标题") } else { tr("分支名称") }; e = e.child(col().w_full().pt(12.0).child(row().w_full().h(l.h38).px(12.0).radius(l.r10).center_y().fill(t.used).key("name").on_press(Do::Name).child(field(&self.name, hint, l.t3, t.ink, t.faint, t.select).key("name-text").w_full()))); }
         let go = if bad { row().h(l.h36).px(14.0).radius(l.r10).center_y().key("yes").label(yes).fill(t.soft).hover(t.over).press(t.press).on_press(Do::Yes).child(self.t(yes, t.bad)) } else { self.main(yes, "yes", Do::Yes) };
-        e = e.child(row().w_full().pt(16.0).gap(8.0).child(el::el().grow(1.0)).children((!matches!(d, Dialog::Said(_))).then(|| self.plain(tr("取消"), None, "no", Do::No))).children(matches!(d, Dialog::Git { always: true, .. }).then(|| self.plain(tr("总是这样"), None, "always", Do::Git(crate::changes::Go::Always)))).child(go));
+        e = e.child(row().w_full().pt(16.0).gap(8.0).child(el::el().grow(1.0)).children((!matches!(d, Dialog::Said(_))).then(|| self.plain(tr("取消"), None, "no", Do::No))).children(matches!(d, Dialog::Git { always: true, .. }).then(|| self.plain(tr("始终如此"), None, "always", Do::Git(crate::changes::Go::Always)))).child(go));
         self.shaded(e)
     }
 }
 const KEYS: &[(&str, &str)] = &[
-    ("Enter", zh!("发送；列表打开时执行选中项")), ("Shift+Enter Ctrl+J", zh!("换行")), ("Ctrl+Enter", zh!("命令运行时不等它结束，中断后立即发送")), ("Ctrl+S", zh!("暂存输入框里的内容，再按一次取回")), ("Tab", zh!("补全命令")), ("↑ ↓", zh!("在首行、末行时浏览输入历史")), ("Ctrl+R", zh!("输入历史列表")), ("Esc Esc", zh!("回答时中断，等待的消息退回输入框")),
-    ("Ctrl+N", zh!("新建会话")), ("Ctrl+K", zh!("搜索会话")), ("Ctrl+,", zh!("设置")), ("Ctrl+B", zh!("收起、展开左栏")), ("Ctrl+V", zh!("粘贴；剪贴板中的图片作为附件")), ("Ctrl+Z Ctrl+Y", zh!("撤销、恢复输入")), ("Ctrl+A Ctrl+C", zh!("全选、复制；没有选中时 Ctrl+C 清空输入框")), ("Ctrl+W", zh!("删除一个词；输入框为空时关闭右栏的标签页或文件")), ("Alt+↑ Alt+↓", zh!("上一个、下一个会话")), ("Alt+← Alt+→", zh!("右栏“查看”里后退、前进")), ("Ctrl+Shift+B", zh!("收起、展开右栏")),
-    ("PgUp PgDn", zh!("滚动正文")), ("Ctrl+Home", zh!("跳转到开头")), ("Ctrl+End", zh!("跳转到底部")), (zh!("Ctrl 点选"), zh!("在左栏和全部会话里多选")), (zh!("Shift 点选"), zh!("连着选一段")), ("Ctrl+Q", zh!("退出")),
+    ("Enter", zh!("发送；列表打开时执行选中项")), ("Shift+Enter Ctrl+J", zh!("换行")), ("Ctrl+Enter", zh!("命令运行时中断命令并立即发送")), ("Ctrl+S", zh!("暂存输入框内容，再按一次取回")), ("Tab", zh!("补全命令")), ("↑ ↓", zh!("在首行、末行时浏览输入历史")), ("Ctrl+R", zh!("输入历史列表")), ("Esc Esc", zh!("回答时中断，等待的消息退回输入框")),
+    ("Ctrl+N", zh!("新建会话")), ("Ctrl+K", zh!("搜索会话")), ("Ctrl+,", zh!("设置")), ("Ctrl+B", zh!("收起、展开左栏")), ("Ctrl+V", zh!("粘贴；剪贴板中的图片作为附件")), ("Ctrl+Z Ctrl+Y", zh!("撤销、恢复输入")), ("Ctrl+A Ctrl+C", zh!("全选、复制；未选中时 Ctrl+C 清空输入框")), ("Ctrl+W", zh!("删除一个词；输入框为空时关闭右栏的标签页或文件")), ("Alt+↑ Alt+↓", zh!("上一个、下一个会话")), ("Alt+← Alt+→", zh!("在右栏“查看”中后退、前进")), ("Ctrl+Shift+B", zh!("收起、展开右栏")),
+    ("PgUp PgDn", zh!("滚动正文")), ("Ctrl+Home", zh!("跳转到开头")), ("Ctrl+End", zh!("跳转到底部")), (zh!("Ctrl+点击"), zh!("在左栏和全部会话中多选")), (zh!("Shift+点击"), zh!("连续选择")), ("Ctrl+Q", zh!("退出")),
 ];
 /// So far to the right is what's in a project.
 const INSIDE: f32 = 14.0;

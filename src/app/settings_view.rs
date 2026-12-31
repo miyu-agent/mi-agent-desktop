@@ -117,9 +117,9 @@ impl App {
 
     /// Nothing on the page can be asked.
     pub(super) fn set_unknown(&self) -> Vec<El> {
-        if self.desk.ready { return vec![self.set_note(tr("这个版本的 LiteMiyu 不支持在这里修改，请更新 LiteMiyu。"))]; }
+        if self.desk.ready { return vec![self.set_note(tr("当前版本的 LiteMiyu 不支持在此修改，请更新。"))]; }
         if self.desk.down.is_none() { return vec![self.set_note(tr("LiteMiyu 正在启动。"))]; }
-        vec![self.set_note(tr("LiteMiyu 没有在运行，现在读不到它的设置。")), self.set_buttons([self.main(tr("重新启动"), "set-start", Do::Restart)])]
+        vec![self.set_note(tr("LiteMiyu 未运行，无法读取设置。")), self.set_buttons([self.main(tr("重新启动"), "set-start", Do::Restart)])]
     }
     pub(super) fn set_note(&self, s: impl Into<String>) -> El { text(s, self.look.t3, self.tone.dim).cut(Cut::Wrap(8)).line(self.look.t3 * 1.5).w_full().px(IN).py(8.0) }
     fn set_bad(&self, s: impl Into<String>, warn: bool) -> El { text(s, self.look.t4, if warn { self.tone.warn } else { self.tone.bad }).cut(Cut::Wrap(6)).line(self.look.t4 * 1.45).w_full() }
@@ -244,7 +244,7 @@ impl App {
     pub(super) fn set_read(&self, set: &Settings, l: List) -> Vec<El> {
         let a = Ask::List(l.clone());
         match set.came(&a) {
-            Some((_, e)) => vec![self.set_wrong(e, false), row().px(IN).pt(4.0).child(self.plain(tr("再试一次"), Some(Sign::Again), "set-again", Do::Set(Press::Again(l))))],
+            Some((_, e)) => vec![self.set_wrong(e, false), row().px(IN).pt(4.0).child(self.plain(tr("重试"), Some(Sign::Again), "set-again", Do::Set(Press::Again(l))))],
             None => vec![row().w_full().h(60.0).center().children(self.sets_waits(&a).then(|| self.spin(16.0)))],
         }
     }

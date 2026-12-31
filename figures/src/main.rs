@@ -56,8 +56,8 @@ fn formula(text: &str, alone: bool, ink: &str) -> Result<(String, Value), String
     let o = LayoutOptions::default().with_style(if alone { MathStyle::Display } else { MathStyle::Text }).with_color(Color { r, g, b, a: 1.0 });
     let v = to_display_list(&layout(&v, &o));
     let (w, h) = (v.width, v.height + v.depth);
-    if !(w.is_finite() && h.is_finite() && w <= LARGEST && h <= LARGEST) { return Err("公式太大".into()); }
-    if v.items.is_empty() || w <= 0.0 { return Err("公式里没有内容".into()); }
+    if !(w.is_finite() && h.is_finite() && w <= LARGEST && h <= LARGEST) { return Err("公式过大".into()); }
+    if v.items.is_empty() || w <= 0.0 { return Err("公式为空".into()); }
     let svg = render_to_svg_with_color_syntax(&v, &SvgOptions { font_size: EM, padding: PAD, embed_glyphs: true, ..SvgOptions::default() }, SvgColorSyntax::Rgb);
     let p = PAD / EM;
     Ok((svg, json!({ "w": w + p * 2.0, "h": h + p * 2.0, "down": v.depth + p })))
@@ -68,7 +68,7 @@ fn diagram(text: &str, q: &Value) -> Result<(String, Value), String> {
     let r = Renderer::new().with_presentation_engine(MermaidEngine::new().with_site_config(theme));
     match r.render(RenderRequest::svg(text, OperationControl::new(), SvgRequest::default())).map_err(|e| e.to_string())? {
         RenderOutput::Svg(Some(s)) => { let s = s.svg().to_owned(); let (w, h) = size(&s).ok_or("no size")?; Ok((s, json!({ "w": w, "h": h, "down": 0.0 }))) }
-        _ => Err("不认识这种图".into()),
+        _ => Err("不支持的图表类型".into()),
     }
 }
 /// How large it says it is.

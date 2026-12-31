@@ -292,7 +292,7 @@ impl Web {
         if v["copy"].is_object() { self.news.push(News::Copy { text: s(&v["copy"]["text"]), html: v["copy"]["html"].as_str().map(str::to_owned) }); }
         if v["front"] == true { self.news.push(News::Front); }
         let d = &v["download"];
-        match d["state"].as_str() { Some("done") => self.news.push(News::Saved(s(&d["name"]))), Some("begins") => self.news.push(News::Say(tr!("正在下载 {}", s(&d["name"])))), Some(_) => self.news.push(News::Say(tr!("{} 没有下载完", s(&d["name"])))), None => {} }
+        match d["state"].as_str() { Some("done") => self.news.push(News::Saved(s(&d["name"]))), Some("begins") => self.news.push(News::Say(tr!("正在下载 {}", s(&d["name"])))), Some(_) => self.news.push(News::Say(tr!("{} 下载未完成", s(&d["name"])))), None => {} }
         if let Some(f) = v["failed"].as_str() { self.failed = Some(f.into()); }
     }
 }

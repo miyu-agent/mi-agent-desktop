@@ -52,8 +52,8 @@ impl App {
     fn set_own(&self, set: &Settings, at: At, o: &Own, w: f32) -> Line {
         let (now, label, mut help) = (self.own_now(o.name), tr(o.label), tr(o.help));
         // Somebody has set LiteMiyu's own to another one.
-        if o.name == "language" { let its = set.value(TONGUE).map_or(String::new(), said); if !its.is_empty() && its != "auto" && now != "system" && now != *its { help = tr("LiteMiyu 说的是另一种语言，再选一次就会一起改"); } }
-        if o.name == "browser" && crate::web::find("auto").is_none() { help = tr("没有找到 Chrome 或 Chromium"); }
+        if o.name == "language" { let its = set.value(TONGUE).map_or(String::new(), said); if !its.is_empty() && its != "auto" && now != "system" && now != *its { help = tr("LiteMiyu 使用的语言不同，重新选择后同步"); } }
+        if o.name == "browser" && crate::web::find("auto").is_none() { help = tr("未找到 Chrome 或 Chromium"); }
         let what = match o.can { Can::Switch => self.set_switch(&at, label, now == true), Can::One(_) | Can::Browser | Can::Search => self.set_choice(&at, w), Can::Count(u) => self.set_field(set, &at, "", None, tr(u)).w(COUNT) };
         let usual = (!self.own_usual(o.name)).then(String::new);
         let mut el = self.set_row(set, (label, help, ""), Some(&at), usual, what, w);
@@ -115,12 +115,12 @@ impl App {
     /// Which models are used by themselves, and by a name for how able they are.
     fn set_models(&self, set: &Settings, w: f32) -> Vec<Line> {
         if set.providers.is_none() { return vec![]; }
-        let tiers = set.tiers.iter().flat_map(|_| TIERS.iter().enumerate().map(|(i, t)| (At::Tier(i), tr(t.1), tr([zh!("能力最强的一档，派子代理时 AI 可以指定用它"), zh!("能力和费用适中的一档，派子代理时 AI 可以指定用它"), zh!("速度最快、费用最低的一档，派子代理时 AI 可以指定用它")][i]))));
-        [(At::Chat, tr("默认对话模型"), tr("新会话使用的模型")), (At::Sight, tr("默认多模态模型"), tr("对话模型不支持多模态时，由它提供多模态能力"))].into_iter().chain(tiers).map(|(at, label, help)| {
+        let tiers = set.tiers.iter().flat_map(|_| TIERS.iter().enumerate().map(|(i, t)| (At::Tier(i), tr(t.1), tr([zh!("能力最强，AI 可指定子代理使用"), zh!("能力和费用适中，AI 可指定子代理使用"), zh!("速度最快、费用最低，AI 可指定子代理使用")][i]))));
+        [(At::Chat, tr("默认对话模型"), tr("新会话使用的模型")), (At::Sight, tr("默认多模态模型"), tr("对话模型不支持多模态时使用"))].into_iter().chain(tiers).map(|(at, label, help)| {
             let now = set.now(&at);
             let tier = TIERS.iter().any(|t| t.0 == now);
             // It can't be chosen in the list, as LiteMiyu doesn't take it from here.
-            let help = if set.is_lost(&at) { if matches!(at, At::Tier(_)) { tr("默认模型还在用这一档，给它选一个模型，或者把默认模型换掉") } else { tr("这一档没有设置模型，要重新选择") } } else if set.is_shared(&at) { tr("来自系统共用，修改后保存到 LiteMiyu 的配置") } else if tier && set.tiers.is_none() { tr("模型分级里的一档，改用别的模型以后不能在这里换回来") } else { help };
+            let help = if set.is_lost(&at) { if matches!(at, At::Tier(_)) { tr("默认模型正在使用此分级，请选择模型或更换默认模型") } else { tr("此分级未设置模型，请重新选择") } } else if set.is_shared(&at) { tr("来自系统共用，修改后保存到 LiteMiyu 的配置") } else if tier && set.tiers.is_none() { tr("模型分级，改用其他模型后无法在此处恢复") } else { help };
             let usual = ((at != At::Chat || set.tiers.is_some()) && !now.is_empty() && !set.is_shared(&at)).then(|| tr("未设置").to_owned());
             Line { group: String::new(), words: format!("{label}\n{help}\n{now}"), el: self.set_row(set, (label, help, ""), Some(&at), usual, self.set_list(&at, &self.set_called(set, &now)).w(PICK.min(w * 0.5)), w) }
         }).collect()
@@ -138,7 +138,7 @@ impl App {
         let tiers = set.tab == 2;
         let mut v = self.set_groups(self.set_models(set, w).into_iter().enumerate().filter(|(i, _)| (*i > 1) == tiers).map(|l| l.1).collect(), true);
         // Until LiteMiyu lets it be done here, it's said where that is.
-        if set.tiers.is_none() { v.push(self.set_hint(tr("模型分级目前在 LiteMiyu 的 /config 里设置")).pt(10.0)); }
+        if set.tiers.is_none() { v.push(self.set_hint(tr("模型分级请在 LiteMiyu 的 /config 中设置")).pt(10.0)); }
         v
     }
     fn set_plain(&self, set: &Settings, page: Topic, w: f32) -> Vec<El> {
@@ -147,7 +147,7 @@ impl App {
         if page != Topic::Prompt && v.windows(2).all(|v| v[0].group == v[1].group) { for l in &mut v { l.group.clear(); } }
         let mut out = self.set_groups(v, page != Topic::Prompt);
         // What a switch does is the same for all of them.
-        if page == Topic::Skills && set.skills.is_some() { out.insert(0, self.set_hint(tr("技能关闭以后，AI 不再知道有它，文件仍然保留")).pb(6.0)); }
+        if page == Topic::Skills && set.skills.is_some() { out.insert(0, self.set_hint(tr("关闭后 AI 无法使用此技能，文件仍然保留")).pb(6.0)); }
         if page == Topic::Prompt { out = self.set_prompt(set).into_iter().chain(out).collect(); }
         if page == Topic::Common && !set.knows(Topic::Prompt) { out.push(el::el().h(14.0)); out.extend(self.set_unknown()); }
         if matches!(page, Topic::Common | Topic::Prompt) {
@@ -162,7 +162,7 @@ impl App {
     fn set_prompt(&self, set: &Settings) -> Vec<El> {
         let Some((_, none)) = &set.prompt else { return self.set_read(set, List::Prompt) };
         let usual = (!none).then(String::new);
-        vec![self.set_head(tr("AI 提示词"), true), col().w_full().px(IN).child(self.set_text(set, &At::Prompt).h(190.0)), self.set_after(set, &At::Prompt, tr("每次对话开始时发送给 AI。修改以后，已有的会话会有一次不能使用缓存。"), usual)]
+        vec![self.set_head(tr("AI 提示词"), true), col().w_full().px(IN).child(self.set_text(set, &At::Prompt).h(190.0)), self.set_after(set, &At::Prompt, tr("每次对话开始时发送给 AI。修改后，已有会话的缓存将失效一次。"), usual)]
     }
     /// What's looked for, from all pages.
     pub(super) fn set_found(&self, set: &Settings, find: &str, w: f32) -> Vec<El> {
@@ -197,7 +197,7 @@ impl App {
         let of = match set.sub() {
             Some(Sub::Provider(p)) => self.set_provider(set, p),
             Some(s) => self.set_sub(set, s),
-            None => match set.looked() { Some(p) => self.set_provider(set, &p), None => vec![self.set_note(tr("还没有供应商。添加一个和它的密钥，就可以开始对话。")), self.set_buttons([self.main(tr("添加供应商"), "set-add", Do::Set(Press::Vendors))])] },
+            None => match set.looked() { Some(p) => self.set_provider(set, &p), None => vec![self.set_note(tr("暂无供应商。添加供应商和密钥后即可开始对话。")), self.set_buttons([self.main(tr("添加供应商"), "set-add", Do::Set(Press::Vendors))])] },
         };
         self.set_both(set, list, broken.into_iter().chain(of).collect())
     }
@@ -215,7 +215,7 @@ impl App {
         });
         v
     }
-    fn set_gone(&self) -> Vec<El> { vec![self.set_note(tr("已经不在了。"))] }
+    fn set_gone(&self) -> Vec<El> { vec![self.set_note(tr("此项已不存在。"))] }
     fn set_provider(&self, set: &Settings, id: &str) -> Vec<El> {
         let t = &self.tone;
         let Some(p) = set.provider(id) else { return self.set_gone() };
@@ -227,7 +227,7 @@ impl App {
         out.extend([line(Of::Name, tr("显示名称"), &p.id), line(Of::Url, tr("地址"), tr("未填写时使用模型目录中的地址")), self.set_form(set, tr("接口"), &at(Of::Api), None, self.set_pick(&at(Of::Api))), line(Of::Key, tr("密钥"), key)]);
         if p.shared { out.push(self.set_hint(tr("来自系统共用，修改后保存到 LiteMiyu 的配置"))); }
         let ask = Ask::Refresh(id.into());
-        let mut b = vec![self.set_button(tr("测试连接"), "set-refresh", Press::Refresh(id.into())).hint(tr("取回模型列表，不产生费用")), el::el().grow(1.0)];
+        let mut b = vec![self.set_button(tr("测试连接"), "set-refresh", Press::Refresh(id.into())).hint(tr("获取模型列表，不产生费用")), el::el().grow(1.0)];
         if !p.shared { b.push(self.set_drop(Gone::Provider(id.into()))); }
         out.push(self.set_buttons(b));
         out.extend(self.set_came(set, &ask));
@@ -238,7 +238,7 @@ impl App {
         let n = v.iter().filter(|m| matches!(m, Shown::Model(_))).count();
         out.push(row().w_full().pl(IN).pr(4.0).pt(18.0).pb(2.0).gap(8.0).center_y().child(self.small(if n > 0 { format!("{}  {n}", tr_as("模型", "many")) } else { tr_as("模型", "many").into() }, t.faint).grow(1.0)).child(self.button(Sign::Plus, 28.0, self.look.r6 + 2.0, 14.0, "set-more", tr("添加模型"), Do::Set(Press::Open(Sub::AddModel(id.into()))))));
         if p.models.len() > FEW { out.push(row().w_full().px(IN).pb(6.0).child(self.set_field(set, &At::Here, tr("搜索模型"), Some(Sign::Find), "").grow(1.0))); }
-        if v.is_empty() { out.push(row().w_full().px(IN).py(6.0).child(self.t(if p.models.is_empty() { tr("还没有模型") } else { tr("没有匹配的模型") }, t.dim))); return out; }
+        if v.is_empty() { out.push(row().w_full().px(IN).py(6.0).child(self.t(if p.models.is_empty() { tr("暂无模型") } else { tr("无匹配的模型") }, t.dim))); return out; }
         let heads = v.iter().any(|m| matches!(m, Shown::Maker(_)));
         out.push(self.set_long(set, v.len(), |i| match v[i] {
             Shown::Maker(k) => row().w_full().h(self.look.h32).px(IN).pt(8.0).center_y().child(self.small(k, t.faint)),
@@ -262,10 +262,10 @@ impl App {
         let mut out = vec![];
         if m.id != m.name { out.push(row().w_full().px(IN).pb(4.0).child(text(&*m.id, self.look.t4, self.tone.dim).cut(Cut::Middle).grow(1.0))); }
         if !m.efforts.is_empty() { out.push(self.set_form(set, tr("思考强度"), &at(Of::Effort), None, self.set_pick(&at(Of::Effort)))); }
-        out.extend([line(Of::Window, tr("上下文窗口"), &m.window, "").hint(tr("多少 token，可以写成 64k")), line(Of::Output, tr("最大输出"), &m.output, "").hint(tr("多少 token，可以写成 64k")), self.set_form(set, tr("输入类型"), &at(Of::Inputs), usual(&m.inputs).map(|_| String::new()), self.set_pick(&at(Of::Inputs)))]);
+        out.extend([line(Of::Window, tr("上下文窗口"), &m.window, "").hint(tr("单位为 token，可写成 64k")), line(Of::Output, tr("最大输出"), &m.output, "").hint(tr("单位为 token，可写成 64k")), self.set_form(set, tr("输入类型"), &at(Of::Inputs), usual(&m.inputs).map(|_| String::new()), self.set_pick(&at(Of::Inputs)))]);
         if m.heats { out.push(line(Of::Heat, tr("温度"), &m.heat, if m.heat.other.is_empty() { tr("默认") } else { "" }).hint(tr("0 到 2"))); }
         let (a, gone) = (Ask::Test(id.into(), Some(m.id.to_string())), Gone::Model(id.into(), m.id.to_string()));
-        let mut b = vec![self.set_button(tr("测试模型"), "set-test", Press::Test(id.into(), Some(m.id.to_string()))), self.small(tr("发送一句话，产生很少的费用"), self.tone.faint).grow(1.0)];
+        let mut b = vec![self.set_button(tr("测试模型"), "set-test", Press::Test(id.into(), Some(m.id.to_string()))), self.small(tr("发送一条消息，产生少量费用"), self.tone.faint).grow(1.0)];
         if m.custom { b.push(self.set_drop(gone.clone())); }
         out.push(self.set_buttons(b));
         out.extend(self.set_came(set, &a));
@@ -282,22 +282,22 @@ impl App {
     fn set_new_field(&self, set: &Settings, o: Of, label: &str, hint: &str) -> El { let at = At::New(o); self.set_form(set, label, &at, None, self.set_field(set, &at, hint, None, "")) }
     fn set_new_pick(&self, set: &Settings, o: Of, label: &str) -> El { let at = At::New(o); self.set_form(set, label, &at, None, self.set_pick(&at)) }
     fn set_add_model(&self, set: &Settings) -> Vec<El> {
-        let mut v = vec![self.set_new_field(set, Of::Id, tr("模型名称"), tr("供应商没有列出的模型，按它的文档填写"))];
+        let mut v = vec![self.set_new_field(set, Of::Id, tr("模型名称"), tr("供应商未列出的模型，请按其文档填写"))];
         v.extend(self.set_adds(set, tr("添加")));
         v
     }
     /// Where to choose one that's to be added.
     fn set_choose(&self, set: &Settings) -> Vec<El> {
-        let custom = self.set_way("vendor-".into(), tr("自定义…"), tr("自己填写地址"), Press::Open(Sub::Vendor(None)));
+        let custom = self.set_way("vendor-".into(), tr("自定义…"), tr("手动填写地址"), Press::Open(Sub::Vendor(None)));
         let Some(c) = &set.catalog else { let mut v = vec![custom]; v.extend(self.set_read(set, List::Catalog)); return v };
-        if let Some((_, e)) = set.came(&Ask::List(List::Catalog)) { return vec![custom, self.set_wrong(e, true), row().px(IN).pt(4.0).child(self.set_button(tr("再试一次"), "set-again", Press::Again(List::Catalog)))]; }
+        if let Some((_, e)) = set.came(&Ask::List(List::Catalog)) { return vec![custom, self.set_wrong(e, true), row().px(IN).pt(4.0).child(self.set_button(tr("重试"), "set-again", Press::Again(List::Catalog)))]; }
         let list = |k: &str| c[k].as_array().into_iter().flatten().map(|i| (s(&i["id"]), s(&i["name"]))).collect::<Vec<_>>();
         let first = list("featured");
         let rest: Vec<_> = list("all").into_iter().filter(|a| !first.iter().any(|f| f.0 == a.0)).collect();
         let find = set.edits.get(&At::Here).map_or("", |e| e.text.trim());
         let v: Vec<(&str, &str)> = first.into_iter().chain(rest).filter(|i| find.is_empty() || has(find, &[i.0, i.1])).collect();
         let mut out = vec![row().w_full().px(IN).pb(6.0).child(self.set_field(set, &At::Here, tr("按名称或编号搜索"), Some(Sign::Find), "").grow(1.0)), custom];
-        if v.is_empty() { out.push(row().w_full().px(IN).py(6.0).child(self.t(tr("没有匹配的供应商"), self.tone.dim))); return out; }
+        if v.is_empty() { out.push(row().w_full().px(IN).py(6.0).child(self.t(tr("无匹配的供应商"), self.tone.dim))); return out; }
         out.push(self.set_long(set, v.len(), |i| { let (id, name) = v[i]; self.set_way(format!("vendor-{id}"), name, if set.provider(id).is_some() { tr("已添加") } else { "" }, Press::Open(Sub::Vendor(Some((id.into(), name.into()))))) }));
         out
     }
@@ -332,7 +332,7 @@ impl App {
         let groups = v["groups"].as_array().into_iter().flatten();
         let mut out = vec![];
         if v["preset"]["builtin"] == true {
-            out.push(self.set_hint(tr("内置的预设不能修改，要改就新建一个。")));
+            out.push(self.set_hint(tr("内置预设不可修改，请新建预设。")));
             out.push(el::el().h(10.0));
             for g in groups.filter(|g| g["title"].is_string()) { out.push(row().w_full().h(self.look.h32).px(IN).center_y().child(self.t(s(&g["title"]), t.ink).grow(1.0)).child(self.t(if g["on"] == g["total"] { tr("全部开启").into() } else if g["on"] == 0 { tr("全部关闭").into() } else { format!("{}/{}", g["on"], g["total"]) }, t.dim))); }
             return out;

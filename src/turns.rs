@@ -137,7 +137,7 @@ impl Store {
         let mut v = vec!["diff", "--no-ext-diff", "--no-textconv", "-M", "--no-color", a, b, "--"];
         v.extend(f.was.as_deref());
         v.push(&f.path);
-        self.git(None, &v, None).map_or_else(|_| Diff { hunks: vec![], note: Some(zh!("Diff 已经清理")) }, |o| parse(&String::from_utf8_lossy(&o[..o.len().min(2 << 20)])))
+        self.git(None, &v, None).map_or_else(|_| Diff { hunks: vec![], note: Some(zh!("Diff 已清理")) }, |o| parse(&String::from_utf8_lossy(&o[..o.len().min(2 << 20)])))
     }
 }
 /// Whether git would leave it alone, or it's too large to be kept: then nothing is known of how it changed.
@@ -196,7 +196,7 @@ pub fn came(start: Option<(&Start, f64)>, said: &str, done: &[String], dir: &Pat
 }
 /// How files changed, as a text for the right: all of them, or that one.
 pub fn told(m: &Made, one: Option<usize>, stores: &Path) -> String {
-    if m.trees.is_none() && m.each.is_empty() { return tr("Diff 没有保存。\n").into(); }
+    if m.trees.is_none() && m.each.is_empty() { return tr("Diff 未保存。\n").into(); }
     let items: Vec<(usize, &Item)> = m.items.iter().enumerate().filter(|(n, _)| one.is_none_or(|o| o == *n)).collect();
     let mut roots: Vec<PathBuf> = vec![];
     let (mut known, mut lost) = (vec![], false);
@@ -217,7 +217,7 @@ pub fn told(m: &Made, one: Option<usize>, stores: &Path) -> String {
         t += &crate::sides::told(&v, &std::mem::take(&mut loose), root, &|a, i| s.git(None, a, i), &|o| these.iter().find(|k| *k.0 == o.file).map_or_else(Diff::default, |k| s.diff(&k.1.a, &k.1.b, &o.file)), one.is_none());
     }
     if !loose.is_empty() { t += &crate::sides::told(&[], &loose, Path::new("/"), &|_, _| Err(String::new()), &|_| Diff::default(), one.is_none()); }
-    match (t.is_empty(), lost) { (true, true) => tr("Diff 已经清理，只剩下行数。\n").into(), (true, false) => tr("没有可以显示的 Diff。\n").into(), (false, true) => tr!("> 一部分 Diff 已经清理，不在这里。\n\n{}", t), (false, false) => t }
+    match (t.is_empty(), lost) { (true, true) => tr("Diff 已清理，仅保留行数。\n").into(), (true, false) => tr("无可显示的 Diff。\n").into(), (false, true) => tr!("> 部分 Diff 已清理，未显示。\n\n{}", t), (false, false) => t }
 }
 
 /// A file that turns have changed: what it's called by now, what it was called before the first of them that did, what was there then, and whether it wasn't.
@@ -365,7 +365,7 @@ pub fn patch(f: &File, d: &Diff, named: bool, at: Option<&Path>) -> String {
     let note = d.note.map(|n| format!("> {}\n\n", tr(n))).unwrap_or_default();
     let (add, del) = f.lines.unwrap_or_default();
     let name = if named { f.was.as_ref().map_or(f.path.clone(), |w| format!("{w} → {}", f.path)).replace('`', "'") } else { String::new() };
-    if s.is_empty() { return if named { format!("`{name}`\n\n{note}") } else if note.is_empty() { tr("内容没有变化。\n").into() } else { note }; }
+    if s.is_empty() { return if named { format!("`{name}`\n\n{note}") } else if note.is_empty() { tr("内容无变化。\n").into() } else { note }; }
     let most = s.split(|c| c != '`').map(str::len).max().unwrap_or(0).max(2) + 1;
     let fence = "`".repeat(most);
     let at = at.and_then(Path::to_str).filter(|p| !p.contains(['`', '\n', '\u{1f}'])).unwrap_or_default();
@@ -513,8 +513,8 @@ mod tests {
         assert!(l.vague);
         assert_eq!(said(&l.made.items.iter().filter_map(|i| i.change.clone()).collect::<Vec<_>>()), "Rc +0-0, Anew ?, Mold ?, Msame ?");
         assert_eq!(l.gone, [b.dir.join("temp")]);
-        assert!(told(&l.made, None, &b.stores).contains("已经清理") && told(&one, None, &b.stores).contains("已经清理"));
-        assert!(told(&sum(&[], &b.stores).made, None, &b.stores).contains("没有保存"));
+        assert!(told(&l.made, None, &b.stores).contains("已清理") && told(&one, None, &b.stores).contains("已清理"));
+        assert!(told(&sum(&[], &b.stores).made, None, &b.stores).contains("未保存"));
     }
     #[test]
     fn what_goes_and_comes_back() {

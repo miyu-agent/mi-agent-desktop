@@ -14,9 +14,9 @@ use crate::words::tr;
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Fault { pub code: i64, pub text: String, pub data: Value }
 impl Fault {
-    fn of(e: &Value) -> Self { Fault { code: e["code"].as_i64().unwrap_or(0), text: e["message"].as_str().unwrap_or(tr("出错了")).into(), data: e["data"].clone() } }
+    fn of(e: &Value) -> Self { Fault { code: e["code"].as_i64().unwrap_or(0), text: e["message"].as_str().unwrap_or(tr("出错")).into(), data: e["data"].clone() } }
     /// The program ended before it could answer.
-    pub fn gone() -> Self { Fault { code: 0, text: tr("LiteMiyu 已经退出").into(), data: Value::Null } }
+    pub fn gone() -> Self { Fault { code: 0, text: tr("LiteMiyu 已退出").into(), data: Value::Null } }
 }
 #[derive(Debug)]
 pub enum Heard { Answer(u64, Result<Value, Fault>), Told(String, Value), /** It ended. */ Gone }
@@ -41,7 +41,7 @@ impl<T> Link<T> {
         let known = program.contains('/') || std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(program).is_file()));
         let mut c = if !known && own.is_file() { Command::new(own) } else { Command::new(program) };
         c.arg("acp").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(log.map_or_else(Stdio::null, Stdio::from));
-        let mut child = c.spawn().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { tr!("找不到程序 {}", program) } else { tr!("{} 无法启动：{}", program, e) })?;
+        let mut child = c.spawn().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { tr!("未找到程序 {}", program) } else { tr!("{} 无法启动：{}", program, e) })?;
         let (mut stdin, stdout) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
         // It may be slow to read, and nobody here is to wait for that.
         let (to, lines) = mpsc::channel::<String>();
@@ -101,7 +101,7 @@ mod tests {
         assert!(hear("nonsense").is_none() && hear(r#"{"id":null,"error":{}}"#).is_none() && hear(r#"{"id":1,"method":"x"}"#).is_none());
     }
     #[test]
-    fn a_program_that_is_not_there_is_said() { assert_eq!(Link::<()>::open("/no/such", None, || {}).err().unwrap(), "找不到程序 /no/such"); }
+    fn a_program_that_is_not_there_is_said() { assert_eq!(Link::<()>::open("/no/such", None, || {}).err().unwrap(), "未找到程序 /no/such"); }
     #[test]
     fn talks_to_a_program_and_ends_it() {
         let dir = std::env::temp_dir().join(format!("lmd-acp-{}", std::process::id()));

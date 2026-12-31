@@ -243,7 +243,7 @@ impl App {
             Press::Leave(at) => { s.edits.remove(&at); s.areas.remove(&at); s.came.retain(|c| c.0 != Ask::Put(at.clone())); if s.typed.as_ref() == Some(&at) { s.typed = None; } }
             Press::Put(at, v) => self.sets_put(at, v),
             // Nobody could write that again.
-            Press::Usual(at) if s.areas.contains_key(&at) && !s.now(&at).trim().is_empty() => { let title = if at == At::Prompt { tr("清空提示词？").into() } else { tr!("恢复默认：{}？", match &at { At::Lite(k) => s.item(k).map_or(String::new(), |i| said(&i["label"])), _ => String::new() }) }; s.sure = Some(crate::settings::Sure { title, about: tr("现在写的内容会删除，不能恢复。").into(), yes: tr("删除").into(), bad: true, then: Then::Usual(at) }); }
+            Press::Usual(at) if s.areas.contains_key(&at) && !s.now(&at).trim().is_empty() => { let title = if at == At::Prompt { tr("清空提示词？").into() } else { tr!("恢复默认：{}？", match &at { At::Lite(k) => s.item(k).map_or(String::new(), |i| said(&i["label"])), _ => String::new() }) }; s.sure = Some(crate::settings::Sure { title, about: tr("当前内容将删除，无法恢复。").into(), yes: tr("删除").into(), bad: true, then: Then::Usual(at) }); }
             Press::Usual(at) => { s.edits.remove(&at); s.areas.remove(&at); self.sets_put(at, Value::Null); }
             Press::Pick(at) => self.sets_pick(at),
             Press::Add => s.add(),
@@ -272,7 +272,7 @@ impl App {
         if let Some(s) = &mut self.sets { s.leave(); }
         self.sets_ask();
         let Some(s) = &mut self.sets else { self.dialog = None; return };
-        if s.is_unsaved() { s.sure = Some(crate::settings::Sure { title: tr("放弃没有保存的内容？").into(), about: tr("有写了还没有保存的内容，关闭以后不能恢复。").into(), yes: tr("放弃").into(), bad: true, then: Then::Close }); } else { self.sets_gone(); }
+        if s.is_unsaved() { s.sure = Some(crate::settings::Sure { title: tr("放弃未保存的内容？").into(), about: tr("关闭后，未保存的内容无法恢复。").into(), yes: tr("放弃").into(), bad: true, then: Then::Close }); } else { self.sets_gone(); }
     }
     fn sets_gone(&mut self) {
         let Some(s) = &mut self.sets else { return };
@@ -488,7 +488,7 @@ impl App {
             let Some(r) = self.over.find(&|e| e.key == at.key() + "-area").map(|e| e.rect) else { continue };
             a.fit(p, k, r[2], letters);
             if let Some(w) = within { p.clip = cut(w); }
-            let c = a.paint(p, r, &ink, if *at == At::Prompt { tr("还没有写") } else { tr("不设") });
+            let c = a.paint(p, r, &ink, if *at == At::Prompt { tr("未填写") } else { tr("不设") });
             p.clip = clip;
             if a.edit.focused { caret = Some(c); }
             if a.scroll.glide() { again = Some(Duration::ZERO); }

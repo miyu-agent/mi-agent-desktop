@@ -19,12 +19,12 @@ use crate::words::{tr, zh};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tab { Tasks, /** The repository: what isn't committed, and what was. */ Git, File, /** What's in the context. */ Context, /** The browser. */ Web }
 /// All there are, in their order, with a key, a sign, what they're called and what's said about them.
-const TABS: [(Tab, &str, Sign, &str, &str); 5] = [
-    (Tab::Tasks, "tab-tasks", Sign::Shell, zh!("后台"), zh!("后台命令和子代理")),
-    (Tab::Git, "tab-git", Sign::Git, zh!("Git"), zh!("Git：更改和历史")),
-    (Tab::File, "tab-file", Sign::Eye, zh!("查看"), zh!("查看打开的文件和 Diff")),
-    (Tab::Context, "tab-ctx", Sign::Stack, zh!("上下文"), zh!("上下文里有什么")),
-    (Tab::Web, "tab-web", Sign::Web, zh!("浏览器"), zh!("浏览器，AI 也能操作")),
+const TABS: [(Tab, &str, Sign, &str); 5] = [
+    (Tab::Tasks, "tab-tasks", Sign::Shell, zh!("后台")),
+    (Tab::Git, "tab-git", Sign::Git, zh!("Git")),
+    (Tab::File, "tab-file", Sign::Eye, zh!("查看")),
+    (Tab::Context, "tab-ctx", Sign::Stack, zh!("上下文")),
+    (Tab::Web, "tab-web", Sign::Web, zh!("浏览器")),
 ];
 
 pub struct Panel {
@@ -124,12 +124,11 @@ impl App {
         let tabs = || TABS.iter().filter(|t| t.0 != Tab::Web || self.web.is_there());
         let all = tabs().map(|t| one(tr(t.3), &count(t.0))).sum::<f32>() <= w - 12.0 - 8.0 - l.h38;
         let round = (l.r10 - 2.0).max(0.0);
-        let tabs = row().child(mark("tabs", tabs().find(|t| t.0 == n.tab).map(|t| t.1), round, t.pick)).children(tabs().map(|(of, key, sign, word, hint)| {
-            let changed = if *of == Tab::Git { self.git.repo().map_or(0, |r| r.staged.iter().chain(&r.torn).chain(&r.files).map(|f| &f.path).collect::<BTreeSet<_>>().len()) } else { 0 };
-            let (word, hint) = (tr(word), if changed > 0 { tr!("Git：{} 个文件有改动", changed) } else { tr(hint).into() });
+        let tabs = row().child(mark("tabs", tabs().find(|t| t.0 == n.tab).map(|t| t.1), round, t.pick)).children(tabs().map(|(of, key, sign, word)| {
+            let word = tr(word);
             let (on, n) = (n.tab == *of, count(*of));
             let ink = if on { t.ink } else { t.dim };
-            row().key(*key).label(word).hint(hint).h(l.h32).px(7.0).center_y().radius(round).hover(t.over).on_press(Do::Tab(*of)).child(self.sign(*sign, 16.0, ink)).children((all || on).then(|| row().pl(6.0).child(self.t(word, ink)))).children(n.map(|n| row().pl(5.0).child(self.small(n, if on { t.dim } else { t.faint }))))
+            row().key(*key).label(word).hint(word).h(l.h32).px(7.0).center_y().radius(round).hover(t.over).on_press(Do::Tab(*of)).child(self.sign(*sign, 16.0, ink)).children((all || on).then(|| row().pl(6.0).child(self.t(word, ink)))).children(n.map(|n| row().pl(5.0).child(self.small(n, if on { t.dim } else { t.faint }))))
         }));
         let head = row().w_full().h(HEAD - 2.0 * over).pl(12.0).pr(8.0).center_y().child(tabs).child(el::el().grow(1.0)).child(self.button(Sign::Aside, l.h38, l.r12, 17.0, "panel-shut", tr("收起右栏（Ctrl+Shift+B）"), Do::Panel));
         let e = col().w(w).h(h).key("panel").on_press(Do::Nothing).child(head).child(el::el().h(over));

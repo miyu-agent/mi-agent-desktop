@@ -93,7 +93,7 @@ impl App {
     pub fn tasks(&self, w: f32) -> El {
         let (l, t) = (&self.look, &self.tone);
         let Some(s) = self.desk.root() else { return col() };
-        if s.tasks.is_empty() { return self.nothing(tr("没有后台任务"), None); }
+        if s.tasks.is_empty() { return self.nothing(tr("暂无后台任务"), None); }
         let v = lines(&s.tasks, &self.panel.flip);
         let most = if w < 340.0 { DEEP - 1 } else { DEEP };
         let go = rails(&v.iter().map(|l| l.deep.min(most)).collect::<Vec<_>>());
@@ -104,7 +104,7 @@ impl App {
             let next = v.get(i + 1).is_some_and(|n| n.deep > x.deep);
             e = e.child(self.limb(s, x, most, go[i], next, on.as_deref() == Some(&x.key()), w - 16.0));
         }
-        if s.lost_tasks > 0 { e = e.child(row().w_full().h(30.0).px(10.0).center_y().child(self.small(tr!("更早的 {} 个没有列出", s.lost_tasks), t.faint))); }
+        if s.lost_tasks > 0 { e = e.child(row().w_full().h(30.0).px(10.0).center_y().child(self.small(tr!("更早的 {} 个未列出", s.lost_tasks), t.faint))); }
         e
     }
     /// One row with the lines that lead to it, and what it wrote if that's wanted.

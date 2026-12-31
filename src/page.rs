@@ -383,7 +383,7 @@ impl Pen<'_, '_> {
         self.c.asks = Some([from, y]);
         let s = self.px(28.0);
         let mut x = w;
-        if known { for (sign, act, hint) in [(Sign::Undo, Act::Undo, tr("撤回到这里")), (Sign::Pen, Act::Edit, tr("编辑后重新发送"))] { x -= s; self.button(sign, x, y, act, hint, true); } }
+        if known { for (sign, act, hint) in [(Sign::Undo, Act::Undo, tr("撤回到此处")), (Sign::Pen, Act::Edit, tr("编辑后重新发送"))] { x -= s; self.button(sign, x, y, act, hint, true); } }
         if !text.is_empty() { self.button(Sign::Copy, x - s, y, Act::CopyAsk, tr("复制"), true); }
         self.c.h = y + self.px(28.0);
     }
@@ -655,7 +655,7 @@ impl Pen<'_, '_> {
             let back = self.c.puts.len();
             let h = if body.is_empty() {
                 let line = self.px(l.t4 * 1.6);
-                self.label(if !s.job.is_empty() { tr("输出在右栏的“后台”里") } else if s.is_on() { tr("运行中") } else { tr("没有输出") }, st, t.dim, left + px, y + py, line, f32::MAX);
+                self.label(if !s.job.is_empty() { tr("在右栏的“后台”中查看输出") } else if s.is_on() { tr("运行中") } else { tr("无输出") }, st, t.dim, left + px, y + py, line, f32::MAX);
                 line
             } else {
                 let r = Rich::one(self.w.p, plain(body), mono, if bad { t.bad } else { t.ink }, w - left - px * 2.0, self.px(l.t4 * 1.6));
@@ -666,7 +666,7 @@ impl Pen<'_, '_> {
                 else { self.c.puts.push(Put::Pane { at: [left + px, y + py, w - left - px * 2.0, most], id: hash(&(turn, part, n)), ord, rich: r }); most }
             };
             let mut h = h + py * 2.0;
-            if rest > 0 { let line = self.px(l.t4 * 1.6); self.label(&tr!("后面还有 {} KB 没有显示", rest.div_ceil(1000)), st, t.faint, left + px, y + h - py + self.px(4.0), line, f32::MAX); h += line + self.px(4.0); }
+            if rest > 0 { let line = self.px(l.t4 * 1.6); self.label(&tr!("还有 {} KB 未显示", rest.div_ceil(1000)), st, t.faint, left + px, y + h - py + self.px(4.0), line, f32::MAX); h += line + self.px(4.0); }
             self.c.puts.insert(back, Put::Fill { at: [left, y, w - left, h], round: self.px(l.r10), color: t.code });
             y += h + self.px(8.0);
         }
@@ -702,7 +702,7 @@ impl Pen<'_, '_> {
             y += h;
         }
         if class == "context_too_long" {
-            let r = Rich::one(self.w.p, tr("可以压缩或清空上下文，或者换用窗口更大的模型").into(), self.style(l.t4, false, false), t.dim, self.w.w - x, self.px(l.t4 * 1.6));
+            let r = Rich::one(self.w.p, tr("可压缩或清空上下文，或换用窗口更大的模型").into(), self.style(l.t4, false, false), t.dim, self.w.w - x, self.px(l.t4 * 1.6));
             y += self.px(4.0);
             let h = r.high();
             self.text([x, y], r, String::new(), "\n");
@@ -710,7 +710,7 @@ impl Pen<'_, '_> {
         }
         y += self.px(10.0);
         let (mut at, high) = (x, self.px(l.h36));
-        for (s, act) in [(tr("再发一次"), Act::Again), (tr("更换模型"), Act::Model)].into_iter().skip(!again as usize) {
+        for (s, act) in [(tr("重新发送"), Act::Again), (tr("更换模型"), Act::Model)].into_iter().skip(!again as usize) {
             let w = self.w.p.line(s, st).width + self.px(28.0);
             let r = [at, y, w, high];
             self.c.puts.push(Put::Fill { at: r, round: self.px(l.r10), color: t.soft });
@@ -739,7 +739,7 @@ impl Pen<'_, '_> {
         let mut cols = [0f32; 2];
         for f in all[..shown].iter().map(|i| &m.items[*i]) { cols[0] = cols[0].max(self.tail(&tail(f, t), small)); if f.change.is_some() { cols[1] = self.px(LETTER + 8.0); } }
         if many {
-            let word = if m.trees.is_some() { tr!("改动了 {} 个文件", all.len()) } else { tr!("写了 {} 个文件", all.len()) };
+            let word = if m.trees.is_some() { tr!("改动了 {} 个文件", all.len()) } else { tr!("写入了 {} 个文件", all.len()) };
             self.label(&word, st, t.ink, pad, y, row, w * 0.6);
             let lines = all.iter().filter_map(|i| m.items[*i].change.as_ref()?.lines).reduce(|a, b| (a.0 + b.0, a.1 + b.1)).map(|n| counts(n, t)).unwrap_or_default();
             let end = end - cols[1];
@@ -1170,7 +1170,7 @@ impl Pen<'_, '_> {
         // It's known by its logo, and can be opened from here.
         let i = if lang.contains('\u{1f}') && !name.is_empty() { self.logo(std::path::Path::new(name.rsplit(" → ").next().unwrap_or(&name)), 15.0, x + px, y, self.px(38.0), false); self.px(22.0) } else { 0.0 };
         let name = self.cut(&name, small, (end - x - px - i - room).max(self.px(40.0)), Cut::Path);
-        if let Some(p) = file.filter(|_| i > 0.0) { let (b, wide) = (self.px(28.0), self.wide(&name, small)); self.c.hits.push(Hit { at: [x + px - self.px(6.0), y + self.px(5.0), i + wide + self.px(12.0), b], act: Act::File(p.to_path_buf()), hint: tr("打开这个文件"), sign: None, over: t.over, round: self.px(l.r6), shy: false, body: Body::No }); }
+        if let Some(p) = file.filter(|_| i > 0.0) { let (b, wide) = (self.px(28.0), self.wide(&name, small)); self.c.hits.push(Hit { at: [x + px - self.px(6.0), y + self.px(5.0), i + wide + self.px(12.0), b], act: Act::File(p.to_path_buf()), hint: tr("打开文件"), sign: None, over: t.over, round: self.px(l.r6), shy: false, body: Body::No }); }
         let x = x + i;
         let mut at = x + px + self.label(&name, small, if lang.contains('\u{1f}') { t.ink } else { t.faint }, x + px, y, self.px(38.0), f32::MAX);
         if !name.is_empty() { at += self.px(8.0); }
@@ -1227,7 +1227,7 @@ impl Pen<'_, '_> {
             let e = self.label(&name, small, t.ink, x, y + h, line, f32::MAX);
             self.label(r.how.map_or("", How::letter), small, t.dim, x + e + self.px(8.0), y + h, line, f32::MAX);
             h += line + self.px(5.0);
-            for (n, (word, s)) in [(tr("之前"), &r.was), (tr("现在"), &r.is)].into_iter().enumerate() {
+            for (n, (word, s)) in [(tr("之前"), &r.was), (tr("当前"), &r.is)].into_iter().enumerate() {
                 let (at, s) = (x + n as f32 * (wide + gap), s.as_ref().unwrap());
                 self.frame(s.shot.as_ref(), [at, y + h, wide, high]);
                 let s = about(self, word, s, wide);
@@ -1285,7 +1285,7 @@ impl Pen<'_, '_> {
         let (st, high, e) = (self.style(l.t4, false, false), self.px(l.t4 * 1.6), plain(known(e)));
         // What the program that reads it says is about its insides, and in English.
         let ours = known(e.as_str()) != e || !e.is_ascii();
-        let r = Rich::one(self.w.p, if ours { tr!("画不出来：{}", e) } else { tr("画不出来，它的写法有误").into() }, st, t.warn, w, high);
+        let r = Rich::one(self.w.p, if ours { tr!("无法显示：{}", e) } else { tr("无法显示，语法有误").into() }, st, t.warn, w, high);
         let mut h = r.high();
         self.text([x, y], r, String::new(), if ours { "\n\n" } else { "\n" });
         if !ours { let r = Rich::one(self.w.p, e, st, t.faint, w, high); let more = r.high(); self.text([x, y + h], r, String::new(), "\n\n"); h += more; }
@@ -1296,7 +1296,7 @@ impl Pen<'_, '_> {
         let (t, l) = (self.w.tone, *self.w.look);
         let (high, pad, i, st, small) = (self.px(l.h36 + 4.0), self.px(12.0), self.px(15.0), self.base(), self.style(l.t4, false, false));
         let far = is_far(src);
-        let (what, color) = match self.w.pics.net(src) { _ if !far => (tr("找不到这个文件"), t.faint), Net::Comes => (tr("正在下载"), t.dim), Net::Bad => (tr("没有下载成功，再试一次"), t.bad), _ => (tr("下载并显示"), t.link) };
+        let (what, color) = match self.w.pics.net(src) { _ if !far => (tr("文件不存在"), t.faint), Net::Comes => (tr("正在下载"), t.dim), Net::Bad => (tr("下载失败，点击重试"), t.bad), _ => (tr("下载并显示"), t.link) };
         // Whose it is comes before what it's called: that's who will know.
         let from = if far { src.split_once("://").map_or(src, |s| s.1).split(['/', '?', '#']).next().unwrap_or_default().rsplit('@').next().unwrap_or_default() } else { src };
         let (end, wide) = (self.wide(what, small), w.min(self.px(560.0)));

@@ -66,7 +66,7 @@ impl App {
             .child(tool(Sign::Left, "web-back", tr("后退（Alt+←）"), b.back, Act::Step("back"))).child(tool(Sign::Right, "web-fwd", tr("前进（Alt+→）"), b.fwd, Act::Step("fwd")))
             .child(if loading { tool(Sign::Close, "web-stop", tr("停止"), true, Act::Step("stop")) } else { tool(Sign::Again, "web-again", tr("刷新（Ctrl+R）"), b.on != 0, Act::Step("reload")) })
             .child(row().grow(1.0).h(l.h32).px(10.0).gap(6.0).radius(l.r10).center_y().fill(if used { t.used } else { t.soft }).key("web-address").on_press(Do::Web(Act::Address))
-                .children(unsafe_.then(|| self.small(tr("不安全"), t.warn))).child(field(&shown, tr("网址，或者要搜索的内容"), l.t3, t.ink, t.faint, t.select).key("web-address-text").w_full()))
+                .children(unsafe_.then(|| self.small(tr("不安全"), t.warn))).child(field(&shown, tr("输入网址或搜索内容"), l.t3, t.ink, t.faint, t.select).key("web-address-text").w_full()))
             .child(tool(Sign::More, "web-more", tr("更多"), true, Act::More));
         let mut e = col().w_full().grow(1.0);
         if b.tabs.len() > 1 { e = e.child(self.web_tabs(w)); }
@@ -74,19 +74,19 @@ impl App {
         // Otherwise it says so over the page, which needn't be laid out anew for that.
         if b.halted {
             e = e.child(row().w_full().h(34.0).pl(14.0).pr(8.0).gap(8.0).center_y().fill(t.soft)
-                .child(self.sign(Sign::No, 14.0, t.dim)).child(self.small(tr("已停下，AI 不能再操作浏览器"), t.ink).grow(1.0)).child(self.web_halt(tr("让它继续"), "web-go-on", false)));
+                .child(self.sign(Sign::No, 14.0, t.dim)).child(self.small(tr("已停止，AI 无法操作浏览器"), t.ink).grow(1.0)).child(self.web_halt(tr("继续"), "web-go-on", false)));
         }
         let mut page = col().key("web").w_full().grow(1.0).center().px(24.0).gap(12.0).on_press(Do::Web(Act::Page));
         // Where there's no page it looks as the other pages do when they're empty.
         if b.runs() && tab.is_some_and(|t| t.url != "about:blank") { page = page.fill(if b.frame.is_some() { t.view } else { t.soft }); }
         // The frame lies over this once there's one.
         if let Some(f) = &b.failed {
-            let why = match f.as_str() { "busy" => tr("另一个 LiteMiyu 窗口正在使用浏览器页，关掉那边的以后再打开").to_owned(), "libturbojpeg" => tr("缺少 libjpeg-turbo，无法显示画面").into(), "" => tr("浏览器退出了").into(), f => tr!("浏览器退出了：{}", f.trim_start_matches("ended").trim()) };
+            let why = match f.as_str() { "busy" => tr("浏览器页正在另一个窗口中使用，请关闭后重试").to_owned(), "libturbojpeg" => tr("缺少 libjpeg-turbo，无法显示画面").into(), "" => tr("浏览器已退出").into(), f => tr!("浏览器已退出：{}", f.trim_start_matches("ended").trim()) };
             page = page.child(text(why, l.t3, t.dim).cut(Cut::Wrap(6)).text_center().w_full()).child(self.plain(tr("重新打开"), Some(Sign::Again), "web-retry", Do::Web(Act::Again)));
         } else if !b.runs() || tab.is_none_or(|t| t.url == "about:blank") {
-            page = page.child(self.small(tr("还没有打开网页"), t.faint));
+            page = page.child(self.small(tr("未打开网页"), t.faint));
         } else if tab.is_some_and(|t| t.crashed) {
-            page = page.child(self.t(tr("这个网页崩溃了"), t.dim)).child(self.plain(tr("重新加载"), Some(Sign::Again), "web-reload", Do::Web(Act::Step("reload"))));
+            page = page.child(self.t(tr("网页已崩溃"), t.dim)).child(self.plain(tr("重新加载"), Some(Sign::Again), "web-reload", Do::Web(Act::Step("reload"))));
         } else if b.frame.is_none() { page = page.child(self.spin(20.0)); }
         // The corners of what lies over the rest are round, and a frame's aren't.
         if self.fits() { e.child(page) } else { e.child(col().w_full().grow(1.0).px(8.0).pb(8.0).child(page)) }
@@ -118,19 +118,19 @@ impl App {
             let ask = q.kind != "alert";
             let leave = q.kind == "beforeunload";
             let from = b.tab().map(|t| host(&t.url).to_owned()).unwrap_or_default();
-            let title = if leave { tr("离开这个网页？").into() } else { tr!("{} 说", if from.is_empty() { tr("这个网页") } else { &from }) };
-            let words = if leave { tr("刚才填写的内容可能不会保存。") } else { &q.text };
+            let title = if leave { tr("离开此网页？").into() } else { tr!("{} 显示", if from.is_empty() { tr("此网页") } else { &from }) };
+            let words = if leave { tr("填写的内容可能不会保存。") } else { &q.text };
             let mut reply = b.reply.clone();
             reply.focused = self.in_web() && b.at == At::Reply && self.focused;
             let card = col().w((r[2] - 32.0).clamp(160.0, 380.0)).padding(18.0).gap(12.0).radius(l.r16).fill(t.menu).border(t.edge).shadow(t.lift(18.0)).key("web-ask").on_press(Do::Nothing)
                 .child(self.t(title, t.ink).bold()).children((!words.is_empty()).then(|| text(words, l.t3, t.ink).cut(Cut::Wrap(10)).w_full()))
                 .children((q.kind == "prompt").then(|| row().w_full().h(l.h36).px(12.0).radius(l.r10).center_y().fill(t.used).key("web-reply").on_press(Do::Web(Act::Reply)).child(field(&reply, "", l.t3, t.ink, t.faint, t.select).key("web-reply-text").w_full())))
-                .child(row().w_full().gap(8.0).child(el::el().grow(1.0)).children(ask.then(|| self.plain(if leave { tr("留下") } else { tr("取消") }, None, "web-no", Do::Web(Act::Answer(false))))).child(self.main(if leave { tr("离开") } else { tr("确定") }, "web-yes", Do::Web(Act::Answer(true)))));
+                .child(row().w_full().gap(8.0).child(el::el().grow(1.0)).children(ask.then(|| self.plain(if leave { tr("留在此页") } else { tr("取消") }, None, "web-no", Do::Web(Act::Answer(false))))).child(self.main(if leave { tr("离开") } else { tr("确定") }, "web-yes", Do::Web(Act::Answer(true)))));
             v.push(col().pin(Some(r[0]), Some(r[1]), None, None).size(r[2], r[3]).fill(t.shade).center_x().pt(24.0).key("web-veil").on_press(Do::Nothing).child(card));
         } else if let Some((what, _)) = b.ai.as_ref().filter(|_| !b.halted) {
             let (w, name) = ((r[2] - 24.0).max(0.0), tr!("AI：{}", what));
             v.push(row().pin(Some(r[0] + 12.0), Some(r[1] + r[3] - 50.0), None, None).w(w).center_x().child(row().h(38.0).pl(14.0).pr(6.0).gap(8.0).radius(l.r12).center_y().fill(t.menu).border(t.edge).shadow(t.lift(14.0)).key("web-ai").on_press(Do::Nothing)
-                .child(self.spin(14.0)).child(self.small(name, t.ink)).child(self.web_halt(tr("停下"), "web-halt", true))));
+                .child(self.spin(14.0)).child(self.small(name, t.ink)).child(self.web_halt(tr("停止"), "web-halt", true))));
         } else if !b.over.is_empty() && self.hands.inside {
             v.push(row().pin(Some(r[0] + 6.0), Some(r[1] + r[3] - 30.0), None, None).h(24.0).px(9.0).radius(8.0).center_y().fill(t.menu).border(t.edge).child(self.link_words(&b.over, r[2] - 40.0)));
         }
@@ -349,7 +349,7 @@ impl App {
             Act::Halt(on) => { self.web.halted = on; self.web.tell("halt", json!({ "on": on })); }
             Act::Answer(yes) => { let t = self.web.asks.as_ref().filter(|q| yes && q.kind == "prompt").map(|_| self.web.reply.text.clone()); self.web.asks = None; self.web.at = At::Page; self.web.tell("answer", json!({ "yes": yes, "text": t })); }
             Act::Zoom(by) => self.web.tell("zoom", json!({ "by": by })),
-            Act::Outside => if let Some(u) = self.web.tab().map(|t| t.url.clone()) { if crate::paths::open(&self.set.own.opener, std::ffi::OsStr::new(&u)).is_err() { self.tell(tr("没有能打开网页的程序")); } },
+            Act::Outside => if let Some(u) = self.web.tab().map(|t| t.url.clone()) { if crate::paths::open(&self.set.own.opener, std::ffi::OsStr::new(&u)).is_err() { self.tell(tr("未找到可打开网页的程序")); } },
             Act::Shut => { self.web.end(); self.focus = Focus::Say; }
             Act::Again => { self.web.failed = None; self.web.go("about:blank", false); (self.focus, self.web.at) = (Focus::Web, At::Address); }
             Act::Copy(s) => { w.copy_text(&s); self.tell(tr!("已复制 {} 个字符", s.chars().count())); }
@@ -361,8 +361,8 @@ impl App {
             Act::More => {
                 let (z, on) = (self.web.zoom, self.web.on != 0);
                 let v = vec![entry(tr("新标签页"), Sign::Plus, "Ctrl+T", false, Act::New), entry(tr("在默认浏览器中打开"), Sign::Out, "", !on, Act::Outside), Row::Line,
-                    entry(tr("放大"), Sign::Find, "Ctrl++", !on || z >= 3.0, Act::Zoom(1)), entry(tr("缩小"), Sign::Find, "Ctrl+-", !on || z <= 0.25, Act::Zoom(-1)), entry(tr!("原始大小（现在 {}%）", (z * 100.0).round()), Sign::Find, "Ctrl+0", !on || z == 1.0, Act::Zoom(0)), Row::Line,
-                    if self.web.halted { entry(tr("让 AI 操作浏览器"), Sign::Tick, "", false, Act::Halt(false)) } else { entry(tr("不让 AI 操作浏览器"), Sign::No, "", false, Act::Halt(true)) }, Row::Line,
+                    entry(tr("放大"), Sign::Find, "Ctrl++", !on || z >= 3.0, Act::Zoom(1)), entry(tr("缩小"), Sign::Find, "Ctrl+-", !on || z <= 0.25, Act::Zoom(-1)), entry(tr!("原始大小（当前 {}%）", (z * 100.0).round()), Sign::Find, "Ctrl+0", !on || z == 1.0, Act::Zoom(0)), Row::Line,
+                    if self.web.halted { entry(tr("允许 AI 操作浏览器"), Sign::Tick, "", false, Act::Halt(false)) } else { entry(tr("禁止 AI 操作浏览器"), Sign::No, "", false, Act::Halt(true)) }, Row::Line,
                     entry(tr("关闭浏览器"), Sign::Close, "", !self.web.runs(), Act::Shut)];
                 self.drop("web-more", Side::Below, v);
             }
@@ -409,7 +409,7 @@ impl App {
                     if rows.is_empty() { rows.extend([entry(tr("后退"), Sign::Left, "Alt+←", !self.web.back, Act::Step("back")), entry(tr("前进"), Sign::Right, "Alt+→", !self.web.fwd, Act::Step("fwd")), entry(tr("刷新"), Sign::Again, "Ctrl+R", false, Act::Step("reload")), Row::Line]); }
                     let (path, words) = (s(&v["is"]["path"]), s(&v["is"]["text"]));
                     let url = self.web.tab().map(|t| t.url.clone()).unwrap_or_default();
-                    rows.push(entry(tr("在消息里引用这里"), Sign::Chats, "", path.is_empty(), Act::Point(if words.is_empty() { tr!("（网页 {} 里的 `{}`）", url, path) } else { tr!("（网页 {} 里的 `{}`，内容是“{}”）", url, path, words) })));
+                    rows.push(entry(tr("引用到消息"), Sign::Chats, "", path.is_empty(), Act::Point(if words.is_empty() { tr!("（网页 {} 里的 `{}`）", url, path) } else { tr!("（网页 {} 里的 `{}`，内容是“{}”）", url, path, words) })));
                     let at = place(&v["at"]);
                     self.web_lift();
                     self.pop(menu::From::Place, [at[0], at[1], 1.0, 1.0], Side::Below, rows);

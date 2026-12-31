@@ -105,7 +105,7 @@ pub fn told(v: &[One], loose: &[(PathBuf, Option<u64>)], root: &Path, ask: Ask, 
     out += &code;
     if kinds[1] { out += &title(tr_as("图片", "kind")); out += &block(PICS, &pictures); }
     if kinds[2] { out += &title(tr("其他文件")); out += &block(FILES, &others); }
-    if cut { out += tr("\n> 改动太多，只显示前面的。\n"); }
+    if cut { out += tr("\n> 改动过多，仅显示前面部分。\n"); }
     out
 }
 
