@@ -49,7 +49,7 @@ pub fn several(v: &[String], k: &Keep) -> Vec<Row> { vec![entry(if v.iter().all(
 /// So many models can be looked through at once.
 const MANY: usize = 12;
 /// What's compared when something is looked for: `opus 5.5` is `claude-opus-5-5` too.
-fn bare(s: &str) -> String { s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect() }
+pub fn bare(s: &str) -> String { s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect() }
 /// Those that stand for whichever model was chosen for them. LiteMiyu lists them first.
 fn is_tier(value: &str) -> bool { value.starts_with('@') }
 pub fn models(m: &Choice, find: &str) -> Vec<Row> {
@@ -294,7 +294,7 @@ impl Menu {
         let say = |s: &str, size: f32, c: Color| text(s, size, c).cut(Cut::End);
         let mut e = col().key(if self.from == From::Words { SLASH } else { "menu" }).radius(l.r16).fill(t.menu).border(t.edge).shadow(t.lift(28.0)).on_press(Do::Nothing);
         if let Some(f) = &self.find {
-            e = e.child(row().h(head).w_full().px(EDGE).pt(EDGE).child(row().w_full().h(l.h36).radius(l.r10).fill(t.used).px(10.0).gap(8.0).center_y().key("menu-seek").on_press(Do::Seek).child(pic(Sign::Find, 14.0, t.dim)).child(el::field(f, if self.from == From::Button("branch".into()) { tr("搜索，或者输入新分支的名字") } else { tr("搜索模型") }, l.t3, t.ink, t.faint, t.select).key("menu-find").w_full())));
+            e = e.child(row().h(head).w_full().px(EDGE).pt(EDGE).child(row().w_full().h(l.h36).radius(l.r10).fill(t.used).px(10.0).gap(8.0).center_y().key("menu-seek").on_press(Do::Seek).child(pic(Sign::Find, 14.0, t.dim)).child(el::field(f, if self.from == From::Button("branch".into()) { tr("搜索，或者输入新分支的名字") } else if self.plain { tr("搜索") } else { tr("搜索模型") }, l.t3, t.ink, t.faint, t.select).key("menu-find").w_full())));
         }
         let over = self.scroll.most() > 0.5;
         // One in the window itself may be on a surface of its own, where nothing gets at it any more once it's drawn: so its rows know by themselves how near to an end they are.
