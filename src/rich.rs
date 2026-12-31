@@ -23,7 +23,7 @@ pub struct Set { pub high: f32, pub pad: f32, pub round: f32 }
 #[derive(Clone)]
 pub enum What { Fig(Rc<Fig>), /** A link, as a sign with the name of its page. */ Chip(Rc<Chip>) }
 /// Its name, and where that begins and stands, from the corner of it. The icon is in the middle of a place that's `side` wide.
-pub struct Chip { pub name: Rc<Line>, pub style: Style, pub color: Color, pub back: Color, pub over: Color, pub round: f32, pub at: [f32; 2], pub side: f32, pub icon: Option<Rc<Shot>>, pub sign: Color }
+pub struct Chip { pub name: Rc<Line>, pub style: Style, pub color: Color, pub back: Color, pub over: Color, pub round: f32, pub at: [f32; 2], /** How wide the round ground of its icon is, and how far from its edges. */ pub side: f32, pub pad: f32, pub icon: Option<Rc<Shot>>, pub sign: Color }
 #[derive(Clone)]
 pub struct Thing { pub what: What, pub w: f32, pub up: f32, pub down: f32, pub said: Box<str> }
 pub const THING: char = '\u{fffc}';
@@ -119,6 +119,8 @@ impl Rich {
     pub fn rows(&self) -> usize { self.rows.len() }
     pub fn high(&self) -> f32 { self.tall.last().map_or(self.rows.len() as f32 * self.set.high, |r| r.0 + r.1) }
     pub fn line(&self) -> f32 { self.set.high }
+    /// Where a row begins.
+    pub fn top(&self, n: usize) -> f32 { self.tall.get(n).map_or(n as f32 * self.set.high, |r| r.0) }
     /// Where a line begins in the text.
     pub fn begins(&self, n: usize) -> usize { self.rows[n].0 as usize }
 

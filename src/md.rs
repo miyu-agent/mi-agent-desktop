@@ -72,36 +72,6 @@ pub fn mend(s: &str) -> std::borrow::Cow<'_, str> {
     if !code && !bold { return s.into(); }
     format!("{s}{}{}", if code { "`" } else { "" }, if bold { "**" } else { "" }).into()
 }
-/// All of it as lines of text, for where there's only room for a few of them.
-pub fn flat(v: &[Block]) -> Words {
-    fn add(o: &mut Words, w: &Words, pre: &str) { o.push(pre, Mark::default()); for (r, m) in &w.marks { o.push(&w.text[r.clone()], Mark { bold: m.bold, code: m.code, gone: m.gone, ..Mark::default() }); } }
-    fn all(o: &mut Words, v: &[Block], pre: &str, close: bool) {
-        for (i, b) in v.iter().enumerate() {
-            if i > 0 { o.push(if close { "\n" } else { "\n\n" }, Mark::default()); }
-            // What's before the first line stands in front of it, and the others are as far in.
-            let pre = if i > 0 { " ".repeat(pre.chars().count()) } else { pre.into() };
-            match b {
-                Block::Text(w) => add(o, w, &pre),
-                Block::Title(_, w) => add(o, &Words { marks: w.marks.iter().map(|(r, m)| (r.clone(), Mark { bold: true, ..*m })).collect(), ..w.clone() }, &pre),
-                Block::Code { text, .. } | Block::Math { text, .. } => { let i = " ".repeat(pre.chars().count()); for (n, l) in text.trim_end().split('\n').enumerate() { if n > 0 { o.push("\n", Mark::default()); } o.push(if n > 0 { &i } else { &pre }, Mark::default()); o.push(l, Mark::default()); } }
-                Block::List(v) => for (n, (s, v)) in v.iter().enumerate() {
-                    if n > 0 { o.push("\n", Mark::default()); }
-                    let i = if n > 0 { " ".repeat(pre.chars().count()) } else { pre.clone() };
-                    all(o, v, &match s { Sign::Dot => format!("{i}• "), Sign::Number(n) => format!("{i}{n}. "), Sign::Box(on) => format!("{i}{} ", if *on { '☑' } else { '☐' }) }, true);
-                },
-                Block::Quote(v) => all(o, v, &pre, close),
-                Block::Call(_, w, v) | Block::Fold(w, v) => { add(o, w, &pre); if !v.is_empty() { if !w.text.is_empty() { o.push("\n", Mark::default()); } all(o, v, "", close); } }
-                Block::Table { head, rows, .. } => for (n, l) in std::iter::once(head).chain(rows).filter(|l| !l.is_empty()).enumerate() { if n > 0 { o.push("\n", Mark::default()); } for (j, w) in l.iter().enumerate() { add(o, w, if j > 0 { " · " } else { &pre }); } },
-                Block::Notes(v) => for (n, w) in v.iter().enumerate() { if n > 0 { o.push("\n", Mark::default()); } add(o, &w.1, &format!("{}. ", w.0)); },
-                Block::Pics(v) => o.push(&v.iter().map(|p| p.0.as_str()).collect::<Vec<_>>().join(" "), Mark::default()),
-                Block::Line => o.push("───", Mark::default()),
-            }
-        }
-    }
-    let mut o = Words::default();
-    all(&mut o, v, "", false);
-    o
-}
 /// How a column stands.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Lie { Left, Middle, Right }
@@ -609,14 +579,13 @@ mod tests {
         is("#不是标题\n# ", "#不是标题 | h1 ");
     }
     #[test]
-    fn lines_of_it_have_no_signs() {
-        let f = |s: &str| { let w = flat(&read(s)); assert_eq!(w.marks.iter().map(|m| &w.text[m.0.clone()]).collect::<String>(), w.text); w.text };
-        assert_eq!(f("看 **这个** 和 `code`，[甲](https://a.b)\n接着\n\n## 标题\n- 一\n- 二\n  - 三\n\n1. 四"), "看 这个 和 code，甲\n接着\n\n标题\n\n• 一\n• 二\n  • 三\n\n1. 四");
-        assert_eq!(f("```rust\nlet a = 1;\n  b\n```\n> 引用\n\n|a|b|\n|-|-|\n|1|2|"), "let a = 1;\n  b\n\n引用\n\na · b\n1 · 2");
-        // What isn't finished yet has none either, as far as it can be told.
-        let m = |s: &str| flat(&read(&mend(s))).text;
-        for (a, b) in [("看 **这", "看 这"), ("看 **", "看"), ("看 `x", "看 x"), ("**看 `x", "看 x"), ("看**这**", "看这"), ("a\n\n- **b", "a\n\n• b"), ("```\n**x", "**x"), ("看 **这**`", "看 这"), ("", ""), ("\\*\\*a", "**a")] { assert_eq!(m(a), b, "{a}"); }
-        assert_eq!(f("- 甲：\n  ```\n  x\n"), "• 甲：\n  x");
+    fn what_is_open_yet_is_closed() {
+        // What isn't finished shows no signs either, as far as it can be told.
+        for (a, b) in [("看 **这", "看 这"), ("看 **", "看"), ("看 `x", "看 x"), ("**看 `x", "看 x"), ("看**这**", "看这"), ("a\n\n- **b", "b"), ("```\n**x", "**x"), ("看 **这**`", "看 这"), ("", ""), ("\\*\\*a", "**a")] {
+            let v = read(&mend(a));
+            let end = |b: &Block| match b { Block::Text(w) => w.text.clone(), Block::Code { text, .. } => text.clone(), Block::List(v) => match &v.last().unwrap().1[0] { Block::Text(w) => w.text.clone(), _ => panic!() }, _ => panic!() };
+            assert_eq!(v.last().map_or(String::new(), end).trim_end(), b, "{a}");
+        }
     }
     #[test]
     fn links_at_an_end_are_signs() {

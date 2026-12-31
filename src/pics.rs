@@ -219,7 +219,10 @@ impl Pics {
         std::thread::spawn(move || { let p = fetch(&u); n.lock().unwrap().net.push((u, p)); if let Some(w) = w { w.wake(); } });
     }
     /// What it looks like in so many pixels, with corners as round as that. It's asked for if it isn't there.
-    pub fn see(&self, s: &Shot, w: f32, h: f32, round: f32) -> Seen {
+    pub fn see(&self, s: &Shot, w: f32, h: f32, round: f32) -> Seen { self.ask(s, w, h, round) }
+    /// The same of a site's icon: as large as there's room for in a square of that size, without what's empty around it.
+    pub fn icon(&self, s: &Shot, n: f32) -> Seen { self.ask(s, n, n, ICON) }
+    fn ask(&self, s: &Shot, w: f32, h: f32, round: f32) -> Seen {
         let (w, h) = ((w.round() as u32).clamp(1, 8000), (h.round() as u32).clamp(1, 8000));
         let key = (s.id, w, h);
         let mut kept = self.kept.borrow_mut();
@@ -236,7 +239,7 @@ impl Pics {
             // Without a window nobody would look at it.
             if self.waker.is_none() { return Seen::Waits(None); }
             // One that has as much room across as down would be made square.
-            o.get_or_insert_with(|| Pictures::with(|| { let mut c = Command::new("/proc/self/exe"); c.arg("--pictures"); c }, |_| LIMIT, move |g| { n.lock().unwrap().got.push(g); if let Some(w) = &wake { w.wake(); } })).ask(Want { id, file: s.file.clone(), px: w, high: if h == w { h + 1 } else { h }, mask: false, stop: Some(stop) });
+            o.get_or_insert_with(|| Pictures::with(|| { let mut c = Command::new("/proc/self/exe"); c.arg("--pictures"); c }, |_| LIMIT, move |g| { n.lock().unwrap().got.push(g); if let Some(w) = &wake { w.wake(); } })).ask({ let (w, h) = if round == ICON { (w * 4, h * 4) } else { (w, h) }; Want { id, file: s.file.clone(), px: w, high: if h == w { h + 1 } else { h }, mask: false, stop: Some(stop) } });
         }
         // The nearest of those there are stands in for it.
         let o = kept.iter_mut().filter(|(k, v)| k.0 == s.id && matches!(v.is, Is::Here { .. })).min_by_key(|(k, _)| k.1.abs_diff(w));
@@ -252,6 +255,7 @@ impl Pics {
             let Some(k) = kept.get_mut(&key) else { continue };
             // One that was given up on is asked for again if it's wanted after all.
             if g.data.is_empty() { if matches!(&k.is, Is::Waits(s) if s.load(Relaxed)) { kept.remove(&key); } else { k.is = Is::Bad; } continue; }
+            if round == ICON { k.is = Is::Here { p: Rc::new(Pixels::apart(g.id, key.1, key.1, trimmed(&g.data, g.w as usize, g.h as usize, key.1 as usize))), since: Instant::now(), clear: None }; continue; }
             let (mut d, clear) = (g.data, None);
             let clear = shine(&d).or(clear);
             if clear.is_none() { corners(&mut d, g.w as usize, g.h as usize, round); }
@@ -302,6 +306,31 @@ fn shine(d: &[u8]) -> Option<f32> {
     // The corners of a screenshot may be open too.
     (open * 20 > n).then(|| if ink > 0.0 { light / ink } else { 0.5 })
 }
+/// Instead of how round its corners are, that it's an icon.
+const ICON: f32 = -1.0;
+/// What there is in a picture in the middle of a square with sides of `n`, without what's empty around it.
+fn trimmed(d: &[u8], w: usize, h: usize, n: usize) -> Vec<u8> {
+    let ink = |x: usize, y: usize| d[(y * w + x) * 4 + 3] > 24;
+    let (x0, x1) = ((0..w).find(|x| (0..h).any(|y| ink(*x, y))).unwrap_or(0), (0..w).rfind(|x| (0..h).any(|y| ink(*x, y))).map_or(w, |x| x + 1));
+    let (y0, y1) = ((0..h).find(|y| (0..w).any(|x| ink(x, *y))).unwrap_or(0), (0..h).rfind(|y| (0..w).any(|x| ink(x, *y))).map_or(h, |y| y + 1));
+    let (cw, ch) = ((x1 - x0) as f32, (y1 - y0) as f32);
+    let k = cw.max(ch).max(1.0) / n as f32;
+    // From where to where a pixel is in the picture, as far as that's a part of it.
+    let from = |i: usize, c: f32, at: usize| { let a = (i as f32 - (n as f32 - c / k) / 2.0) * k; (a.max(0.0) + at as f32, (a + k).min(c) + at as f32) };
+    let mut out = vec![0; n * n * 4];
+    for y in 0..n { for x in 0..n {
+        let ((a, b), (c, e)) = (from(x, cw, x0), from(y, ch, y0));
+        if b <= a || e <= c { continue; }
+        let mut sum = [0f32; 4];
+        for j in c as usize..(e.ceil() as usize).min(h) { for i in a as usize..(b.ceil() as usize).min(w) {
+            let part = ((i + 1) as f32).min(b) - (i as f32).max(a);
+            let part = part * (((j + 1) as f32).min(e) - (j as f32).max(c));
+            for (s, v) in sum.iter_mut().zip(&d[(j * w + i) * 4..]) { *s += *v as f32 * part; }
+        } }
+        for (o, s) in out[(y * n + x) * 4..].iter_mut().zip(sum) { *o = (s / (k * k)).round().min(255.0) as u8; }
+    } }
+    out
+}
 /// Takes away what's outside of round corners.
 fn corners(d: &mut [u8], w: usize, h: usize, round: f32) {
     let r = round.min(w as f32 / 2.0).min(h as f32 / 2.0);
@@ -323,6 +352,17 @@ mod tests {
         assert_eq!(drawn("<?xml?>\n<svg width=\"24px\" stroke-width='3' height='12'>"), Some((24, 12)));
         assert_eq!(drawn("<svg xmlns=\"x\" viewBox=\"0 0 24 12\" width=\"100%\">"), Some((200, 100)));
         assert_eq!((drawn("<svg stroke-width=\"3\">"), drawn("<html>")), (None, None));
+    }
+    #[test]
+    fn nothing_empty_is_left_around_an_icon() {
+        // Four by two of ink, off to one side.
+        let mut d = vec![0; 12 * 10 * 4];
+        for y in 6..8 { for x in 1..5 { d[(y * 12 + x) * 4..][..4].copy_from_slice(&[40, 80, 120, 255]); } }
+        let v = trimmed(&d, 12, 10, 8);
+        let row = |y: usize| (0..8).map(|x| v[(y * 8 + x) * 4 + 3]).collect::<Vec<_>>();
+        assert_eq!([row(1), row(2), row(5), row(6)], [vec![0; 8], vec![255; 8], vec![255; 8], vec![0; 8]]);
+        assert_eq!(v[(3 * 8 + 3) * 4..][..4], [40, 80, 120, 255]);
+        assert!(trimmed(&vec![0; 16], 2, 2, 5).iter().all(|b| *b == 0));
     }
     #[test]
     fn only_what_can_be_drawn_anew_is_made_larger() {

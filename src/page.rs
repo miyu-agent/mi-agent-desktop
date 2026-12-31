@@ -47,14 +47,22 @@ pub enum Put {
     Spin { at: [f32; 4], color: Color },
     /// How long something has been going on, and what follows.
     Clock { at: [f32; 2], since: Instant, tail: String, style: Style, color: Color },
-    /// The newest lines of something that's still being written. They move up as others come.
-    Roll { at: [f32; 4], id: u64, rich: Rich },
     /// The numbers of lines, which end at `at` across and begin there from above. For each: the row it's on, the number, and the line it is in the file as it is now, which is `file` unless it's what is being read.
     Gutter { at: [f32; 2], high: f32, rows: usize, lines: Vec<(u32, u32, u32)>, file: Option<Rc<std::path::Path>>, style: Style, color: Color },
     /** What became of a line, beside it: its row, and the sign. `at` is the middle of the column. */ Marks { at: [f32; 2], high: f32, lines: Vec<(u32, char)>, style: Style, new: Color, old: Color },
     /// Text in a place that scrolls. Which one it is outlasts what's laid out.
     Pane { at: [f32; 4], id: u64, ord: u64, rich: Rich },
 }
+impl Put {
+    fn y(&mut self) -> &mut f32 {
+        match self {
+            Put::Text { at, .. } | Put::Label { at, .. } | Put::Glow { at, .. } | Put::Breath { at, .. } | Put::Clock { at, .. } | Put::Gutter { at, .. } | Put::Marks { at, .. } => &mut at[1],
+            Put::Fill { at, .. } | Put::Sign { at, .. } | Put::Logo { at, .. } | Put::Shot { at, .. } | Put::Spin { at, .. } | Put::Pane { at, .. } => &mut at[1],
+        }
+    }
+}
+/// Only the end of something is in sight, which moves up as more is written: how much of it is above, where the first line begins that's there as a whole, and how high one is.
+pub struct Tail { pub id: u64, pub past: f32, pub from: f32, pub line: f32 }
 /// What a chunk is only shown as far as. All steps of a part open together, and what there is to one of them opens within that.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Fold { No, /** It takes its place slowly when it's new. */ Grows, Steps, Body(u32), /** What's there while that isn't: the end of a thought, or that a command goes on. */ Shut(u32), /** All of what came in from elsewhere, of which only a line is there otherwise. */ Note(u32) }
@@ -75,7 +83,7 @@ fn has_out(s: &Step, n: &Nums) -> bool { n.outs >= 1.0 && s.kind == Kind::Comman
 fn shows(s: &Step) -> bool { !s.pics.is_empty() && s.state == State::Done }
 /// Others may still follow these steps.
 pub fn goes_on(t: &Turn, part: usize, live: bool) -> bool { live && part + 1 == t.parts.len() || matches!(&t.parts[part], Part::Steps { v, .. } if v.iter().any(Step::is_on)) }
-pub struct Chunk { of: u64, /** Which part of the turn it's of. */ pub part: u32, /** Which of that part's. */ pub sub: u32, pub h: f32, pub puts: Vec<Put>, pub hits: Vec<Hit>, pub fold: Fold, /** Where the links of its texts lead to, with the text's number. */ pub links: Vec<(u64, Box<str>)>, /** The pages that signs in it stand for, as far as somebody is to be asked what they're called. */ pub pages: Vec<Box<str>>, /** An answer begins with it. */ pub answer: bool, /** It's a title, and an address calls it that. */ pub title: Option<Box<str>>, /** It's what the user said: from where to where that is, in pixels. */ pub asks: Option<[f32; 2]> }
+pub struct Chunk { of: u64, /** Which part of the turn it's of. */ pub part: u32, /** Which of that part's. */ pub sub: u32, pub h: f32, pub puts: Vec<Put>, pub hits: Vec<Hit>, pub fold: Fold, /** Where the links of its texts lead to, with the text's number. */ pub links: Vec<(u64, Box<str>)>, /** The pages that signs in it stand for, as far as somebody is to be asked what they're called. */ pub pages: Vec<Box<str>>, /** An answer begins with it. */ pub answer: bool, /** It's a title, and an address calls it that. */ pub title: Option<Box<str>>, /** It's what the user said: from where to where that is, in pixels. */ pub asks: Option<[f32; 2]>, pub tail: Option<Tail> }
 
 /// Everything that how things are laid out depends on.
 pub struct Way<'a> { /** They're only to be read: nothing can be taken back or asked again. */ pub plain: bool, pub p: &'a mut Painter, /** Pixels per point. */ pub k: f32, /** In pixels. */ pub w: f32, pub look: &'a Look, pub tone: &'a Tone, pub set: &'a Set, pub pics: &'a Pics, pub figs: &'a Figs, /** Where the session is. */ pub dir: &'a std::path::Path, /** Which files of the turn are only gone because earlier ones had made them. */ pub temp: &'a [usize], /** How thoughts look: all of it as small and as dark. */ pub calm: &'a (Look, Tone) }
@@ -142,7 +150,7 @@ pub fn turn(w: &mut Way, t: &Turn, last: bool, live: bool, waits: bool, shown: i
         let same = |c: &Rc<Chunk>| c.of == of && c.part == part;
         let i = if old.get(next).is_some_and(same) { Some(next) } else { old.iter().position(same) };
         if let Some(i) = i && old[i].sub == sub { next = i + 1; out.push(old[i].clone()); return; }
-        let mut pen = Pen { w, c: Chunk { of, part, sub, h: 0.0, puts: vec![], hits: vec![], fold, links: vec![], pages: vec![], answer: false, title: None, asks: None }, ord: (part as u64) << 40 | (sub as u64) << 20, chips: false, asked: 0, calm: None };
+        let mut pen = Pen { w, c: Chunk { of, part, sub, h: 0.0, puts: vec![], hits: vec![], fold, links: vec![], pages: vec![], answer: false, title: None, asks: None, tail: None }, ord: (part as u64) << 40 | (sub as u64) << 20, chips: false, asked: 0, calm: None };
         f(&mut pen);
         out.push(Rc::new(pen.c));
     };
@@ -186,8 +194,9 @@ pub fn turn(w: &mut Way, t: &Turn, last: bool, live: bool, waits: bool, shown: i
                     let of = if s.kind == Kind::Think { hash(&(of, &s.text)) } else { of } ^ hash(&s.since.map(|t| format!("{t:?}")));
                     put(w, n, j * 3 + 1, of, Fold::Steps, &mut |p| p.step(i as u32, j, s, first, end, now));
                     // What isn't to be there any more stays as it was until it's folded up.
-                    if shown(i, Fold::Shut(j)) { put(w, n, j * 3 + 2, hash(&(7, now, s.is_on(), &s.command, if s.kind == Kind::Think || has_out(s, &w.look.n) { &s.text } else { "" }, w.ids(s))), Fold::Shut(j), &mut |p| p.shut(t.key, i as u32, j, s, now)); }
-                    if shown(i, Fold::Body(j)) { let drawn = if s.kind == Kind::Think && ["<details", "```mermaid", "$", "\\(", "\\["].iter().any(|m| s.text.contains(m)) { w.figs.stamp() } else { 0 }; put(w, n, j * 3 + 3, hash(&(5, s.kind, &s.command, &s.text, s.state, w.ids(s), drawn)), Fold::Body(j), &mut |p| p.body(t.key, i as u32, j, s)); }
+                    let drawn = if s.kind == Kind::Think && ["<details", "```mermaid", "$", "\\(", "\\["].iter().any(|m| s.text.contains(m)) { w.figs.stamp() } else { 0 };
+                    if shown(i, Fold::Shut(j)) { put(w, n, j * 3 + 2, hash(&(7, now, drawn, s.is_on(), &s.command, if s.kind == Kind::Think || has_out(s, &w.look.n) { &s.text } else { "" }, w.ids(s))), Fold::Shut(j), &mut |p| p.shut(t.key, i as u32, j, s, now)); }
+                    if shown(i, Fold::Body(j)) { put(w, n, j * 3 + 3, hash(&(5, s.kind, &s.command, &s.text, s.state, w.ids(s), drawn)), Fold::Body(j), &mut |p| p.body(t.key, i as u32, j, s)); }
                 } }
                 put(w, n, 1 << 19, 5, Fold::No, &mut |p| p.c.h = p.px(10.0));
             }
@@ -553,14 +562,28 @@ impl Pen<'_, '_> {
             // It may begin in the middle of some code.
             let code = from > 0 && s.text[..from].lines().filter(|l| l.trim_start().starts_with("```")).count() % 2 == 1;
             let said = format!("{}{}", if code { "```\n" } else { "" }, plain(s.text[from..].trim_end()));
-            let v = md::flat(&md::read(&if s.is_on() { md::mend(&said) } else { said.as_str().into() }));
-            let r = self.quiet(0, |p| p.words(&v, l.t4, false, t.faint, l.t4 * 1.7, w - left - p.px(10.0)));
-            let high = r.high().min(r.line() * l.n.think.floor());
-            // Once it stays as it is, it doesn't begin with nothing.
-            let first = r.rows().saturating_sub((high / r.line()).round() as usize);
-            let high = if !s.is_on() && first > 0 && r.text[r.begins(first)..].starts_with('\n') { high - r.line() } else { high };
-            self.c.puts.push(Put::Roll { at: [left, -self.px(3.0), w - left, high], id: hash(&(turn, part, n)), rich: r });
-            y += high + self.px(5.0);
+            let v = md::read(&if s.is_on() { md::mend(&said) } else { said.as_str().into() });
+            // It's laid out as when it's open, so that nothing in it moves when that begins or ends.
+            let id = hash(&(turn, part, n));
+            let above = self.px(3.0);
+            let full = self.quiet(id, |p| p.blocks(&v, left, -above, w - left - p.px(10.0)));
+            let line = self.px(l.t4 * 1.7);
+            let (all, most) = ((full + self.px(7.0)).ceil(), line * l.n.think.floor());
+            let (mut past, mut from) = (0.0, -above);
+            if full > most + 1.0 {
+                // It begins with a whole line. While more comes it's as high as it can be, whatever that line is.
+                let top = full - above - most;
+                let tops = self.c.puts.iter().flat_map(|p| match p { Put::Text { at, rich, .. } => (0..rich.rows()).map(|i| at[1] + rich.top(i)).collect(), Put::Pane { at, rich, .. } => (0..rich.rows()).map(|i| at[1] + rich.top(i)).take_while(|y| *y < at[1] + at[3]).collect(), _ => vec![] });
+                let first = tops.filter(|y| *y >= top - 0.5).fold(f32::MAX, f32::min);
+                let first = if first < full - above { first } else { top };
+                past = (if s.is_on() { top } else { first } + above).floor();
+                for p in &mut self.c.puts { *p.y() -= past; }
+                from = first - past;
+            }
+            // Any of it opens all of it.
+            (self.c.hits, self.c.links, self.c.pages) = (vec![], vec![], vec![]);
+            self.c.tail = Some(Tail { id, past, from, line });
+            y = all - past;
             far = w;
         } else {
             let shots = self.of(s);
@@ -590,7 +613,8 @@ impl Pen<'_, '_> {
             y += self.px(5.0);
         }
         let y = y.ceil();
-        self.rail(0.0, y);
+        // Beyond both ends while it moves.
+        if self.c.tail.is_some() { self.rail(-y, 2.0 * y) } else { self.rail(0.0, y) }
         self.c.h = y;
         self.body_of(Act::Step(part, n), far);
         if !now { self.c.hits.insert(0, Hit { at: [0.0, 0.0, w, y], act: Act::Group(part), hint: "", sign: None, over: [0; 4], round: 0.0, shy: false, body: false }); }
@@ -890,16 +914,18 @@ impl Pen<'_, '_> {
         // What it's called in the text is better than only whose it is.
         let own = Some(said.trim()).filter(|s| !s.is_empty() && !s.contains("://") && !(s.contains('.') && url.contains(*s)));
         let name = known.or_else(|| own.map(str::to_owned)).or_else(|| card.as_ref().filter(|_| most.is_some()).map(|c| c.name.clone())).unwrap_or_else(|| crate::cards::name_of(url));
-        let (st, side, pad, gap) = (self.style(self.w.look.t4, false, false), self.px(14.0).round(), self.px(7.0), self.px(5.0));
-        let around = pad * 2.0 + side + gap;
+        // All in whole pixels. The icon is as far from the end as from above and below, and so in the middle of the round end.
+        let h = ((size * 1.5).min(line * 0.88) * k).round();
+        let pad = (2.0 * k).round().max(2.0);
+        let (st, side, gap, end) = (self.style(self.w.look.t4, false, false), h - pad * 2.0, self.px(5.0).round(), self.px(9.0).round());
+        let around = pad + side + gap + end;
         let name = self.cut(&name, st, (most.unwrap_or(18.0) * size * k).min(room - around).max(self.px(24.0)), Cut::End);
         let name = self.w.p.line(&name, st);
-        let h = (size * 1.42).min(line * 0.82) * k;
         let ((up, tall), own) = (self.w.p.fonts.line(self.style(size, false, false)), self.w.p.fonts.line(st));
         let top = up - tall / 2.0 + h / 2.0;
         let icon = card.and_then(|c| self.w.pics.of(c.icon.as_ref()?));
-        let w = name.width + around;
-        let chip = Chip { at: [pad + side + gap, (h - own.1) / 2.0 + own.0], name, style: st, color: t.ink, back: t.soft, over: t.press, round: h / 2.0, side, icon, sign: t.dim };
+        let w = (name.width + around).ceil();
+        let chip = Chip { at: [pad + side + gap, (h - own.1) / 2.0 + own.0], name, style: st, color: t.ink, back: t.soft, over: t.press, round: h / 2.0, side, pad, icon, sign: t.dim };
         Thing { w, up: top, down: h - top, said: said.into(), what: What::Chip(Rc::new(chip)) }
     }
     /// Puts it there with what its links do.

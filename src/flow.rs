@@ -31,7 +31,7 @@ struct Sheet { of: Option<(u32, bool, bool, u32, bool)>, chunks: Vec<Rc<Chunk>>,
 /// A place in the text: which turn, which text in it, and which byte.
 type Spot = (u32, u64, usize);
 /// A part that's in sight, where, and what's to be seen of it. In pixels.
-struct Seen { turn: u32, chunk: Rc<Chunk>, x: f32, y: f32, clip: [f32; 4], shown: f32, /** How much of what's behind it. */ back: f32 }
+struct Seen { turn: u32, chunk: Rc<Chunk>, x: f32, y: f32, clip: [f32; 4], shown: f32, /** How much of what's behind it. */ back: f32, /** How far open it is, which is how light the ground of it is. */ lit: f32, /** What's written in it still has so far to go up. */ off: f32 }
 /// What the pointer has hold of.
 enum Held { Bar(f32), Pane(u64, f32), /** Text, from here on, what a press alone does, and whether that waits for another press. */ Text(Option<(u32, Act)>, bool), Press(u32, Act) }
 
@@ -80,7 +80,7 @@ pub struct Flow {
 impl Default for Flow { fn default() -> Self { Flow { turned: None, news: None, from: None, pin: None, pin_lit: false, on_link: None, halts: false, cards: None, shows: None, soon: None, paths: None, dir: PathBuf::new(), named: None, sheets: HashMap::new(), of: None, epoch: 0, scroll: Scroll::default(), stick: true, first: None, aim: None, lost: false, hold: false, fresh: false, anchor: None, goal: None, trip: None, flight: None, newest: None, found: None, most: f32::MAX, kept: vec![], up: false, last: None, speed: 0.0, folds: HashMap::new(), born: HashMap::new(), comes: COMES, rolls: HashMap::new(), panes: HashMap::new(), seen: vec![], rect: [0.0; 4], k: 1.0, sel: None, held: None, at: (0.0, 0.0), since: Instant::now(), moving: false, lit: None } } }
 
 /// The newest lines of something: how many there were, how far they still have to move up, and how fast they do.
-struct Roll { rows: usize, off: f32, speed: f32, last: Instant }
+struct Roll { past: f32, off: f32, speed: f32, last: Instant }
 /// Moves `off`, how far something still has to go, towards 0: from standing still and to standing still, whatever is added on the way.
 fn spring(off: &mut f32, speed: &mut f32, dt: f32) {
     // As fast as it can be without going too far. In small steps, as some screens show few frames.
@@ -296,9 +296,17 @@ impl Flow {
     /// How far open the steps of its part are.
     fn open(&self, key: u32, c: &Chunk) -> f32 { if c.fold.is_steps() { self.fold((key, c.part - 1, 0)) } else { 1.0 } }
     /// How far open it is within that.
-    fn within(&self, key: u32, c: &Chunk) -> f32 { match c.fold { Fold::Body(_) | Fold::Shut(_) | Fold::Note(_) => self.fold((key, c.part.wrapping_sub(1), c.fold.key())), Fold::Grows => self.age(key, c), _ => 1.0 } }
+    fn within(&self, key: u32, c: &Chunk) -> f32 { match c.fold {
+        // What there is to it takes its place at once: they're never both there.
+        Fold::Shut(j) if self.folds.get(&(key, c.part.wrapping_sub(1), Fold::Body(j).key())).is_some_and(|f| f.0.now() > 0.0) => 0.0,
+        Fold::Body(_) | Fold::Shut(_) | Fold::Note(_) => self.fold((key, c.part.wrapping_sub(1), c.fold.key())), Fold::Grows => self.age(key, c), _ => 1.0 } }
     /// How high it is then.
-    fn own(&self, key: u32, c: &Chunk) -> f32 { part(c.h, self.within(key, c), self.most) }
+    fn own(&self, key: u32, c: &Chunk) -> f32 {
+        let g = self.within(key, c);
+        match self.stood(key, c) { Some(s) if g > 0.0 && g < 1.0 => s.h + (c.h.min(self.most.max(s.h)) - s.h) * g, _ => part(c.h, g, self.most) }
+    }
+    /// What's there instead while it isn't open.
+    fn stood(&self, key: u32, c: &Chunk) -> Option<&Rc<Chunk>> { let Fold::Body(j) = c.fold else { return None }; self.sheets[&key].chunks.iter().find(|o| o.part == c.part && o.fold == Fold::Shut(j)) }
     /// Whether it's the end of it that stays where it is while it opens or closes.
     fn ends(&self, key: u32, part: u32, fold: u32) -> bool { self.folds.get(&(key, part, fold)).is_some_and(|f| f.1) }
     /// About how high it will be.
@@ -461,12 +469,26 @@ impl Flow {
                             // Its text goes from where it was written to where it's read, over all there is.
                             let own = c.puts.iter().find_map(|p| if let Put::Text { at, .. } = p { Some(*at) } else { None }).unwrap_or_default();
                             let (x, y) = (from[0] + (left + own[0] - from[0]) * e, from[1] + (dy + own[1] - from[1]) * e);
-                            self.seen.push(Seen { turn: t.key, chunk: c.clone(), x: x - own[0], y: y - own[1], clip: [f32::MIN, f32::MIN, f32::MAX, f32::MAX], shown: 1.0, back: e });
+                            self.seen.push(Seen { turn: t.key, chunk: c.clone(), x: x - own[0], y: y - own[1], clip: [f32::MIN, f32::MIN, f32::MAX, f32::MAX], shown: 1.0, back: e, lit: 1.0, off: 0.0 });
                         } else if f * g > 0.0 && dy + high + BELOW * k >= part[1] && dy <= part[3] {
-                            let own = if g < 1.0 { [part[0], part[1].max(dy), part[2], part[3].min(dy + high)] } else { part };
-                            let off = if age < 1.0 && c.fold != Fold::Grows { BELOW_IT * k * (1.0 - age) } else if g < 1.0 && c.fold != Fold::Grows && self.ends(t.key, c.part.wrapping_sub(1), c.fold.key()) { high - c.h } else { 0.0 };
+                            let own = if g < 1.0 || c.tail.is_some() { [part[0], part[1].max(dy - if c.tail.is_some() { 3.0 * k } else { 0.0 }), part[2], part[3].min(dy + high)] } else { part };
+                            let stood = if g < 1.0 { self.stood(t.key, c) } else { None };
+                            // The end of a thought was there before, and stays where it is above what's below it, as long as all of it can be in sight.
+                            let same = stood.is_some_and(|s| s.tail.is_some()) && c.h <= self.most;
+                            let off = if age < 1.0 && c.fold != Fold::Grows { BELOW_IT * k * (1.0 - age) } else if g < 1.0 && c.fold != Fold::Grows && (same || self.ends(t.key, c.part.wrapping_sub(1), c.fold.key())) { high - c.h } else { 0.0 };
+                            let rest = matches!(c.fold, Fold::Note(_)) && self.folds.get(&(t.key, c.part.wrapping_sub(1), c.fold.key())).is_some_and(|f| f.0.end() == 0.0);
+                            let clear = if stood.is_some() { 1.0 } else if c.fold == Fold::Grows { g } else if rest { 0.0 } else { g * g };
+                            let climbs = c.tail.as_ref().map_or(0.0, |t| {
+                                let o = self.rolls.entry(t.id).or_insert(Roll { past: t.past, off: 0.0, speed: 0.0, last: now });
+                                // Lines that there's no room for push the others up.
+                                o.off += (t.past - o.past).max(0.0);
+                                o.past = t.past;
+                                let dt = now.duration_since(std::mem::replace(&mut o.last, now)).as_secs_f32().clamp(0.003, 0.04);
+                                if qingqi::design::motion() && (o.off > 0.3 || o.speed.abs() > 8.0) && o.off < c.h * 2.0 { spring(&mut o.off, &mut o.speed, dt); sooner(&mut next, Duration::ZERO); } else { (o.off, o.speed) = (0.0, 0.0); }
+                                o.off.max(0.0)
+                            });
                             if let Some(k) = &self.cards { for u in &c.pages { k.ask(u); } }
-                            self.seen.push(Seen { turn: t.key, chunk: c.clone(), x: left, y: if age < 1.0 || self.moving { dy + off } else { (dy + off).round() }, clip: own, shown: f * g.max(if c.fold == Fold::Grows { 0.0 } else { g }) * age, back: 1.0 });
+                            self.seen.push(Seen { turn: t.key, chunk: c.clone(), x: left, y: if age < 1.0 || self.moving { dy + off } else { (dy + off).round() }, clip: own, shown: f * clear * age, back: 1.0, lit: f * g * age, off: climbs });
                         }
                         dy += high;
                     }
@@ -521,10 +543,10 @@ impl Flow {
         for s in &self.seen {
             let Fold::Body(j) = s.chunk.fold else { continue };
             let title = self.seen.iter().find(|o| o.turn == s.turn && o.chunk.part == s.chunk.part && o.chunk.sub == j * 3 + 1);
-            let (y0, y1) = (title.map_or(s.y - 20.0 * k, |o| o.y), if s.shown < 0.999 { (s.y + s.chunk.h).min(s.clip[3]) } else { s.y + s.chunk.h });
+            let (y0, y1) = (title.map_or(s.y - 20.0 * k, |o| o.y), if s.lit < 0.999 { (s.y + s.chunk.h).min(s.clip[3]) } else { s.y + s.chunk.h });
             v.p.clip = [old[0].max(s.clip[0]), old[1].max(title.map_or(s.clip[1], |o| o.clip[1].min(s.clip[1]))), old[2].min(s.clip[2]), old[3].min(s.clip[3])];
             let q = [(s.x - 7.0 * k).round(), y0.round(), (w + 14.0 * k).round(), (y1 - y0 - 2.0 * k).round()];
-            if q[3] > 0.0 { v.p.rect(q, v.look.r10 * k, a(v.tone.ink, 0.045 * s.shown)); }
+            if q[3] > 0.0 { v.p.rect(q, v.look.r10 * k, a(v.tone.ink, 0.045 * s.lit)); }
         }
         for s in &self.seen {
             v.p.clip = [old[0].max(s.clip[0]), old[1].max(s.clip[1]), old[2].min(s.clip[2]), old[3].min(s.clip[3])];
@@ -545,6 +567,9 @@ impl Flow {
             for (j, h) in s.chunk.hits.iter().enumerate() { if lit == Some(j) && h.over[3] > 0 && h.sign.is_some() { v.p.rect(on(h.at), h.round, h.over); } }
             // The line beside it says that all of it can be pressed.
             let wake = lit.is_some_and(|i| s.chunk.hits[i].body && matches!(s.chunk.hits[i].act, Act::Step(..)));
+            let moved;
+            let s = if s.off > 0.0 { moved = Seen { chunk: s.chunk.clone(), y: s.y + s.off, ..*s }; &moved } else { s };
+            let on = |q: [f32; 4]| s.on(q);
             for q in &s.chunk.puts { match q {
                 Put::Text { at, ord, rich, soft, .. } => {
                     let from = v.p.quads.len();
@@ -562,22 +587,6 @@ impl Flow {
                 Put::Breath { at, line, style, color } => {
                     let t = if qingqi::design::motion() { sooner(next, FRAME); (self.since.elapsed().as_secs_f32() / 1.6 * std::f32::consts::TAU).cos() * 0.5 + 0.5 } else { 1.0 };
                     v.p.text(line, *style, s.x + at[0], s.y + at[1], a(*color, color[3] as f32 / 255.0 * (0.35 + 0.65 * t)));
-                }
-                Put::Roll { at, id, rich } => {
-                    let (q, now, rows, line) = (on(*at), Instant::now(), rich.rows(), rich.line());
-                    let most = (q[3] / line).round().max(1.0) as usize;
-                    let o = self.rolls.entry(*id).or_insert(Roll { rows, off: 0.0, speed: 0.0, last: now });
-                    // Lines that the place had no room for push the others up.
-                    if rows > o.rows { o.off += (rows - o.rows.max(most).min(rows)) as f32 * line; }
-                    o.rows = rows;
-                    let dt = now.duration_since(std::mem::replace(&mut o.last, now)).as_secs_f32().clamp(0.003, 0.04);
-                    if qingqi::design::motion() && (o.off > 0.3 || o.speed.abs() > 8.0) && o.off < q[3] * 2.0 { spring(&mut o.off, &mut o.speed, dt); sooner(next, Duration::ZERO); } else { (o.off, o.speed) = (0.0, 0.0); }
-                    let c = v.p.clip;
-                    v.p.clip = [c[0].max(q[0]), c[1].max(q[1]), c[2], c[3].min(q[1] + q[3])];
-                    rich.paint(v.p, q[0], q[1] + q[3] - rich.high() + o.off, 0..0, v.tone.select);
-                    v.p.clip = c;
-                    // While they move, what goes out at the top is only softened there: no line is darker than the others.
-                    if o.off > 0.3 { let n = (6.0 * k).round() as usize; for i in 0..n { v.p.rect([q[0], q[1].round() + i as f32, q[2], 1.0], 0.0, a(v.tone.view, (1.0 - (i as f32 + 0.5) / n as f32) * (o.off / line * 3.0).min(1.0))); } }
                 }
                 Put::Fill { at, round, color } => { let q = on(*at); v.p.rect([q[0].round(), q[1].round(), q[2].round().max(1.0), q[3].round().max(1.0)], *round, a(*color, color[3] as f32 / 255.0 * s.back)); }
                 Put::Sign { at, sign, color } => { let i = v.signs.get(*sign, at[2].round() as u32); v.p.picture(&i, on(*at), *color); }
@@ -637,6 +646,11 @@ impl Flow {
                 let near = |y: f32| !matches!(h.act, Act::Place(_)) || { let r = on(h.at); y >= r[1] - 4.0 * k && y < r[1] + r[3] + 4.0 * k };
                 if h.shy && !over.is_some_and(|o| near(o.1)) { continue; }
                 if let Some((sign, at, usual, over)) = &h.sign && let Some(c) = if lit { Some(*over) } else { *usual } { let i = v.signs.get(*sign, at[2].round() as u32); v.p.picture(&i, on(*at), c); }
+            }
+            // Above the first whole line there's nothing, once those that go up are gone.
+            if let Some(t) = &s.chunk.tail {
+                let clear = (s.off / t.line).min(1.0);
+                for q in v.p.quads[quads..].iter_mut().filter(|q| q.rect[3] < 3.0 * t.line && q.rect[1] + q.rect[3] / 2.0 - s.y < t.from) { q.color[3] = (q.color[3] as f32 * clear) as u8; }
             }
             if s.shown < 1.0 { for q in &mut v.p.quads[quads..] { q.color[3] = (q.color[3] as f32 * s.shown.powf(0.8)) as u8; } }
         }
@@ -902,14 +916,18 @@ fn names(v: &mut View, on: &Option<(u32, u64, usize)>, turn: u32, ord: u64, rich
 /// The sign for a link: the icon of its site on something light, as many are dark, and its name.
 fn chip(v: &mut View, c: &Chip, q: [f32; 4], lit: bool, next: &mut Option<Duration>) {
     if q[1] >= v.p.clip[3] || q[1] + q[3] <= v.p.clip[1] { return; }
+    let q = [q[0].round(), q[1].round(), q[2], q[3].round()];
     v.p.rect(q, c.round, if lit { c.over } else { c.back });
-    let at = [(q[0] + 7.0 * v.k).round(), (q[1] + (q[3] - c.side) / 2.0).round(), c.side, c.side];
-    let n = (c.side * 0.8).round();
-    let i = c.icon.as_ref().and_then(|s| match v.pics.see(s, n, n, 0.0) { Shows::Here(i, f, _) => { if f < 1.0 { sooner(next, Duration::ZERO); } Some((i, f)) } Shows::Waits(Some(i)) => Some((i, 1.0)), _ => None });
+    let at = [q[0] + c.pad, q[1] + c.pad, c.side, c.side];
+    // There's as much on either side of it.
+    let inner = |part: f32| { let n = (c.side * part).round(); if (c.side - n) % 2.0 == 0.0 { n } else { n - 1.0 } };
+    let mid = |n: f32| [at[0] + (c.side - n) / 2.0, at[1] + (c.side - n) / 2.0, n, n];
+    let n = inner(0.72);
+    let i = c.icon.as_ref().and_then(|s| match v.pics.icon(s, n) { Shows::Here(i, f, _) => { if f < 1.0 { sooner(next, Duration::ZERO); } Some((i, f)) } Shows::Waits(Some(i)) => Some((i, 1.0)), _ => None });
     if let Some((i, f)) = i {
-        v.p.rect([at[0] - v.k, at[1] - v.k, at[2] + 2.0 * v.k, at[3] + 2.0 * v.k], c.side, [255, 255, 255, (f * 235.0) as u8]);
-        v.p.picture(&i, [(at[0] + (c.side - n) / 2.0).round(), (at[1] + (c.side - n) / 2.0).round(), n, n], [255, 255, 255, (f * 255.0) as u8]);
-    } else { let i = v.signs.get(Sign::Web, c.side as u32); v.p.picture(&i, at, c.sign); }
+        v.p.rect(at, c.side / 2.0, [255, 255, 255, (f * 235.0) as u8]);
+        v.p.picture(&i, mid(n), [255, 255, 255, (f * 255.0) as u8]);
+    } else { let n = inner(0.9); let i = v.signs.get(Sign::Web, n as u32); v.p.picture(&i, mid(n), c.sign); }
     v.p.text(&c.name, c.style, q[0] + c.at[0], q[1] + c.at[1], c.color);
 }
 fn brief(s: &str, n: usize) -> String { match s.char_indices().nth(n) { Some((i, _)) => format!("{}…", s[..i].trim_end()), None => s.into() } }
@@ -1020,6 +1038,45 @@ mod tests {
         p.calm(&t);
         let y = p.flow.seen.iter().find(|s| s.turn == t[2].key && s.chunk.part == 0).unwrap().y;
         assert!((y - TOP).abs() < 1.5 && said(&p).is_none(), "{y}");
+    }
+    #[test]
+    fn a_thought_is_never_there_twice() {
+        let end = "这一段很长，要占好几行。".repeat(9);
+        for (text, still) in [("一句。\n\n- 甲\n- **乙**\n\n两句。".to_owned(), true), (format!("{}{end}", "- 列表里的一项\n".repeat(14)), false), (format!("{}{end}", "前面的一段。\n\n".repeat(200)), false)] {
+            let mut p = Place::new();
+            p.look.n.think = 10.0;
+            qingqi::design::set_motion(true);
+            let mut t = vec![turn(0, "说")];
+            if let Part::Steps { v, open, .. } = &mut t[0].parts[0] { *open = Some(true); v.truncate(1); (v[0].kind, v[0].text, v[0].command) = (crate::talk::Kind::Think, text, String::new()); }
+            let is = |s: &Seen| matches!(s.chunk.fold, Fold::Body(_) | Fold::Shut(_));
+            // Where the last line of it is, as it's drawn.
+            let last = |s: &Seen| s.y + s.chunk.puts.iter().filter_map(|p| if let Put::Text { at, rich, .. } = p { Some(at[1] + rich.top(rich.rows() - 1)) } else { None }).fold(f32::MIN, f32::max);
+            // Until nothing moves.
+            let rest = |p: &mut Place, t: &[Turn]| for _ in 0..400 { p.draw(t); if p.flow.born.is_empty() && !p.flow.folds.values().any(|f| f.0.moving()) { break; } std::thread::sleep(Duration::from_millis(4)); };
+            p.flow.follow(false);
+            rest(&mut p, &t);
+            for wide in [true, false] {
+                let s = p.flow.seen.iter().find(|s| is(s)).unwrap();
+                let (from, below, all) = (last(s), s.clip[3].min(s.y + s.chunk.h) - last(s), s.chunk.h < p.flow.most);
+                if let Part::Steps { v, .. } = &mut t[0].parts[0] { v[0].open = wide; }
+                t[0].touch();
+                let mut n = 0;
+                while n < 400 {
+                    p.draw(&t);
+                    assert_eq!(p.flow.seen.iter().filter(|s| is(s)).count(), 1, "{wide}");
+                    let s = p.flow.seen.iter().find(|s| is(s)).unwrap();
+                    assert_eq!(s.shown, 1.0);
+                    if still { assert!((last(s) - from).abs() < 1.5, "{} {from}", last(s)); }
+                    // Whatever is below it stays as far below its end, as long as all of it can be in sight.
+                    if all && s.chunk.h < p.flow.most && !still && s.clip[3] < p.h - 120.0 { let now = s.clip[3].min(s.y + s.chunk.h) - last(s); assert!((now - below).abs() < 1.5, "{now} {below} {n} {wide} {:?} {} {} {}", s.clip, s.y, s.chunk.h, s.chunk.tail.is_some()); }
+                    n += 1;
+                    if !p.flow.folds.values().any(|f| f.0.moving()) { break; }
+                    std::thread::sleep(Duration::from_millis(4));
+                }
+                assert!(n > 2 && n < 400, "{n}");
+                rest(&mut p, &t);
+            }
+        }
     }
     #[test]
     fn what_is_closed_stays_in_sight() {
