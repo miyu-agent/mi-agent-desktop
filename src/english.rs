@@ -820,6 +820,8 @@ english! {
     "行" => "lines",
     "使用的浏览器" => "Browser to use",
     "右栏的浏览器页用它显示网页" => "Shows web pages on the browser page at the right",
+    "链接显示网页标题" => "Page titles for links",
+    "自动打开回答末尾的链接，取标题和图标，关闭时只写网站的名称" => "Opens links at the end of answers for their title and icon. When off, only the site is named",
     "允许 AI 操作" => "Let the AI use it",
     "AI 可以在浏览器页里打开网页、点击和填写，从新会话开始生效" => "It can open pages, click and fill in forms there. For new sessions",
     "搜索引擎" => "Search engine",
@@ -983,6 +985,7 @@ english! {
     "开始时" => "Start with",
     // look: the file with the settings
     "时间线里直接显示思考的全文：yes 显示，no 只显示最后几行，litemiyu 照 LiteMiyu 的 tui.timeline_expand_thought" => "Shows thoughts in full in the timeline: yes, no for only the last lines, litemiyu as in LiteMiyu's tui.timeline_expand_thought",
+    "回答末尾的链接写出网页的标题和图标：yes 打开网页去取，不带登录信息，也不访问本机和内网的地址；no 只写网站的名称" => "Title and icon for links at the end of answers: yes to fetch the page, without cookies and never from this computer or the local network, no to name only the site",
     "AI 可以操作浏览器页：yes 可以，no 不可以。从新会话开始生效" => "Whether the AI can use the browser page: yes or no. For new sessions",
     "圆角。菜单和对话框用它，卡片、输入框、按钮从它算出来" => "Corner radius of menus and dialogs. Those of cards, fields and buttons follow from it",
     "疏密，加到菜单、列表、按钮和输入框每一项的高度上" => "Density, added to the height of everything in menus, lists, buttons and fields",

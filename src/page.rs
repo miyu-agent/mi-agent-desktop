@@ -547,6 +547,9 @@ impl Pen<'_, '_> {
             let v = md::flat(&md::read(&if s.is_on() { md::mend(&said) } else { said.as_str().into() }));
             let r = self.quiet(0, |p| p.words(&v, l.t4, false, t.faint, l.t4 * 1.7, w - left - p.px(10.0)));
             let high = r.high().min(r.line() * l.n.think.floor());
+            // Once it stays as it is, it doesn't begin with nothing.
+            let first = r.rows().saturating_sub((high / r.line()).round() as usize);
+            let high = if !s.is_on() && first > 0 && r.text[r.begins(first)..].starts_with('\n') { high - r.line() } else { high };
             self.c.puts.push(Put::Roll { at: [left, -self.px(3.0), w - left, high], id: hash(&(turn, part, n)), rich: r });
             y += high + self.px(5.0);
             far = w;
@@ -801,14 +804,14 @@ impl Pen<'_, '_> {
     fn words(&mut self, w: &md::Words, size: f32, bold: bool, color: Color, line: f32, room: f32) -> Rich {
         let k = self.w.k;
         if w.marks.iter().any(|m| m.1.math || m.1.chip && self.chips) { return self.mixed(w, size, bold, color, line, room); }
-        let spans = w.marks.iter().map(|(r, m)| self.span(m, r.end, size, bold, color)).collect();
+        let spans = w.marks.iter().map(|(r, m)| self.span(m, w.is_back(m), r.end, size, bold, color)).collect();
         Rich::new(self.w.p, w.text.clone(), spans, room, rich::Set { high: line * k, pad: 5.0 * k, round: self.w.look.r6 * k })
     }
-    fn span(&self, m: &md::Mark, to: usize, size: f32, bold: bool, color: Color) -> Span {
+    fn span(&self, m: &md::Mark, back: bool, to: usize, size: f32, bold: bool, color: Color) -> Span {
         let t = self.w.tone;
         // A number that leads to a note has no line below it.
         let (small, lift) = match m.rise { 0 => (size, 0.0), 1 => (size * 0.8, size * 0.32), _ => (size * 0.8, -size * 0.16) };
-        Span { back: if m.code { t.soft } else if m.lit { a(t.warn, 0.28) } else { [0; 4] }, under: m.under || m.link > 0 && m.rise == 0, gone: m.gone, link: m.link, lift: self.px(lift).round(), ..Span::new(to, self.style(small, bold || m.bold, m.code), if m.link > 0 { t.link } else { color }) }
+        Span { back: if m.code { t.soft } else if m.lit { a(t.warn, 0.28) } else { [0; 4] }, under: m.under || m.link > 0 && m.rise == 0 && !back, gone: m.gone, link: m.link, lift: self.px(lift).round(), ..Span::new(to, self.style(small, bold || m.bold, m.code), if m.link > 0 { t.link } else { color }) }
     }
     /// The same with formulas and signs for links in it.
     fn mixed(&mut self, w: &md::Words, size: f32, bold: bool, color: Color, line: f32, room: f32) -> Rich {
@@ -856,7 +859,7 @@ impl Pen<'_, '_> {
                 spans.push(Span { thing: things.len() as u16, link: m.link, ..Span::new(text.len(), self.style(size, false, false), color) });
             } else {
                 if m.math { text += &format!("${s}$"); } else { text += s; }
-                spans.push(if m.math { Span { style: self.style(size, bold || m.bold, true), color: t.dim, back: [0; 4], ..self.span(m, text.len(), size, bold, color) } } else { self.span(m, text.len(), size, bold, color) });
+                spans.push(if m.math { Span { style: self.style(size, bold || m.bold, true), color: t.dim, back: [0; 4], ..self.span(m, w.is_back(m), text.len(), size, bold, color) } } else { self.span(m, w.is_back(m), text.len(), size, bold, color) });
             }
         }
         Rich::with(self.w.p, text, spans, things, room, rich::Set { high: line * k, pad: 5.0 * k, round: self.w.look.r6 * k })

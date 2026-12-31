@@ -64,9 +64,10 @@ pub const GROUND: &str = "menu-background-opacity";
 pub const TONGUE: &str = "ui.language";
 const VIEW: &str = zh!("显示");
 const LINE: &str = zh!("时间线");
-pub const OWN: [Own; 15] = [
+pub const OWN: [Own; 16] = [
     own(Topic::Common, "", "language", zh!("界面语言"), "", Can::One(&[("system", zh!("跟随系统")), ("zh", "中文"), ("en", "English")])),
     own(Topic::Common, "", "stop-at-start", zh!("停在回答开头"), zh!("回答超过一屏时停在开头，关闭时一直跟到最后一行"), Can::Switch),
+    own(Topic::Common, "", "link-titles", zh!("链接显示网页标题"), zh!("自动打开回答末尾的链接，取标题和图标，关闭时只写网站的名称"), Can::Switch),
     own(Topic::Common, "", "notify", zh!("完成时发通知"), zh!("回答完成或出错时，如果窗口没有焦点，就发桌面通知"), Can::Switch),
     own(Topic::Look, VIEW, "colors", zh!("明暗"), "", Can::One(&[("system", zh!("跟随系统")), ("dark", zh!("深色")), ("light", zh!("浅色"))])),
     own(Topic::Look, VIEW, "text-size", zh!("字号"), "", Can::One(&[("13", zh!("小")), ("14", zh!("默认")), ("15", zh!("大")), ("17", zh!("特大"))])),

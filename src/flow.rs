@@ -75,9 +75,9 @@ pub struct Flow {
     /** It stays with the newest. */ stick: bool, /** It begins so far from its beginning, in points, and not with its end. */ first: Option<f32>, /** It's to go to this place once that's laid out, and there was no such one. */ aim: Option<paths::Spot>, pub lost: bool, /** But not past the beginning of the answer. */ hold: bool, /** There's something new below. */ pub fresh: bool,
     /** The turn at the top, how far it's scrolled out, in pixels, and where everything was then, in points. */ anchor: Option<(u32, f32, f32)>, /** Where to go next. */ goal: Option<(u32, f32)>, /** What was just gone to within a turn: that, its part and which of it, from where to where in there, and since when. */ found: Option<(u32, (u32, u32), [f32; 2], Instant)>, trip: Option<Trip>, flight: Option<Flight>, /** The last turn when this was first looked at. What's older than that has been there all along. */ newest: Option<u32>, /** What's higher than this isn't all seen to open, in pixels. */ most: f32, /** Steps that would have been folded up while they were read: the turn and the part of it. */ pub kept: Vec<(u32, usize)>, up: bool, last: Option<Instant>, /** How fast it follows. */ speed: f32,
     /** What's open how far: the turn, the part of it, and which of that one's. Then whether its end stays where it is, and not its beginning. */ folds: HashMap<(u32, u32, u32), (Bend, bool)>, /** What has only just come, by turn, part and what of that. */ born: HashMap<(u32, u32, u32), Instant>, /** How long it takes to. */ comes: f32, rolls: HashMap<u64, Roll>, panes: HashMap<u64, Scroll>, seen: Vec<Seen>, rect: [f32; 4], k: f32,
-    sel: Option<(Spot, Spot)>, held: Option<Held>, at: (f32, f32), since: Instant, moving: bool, /** What's lit: which part, and which of what can be pressed in it. */ lit: Option<(usize, Option<usize>)>,
+    sel: Option<(Spot, Spot)>, held: Option<Held>, /** Where the button went down, until the pointer has left that. */ from: Option<(f32, f32)>, at: (f32, f32), since: Instant, moving: bool, /** What's lit: which part, and which of what can be pressed in it. */ lit: Option<(usize, Option<usize>)>,
 }
-impl Default for Flow { fn default() -> Self { Flow { pin: None, pin_lit: false, on_link: None, halts: false, cards: None, shows: None, soon: None, paths: None, dir: PathBuf::new(), named: None, sheets: HashMap::new(), of: None, epoch: 0, scroll: Scroll::default(), stick: true, first: None, aim: None, lost: false, hold: false, fresh: false, anchor: None, goal: None, trip: None, flight: None, newest: None, found: None, most: f32::MAX, kept: vec![], up: false, last: None, speed: 0.0, folds: HashMap::new(), born: HashMap::new(), comes: COMES, rolls: HashMap::new(), panes: HashMap::new(), seen: vec![], rect: [0.0; 4], k: 1.0, sel: None, held: None, at: (0.0, 0.0), since: Instant::now(), moving: false, lit: None } } }
+impl Default for Flow { fn default() -> Self { Flow { from: None, pin: None, pin_lit: false, on_link: None, halts: false, cards: None, shows: None, soon: None, paths: None, dir: PathBuf::new(), named: None, sheets: HashMap::new(), of: None, epoch: 0, scroll: Scroll::default(), stick: true, first: None, aim: None, lost: false, hold: false, fresh: false, anchor: None, goal: None, trip: None, flight: None, newest: None, found: None, most: f32::MAX, kept: vec![], up: false, last: None, speed: 0.0, folds: HashMap::new(), born: HashMap::new(), comes: COMES, rolls: HashMap::new(), panes: HashMap::new(), seen: vec![], rect: [0.0; 4], k: 1.0, sel: None, held: None, at: (0.0, 0.0), since: Instant::now(), moving: false, lit: None } } }
 
 /// The newest lines of something: how many there were, how far they still have to move up, and how fast they do.
 struct Roll { rows: usize, off: f32, speed: f32, last: Instant }
@@ -763,7 +763,7 @@ impl Flow {
         if h.is_some() { Cursor::Pointer } else { Cursor::Default }
     }
     pub fn down(&mut self, p: &mut Painter, (x, y): (f32, f32), clicks: u32, extend: bool) {
-        self.at = (x, y);
+        (self.at, self.from) = ((x, y), Some((x, y)));
         let (px, py) = (x * self.k, y * self.k);
         if self.on_bar(x, y) { let g = self.scroll.grab(y - self.rect[1]); self.held = Some(Held::Bar(g)); self.drag_bar(y, g); return; }
         let pane = self.seen.iter().find_map(|s| s.chunk.puts.iter().find_map(|q| if let Put::Pane { at, id, .. } = q { let q = s.on(*at); (px >= q[0] + q[2] && px < q[0] + q[2] + 11.0 * self.k && py >= q[1] && py < q[1] + q[3]).then_some((*id, q)) } else { None }));
@@ -798,7 +798,10 @@ impl Flow {
         match self.held {
             Some(Held::Bar(g)) => { self.drag_bar(y, g); true }
             Some(Held::Pane(id, g)) => { if let Some(o) = self.panes.get_mut(&id) { o.drag(y, g); } true }
+            // A hand isn't quite still, and the text may move below it.
+            Some(Held::Text(..)) if self.from.is_some_and(|f| (f.0 - x).abs().max((f.1 - y).abs()) < 4.0) => false,
             Some(Held::Text(..)) => {
+                self.from = None;
                 // Past the edges it goes on.
                 let r = self.rect;
                 let over = (y - r[1] - r[3] + 8.0).max(0.0) + (y - r[1] - 8.0).min(0.0);

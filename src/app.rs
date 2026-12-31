@@ -155,7 +155,7 @@ impl App {
             head: Default::default(), heeds: None, head_of: None, turns: Cell::new(false), comes: Cell::new(false), picker: None, recall: None, seeks: None, exports: None, clip: None, quits: false, opens_sets: false, git: Git::new(start.then(|| waker.clone())), hunt: hunt::Hunt::new(start.then(|| waker.clone())), words: Area::default(), begun_words: HashMap::new(), words_of: String::new(), stale: None, at_row: None, cleared: vec![], aside: None, watch: HashMap::new(), asks: 0, made: 0, listing: None, ctx: None, sets: None, ctx_key: None, raw: Raw::default(), handle: String::new(), help: Scroll::default(), saved: keep.clone(), cost: Duration::ZERO, waker, to, from, saves: start, left,
         };
         s.git.wide = s.keep.every;
-        s.motion_set(); s.measured(1.0);
+        s.motion_set(); s.pics.cards.allow(s.set.pages); s.measured(1.0);
         if start {
             if let Some(w) = wrong.first() { s.tell(tr!("设置文件{}", w)); }
             let (t, w) = (s.to.clone(), s.waker.clone());
@@ -179,6 +179,7 @@ impl App {
         if s == self.set || !self.saves { return; }
         self.web.set(s.web.clone());
         self.set = s;
+        self.pics.cards.allow(self.set.pages);
         self.lend();
         self.measured(self.k);
         self.tone = look::tone(&self.theme, self.keep.shade.unwrap_or(self.set.shade));

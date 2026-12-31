@@ -79,14 +79,14 @@ impl App {
             "unstaged" => if self.keep.takes { "all" } else { "ask" }.into(),
             GROUND => self.sets.as_ref().map_or("", |s| &s.ground).into(),
             "expand-thoughts" => self.set.own.whole.into(), "thinking-lines" => (self.set.all().think as i64).into(), "command-lines" => (self.set.all().lines as i64).into(), "output-lines" => (self.set.all().outs as i64).into(),
-            "browser" => self.set.web.program.as_str().into(), "browser-ai" => self.set.lends.into(), "search" => if self.sets.as_ref().is_some_and(|s| s.seeks) || !self.seek_own().is_empty() { "own" } else { self.set.web.search.as_str() }.into(),
+            "browser" => self.set.web.program.as_str().into(), "browser-ai" => self.set.lends.into(), "link-titles" => self.set.pages.into(), "search" => if self.sets.as_ref().is_some_and(|s| s.seeks) || !self.seek_own().is_empty() { "own" } else { self.set.web.search.as_str() }.into(),
             _ => self.set.nums.get(name).map_or(Value::Null, |n| n.to_string().into()),
         }
     }
     /// Nobody has set it to anything else.
     pub(super) fn own_usual(&self, name: &str) -> bool {
         match name {
-            "stop-at-start" => self.set.stop.is_none(), "fold-steps" => self.set.tuck.is_none(), "expand-thoughts" => self.set.whole.is_none(), "browser-ai" => self.set.lends, "browser" | "search" => look::usual(name) == self.own_now(name).as_str(), SEEK => true, "notify" => !self.set.notify, "language" => self.set.tongue.is_none(),
+            "stop-at-start" => self.set.stop.is_none(), "fold-steps" => self.set.tuck.is_none(), "expand-thoughts" => self.set.whole.is_none(), "browser-ai" => self.set.lends, "link-titles" => self.set.pages, "browser" | "search" => look::usual(name) == self.own_now(name).as_str(), SEEK => true, "notify" => !self.set.notify, "language" => self.set.tongue.is_none(),
             "colors" => self.own_now(name) == "system", GROUND => self.own_now(name) == "",
             "unstaged" => !self.keep.takes,
             _ => look::KEYS.iter().find(|k| k.name == name).is_none_or(|k| self.set.nums.get(name) == Some(k.usual)),

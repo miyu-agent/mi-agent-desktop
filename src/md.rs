@@ -31,6 +31,7 @@ impl Words {
     }
     /// Ends with what leads back to the sign for this note.
     pub fn back(&mut self, n: u32) { self.links.push(format!("{BACK}{n}")); let link = self.links.len().min(u16::MAX as usize) as u16; self.push("\u{a0}", Mark::default()); self.push("↩", Mark { link, ..Mark::default() }); }
+    pub fn is_back(&self, m: &Mark) -> bool { m.link > 0 && self.links[m.link as usize - 1].starts_with(BACK) }
     /// The links at its end are told apart from those that are read as part of a sentence.
     fn ends(mut self) -> Self {
         for (r, m) in self.marks.iter_mut().rev() {
