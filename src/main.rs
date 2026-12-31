@@ -1,6 +1,8 @@
 mod acp;
 mod app;
 mod bend;
+#[allow(dead_code)] // Until links are drawn with them.
+mod cards;
 mod changes;
 mod ctx;
 mod raw;
