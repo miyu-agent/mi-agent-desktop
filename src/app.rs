@@ -94,7 +94,7 @@ pub struct App {
     /** The folder that's worked in, and which branch that's on. */ pub head: (String, Option<Head>), /** That's being read, and whether it's to be read again after that. */ heeds: Option<bool>, /** The session it was read for last. */ head_of: Option<String>,
     /** What was typed before: the list of it, and what the arrows bring back. */ pub picker: Option<Picker>, recall: Option<Recall>, /** This turn is to be gone to once it's there. */ seeks: Option<(String, i64)>, /** This session is to be saved as a document once all of it is there. */ exports: Option<String>, /** What the clipboard is to get, and whether the window is to close. */ clip: Option<Formats>, quits: bool, /** The window for settings is to open. */ opens_sets: bool, pub help: Scroll,
     /** What's known of the repository that's worked in. */ pub git: Git, /** Looks for sessions. */ pub hunt: hunt::Hunt, /** What the next commit is to say, and what was begun for other folders. */ pub words: Area, pub begun_words: HashMap<String, crate::changes::Begun>, pub words_of: String, /** Something was done where the repository is, so it has to be looked at by then. */ stale: Option<Instant>, /** What was chosen with the keys on a page. */ pub at_row: Option<String>, /** What was in the field as it was cleared, the last first, and what was put aside. */ cleared: Vec<String>, aside: Option<Note>,
-    /** What was there as the turns began that go on, by session. */ watch: HashMap<String, (u32, turns::Start)>, /** So often something was asked for at the right: only the last one counts. And whether the list there may be another by now, with what it's being read for. */ asks: u32, made: usize, listing: Option<(String, usize)>,
+    /** What was there as the turns began that go on, by session. */ watch: HashMap<String, (u32, turns::Start)>, /** So often something was asked for at the right: only the last one counts. And whether the list there may be another by now, with what it's being read for. */ pub asks: u32, made: usize, listing: Option<(String, usize)>,
     /** What's in the context, as long as that's looked at, and what it was asked for. */ pub ctx: Option<Context>, /** The window for settings, as long as it's open. */ pub sets: Option<Box<Settings>>, ctx_key: Option<(String, u64, usize, bool)>, pub raw: Raw,
     /** What the portal knows our window by. */ handle: String,
     /** What was last saved. */ saved: Keep, /** How long drawing it took. */ cost: Duration, waker: Waker, to: mpsc::Sender<Msg>, from: mpsc::Receiver<Msg>, saves: bool, /** Where LiteMiyu goes when the window does. */ left: Left,
@@ -506,7 +506,7 @@ impl App {
                 News::Ended(id) if now(self, &id) && { self.heads(true); false } => {}
                 News::Ended(id) => if !(now(self, &id) && self.page == Page::Talk && self.focused) && !self.keep.unread.contains(&id) && !now(self, &id) { self.keep.unread.push(id); self.save(); },
                 News::Opened(id) => if now(self, &id) { self.flow = Flow::default(); if self.edit.as_ref().is_some_and(|e| e.id == id) { self.unedit(); } } else if self.desk.fresh.as_ref() == Some(&id) && self.first.is_some() { self.begin(); },
-                News::Gone(id, shown) => { if self.saves { turns::forget(&id); } if self.desk.next.as_ref() == Some(&id) { self.desk.next = None; } if shown { self.desk.now = None; self.flow = Flow::default(); self.fetch(); let (d, p) = self.at_home(); self.desk.begin(&d, &p); } self.picked.retain(|p| *p != id); self.keep.known(|k| k != id); self.save(); }
+                News::Gone(id, shown) => { self.panel.forget(&id); if self.saves { turns::forget(&id); } if self.desk.next.as_ref() == Some(&id) { self.desk.next = None; } if shown { self.desk.now = None; self.flow = Flow::default(); self.fetch(); let (d, p) = self.at_home(); self.desk.begin(&d, &p); } self.picked.retain(|p| *p != id); self.keep.known(|k| k != id); self.save(); }
                 // Whoever writes already has something else in mind.
                 News::Spoken(id, v) => if now(self, &id) && self.page == Page::Talk && self.dialog.is_none() && self.area.text().is_empty() {
                     let mut v: Vec<Said> = v.into_iter().map(|(turn, at, text)| Said { at, text, turn: Some(turn) }).collect();
@@ -1139,6 +1139,7 @@ impl App {
     fn goes_forth(&self) -> bool { self.panel.tab == Tab::File && self.panel.leaf.is_none() && !self.panel.next.is_empty() && self.has_out() }
     /// Has something got for the right. Until it's there, what was there stays.
     pub fn visit(&mut self, go: Go, step: Step) {
+        self.panel_follows();
         // A web page is best seen as one.
         if let Go::File { path, .. } = &go && self.web.is_there() && self.has_panel() && crate::webview::is_page(path) && path.is_file() { let p = path.clone(); return self.web_file(&p); }
         self.asks += 1;
@@ -1571,6 +1572,7 @@ impl App {
     fn catch_up(&mut self, p: &mut Painter, w: &mut Window) {
         let mut again = 0;
         self.arrive();
+        self.panel_follows();
         self.stay();
         // Nothing else has to come for these, so they don't wait for the queue.
         let late = (self.flow.late(), self.panel.flow.late());
@@ -2134,6 +2136,45 @@ mod tests {
         assert_eq!(place(&mut s).unwrap()[1], 486.0);
         s.base.rect[1] = 700.0;
         let q = place(&mut s).unwrap(); assert_eq!(q[1] + q[3], 694.0);
+    }
+    #[test]
+    fn each_session_has_its_own_at_the_right() {
+        let mut s = talks();
+        for id in ["b", "c", "d", "e", "f", "g", "h", "i"] { let mut n = Session::default(); (n.id, n.stage) = (id.into(), Stage::Open); s.desk.sessions.push(n); }
+        let leaf = |n: &str| Leaf { go: Go::File { path: format!("/none/{n}").into(), spot: None, of: None }, name: n.into(), about: String::new(), lines: None, file: None, holds: leaf::page("一行\n\n".repeat(200)) };
+        let to = |s: &mut App, id: &str| { s.turn_to(id); s.panel_follows(); };
+        let sees = |s: &App| (s.panel.tab, s.panel.leaf.as_ref().map(|l| l.name.clone()), s.panel.was.len(), s.panel.flow.down_to());
+        to(&mut s, "a");
+        s.panel.look(leaf("one"), Step::New(Some(Tab::File)));
+        s.panel.look(leaf("two"), Step::New(Some(Tab::File)));
+        s.panel.flow = Flow::read(70.0);
+        s.panel.open = Some("job".into());
+        // Another one begins with nothing, on the page for what's looked at.
+        to(&mut s, "b");
+        assert_eq!((sees(&s), s.panel.open.clone(), s.panel.past.is_none()), ((Tab::File, None, 0, 0.0), None, true));
+        // What was asked for in one isn't shown in another that one has gone to since.
+        let n = { s.visit(Go::File { path: "/none/late".into(), spot: None, of: None }, Step::New(None)); s.asks };
+        to(&mut s, "c");
+        assert_ne!(s.asks, n);
+        s.panel.tab = Tab::Git;
+        to(&mut s, "a");
+        assert_eq!((sees(&s), s.panel.open.as_deref()), ((Tab::File, Some("two".into()), 1, 70.0), Some("job")));
+        for id in ["b", "c", "a", "c"] { to(&mut s, id); }
+        assert_eq!(sees(&s), (Tab::Git, None, 0, 0.0));
+        // One whose page isn't kept any more has that got again.
+        for id in ["d", "e", "f", "g", "h", "i"] { to(&mut s, id); }
+        let n = s.asks;
+        to(&mut s, "a");
+        assert_eq!((sees(&s), s.asks, s.panel.next.last().map(|n| n.1)), ((Tab::File, None, 1, 70.0), n + 2, Some(70.0)));
+        s.panel.look(leaf("two"), Step::Forth);
+        assert_eq!((sees(&s), s.panel.next.len()), ((Tab::File, Some("two".into()), 1, 70.0), 0));
+        // It's gone along with the session, and nobody who comes after it has it.
+        to(&mut s, "b");
+        s.desk.sessions.retain(|s| s.id != "a");
+        s.desk.news.push(News::Gone("a".into(), false)); s.news();
+        let mut n = Session::default(); (n.id, n.stage) = ("a".into(), Stage::Open); s.desk.sessions.push(n);
+        to(&mut s, "a");
+        assert_eq!(sees(&s), (Tab::File, None, 0, 0.0));
     }
     #[test]
     fn the_window_is_held_by_its_top() {
