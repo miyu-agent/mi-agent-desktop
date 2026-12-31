@@ -359,7 +359,7 @@ impl App {
         let line = || row().w_full().px(EDGE);
         let mut e = e.child(line().h(32.0).center_y().child(ways).child(el::el().grow(1.0)).child(self.small(tr!("{} 部分{}{} token", c.bits.len(), SEP, count(c.all)), t.dim)));
         let mut left = h - 54.0 - 32.0 - 40.0;
-        if let Some((what, n)) = &c.lack { e = e.child(line().pt(8.0).h(28.0).child(self.small(if *n > 0 { tr!("当前版本的 LiteMiyu 未列出{}，约 {} token", what, count(*n)) } else { tr!("当前版本的 LiteMiyu 未列出{}", what) }, t.dim))); left -= 28.0; }
+        if let Some((what, n)) = &c.lack { e = e.child(line().pt(8.0).h(28.0).child(self.small(if *n > 0 { tr!("当前版本的 mi 未列出{}，约 {} token", what, count(*n)) } else { tr!("当前版本的 mi 未列出{}", what) }, t.dim))); left -= 28.0; }
         e = e.child(line().h(40.0).center_y().child(self.strip(c, room)));
         // Where there's no room for the list, the strip and the arrows lead from one to the next.
         let side = if w < 560.0 { 0.0 } else if w < 860.0 { 220.0 } else { 276.0 };

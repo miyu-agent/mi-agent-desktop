@@ -1,4 +1,4 @@
-//! What the window for settings knows and asks for: this program's own settings, and those of LiteMiyu as its interface tells of them. It knows nothing of windows, and is let go of with its own.
+//! What the window for settings knows and asks for: this program's own settings, and those of mi as its interface tells of them. It knows nothing of windows, and is let go of with its own.
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -14,7 +14,7 @@ use crate::words::{tr, zh};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Topic { Common, Look, Models, Prompt, Presets, Tools, Skills, /** What only this program has. */ Desk }
-/// In the order that LiteMiyu's own program for its settings has them.
+/// In the order that mi's own program for its settings has them.
 pub const TOPICS: [(Topic, Sign, &str); 8] = [(Topic::Common, Sign::Gear, zh!("通用")), (Topic::Look, Sign::Sun, zh!("外观")), (Topic::Models, Sign::Chip, zh!("供应商和模型")), (Topic::Prompt, Sign::Pen, zh!("提示词")), (Topic::Presets, Sign::Set, zh!("预设")), (Topic::Tools, Sign::Term, zh!("工具")), (Topic::Skills, Sign::Bulb, zh!("技能")), (Topic::Desk, Sign::Web, zh!("浏览器和 Git"))];
 /// What the page about models is divided into.
 pub const TABS: [&str; 3] = [zh!("供应商"), zh!("默认模型"), zh!("模型分级")];
@@ -31,12 +31,12 @@ pub enum Of { Id, Name, Url, Api, /** Where the key comes from. */ Auth, Key, En
 pub const FEW: usize = 8;
 /// Whatever can be set, or written in.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
-pub enum At { /** Of this program, by its name in the file. */ Own(&'static str), /** Of this program too, and kept with what it remembers. */ Git(&'static str), /** Of LiteMiyu, by its key. */ Lite(String), /** What that is counted in. */ Unit(String), Chat, Sight, /** The model of a tier. */ Tier(usize), Provider(String, Of), Model(String, String, Of), Prompt, /** What this preset is called. */ Preset(String), /** Whether it has this. */ Has(String, String), Skill(String), Tool(String), /** Of what's to be added. */ New(Of), /** What's looked for in all settings, and in the list on this page. */ All, Here, /** Which page that is, where there's no room for all of them, and which part of it. */ Page, Tab }
+pub enum At { /** Of this program, by its name in the file. */ Own(&'static str), /** Of this program too, and kept with what it remembers. */ Git(&'static str), /** Of mi, by its key. */ Lite(String), /** What that is counted in. */ Unit(String), Chat, Sight, /** The model of a tier. */ Tier(usize), Provider(String, Of), Model(String, String, Of), Prompt, /** What this preset is called. */ Preset(String), /** Whether it has this. */ Has(String, String), Skill(String), Tool(String), /** Of what's to be added. */ New(Of), /** What's looked for in all settings, and in the list on this page. */ All, Here, /** Which page that is, where there's no room for all of them, and which part of it. */ Page, Tab }
 impl At { /** What it's called in the window. */ pub fn key(&self) -> String { format!("at-{self:?}") } }
 
 /// What a press does.
 #[derive(Clone, PartialEq, Debug)]
-pub enum Press { /** Opens the window. */ Begin(Topic), Turn(Topic), Open(Sub), /** The same, in place of what was looked at. */ Show(Sub), /** A new preset that begins like this one. */ Copy(String), Back, /** Writes in it. */ Field(At), Save(At), /** What was written there is forgotten. */ Leave(At), Put(At, Value), /** It's as if nobody had set it. */ Usual(At), /** One of several that are beside each other. The keys do something with it, and presses don't. */ Several(At), /** One of a list. */ Pick(At), Add, /** This provider is asked, or one of its models. */ Test(String, Option<String>), Refresh(String), Remove(Gone), Sure, Unsure, /** Everything in this preset, or nothing. */ Every(String), Again(List), Vendors, /** The file with this program's settings, or LiteMiyu's. */ File(bool) }
+pub enum Press { /** Opens the window. */ Begin(Topic), Turn(Topic), Open(Sub), /** The same, in place of what was looked at. */ Show(Sub), /** A new preset that begins like this one. */ Copy(String), Back, /** Writes in it. */ Field(At), Save(At), /** What was written there is forgotten. */ Leave(At), Put(At, Value), /** It's as if nobody had set it. */ Usual(At), /** One of several that are beside each other. The keys do something with it, and presses don't. */ Several(At), /** One of a list. */ Pick(At), Add, /** This provider is asked, or one of its models. */ Test(String, Option<String>), Refresh(String), Remove(Gone), Sure, Unsure, /** Everything in this preset, or nothing. */ Every(String), Again(List), Vendors, /** The file with this program's settings, or mi's. */ File(bool) }
 /// What's to be deleted.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Gone { Provider(String), Model(String, String), Preset(String) }
@@ -46,12 +46,12 @@ pub struct Sure { pub title: String, pub about: String, pub yes: String, pub bad
 #[derive(Clone, PartialEq, Debug)]
 pub enum Then { Gone(Gone), /** Text that somebody has written is as it was at first. */ Usual(At), /** The window closes, and what hasn't been saved goes with it. */ Close }
 
-/// What's read from LiteMiyu as a whole.
+/// What's read from mi as a whole.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum List { Lite, Providers, Catalog, Presets, Tree(String), Prompt, Skills, Tools }
 /// What was asked, so that what comes of it can be shown there.
 #[derive(Clone, PartialEq, Debug)]
-pub enum Ask { List(List), Put(At), Add, Refresh(String), Test(String, Option<String>), Remove(Gone), /** How LiteMiyu asks whether a preset may go. */ May(String), Every(String) }
+pub enum Ask { List(List), Put(At), Add, Refresh(String), Test(String, Option<String>), Remove(Gone), /** How mi asks whether a preset may go. */ May(String), Every(String) }
 
 /// What one of them can be: on or off, one of these, a whole number of something, or whatever else is found where it's shown.
 pub enum Can { Switch, One(&'static [(&'static str, &'static str)]), Count(&'static str), Browser, Search }
@@ -60,7 +60,7 @@ pub struct Own { pub page: Topic, pub group: &'static str, pub name: &'static st
 const fn own(page: Topic, group: &'static str, name: &'static str, label: &'static str, help: &'static str, can: Can) -> Own { Own { page, group, name, label, help, can } }
 /// How much of the ground of menus there is, by its name in the file that's for how all of qingqi looks.
 pub const GROUND: &str = "menu-background-opacity";
-/// The one that LiteMiyu has as well. Both are set together.
+/// The one that mi has as well. Both are set together.
 pub const TONGUE: &str = "ui.language";
 const VIEW: &str = zh!("显示");
 const LINE: &str = zh!("时间线");
@@ -86,7 +86,7 @@ pub const OWN: [Own; 16] = [
 pub const GIT: [Own; 1] = [own(Topic::Desk, "Git", "unstaged", zh!("无暂存内容时提交"), zh!("没有暂存任何文件时，提交前询问，或暂存全部后提交"), Can::One(&[("ask", zh!("询问")), ("all", zh!("全部暂存"))]))];
 /// Where the address is written that's searched with, if it's none of those in the list.
 pub const SEEK: &str = "search-address";
-/// Where LiteMiyu's own are, by how their names begin, and how they're said here. An empty text is LiteMiyu's own. Those that aren't in this list are on the first page, as LiteMiyu has them.
+/// Where mi's own are, by how their names begin, and how they're said here. An empty text is mi's own. Those that aren't in this list are on the first page, as mi has them.
 pub const LITE: [(&str, Topic, &str, &str, &str); 8] = [
     ("sessions.default", Topic::Common, zh!("会话"), zh!("默认预设"), zh!("新会话使用的预设")),
     ("compaction.line", Topic::Common, zh!("会话"), zh!("压缩触发线"), zh!("上下文占用达到此比例时自动压缩，0 为不自动压缩")),
@@ -97,13 +97,13 @@ pub const LITE: [(&str, Topic, &str, &str, &str); 8] = [
     ("features.", Topic::Tools, zh!("工具"), "", ""),
     ("skills.", Topic::Skills, "", "", ""),
 ];
-/// What it means to switch one of LiteMiyu's own tools or skills, where its line only names what that does.
+/// What it means to switch one of mi's own tools or skills, where its line only names what that does.
 pub fn told(of: &Value) -> Option<&'static str> {
     match (str(&of["name"]), str(&of["source"])) { ("web", "") => Some(tr("开启后 AI 可以搜索和读取网页")), ("skill-creator", "builtin") => Some(tr("向 AI 说明如何新建和修改技能")), _ => None }
 }
-/// On which page one of LiteMiyu's is.
+/// On which page one of mi's is.
 pub fn place(key: &str) -> Topic { LITE.iter().find(|l| key.starts_with(l.0)).map_or(Topic::Common, |l| l.1) }
-/// So long is a time, as LiteMiyu writes it: how many, and of what.
+/// So long is a time, as mi writes it: how many, and of what.
 pub fn span(s: &str) -> (&str, Option<char>) { match s.chars().last() { Some(c @ ('s' | 'm' | 'h')) => (&s[..s.len() - 1], Some(c)), _ => (s, None) } }
 pub const UNITS: [(char, &str); 3] = [('s', zh!("秒")), ('m', zh!("分钟")), ('h', zh!("小时"))];
 
@@ -130,7 +130,7 @@ impl Provider {
     }
     pub fn model(&self, id: &str) -> Option<&Model> { self.models.iter().find(|m| &*m.id == id) }
 }
-/// The kinds of interface that LiteMiyu knows, as it calls them.
+/// The kinds of interface that mi knows, as it calls them.
 pub const APIS: [(&str, &str); 3] = [("openai-chat", zh!("OpenAI 兼容")), ("openai-responses", "OpenAI Responses"), ("anthropic", "Anthropic")];
 /// What stands for a model that's chosen elsewhere.
 pub const TIERS: [(&str, &str); 3] = [("@flagship", zh!("旗舰")), ("@normal", zh!("普通")), ("@lite", zh!("轻量"))];
@@ -140,17 +140,17 @@ pub struct Settings {
     pub page: Option<Topic>, /** What's looked at there, the last one on top, and how far down what's under it was. */ pub subs: Vec<(Sub, f32)>,
     /** What has the keys, by its name in the window, and where that was among the others. It's shown once a key was used. */ pub focus: String, pub nth: usize, pub ring: bool, /** It's to be brought into sight. */ pub seek: bool,
     /** What's written in. */ pub typed: Option<At>, pub edits: HashMap<At, TextEdit>, pub areas: HashMap<At, Area>, pub scroll: Scroll, /** The list beside that, if there's room for both, and which part of the page this is. */ pub side: Scroll, pub split: bool, pub tab: usize, /** Where the long list on the page begins, and how much of the page is in sight. */ pub top: f32,
-    /** What LiteMiyu can do. */ pub can: Value, pub lite: Option<Value>, pub providers: Option<Vec<Provider>>, pub chat: String, pub sight: String, /** The three tiers, if LiteMiyu tells of them. */ pub tiers: Option<[String; 3]>, /** Which of the chosen models are from what's shared with other programs, by the names LiteMiyu has for them. */ shared: Vec<String>, pub catalog: Option<Value>, pub presets: Option<Value>, pub trees: HashMap<String, Value>, /** The new preset is to be like this one. */ copies: Option<(String, Value)>, pub prompt: Option<(String, bool)>, pub skills: Option<Value>, pub tools: Option<Value>,
+    /** What mi can do. */ pub can: Value, pub lite: Option<Value>, pub providers: Option<Vec<Provider>>, pub chat: String, pub sight: String, /** The three tiers, if mi tells of them. */ pub tiers: Option<[String; 3]>, /** Which of the chosen models are from what's shared with other programs, by the names mi has for them. */ shared: Vec<String>, pub catalog: Option<Value>, pub presets: Option<Value>, pub trees: HashMap<String, Value>, /** The new preset is to be like this one. */ copies: Option<(String, Value)>, pub prompt: Option<(String, bool)>, pub skills: Option<Value>, pub tools: Option<Value>,
     /** What has to be asked, and what was. */ pub wants: Vec<(Ask, &'static str, Value)>, pub asked: HashMap<u64, (Ask, Instant)>, /** What came of it: whether that's good, and what there is to say. */ pub came: Vec<(Ask, bool, String)>,
     pub sure: Option<Sure>, /** The list of a button is open. */ pub picks: Option<At>, /** What's to be added comes with a key, a variable or nothing. */ pub auth: usize, pub api: usize, pub base: usize,
     /** An address to search with is being written, though there's none yet. */ pub seeks: bool,
-    /** Something was changed that new sessions go by, or the list of presets. */ pub fresh: bool, pub again: bool, /** What was in a field as it was sent. */ sent: HashMap<At, String>, /** What something is to be, until LiteMiyu has said what it is. */ hopes: HashMap<At, Value>, /** What a time is counted in, if that was chosen. */ units: HashMap<String, char>, /** This program's own that were written, for whoever has them, and those that are numbers. */ pub todo: Vec<(At, Value)>, pub own: HashMap<&'static str, String>, /** The window has closed, and this only waits until all is saved. */ pub shut: bool, /** What this program's file for the look of qingqi says of menus. */ pub ground: String,
+    /** Something was changed that new sessions go by, or the list of presets. */ pub fresh: bool, pub again: bool, /** What was in a field as it was sent. */ sent: HashMap<At, String>, /** What something is to be, until mi has said what it is. */ hopes: HashMap<At, Value>, /** What a time is counted in, if that was chosen. */ units: HashMap<String, char>, /** This program's own that were written, for whoever has them, and those that are numbers. */ pub todo: Vec<(At, Value)>, pub own: HashMap<&'static str, String>, /** The window has closed, and this only waits until all is saved. */ pub shut: bool, /** What this program's file for the look of qingqi says of menus. */ pub ground: String,
 }
 
 impl Settings {
     pub fn new(can: Value) -> Self { Settings { can, ..Settings::default() } }
     pub fn sub(&self) -> Option<&Sub> { self.subs.last().map(|s| &s.0) }
-    /// Whether this can be asked at all. If LiteMiyu's program for its settings is missing, it says so itself when it's asked, and finds it again by then.
+    /// Whether this can be asked at all. If mi's program for its settings is missing, it says so itself when it's asked, and finds it again by then.
     pub fn knows(&self, p: Topic) -> bool {
         let n = |k: &str| self.can[k].as_u64().unwrap_or(0);
         self.can["settingsError"].is_object() || match p { Topic::Common | Topic::Look | Topic::Desk => true, Topic::Prompt => n("settings") > 0, Topic::Models => n("models") > 1, Topic::Presets => n("presets") > 2, Topic::Skills => n("skills") > 0, Topic::Tools => n("tools") > 0 }
@@ -162,9 +162,9 @@ impl Settings {
     }
     /// The pages that there are.
     pub fn pages(&self) -> impl Iterator<Item = &'static (Topic, Sign, &'static str)> { TOPICS.iter().filter(|p| !self.is_lone(p.0)) }
-    /// All of LiteMiyu's own that it tells of.
+    /// All of mi's own that it tells of.
     pub fn items(&self) -> impl Iterator<Item = &Value> { self.lite.iter().flat_map(|l| l["items"].as_array().into_iter().flatten()).filter(|i| !str(&i["key"]).starts_with("tui.")) }
-    /// The parts of the page about models. LiteMiyu may not tell of its tiers.
+    /// The parts of the page about models. mi may not tell of its tiers.
     pub fn tabs(&self) -> usize { if self.tiers.is_some() { 3 } else { 2 } }
 
     // ---------- What's asked ----------
@@ -172,7 +172,7 @@ impl Settings {
     fn want(&mut self, a: Ask, method: &'static str, v: Value) { self.came.retain(|c| c.0 != a); self.wants.push((a, method, v)); }
     pub fn waits(&self, a: &Ask) -> Option<Instant> { self.asked.values().find(|q| q.0 == *a).map(|q| q.1) }
     pub fn came(&self, a: &Ask) -> Option<(bool, &str)> { self.came.iter().find(|c| c.0 == *a).map(|c| (c.1, c.2.as_str())) }
-    /// Reads this from LiteMiyu, if it isn't there yet or is to be read again.
+    /// Reads this from mi, if it isn't there yet or is to be read again.
     pub fn read(&mut self, l: List, again: bool) {
         let a = Ask::List(l.clone());
         let there = match &l { List::Lite => self.lite.is_some(), List::Providers => self.providers.is_some(), List::Catalog => self.catalog.is_some(), List::Presets => self.presets.is_some(), List::Tree(p) => self.trees.contains_key(p), List::Prompt => self.prompt.is_some(), List::Skills => self.skills.is_some(), List::Tools => self.tools.is_some() };
@@ -200,10 +200,10 @@ impl Settings {
     pub fn preset_ids(&self) -> Vec<String> { self.presets.as_ref().and_then(|p| p["presets"].as_array()).into_iter().flatten().map(|p| said(&p["id"])).collect() }
     /// Reads what the other pages have, once nothing else is waited for. The providers are last: with many models that takes a while.
     pub fn read_rest(&mut self) { if self.wants.is_empty() && self.asked.is_empty() { for p in [Topic::Common, Topic::Prompt, Topic::Presets, Topic::Models] { self.read_page(p, false); if !self.wants.is_empty() { return; } } } }
-    /// Has LiteMiyu set this. It's shown as if that were done, and as it was again if LiteMiyu says no.
+    /// Has mi set this. It's shown as if that were done, and as it was again if mi says no.
     pub fn put(&mut self, at: At, v: Value) {
         if let At::Unit(k) = &at { return self.count_in(k.clone(), said(&v)); }
-        // LiteMiyu has some that are on or off in words.
+        // mi has some that are on or off in words.
         let v = if let At::Lite(k) = &at && v.is_boolean() && self.item(k).is_some_and(|i| i["default"].is_string()) { v.to_string().into() } else { v };
         // A key isn't kept.
         if !matches!(at, At::Provider(_, Of::Key)) { self.hopes.insert(at.clone(), v.clone()); }
@@ -235,9 +235,9 @@ impl Settings {
     }
     /// What a time is counted in.
     pub fn unit(&self, k: &str) -> char { self.units.get(k).copied().or_else(|| span(&said(self.value(k)?)).1).or_else(|| span(str(&self.item(k)?["default"])).1).unwrap_or('m') }
-    /// What it's to be, if LiteMiyu hasn't said yet that it is.
+    /// What it's to be, if mi hasn't said yet that it is.
     pub fn hope(&self, at: &At) -> Option<&Value> { self.hopes.get(at) }
-    /// What one of LiteMiyu's is, or is to be.
+    /// What one of mi's is, or is to be.
     pub fn value(&self, k: &str) -> Option<&Value> { let i = self.item(k)?; Some(match self.hope(&At::Lite(k.into())) { Some(Value::Null) => &i["default"], Some(v) => v, None => &i["value"] }) }
     fn new_one(&self, o: Of) -> String { self.edits.get(&At::New(o)).map_or(String::new(), |e| e.text.trim().to_owned()) }
     /// Adds what's written on the page for that. Something that's missing is said there.
@@ -250,7 +250,7 @@ impl Settings {
                 let mut o = serde_json::Map::new();
                 let auth = if of.is_some() { [Of::Key, Of::Env][self.auth.min(1)] } else { [Of::Key, Of::Env, Of::Auth][self.auth.min(2)] };
                 if auth != Of::Auth {
-                    // It's taken as it is: what's wrong with it, if anything, is for LiteMiyu to say.
+                    // It's taken as it is: what's wrong with it, if anything, is for mi to say.
                     let t = self.new_one(auth);
                     if t.is_empty() { return need(self, auth, if auth == Of::Key { tr("请填写密钥") } else { tr("请填写变量名") }); }
                     o.insert(if auth == Of::Key { "key" } else { "keyEnv" }.into(), t.into());
@@ -291,7 +291,7 @@ impl Settings {
     }
     pub fn refresh(&mut self, id: String) { self.came.retain(|c| !matches!(c.0, Ask::Test(..))); let v = json!({"id": id}); self.want(Ask::Refresh(id), "_litemiyu/providers/refresh", v); }
     pub fn every(&mut self, p: String) { let v = json!({"preset": p}); self.want(Ask::Every(p), "_litemiyu/presets/all", v); }
-    /// Asks first. For a preset LiteMiyu itself has the words.
+    /// Asks first. For a preset mi itself has the words.
     pub fn may(&mut self, g: Gone) {
         let (title, about) = match &g {
             Gone::Provider(id) => (tr!("删除供应商 {}？", self.provider(id).map_or(id, |p| &p.name)), tr("密钥将保留在 secrets.toml 中。").into()),
@@ -308,7 +308,7 @@ impl Settings {
     // ---------- What comes of it ----------
 
     pub fn provider(&self, id: &str) -> Option<&Provider> { self.providers.as_ref()?.iter().find(|p| p.id == id) }
-    /// One of LiteMiyu's own.
+    /// One of mi's own.
     pub fn item(&self, key: &str) -> Option<&Value> { self.lite.as_ref()?["items"].as_array()?.iter().find(|i| i["key"] == key) }
     fn set_item(&mut self, v: Value) { if let Some(i) = self.lite.as_mut().and_then(|l| l["items"].as_array_mut()).and_then(|l| l.iter_mut().find(|i| i["key"] == v["key"])) { *i = v; } }
     fn set_provider(&mut self, v: &Value) -> String {
@@ -452,8 +452,8 @@ impl Settings {
         self.came.retain(|c| c.0 != a);
         self.came.push((a, false, e.text));
     }
-    /// LiteMiyu isn't there to be asked.
-    pub fn unasked(&mut self, a: Ask) { self.failed(a, Fault { code: 0, text: tr("LiteMiyu 未运行").into(), data: Value::Null }); }
+    /// mi isn't there to be asked.
+    pub fn unasked(&mut self, a: Ask) { self.failed(a, Fault { code: 0, text: tr("mi 未运行").into(), data: Value::Null }); }
 
     // ---------- Where one is, and what's written there ----------
 
@@ -514,11 +514,11 @@ impl Settings {
     }
     /// Something was written and not saved, nor is on its way.
     pub fn is_unsaved(&self) -> bool { self.areas.keys().chain(self.edits.keys()).any(|a| self.hope(a).is_none() && self.differs(a)) || self.edits.iter().any(|(a, e)| matches!(a, At::New(_)) && !e.text.trim().is_empty()) }
-    /// What's written in a field, as LiteMiyu is to have it.
+    /// What's written in a field, as mi is to have it.
     pub fn written(&self, at: &At) -> Option<Value> {
         let t = match self.areas.get(at) { Some(a) => a.text().to_owned(), None => self.edits.get(at)?.text.trim().to_owned() };
         let number = match at { At::Lite(k) => self.item(k).is_some_and(|i| i["kind"] == "int"), At::Model(_, _, Of::Heat) => true, _ => false };
-        // Without anything in it, it's as if nobody had set it. A preset has to be called something, and LiteMiyu says so.
+        // Without anything in it, it's as if nobody had set it. A preset has to be called something, and mi says so.
         if t.trim().is_empty() && !matches!(at, At::Preset(_)) { return Some(Value::Null); }
         if let At::Lite(k) = at && self.item(k).is_some_and(|i| i["kind"] == "duration") && t.bytes().all(|b| b.is_ascii_digit()) { return Some(format!("{t}{}", self.unit(k)).into()); }
         Some(match t.parse::<i64>().map(Value::from).or_else(|_| t.parse::<f64>().map(Value::from)) { Ok(n) if number && !n.is_null() => n, _ => t.into() })
@@ -556,7 +556,7 @@ impl Settings {
     pub fn part(&mut self, n: usize) { if self.tab != n { self.forget_new(); self.subs.clear(); self.arrive(0.0); self.tab = n; } }
     /// Something is still being saved.
     pub fn is_saving(&self) -> bool { self.asked.values().any(|q| matches!(q.0, Ask::Put(_))) }
-    /// The models one can choose for this: what they're called for LiteMiyu, their name, and whose they are.
+    /// The models one can choose for this: what they're called for mi, their name, and whose they are.
     pub fn choices(&self, at: &At) -> Vec<(String, String, String)> {
         let fits = |m: &Model| m.usable && (*at != At::Sight || m.images);
         // A tier stands for its model, and can be chosen once it has one.
@@ -577,7 +577,7 @@ pub fn has(find: &str, v: &[&str]) -> bool { let all = v.join("\n").to_lowercase
 mod tests {
     use super::*;
     fn relay(models: &[&str]) -> Value { json!({"id": "relay", "name": "中转站", "driver": "openai-chat", "baseUrl": "http://x/v1", "key": "secret", "usable": true, "reason": null, "models": models.iter().map(|m| json!({"id": m, "name": m, "selectable": true, "images": *m != "blind", "efforts": ["off", "low"], "custom": false, "inputs": {"value": ["text", "image"], "own": null, "inherited": ["text", "image"], "sourceLabel": "默认"}, "window": {"value": 128000, "own": 128000, "inherited": null, "sourceLabel": "默认"}, "temperature": {"value": null, "own": null, "inherited": null, "supported": false}})).collect::<Vec<_>>()}) }
-    /// As if LiteMiyu had answered all that's asked, one after the other.
+    /// As if mi had answered all that's asked, one after the other.
     fn answer(s: &mut Settings, f: impl Fn(&str, &Value) -> Result<Value, Fault>) { let mut n = 0; while !s.wants.is_empty() { for (a, m, v) in std::mem::take(&mut s.wants) { n += 1; s.asked.insert(n, (a, Instant::now())); assert!(s.take(n, f(m, &v))); } } }
     fn all() -> Settings { Settings::new(json!({"settings": 1, "models": 2, "presets": 3, "skills": 1})) }
     fn fault(field: &str, text: &str) -> Fault { Fault { code: -32602, text: text.into(), data: json!({"field": field}) } }
@@ -684,7 +684,7 @@ mod tests {
         assert!(s.is_lone(Topic::Skills) && s.is_lone(Topic::Tools) && !s.is_lone(Topic::Look) && s.pages().count() == TOPICS.len() - 2);
         s.skills = of(LONE + 1);
         assert!(!s.is_lone(Topic::Skills));
-        // One of LiteMiyu's own is where it belongs.
+        // One of mi's own is where it belongs.
         s.skills = of(LONE);
         s.lite = Some(json!({"items": [{"key": "skills.agents_dir"}, {"key": "tool.block_dangerous"}, {"key": "new.one"}]}));
         assert!(!s.is_lone(Topic::Skills) && s.is_lone(Topic::Tools));

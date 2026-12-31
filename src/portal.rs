@@ -55,7 +55,7 @@ fn took(s: &mut Asked, m: Msg) -> Took {
 }
 fn ask(bus: &mut Bus<Asked>, what: Pick, title: &str, parent: &str, name: &str) -> Result<Vec<String>, String> {
     // It's listened for before anything is asked, so that no answer is too quick.
-    let token = "litemiyu_desktop";
+    let token = "mi_agent_desktop";
     let at = format!("/org/freedesktop/portal/desktop/request/{}/{token}", bus.name().trim_start_matches(':').replace('.', "_"));
     let _answer = bus.hear(&format!("type='signal',interface='org.freedesktop.portal.Request',member='Response',path='{at}'")).ok_or("D-Bus")?;
     let _gone = bus.watch("org.freedesktop.portal.Desktop");

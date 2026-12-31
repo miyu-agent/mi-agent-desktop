@@ -49,7 +49,7 @@ pub fn several(v: &[String], k: &Keep) -> Vec<Row> { vec![entry(if v.iter().all(
 const MANY: usize = 12;
 /// What's compared when something is looked for: `opus 5.5` is `claude-opus-5-5` too.
 pub fn bare(s: &str) -> String { s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect() }
-/// Those that stand for whichever model was chosen for them. LiteMiyu lists them first.
+/// Those that stand for whichever model was chosen for them. mi lists them first.
 fn is_tier(value: &str) -> bool { value.starts_with('@') }
 pub fn models(m: &Choice, find: &str) -> Vec<Row> {
     let mut v = vec![];
@@ -123,7 +123,7 @@ pub fn timer(id: &str, t: &Timer) -> Vec<Row> {
     v.extend([Row::Line, entry(if t.once { tr("停止定时触发") } else { tr("停止循环") }, Sign::Close, Cmd::StopTimer(id.into()))]);
     v
 }
-/// What's typed after a `/`, as in LiteMiyu's terminal, in its order and its words: other names for it, whether there has to be a session, and whether LiteMiyu itself does it.
+/// What's typed after a `/`, as in mi's terminal, in its order and its words: other names for it, whether there has to be a session, and whether mi itself does it.
 pub struct Own { pub name: &'static str, pub also: &'static [&'static str], pub about: &'static str, pub inside: bool, pub theirs: bool }
 /// Those that take something after their name. With any other that's a message like all others: `/help 是做什么的`.
 pub const TAKES: [&str; 9] = ["new", "sessions", "rename", "compact", "context", "loop", "model", "effort", "preset"];
@@ -137,7 +137,7 @@ pub const OWN: [Own; 22] = [
     inside("status", &[], zh!("查看会话状态")), inside("copy", &[], zh!("复制最近的回答")), inside("export", &[], zh!("导出当前会话")), here("help", &[], zh!("查看按键和命令")), here("exit", &["quit"], zh!("退出")),
 ];
 pub fn known(name: &str) -> Option<&'static Own> { OWN.iter().find(|c| c.name == name || c.also.contains(&name)) }
-/// Those that begin like this. `theirs` is what LiteMiyu says it can do.
+/// Those that begin like this. `theirs` is what mi says it can do.
 pub fn slash(theirs: &[(String, String)], begun: &str, home: bool) -> Vec<Row> {
     let begun = begun.trim_start_matches('/');
     let one = |c: &str, about: &str, cmd: Cmd| Row::Do(Entry { label: format!("/{c}"), sign: None, key: about.into(), tick: None, bad: false, off: false, cmd });

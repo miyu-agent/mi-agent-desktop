@@ -1,12 +1,15 @@
 # Maintainer: shorin
-pkgname=litemiyu-desktop
+pkgname=mi-agent-desktop
 pkgver=0.4.0.r23.g861c62c
 pkgrel=1
-pkgdesc='A window for LiteMiyu: conversations, steps and models'
+pkgdesc='A window for mi: conversations, steps and models'
 arch=('x86_64')
 license=('custom')
 depends=('glibc' 'libgcc' 'wayland' 'fontconfig' 'freetype2' 'harfbuzz' 'libxkbcommon' 'hicolor-icon-theme')
-optdepends=('litemiyu: what does the work; one that is in ~/.local/bin will do as well'
+provides=("litemiyu-desktop=$pkgver")
+conflicts=('litemiyu-desktop')
+replaces=('litemiyu-desktop')
+optdepends=('mi-agent: what does the work; one that is in ~/.local/bin will do as well'
             'vulkan-driver: draw with the GPU'
             'google-chrome: pages beside the conversation, and for the AI'
             'chromium: the same'
@@ -73,18 +76,20 @@ check() {
 
 package() {
   cd "$pkgname"
-  install -Dm755 "target/$CARCH-unknown-linux-gnu/release/litemiyu-desktop" -t "$pkgdir/usr/bin"
-  install -Dm755 "figures/target/$CARCH-unknown-linux-gnu/release/litemiyu-desktop-figures" "$pkgdir/usr/lib/$pkgname/figures"
-  install -Dm755 "web/target/$CARCH-unknown-linux-gnu/release/litemiyu-desktop-web" "$pkgdir/usr/lib/$pkgname/web"
-  install -Dm644 data/litemiyu-desktop.desktop -t "$pkgdir/usr/share/applications"
+  install -Dm755 "target/$CARCH-unknown-linux-gnu/release/mi-agent-desktop" -t "$pkgdir/usr/bin"
+  # What it was called before.
+  ln -s mi-agent-desktop "$pkgdir/usr/bin/litemiyu-desktop"
+  install -Dm755 "figures/target/$CARCH-unknown-linux-gnu/release/mi-agent-desktop-figures" "$pkgdir/usr/lib/$pkgname/figures"
+  install -Dm755 "web/target/$CARCH-unknown-linux-gnu/release/mi-agent-desktop-web" "$pkgdir/usr/lib/$pkgname/web"
+  install -Dm644 data/mi-agent-desktop.desktop -t "$pkgdir/usr/share/applications"
   install -Dm644 data/settings.conf -t "$pkgdir/usr/share/doc/$pkgname"
-  install -Dm644 data/litemiyu-desktop.svg -t "$pkgdir/usr/share/icons/hicolor/scalable/apps"
+  install -Dm644 data/mi-agent-desktop.svg -t "$pkgdir/usr/share/icons/hicolor/scalable/apps"
   local size
   for size in 16 24 32 48; do
-    install -Dm644 data/icons/$size.png "$pkgdir/usr/share/icons/hicolor/${size}x$size/apps/litemiyu-desktop.png"
+    install -Dm644 data/icons/$size.png "$pkgdir/usr/share/icons/hicolor/${size}x$size/apps/mi-agent-desktop.png"
   done
   for size in 64 128 256; do
     install -d "$pkgdir/usr/share/icons/hicolor/${size}x$size/apps"
-    rsvg-convert -w $size -h $size data/litemiyu-desktop.svg -o "$pkgdir/usr/share/icons/hicolor/${size}x$size/apps/litemiyu-desktop.png"
+    rsvg-convert -w $size -h $size data/mi-agent-desktop.svg -o "$pkgdir/usr/share/icons/hicolor/${size}x$size/apps/mi-agent-desktop.png"
   done
 }

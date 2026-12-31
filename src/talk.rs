@@ -1,4 +1,4 @@
-//! A conversation: its turns, what they're made of, and how what LiteMiyu says about it changes them. The same for what's happening now and for what's loaded again.
+//! A conversation: its turns, what they're made of, and how what mi says about it changes them. The same for what's happening now and for what's loaded again.
 
 use std::time::Instant;
 
@@ -34,7 +34,7 @@ pub struct Fail { pub class: String, pub title: String, pub about: String }
 pub struct End { pub cut: bool, pub line: String, /** Tokens that went in, how many of those were known already, and what came out. */ pub took: Option<[u64; 3]> }
 
 #[derive(Clone, Debug)]
-pub struct Turn { /** Ours, which never changes. */ pub key: u32, /** LiteMiyu's, once it's known. */ pub id: Option<i64>, pub from: From, pub parts: Vec<Part>, pub end: Option<End>, pub fail: Option<Fail>, /** What came in from elsewhere and is shown whole: the part it is, and which of that. */ wide: Vec<(u32, u32)>, /** The files that were written in it, once somebody has looked. */ pub made: Option<crate::turns::Made>, /** Changes with everything in it. */ pub age: u32 }
+pub struct Turn { /** Ours, which never changes. */ pub key: u32, /** mi's, once it's known. */ pub id: Option<i64>, pub from: From, pub parts: Vec<Part>, pub end: Option<End>, pub fail: Option<Fail>, /** What came in from elsewhere and is shown whole: the part it is, and which of that. */ wide: Vec<(u32, u32)>, /** The files that were written in it, once somebody has looked. */ pub made: Option<crate::turns::Made>, /** Changes with everything in it. */ pub age: u32 }
 
 /// A conversation as a document: what was said, and a line for everything that was done.
 pub fn paper(title: &str, turns: &[Turn]) -> String {
@@ -119,7 +119,7 @@ impl Turn {
 }
 impl Step {
     fn end(&mut self, to: State) { if let Some(t) = self.since.take() && self.took.is_none() { self.took = Some(t.elapsed().as_secs_f32()); } self.state = to; }
-    /// What it's called. LiteMiyu writes that itself, but for two kinds.
+    /// What it's called. mi writes that itself, but for two kinds.
     pub fn name(&self) -> &str { if self.kind == Kind::Wait || self.kind == Kind::Command && !self.told { known(&self.title) } else { &self.title } }
     pub fn is_on(&self) -> bool { matches!(self.state, State::Prepares | State::Runs) }
     /// It's done, and the model waits for that.
@@ -136,12 +136,12 @@ fn named(s: &mut Step, u: &Value) {
     s.told = !about.is_empty();
     (s.title, s.about) = if !about.is_empty() { (about.into(), String::new()) } else if !s.command.is_empty() { (zh!("执行命令").into(), String::new()) }
         else if s.kind == Kind::View && u["status"] != "pending" { let (a, b) = title.split_once(' ').unwrap_or((title, "")); (a.into(), b.into()) } else { (title.into(), String::new()) };
-    // LiteMiyu only gives the tool's own name for this one, and calls it so in the terminal.
+    // mi only gives the tool's own name for this one, and calls it so in the terminal.
     if s.kind == Kind::Wait { (s.title, s.about) = (if u["status"] == "pending" { zh!("准备定时触发") } else { zh!("定时触发") }.into(), clean(str(&raw["reason"])).trim().into()); }
     if s.title.is_empty() { s.title = str(&u["name"]).into(); }
     s.pics = Some(str(&raw["path"])).filter(|p| s.kind == Kind::View && crate::pics::is_called_so(p)).map(|p| vec![p.to_owned()]).unwrap_or_default();
 }
-/// LiteMiyu keeps the pictures that other tools make, and says where in what the model gets to read.
+/// mi keeps the pictures that other tools make, and says where in what the model gets to read.
 fn saved(text: &str) -> Vec<String> { text.lines().filter_map(|l| { let (a, b) = l.strip_prefix("[image/")?.strip_suffix(". Use view to see it]")?.split_once(" bytes, saved to ")?; (a.contains(", ") && b.starts_with('/')).then(|| b.to_owned()) }).take(12).collect() }
 fn kind(u: &Value) -> Kind {
     match str(&u["name"]) { "schedule_wakeup" => Kind::Wait, "agent" => Kind::Agent, "view" => Kind::View, _ => match str(&u["kind"]) { "execute" => Kind::Command, "read" if u["name"].is_null() => Kind::View, "think" => Kind::Think, _ => Kind::Other } }
@@ -150,13 +150,13 @@ fn kind(u: &Value) -> Kind {
 pub fn clean(s: &str) -> String { s.chars().filter(|c| matches!(c, '\n' | '\t') || !c.is_control() && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')).collect() }
 /// The words in a list of contents.
 fn words(v: &Value) -> String { v.as_array().into_iter().flatten().filter_map(|c| c["content"]["text"].as_str()).collect::<Vec<_>>().join("\n") }
-/// The line below a turn, just as LiteMiyu says it: when, with which model, for how long, what it took and how fast it was.
+/// The line below a turn, just as mi says it: when, with which model, for how long, what it took and how fast it was.
 fn end(t: &Value) -> End { End { cut: false, line: t["parts"].as_array().into_iter().flatten().map(str).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(SEP), took: Some(["input", "cacheRead", "output"].map(|k| t[k].as_u64().unwrap_or(0))).filter(|v| v[0] + v[2] > 0) } }
 /// Milliseconds since 1970.
 pub fn now() -> f64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64() * 1e3) }
 /// The lines about what started a turn.
 pub fn causes(v: &Value) -> Vec<String> { v.as_array().into_iter().flatten().map(|c| { let (l, t) = (str(&c["line"]), str(&c["title"]).trim()); if l.is_empty() { t.to_owned() } else if c["kind"] == "timer" && !t.is_empty() && !l.contains(t) { format!("{l}\n{t}") } else { l.to_owned() } }).filter(|s| !s.is_empty()).collect() }
-/// What went wrong, in short, and the rest of what's known. LiteMiyu has a colon between them.
+/// What went wrong, in short, and the rest of what's known. mi has a colon between them.
 pub fn fail(text: &str, class: &str) -> Fail { let (a, b) = text.split_once('：').or_else(|| text.split_once(": ").filter(|_| words::now() == words::Tongue::En)).unwrap_or((text, "")); Fail { class: class.into(), title: a.trim().into(), about: b.trim().into() } }
 
 /// Takes in one update. `live` when it's happening now, and not told again. True if anything that's to be seen of the turns has changed.

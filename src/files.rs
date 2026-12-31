@@ -9,7 +9,7 @@ use crate::pics;
 use crate::talk::{File, PICTURE};
 use crate::words::tr;
 
-/// How large a picture may be, which LiteMiyu says.
+/// How large a picture may be, which mi says.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Limit { pub bytes: usize, pub side: u32 }
 impl Default for Limit { fn default() -> Self { Limit { bytes: 5 << 20, side: 2000 } } }

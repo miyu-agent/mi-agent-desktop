@@ -107,10 +107,10 @@ struct News { got: Vec<Got>, net: Vec<(String, Option<PathBuf>)> }
 pub struct Pics { /** What's known of the pages that answers lead to. */ pub cards: crate::cards::Cards, cards_at: Cell<u64>, /** Files that are named in texts. */ pub paths: Rc<crate::paths::Paths>, kept: RefCell<HashMap<Key, Kept>>, asked: RefCell<HashMap<u32, (Key, f32)>>, shots: RefCell<HashMap<PathBuf, (u64, Option<Rc<Shot>>)>>, nets: RefCell<HashMap<String, Net>>, frame: Cell<u64>, next: Cell<u32>, helper: RefCell<Option<Pictures>>, news: Arc<Mutex<News>>, waker: Option<Waker> }
 
 /// Where what's fetched or pasted is, until it's no longer needed.
-pub fn folder() -> PathBuf { qingqi::cache_dir().join("litemiyu-desktop/pictures") }
+pub fn folder() -> PathBuf { crate::own::cache().join("pictures") }
 /// It's somewhere that means nothing to the user.
-/// Its folder may be reached by both names, and what was written down before has the old one.
-pub fn is_ours(p: &Path) -> bool { p.starts_with(folder()) || p.starts_with(crate::agent::home()) || [".mi-agent", ".litemiyu"].iter().any(|d| p.starts_with(qingqi::home().join(d))) }
+/// Each folder may be reached by two names, and what was written down before has the old one.
+pub fn is_ours(p: &Path) -> bool { crate::own::by_both(&crate::own::cache()).iter().any(|d| p.starts_with(d.join("pictures"))) || p.starts_with(crate::agent::home()) || [".mi-agent", ".litemiyu"].iter().any(|d| p.starts_with(qingqi::home().join(d))) }
 /// A picture as a PNG, whatever it is. What's drawn is made as large as it's sharp on a screen, and one with nothing behind it gets `ground`.
 /// A process of its own makes it, as the libraries for that need much and aren't to be trusted.
 pub fn png(p: &Path, ground: Option<[u8; 4]>) -> Option<Vec<u8>> {
@@ -196,7 +196,7 @@ fn fetch(url: &str) -> Option<PathBuf> {
 }
 
 impl Pics {
-    pub fn new(waker: Option<Waker>) -> Self { Pics { cards: crate::cards::Cards::new(qingqi::cache_dir().join("litemiyu-desktop/cards"), waker.clone()), cards_at: Cell::new(0), kept: Default::default(), asked: Default::default(), shots: Default::default(), nets: Default::default(), frame: Cell::new(1), next: Cell::new(FIRST), helper: RefCell::new(None), news: Default::default(), paths: Rc::new(crate::paths::Paths::new(waker.clone())), waker } }
+    pub fn new(waker: Option<Waker>) -> Self { Pics { cards: crate::cards::Cards::new(crate::own::cache().join("cards"), waker.clone()), cards_at: Cell::new(0), kept: Default::default(), asked: Default::default(), shots: Default::default(), nets: Default::default(), frame: Cell::new(1), next: Cell::new(FIRST), helper: RefCell::new(None), news: Default::default(), paths: Rc::new(crate::paths::Paths::new(waker.clone())), waker } }
     /// The picture in a file, if it's one.
     pub fn of(&self, p: &Path) -> Option<Rc<Shot>> {
         let id = stamp(p);

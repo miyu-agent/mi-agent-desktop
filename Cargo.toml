@@ -1,8 +1,8 @@
 [package]
-name = "litemiyu-desktop"
+name = "mi-agent-desktop"
 version = "0.4.0"
 edition = "2024"
-description = "A window for LiteMiyu"
+description = "A window for mi"
 
 [dependencies]
 libc = "0.2"

@@ -1,8 +1,8 @@
 [package]
-name = "litemiyu-desktop-figures"
+name = "mi-agent-desktop-figures"
 version = "0.1.0"
 edition = "2024"
-description = "Draws formulas and diagrams for the LiteMiyu window"
+description = "Draws formulas and diagrams for the mi window"
 
 [dependencies]
 libc = "0.2"

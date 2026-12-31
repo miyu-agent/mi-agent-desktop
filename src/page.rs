@@ -1373,7 +1373,7 @@ impl Pen<'_, '_> {
 /// Where what's said of a step begins, beside the signs.
 const LEFT: f32 = 24.0;
 fn row(l: &Look) -> f32 { (l.t4 * 1.5 + 12.0).max(28.0) }
-/// Who something is from, and what it says: LiteMiyu writes `会话 a1b2c3d4 发来：…`. Without that all of it is both.
+/// Who something is from, and what it says: mi writes `会话 a1b2c3d4 发来：…`. Without that all of it is both.
 fn split(s: &str) -> (&str, &str) {
     let s = s.trim();
     let of = |c: &str| s.find(c).filter(|i| s[..*i].chars().count() <= 60 && !s[..*i].contains('\n')).map(|i| (s[..i].trim(), s[i + c.len()..].trim()));

@@ -1,5 +1,5 @@
 //! What's in the context of a session: its parts in the order they're sent, about how much each of them takes, and the texts in it.
-//! LiteMiyu tells the whole request if it can. If it can't, the session's log is read, which has all but what LiteMiyu itself says, and that's said to be missing.
+//! mi tells the whole request if it can. If it can't, the session's log is read, which has all but what mi itself says, and that's said to be missing.
 
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read};
@@ -85,7 +85,7 @@ impl Bit {
     pub fn group(&self) -> u8 { match self.sort { Sort::Prompt => 1, Sort::Tools => 2, _ => 3 } }
 }
 
-/// What LiteMiyu puts around things that it tells the model, and what each of them is.
+/// What mi puts around things that it tells the model, and what each of them is.
 const TAGS: &[(&str, &str)] = &[("user", zh!("个人资料")), ("command-ended", zh!("后台命令结束")), ("scheduled-task", zh!("定时触发")), ("loop-wakeup", zh!("定时触发")), ("turn-ended", zh!("上一轮的结果")), ("session-message", zh!("其他会话的消息")), ("user-shell", zh!("你执行的命令")), ("subagent-report", zh!("子代理的报告")), ("subagent-message", zh!("子代理的消息")),
     ("skills-changed", zh!("技能变化")), ("memory", zh!("记忆")), ("tool-guide", zh!("工具用法")), ("image-description", zh!("图片描述")), ("reply-cut", zh!("回答被中断")), ("reply-empty", zh!("回答为空")), ("output-limit", zh!("达到输出上限")), ("log-damaged", zh!("记录损坏")), ("fork", zh!("派生的对话")),
     ("active-command", zh!("正在运行的任务")), ("active-subagent", zh!("正在运行的任务")), ("active-jobs", zh!("正在运行的任务")), ("active-wakeup", zh!("正在运行的任务")), ("active-loop", zh!("正在运行的任务")), ("conversation-checkpoint", zh!("压缩后的历史"))];
@@ -107,7 +107,7 @@ fn told(t: &str) -> Option<(&'static str, usize, bool)> {
     let end = t.find(&close)? + close.len();
     Some((if *n != "memory" { name } else if t[..head].contains("scope=\"all projects\"") { zh!("全局记忆") } else { zh!("项目记忆") }, end, false))
 }
-/// Takes off what LiteMiyu has put before a message. The rest is what the user said.
+/// Takes off what mi has put before a message. The rest is what the user said.
 fn notes<'a>(t: &'a str, at: &str, own: &HashSet<&str>, out: &mut Vec<Bit>) -> &'a str {
     let (mut rest, mut last) = (t.trim_start_matches('\n'), "");
     while !own.contains(rest.trim()) && let Some((name, end, single)) = told(rest) {
@@ -190,7 +190,7 @@ impl Taker<'_> {
         let mut names = names.into_iter();
         for _ in 0..n { let (name, file) = names.next().unwrap_or_default(); self.out.push(Bit::picture(name, at, file)); }
     }
-    /// All of it, from what LiteMiyu would send.
+    /// All of it, from what mi would send.
     fn whole(mut self, v: &Value) -> Vec<Bit> {
         let r = &v["request"];
         let (named, list) = if r["messages"].is_array() { ("messages", &r["messages"]) } else { ("input", &r["input"]) };
@@ -239,14 +239,14 @@ impl Taker<'_> {
     }
     fn think(&mut self, t: &str, at: &str) { if !t.trim().is_empty() { self.out.push(Bit::of(Sort::Think, at, t)); } }
     fn answer(&mut self, t: &str, at: &str) { if !t.trim().is_empty() { self.out.push(Bit::of(Sort::Say, at, t)); } }
-    /// Something else may stand before the first words of the user, if that LiteMiyu is newer than this. What those are is known from the conversation.
+    /// Something else may stand before the first words of the user, if that mi is newer than this. What those are is known from the conversation.
     fn apart(mut self) -> Vec<Bit> {
         let Some(i) = self.out.iter().position(|b| b.sort == Sort::User) else { return self.out };
         let t = self.out[i].text[0].1.clone();
         // The longest, as one may end like another.
         if !self.own.contains(t.trim()) && let Some(o) = self.own.iter().filter(|o| t.ends_with(**o)).max_by_key(|o| o.len()) {
             let at = self.out[i].at.clone();
-            self.out[i] = Bit::new(Sort::Note, tr("LiteMiyu 的说明"), &at, t[..t.len() - o.len()].trim());
+            self.out[i] = Bit::new(Sort::Note, tr("mi 的说明"), &at, t[..t.len() - o.len()].trim());
             self.out.insert(i + 1, Bit::of(Sort::User, &at, o));
         }
         self.out
@@ -257,7 +257,7 @@ impl Taker<'_> {
         match s(&v["k"]) {
             "user" => {
                 let rest = notes(s(&v["context"]), at, &self.own, &mut self.out);
-                if !rest.trim().is_empty() { self.out.push(Bit::new(Sort::Note, tr("LiteMiyu 的说明"), at, rest.trim())); }
+                if !rest.trim().is_empty() { self.out.push(Bit::new(Sort::Note, tr("mi 的说明"), at, rest.trim())); }
                 words(s(&v["text"]), at, &mut self.out);
                 for (f, p) in files().into_iter().zip(v["images"].as_array().into_iter().flatten()) { self.out.push(Bit::picture(s(&p["name"]).into(), at, f)); }
             }
@@ -272,7 +272,7 @@ impl Taker<'_> {
     }
 }
 fn called(f: &Option<PathBuf>) -> Option<String> { Some(f.as_ref()?.file_name()?.to_string_lossy().into_owned()) }
-/// What a tool wrote, and what went wrong: LiteMiyu says that in a last line when a command ends badly.
+/// What a tool wrote, and what went wrong: mi says that in a last line when a command ends badly.
 fn outcome(t: &str, bad: Option<bool>) -> (String, Option<String>) {
     let t = t.trim_end();
     let (before, last) = t.rsplit_once('\n').unwrap_or(("", t));
@@ -340,7 +340,7 @@ fn guess(turns: &[Turn]) -> Vec<Bit> {
     out
 }
 impl Context {
-    /// `told` is the request if LiteMiyu tells it, and `log` the session's log, if there is one. `dir` is where the session is.
+    /// `told` is the request if mi tells it, and `log` the session's log, if there is one. `dir` is where the session is.
     pub fn of(id: &str, told: Option<&Value>, turns: &[Turn], used: u64, dir: &Path, log: Option<impl Read>) -> Self {
         let own: HashSet<&str> = turns.iter().filter_map(|t| match &t.from { From::User { text, .. } => Some(text.trim()), _ => None }).filter(|t| !t.is_empty()).collect();
         let taker = || Taker { dir, own: own.clone(), out: vec![], calls: vec![], waits: vec![] };
@@ -429,7 +429,7 @@ impl App {
         let left = u.line.filter(|_| u.size > 0).map(|p| match (u.size * p / 100).saturating_sub(used) { 0 => tr("发送下一条消息前自动压缩").into(), n => tr!("再使用 {} 后自动压缩", count(n)) });
         if let Some(left) = left {
             let mut r = line().h(32.0).center_y().child(self.small(left, if near { t.warn } else { t.dim }).grow(1.0));
-            // LiteMiyu counts both as one.
+            // mi counts both as one.
             if u.folds > 0 { r = r.key("ctx-folds").on_press(Do::Nothing).hint(tr!("已压缩或清空 {} 次", u.folds)); }
             e = e.child(r);
         }
@@ -452,7 +452,7 @@ impl App {
             let mut r = row().key(format!("cs-{s:?}")).label(s.name()).w_full().h(l.h32).px(SIDE - OUT).gap(8.0).radius(l.r10).center_y()
                 .child(el::el().size(8.0, 8.0).radius(2.5).fill(s.colour(self.is_dark()))).child(row().grow(1.0).gap(8.0).center_y().child(self.t(s.name(), t.ink)).children((*many > 1).then(|| self.t(many.to_string(), t.dim))))
                 .child(row().child(cell(52.0, count(*n))).child(cell(56.0, if tenth == 0 && *n > 0 { "<0.1%".into() } else { tenths(tenth) + "%" })));
-            r = if *s == Sort::Rest { r.on_press(Do::Nothing).hint(tr!("当前版本的 LiteMiyu 未列出{}", c.lack.as_ref().map_or("", |l| &l.0))) } else { r.hover(t.over).on_press(Do::RawSort(*s)) };
+            r = if *s == Sort::Rest { r.on_press(Do::Nothing).hint(tr!("当前版本的 mi 未列出{}", c.lack.as_ref().map_or("", |l| &l.0))) } else { r.hover(t.over).on_press(Do::RawSort(*s)) };
             e = e.child(r);
         }
         // What each turn took, and all of them.
@@ -523,11 +523,11 @@ mod tests {
         let facts = [("本机", 2), ("个人资料", 3), ("环境", 3), ("工具用法", 2), ("全局记忆", 3), ("项目记忆", 3), ("技能", 2)].map(|(n, l)| (n.to_owned(), l));
         assert_eq!(of(&format!("{FACTS}- 改一改\n- 测试"), &[]), [&facts[..], &[("- 改一改".into(), 2)]].concat());
         // It has called itself something else before, and logs from then are still there.
-        assert_eq!(of(&format!("{}- 改一改", FACTS.replace("LiteMiyu 0.1.0", "mi 2027.1.1")), &[]), [&facts[..], &[("- 改一改".into(), 1)]].concat());
+        assert_eq!(of(&format!("{}- 改一改", FACTS.replace("mi 0.1.0", "mi 2027.1.1")), &[]), [&facts[..], &[("- 改一改".into(), 1)]].concat());
         // Something that isn't known here yet, but what the user said is.
         let mut turns = vec![];
         crate::talk::take(&mut turns, &json!({"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "<env x> 是什么"}}), false);
-        assert_eq!(of("New facts: 1\n<env x> 是什么", &turns), [("LiteMiyu 的说明".to_owned(), 1), ("<env x> 是什么".to_owned(), 1)]);
+        assert_eq!(of("New facts: 1\n<env x> 是什么", &turns), [("mi 的说明".to_owned(), 1), ("<env x> 是什么".to_owned(), 1)]);
         assert_eq!(of("<env x> 是什么", &turns), [("<env x> 是什么".to_owned(), 1)]);
         assert_eq!(of("<memory> 没有写完", &[]), [("<memory> 没有写完".to_owned(), 1)]);
     }

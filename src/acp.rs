@@ -1,4 +1,4 @@
-//! The line to `litemiyu acp`: one JSON message per line each way. What they mean is for others.
+//! The line to `mi acp`: one JSON message per line each way. What they mean is for others.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -16,7 +16,7 @@ pub struct Fault { pub code: i64, pub text: String, pub data: Value }
 impl Fault {
     fn of(e: &Value) -> Self { Fault { code: e["code"].as_i64().unwrap_or(0), text: e["message"].as_str().unwrap_or(tr("出错")).into(), data: e["data"].clone() } }
     /// The program ended before it could answer.
-    pub fn gone() -> Self { Fault { code: 0, text: tr("LiteMiyu 已退出").into(), data: Value::Null } }
+    pub fn gone() -> Self { Fault { code: 0, text: tr("mi 已退出").into(), data: Value::Null } }
 }
 #[derive(Debug)]
 pub enum Heard { Answer(u64, Result<Value, Fault>), Told(String, Value), /** It ended. */ Gone }

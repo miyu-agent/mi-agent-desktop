@@ -18,7 +18,7 @@ use crate::address;
 const PAGE: &str = include_str!("page.js");
 const OWN: &str = include_str!("own.js");
 /// The name of that world, and of what's called there to tell us something.
-const WORLD: &str = "litemiyu";
+const WORLD: &str = "mi-agent";
 const CALL: &str = "__lmd";
 /// The quality of pictures while something moves. Once nothing does, one without any loss follows.
 const QUALITY: u32 = 88;

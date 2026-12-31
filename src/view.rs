@@ -85,7 +85,7 @@ impl App {
         let e = row().key(&*key).label(&*title).w_full().h(l.h34).pl(10.0 + inside).pr(if end.is_some() { 4.0 } else { 10.0 }).gap(6.0).radius(l.r10).center_y().fill(if picked && !on { t.picked } else if hot && !on && self.hot != key { t.over } else { [0; 4] }).hover(if on { [0; 4] } else { t.over }).on_press(Do::Open(s.id.clone())).child(self.t(title, t.ink).grow(1.0)).children(end);
         col().w_full().pb(1.0).child(e)
     }
-    /// What it's called. LiteMiyu takes the beginning of what was said first, and doesn't say that there was more.
+    /// What it's called. mi takes the beginning of what was said first, and doesn't say that there was more.
     pub fn titled(&self, s: &Session) -> String { let mut t = named(&s.title); if crate::search::is_cut(&s.id, &s.title, s.busy.is_some()) { t.push('…'); } t }
     /// The sessions in the sidebar, from top to bottom: those that are pinned, those of each project, and all others with when they were used.
     fn shelves(&self) -> (Vec<&Session>, Vec<(&String, Vec<&Session>)>, Vec<(usize, &Session)>) {
@@ -145,7 +145,7 @@ impl App {
         let dark = self.is_dark();
         let on = match self.page { Page::Talk if self.is_home() => Some("nav-new".into()), Page::Talk => self.desk.now.as_ref().map(|n| format!("s-{n}")), Page::All => Some("nav-all".into()), Page::Projects => Some("nav-projects".into()) };
         col().w(w).h(h).key("side").on_press(Do::Nothing).child(mark("side", on.as_deref(), l.r10, t.pick))
-            .child(row().w_full().h(HEAD - 2.0 * at.1).pl(FOLD - at.0 + l.h38 + 8.0).pr(8.0).center_y().child(text("LiteMiyu", l.t2, t.ink).bold().shown(if at.1 > 0.0 { 1.0 } else { ((self.slid() - 0.6) / 0.4).clamp(0.0, 1.0) })))
+            .child(row().w_full().h(HEAD - 2.0 * at.1).pl(FOLD - at.0 + l.h38 + 8.0).pr(8.0).center_y().child(text("mi", l.t2, t.ink).bold().shown(if at.1 > 0.0 { 1.0 } else { ((self.slid() - 0.6) / 0.4).clamp(0.0, 1.0) })))
             .child(col().w_full().px(8.0).pt(2.0 + at.1).pb(8.0)
                 .child(nav(Sign::Plus, tr("新建会话"), "Ctrl+N", "nav-new", self.page == Page::Talk && self.is_home(), Do::New(None)))
                 .child(nav(Sign::Find, tr("搜索"), "Ctrl+K", "nav-hunt", false, Do::Hunt))
@@ -414,7 +414,7 @@ impl App {
             Page::All => o.child(self.all(w, s.h - HEAD)).children((!self.picked.is_empty()).then(|| row().w_full().center_x().px(24.0).pt(6.0).pb(14.0).child(row().w((w - 48.0).min(360.0)).child(self.several())))),
             Page::Projects => o.child(self.projects(w)),
             Page::Talk => match self.shows() {
-                Shows::Down(why) => o.child(self.middle(w, tr("LiteMiyu 未运行"), known(why), vec![self.main(tr("重新启动"), "restart", Do::Restart)])),
+                Shows::Down(why) => o.child(self.middle(w, tr("mi 未运行"), known(why), vec![self.main(tr("重新启动"), "restart", Do::Restart)])),
                 Shows::Bare => o.child(self.middle(w, tr("暂无可用模型"), tr("添加供应商和密钥后即可开始对话。"), vec![self.main(tr("添加供应商"), "vendors", Do::Set(Press::Begin(Topic::Models))), self.plain(tr("重试"), None, "retry", Do::New(None))])),
                 Shows::Locked => o.child(self.middle(w, tr("会话已在其他窗口打开"), tr("一个会话只能在一处打开。请在终端或编辑器中关闭后重试。"), vec![self.main(tr("重试"), "retry", Do::Again)])),
                 Shows::Bad(why) => o.child(self.middle(w, tr("无法打开会话"), why, vec![self.main(tr("重试"), "retry", Do::Again)])),
@@ -627,7 +627,7 @@ pub fn when(at: i64, day: i64, year: i64) -> String {
     let time = format!("{:02}:{:02}", m.tm_hour, m.tm_min);
     if at <= 0 { String::new() } else if at >= day { time } else if at >= day - 86400 { tr!("昨天 {}", time) } else if at >= day - 6 * 86400 { format!("{} {time}", [tr("周日"), tr("周一"), tr("周二"), tr("周三"), tr("周四"), tr("周五"), tr("周六")][m.tm_wday.rem_euclid(7) as usize]) } else if at > year { tr!("{} {} 日", tr(MONTHS[m.tm_mon.rem_euclid(12) as usize]), m.tm_mday) } else { format!("{}-{:02}-{:02}", m.tm_year + 1900, m.tm_mon + 1, m.tm_mday) }
 }
-/// How LiteMiyu writes that there's a picture, in both of its languages.
+/// How mi writes that there's a picture, in both of its languages.
 const PICTURE: [&str; 2] = ["[图片", "[image"];
 /// What a session is called in a list: its title without the marks of Markdown before it and what stands for a picture.
 pub fn named(title: &str) -> String {

@@ -1,4 +1,4 @@
-//! All sessions and what goes on in them: what's asked of LiteMiyu, and what its answers change. It knows nothing of windows.
+//! All sessions and what goes on in them: what's asked of mi, and what its answers change. It knows nothing of windows.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -26,7 +26,7 @@ pub enum Stage { /** Only its name is known. */ #[default] Shut, Opens, Open, /*
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Choice { pub now: String, /** Value, name, and what there is to say about it. */ pub all: Vec<(String, String, String)> }
 #[derive(Clone, PartialEq, Debug, Default)]
-pub struct Use { pub used: u64, /** The window that's really used, or 0 if nobody knows it. */ pub size: u64, /** What the user has set for this session, if anything, and what it would be without that. */ pub set: Option<u64>, pub usual: Option<u64>, /** LiteMiyu tells those two. */ pub tells: bool, /** At how many percent it's packed. */ pub line: Option<u64>, /** What LiteMiyu itself shows of it. */ pub parts: Vec<String>, pub cost: String, pub total: u64, pub input: u64, pub output: u64, pub cached: u64, /** How often it was packed or cleared. */ pub folds: u64, pub bad: bool }
+pub struct Use { pub used: u64, /** The window that's really used, or 0 if nobody knows it. */ pub size: u64, /** What the user has set for this session, if anything, and what it would be without that. */ pub set: Option<u64>, pub usual: Option<u64>, /** mi tells those two. */ pub tells: bool, /** At how many percent it's packed. */ pub line: Option<u64>, /** What mi itself shows of it. */ pub parts: Vec<String>, pub cost: String, pub total: u64, pub input: u64, pub output: u64, pub cached: u64, /** How often it was packed or cleared. */ pub folds: u64, pub bad: bool }
 
 /// What's sent in place of a message that's taken back: the same once more, or this.
 enum Again { Same, With(Note) }
@@ -38,14 +38,14 @@ pub struct Timer { /** Only once, which the AI has set itself. */ pub once: bool
 pub enum Goes { Runs, Done, Failed, Stopped }
 /// A command in the background, or a subagent.
 #[derive(Clone, PartialEq, Debug)]
-pub struct Job { pub id: String, pub agent: bool, /** It knows what was said before it was sent out. */ pub fork: bool, pub title: String, pub command: String, pub goes: Goes, /** How it ended, or what it does right now, as LiteMiyu says it. */ pub said: String, /** In milliseconds since 1970. */ pub since: i64, /** How long it took, in milliseconds. */ pub took: u64, /** Which subagent it's from. */ pub parent: Option<String>, pub session: String, /** It listens. */ pub talks: bool, /** It does something right now, and doesn't only wait. */ pub works: bool, pub tokens: u64 }
+pub struct Job { pub id: String, pub agent: bool, /** It knows what was said before it was sent out. */ pub fork: bool, pub title: String, pub command: String, pub goes: Goes, /** How it ended, or what it does right now, as mi says it. */ pub said: String, /** In milliseconds since 1970. */ pub since: i64, /** How long it took, in milliseconds. */ pub took: u64, /** Which subagent it's from. */ pub parent: Option<String>, pub session: String, /** It listens. */ pub talks: bool, /** It does something right now, and doesn't only wait. */ pub works: bool, pub tokens: u64 }
 /// What one of them wrote, or its end.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Out { pub text: String, /** What was before that isn't there. */ pub cut: bool, /** What there is to say if it's nothing. */ pub note: String, /** When it was asked for. */ at: Instant, asked: bool }
 /// Stands for something that was sent along with a message, until that comes back.
 pub fn kept(i: usize) -> Value { json!({"kept": i}) }
 
-/// A message that LiteMiyu has, and that isn't in the conversation yet: what it calls it, once that's known.
+/// A message that mi has, and that isn't in the conversation yet: what it calls it, once that's known.
 pub struct Handed { key: u32, id: Option<String>, waits: bool, /** It's to be taken back, and that hasn't been answered yet. */ back: bool, at: Instant, pub note: Note }
 impl Handed {
     /// One that goes out at once isn't seen to wait.
@@ -55,10 +55,10 @@ impl Handed {
 #[derive(Default)]
 pub struct Session {
     pub id: String, pub title: String, pub dir: String, /** When it was last used, in seconds since 1970. */ pub at: i64, pub stage: Stage, pub turns: Vec<Turn>,
-    /** Since when it's been answering. */ pub busy: Option<Instant>, /** The message that's answered, or waits for that, and its turn. */ asked: Option<(u32, Note)>, /** The turn that was begun without one. */ woke: Option<u32>, /** The turn that ended last. */ ended: Option<u32>, /** It was told to stop, and hasn't yet. */ stops: bool, /** What waits is said all at once then. */ hurries: bool, /** A message that LiteMiyu didn't take, and its turn. */ lost: Option<(u32, Note)>, /** What LiteMiyu says while it waits to ask once more. */ pub retry: Option<String>, /** What it's asked to take back is to be sent again. */ again: Option<(u32, Again)>,
+    /** Since when it's been answering. */ pub busy: Option<Instant>, /** The message that's answered, or waits for that, and its turn. */ asked: Option<(u32, Note)>, /** The turn that was begun without one. */ woke: Option<u32>, /** The turn that ended last. */ ended: Option<u32>, /** It was told to stop, and hasn't yet. */ stops: bool, /** What waits is said all at once then. */ hurries: bool, /** A message that mi didn't take, and its turn. */ lost: Option<(u32, Note)>, /** What mi says while it waits to ask once more. */ pub retry: Option<String>, /** What it's asked to take back is to be sent again. */ again: Option<(u32, Again)>,
     before: Option<String>, /** There's more before what's loaded, and whether it's on its way. */ pub more: bool, pub loads: bool,
     pub model: Choice, pub effort: Choice, pub preset: (String, String), pub usage: Use, /** Name and what it does. */ pub commands: Vec<(String, String)>,
-    pub jobs: u64, pub timer: Option<Timer>, /** What LiteMiyu passes on as soon as it can, and what's said once the turn is over. */ pub handed: Vec<Handed>, pub queue: Vec<Note>, pub draft: Note, /** Its last turn failed, and nobody has looked at it. */ pub mark: bool,
+    pub jobs: u64, pub timer: Option<Timer>, /** What mi passes on as soon as it can, and what's said once the turn is over. */ pub handed: Vec<Handed>, pub queue: Vec<Note>, pub draft: Note, /** Its last turn failed, and nobody has looked at it. */ pub mark: bool,
     /** It was begun here, and nothing has been said in it. */ pub fresh: bool, /** Its title was taken away, and it's asked what it's called now. */ unnamed: bool,
     /** What goes on in the background, or did, and how much more of that there was. */ pub tasks: Vec<Job>, pub lost_tasks: u64, pub outs: HashMap<String, Out>, /** What ended and hasn't found its place in the text yet. */ reports: Vec<(String, String)>, /** It's a subagent: whose, and which one. */ pub agent: Option<(String, String)>,
 }
@@ -78,7 +78,7 @@ impl Session {
     fn is_idle(&self) -> bool { self.busy.is_none() && self.jobs == 0 && self.timer.is_none() && self.queue.is_empty() && self.handed.is_empty() }
     /// Something runs that has to be over before anything can be said.
     pub fn runs(&self) -> bool { self.live().is_some_and(|t| matches!(t.parts.last(), Some(Part::Steps { v, .. }) if v.iter().any(|s| s.is_run()))) }
-    /// LiteMiyu does something itself for this. Clearing takes nothing after it: with that it's a message.
+    /// mi does something itself for this. Clearing takes nothing after it: with that it's a message.
     pub fn is_command(&self, n: &Note) -> bool { n.files.is_empty() && self.commands.iter().any(|(c, _)| n.text.trim().strip_prefix('/').and_then(|t| t.strip_prefix(c.as_str())).is_some_and(|r| r.is_empty() || c != "clear" && r.starts_with(char::is_whitespace))) }
     /// All that waits to be said.
     pub fn waits(&self) -> impl Iterator<Item = &Note> { self.handed.iter().filter(|h| h.is_seen()).map(|h| &h.note).chain(&self.queue) }
@@ -102,11 +102,11 @@ pub enum News { /** Say this for a moment. */ Tell(String), /** This session has
 
 pub struct Desk {
     #[cfg(test)] pub asks: Vec<(String, Value, Option<About>)>,
-    /** The commands that LiteMiyu hasn't answered yet: where they were typed, and what. */ typed: Vec<(String, String)>,
+    /** The commands that mi hasn't answered yet: where they were typed, and what. */ typed: Vec<(String, String)>,
     link: Option<Link<About>>, pub sessions: Vec<Session>, pub presets: Vec<Preset>, pub usual: String, pub limit: Limit, /** It can tell what's in a context. */ tells: bool, /** It can take in what's said in the middle of a turn. */ pub says: bool, /** All that it can do, as it says itself. */ pub can: Value,
     /** Why nothing works, if that's so. */ pub down: Option<String>, /** The program for it is still being looked for. */ seeks: bool, /** What it calls itself. */ pub name: String, /** It worked, and then ended by itself. */ pub died: bool, pub ready: bool, pub listed: bool, /** There's no model yet. */ pub bare: bool,
     /** A new session that nothing has been said in, and one that's on its way with the directory and preset it's for. */ pub fresh: Option<String>, coming: Option<(String, String)>, /** The one that's looked at. */ pub now: Option<String>,
-    pub news: Vec<News>, /** What the AI can use besides LiteMiyu's own tools, for every session that's opened. */ pub servers: Vec<Value>, turns: u32, told: Vec<String>, /** One that's to be looked at as soon as it has been loaded. */ pub next: Option<String>,
+    pub news: Vec<News>, /** What the AI can use besides mi's own tools, for every session that's opened. */ pub servers: Vec<Value>, turns: u32, told: Vec<String>, /** One that's to be looked at as soon as it has been loaded. */ pub next: Option<String>,
 }
 impl Default for Desk { fn default() -> Self { Desk { #[cfg(test)] asks: vec![], typed: vec![], servers: vec![], link: None, sessions: vec![], presets: vec![], usual: String::new(), limit: Limit::default(), tells: false, says: false, can: Value::Null, down: None, seeks: false, name: String::new(), died: false, ready: false, listed: false, bare: false, fresh: None, coming: None, now: None, news: vec![], turns: 12, told: vec![], next: None } } }
 
@@ -121,7 +121,7 @@ pub fn time(s: &str) -> i64 {
 pub fn unix() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64) }
 /// What a session is called after its first message.
 fn heading(text: &str, file: Option<&talk::File>) -> String { if text.trim().is_empty() { file.map_or(String::new(), |f| f.said().into()) } else { title(text) } }
-/// What it will be called until LiteMiyu says so: the beginning of what was said, as long as there.
+/// What it will be called until mi says so: the beginning of what was said, as long as there.
 fn title(s: &str) -> String { let l = s.trim().lines().next().unwrap_or_default(); match l.char_indices().nth(50) { Some((n, _)) => format!("{}…", l[..n].trim_end()), None => l.into() } }
 
 impl Desk {
@@ -136,11 +136,11 @@ impl Desk {
     pub fn awaits(&mut self) { (self.link, self.down, self.died, self.ready, self.seeks) = (None, None, false, false, true); }
     /// There's none.
     pub fn lacks(&mut self, why: String) { (self.down, self.seeks) = (Some(why), false); }
-    /// Starts LiteMiyu, or starts it again.
+    /// Starts mi, or starts it again.
     pub fn start(&mut self, program: &str, log: Option<std::fs::File>, turns: u32, wake: impl Fn() + Send + 'static) {
         (self.turns, self.down, self.died, self.ready, self.seeks) = (turns, None, false, false, false);
         match Link::open(program, log, wake) {
-            Ok(mut l) => { l.ask("initialize", json!({"protocolVersion": 1, "clientCapabilities": {"session": {"notices": {}, "compaction": {}}, "_meta": {"litemiyu": {}}}, "clientInfo": {"name": "litemiyu-desktop", "title": tr("LiteMiyu 桌面版"), "version": env!("CARGO_PKG_VERSION")}}), About::Hello); self.link = Some(l); }
+            Ok(mut l) => { l.ask("initialize", json!({"protocolVersion": 1, "clientCapabilities": {"session": {"notices": {}, "compaction": {}}, "_meta": {"litemiyu": {}}}, "clientInfo": {"name": "mi-agent-desktop", "title": tr("mi 桌面版"), "version": env!("CARGO_PKG_VERSION")}}), About::Hello); self.link = Some(l); }
             Err(e) => self.down = Some(e),
         }
     }
@@ -269,7 +269,7 @@ impl Desk {
         s.loads = true;
         self.ask("_litemiyu/session/history", json!({"sessionId": id, "before": b, "turns": turns}), About::More(id.into()));
     }
-    /// Says something. In the middle of a turn LiteMiyu puts it in as soon as that can be, and if it doesn't know how to, it's kept until the turn is over.
+    /// Says something. In the middle of a turn mi puts it in as soon as that can be, and if it doesn't know how to, it's kept until the turn is over.
     /// Says it there. The turn that this has begun, if it has at once.
     pub fn say(&mut self, id: &str, n: Note) -> Option<u32> {
         let was = self.get(id).and_then(|s| s.turns.last()).map(|t| t.key);
@@ -314,7 +314,7 @@ impl Desk {
         self.stop(id);
         true
     }
-    /// Takes one back that's waiting. One that LiteMiyu has comes back once it says so.
+    /// Takes one back that's waiting. One that mi has comes back once it says so.
     pub fn unsay(&mut self, id: &str, i: usize) -> Option<Note> {
         let s = self.get_mut(id)?;
         let n = s.handed.iter().filter(|h| h.is_seen()).count();
@@ -325,7 +325,7 @@ impl Desk {
         self.ask("_litemiyu/session/unsay", json!({"sessionId": id, "message": m}), About::Back(id.into(), key));
         None
     }
-    /// Takes back the one that was said last. None if none waits, or it's already on its way back. One that LiteMiyu has comes later.
+    /// Takes back the one that was said last. None if none waits, or it's already on its way back. One that mi has comes later.
     pub fn unsay_last(&mut self, id: &str) -> Option<Option<Note>> {
         let s = self.get_mut(id)?;
         if let Some(n) = s.queue.pop() { return Some(Some(n)); }
@@ -346,7 +346,7 @@ impl Desk {
         self.ask("session/set_config_option", json!({"sessionId": id, "configId": what, "value": value}), About::Set(id.into(), what.into(), was));
     }
     pub fn undo(&mut self, id: &str, turn: i64) { self.ask("_litemiyu/session/undo", json!({"sessionId": id, "turn": turn}), About::Undo(id.into())); }
-    /// It has this title now, or none of its own: then it's called after the first message, as LiteMiyu does it.
+    /// It has this title now, or none of its own: then it's called after the first message, as mi does it.
     fn called(&mut self, id: &str, to: &str) {
         let Some(s) = self.get_mut(id) else { return };
         if !to.is_empty() { (s.unnamed, s.title) = (false, to.into()); return; }
@@ -380,7 +380,7 @@ impl Desk {
         match (s.turns[i].id, &s.turns[i].from) {
             // It comes back with everything that was sent along with it, and goes out again. Nothing of that is seen: it stays where it is.
             (Some(n), _) => { s.turns.truncate(i + 1); s.turns[i].anew(); (s.again, s.busy) = (Some((key, Again::Same)), Some(Instant::now())); self.undo(id, n); }
-            // LiteMiyu never kept it.
+            // mi never kept it.
             (None, From::User { text, .. }) => { let n = s.lost.take().filter(|l| l.0 == key).map_or_else(|| Note { text: text.clone(), files: vec![] }, |l| l.1); s.turns.truncate(i + 1); self.put(id, n, Some(key)); }
             _ => {}
         }
@@ -403,7 +403,7 @@ impl Desk {
     pub fn stop_everything(&mut self, id: &str) { if let Some(s) = self.get_mut(id) && s.busy.is_some() { s.stops = true; } self.ask("_litemiyu/session/stop_all", json!({"sessionId": id}), About::Stopped); }
     /// All that was said in it, for a list of that. What isn't here yet is there as well.
     pub fn spoken(&mut self, id: &str) { self.ask("_litemiyu/session/spoken", json!({"sessionId": id}), About::Spoken(id.into())); }
-    /// Sets the window of a session to so many tokens, or with 0 to what it is without that. None if this LiteMiyu can't.
+    /// Sets the window of a session to so many tokens, or with 0 to what it is without that. None if this mi can't.
     pub fn window(&mut self, id: &str, to: u64, typed: &str) -> Option<()> {
         self.can["window"].as_u64().filter(|n| *n > 0)?;
         if self.asks_already(id, typed) { return Some(()); }
@@ -418,7 +418,7 @@ impl Desk {
     pub fn is_off(&self) -> bool { self.down.is_some() || self.seeks || self.link.is_some() && !self.ready }
     /// The AI does something there, or one of its subagents does. A command in the background isn't that.
     pub fn works(&self, id: &str) -> bool { self.get(id).is_some_and(|s| s.busy.is_some() || s.tasks.iter().any(|j| j.agent && j.works && j.goes == Goes::Runs)) }
-    /// Begins a loop in the middle of a turn, or ends one: that has no need to wait. False if this LiteMiyu can't.
+    /// Begins a loop in the middle of a turn, or ends one: that has no need to wait. False if this mi can't.
     pub fn turn_loop(&mut self, id: &str, words: &str, typed: &str) -> bool {
         if self.can["loop"].as_u64().is_none_or(|n| n < 3) { return false; }
         if self.asks_already(id, typed) { return true; }
@@ -442,7 +442,7 @@ impl Desk {
                 Heard::Gone => {
                     let left = self.link.take().map(|mut l| l.left()).unwrap_or_default();
                     for a in left { if !matches!(a, About::Hello) { self.answer(a, Err(Fault::gone())); } }
-                    self.down = Some(zh!("LiteMiyu 已退出，未完成的回答已中断。").into());
+                    self.down = Some(zh!("mi 已退出，未完成的回答已中断。").into());
                     self.died = self.ready;
                     self.ready = false;
                     (self.fresh, self.coming) = (None, None);
@@ -476,7 +476,7 @@ impl Desk {
                         // What a turn took is said once it's over, when another may have begun.
                         let n = own(u)["turn"].as_i64();
                         let key = if what == "usage_update" && n.is_none() { s.ended } else { s.woke.or(s.asked.as_ref().map(|a| a.0)) };
-                        // A command is no turn of LiteMiyu's: what comes of it has the number of whatever turn was before.
+                        // A command is no turn of mi's: what comes of it has the number of whatever turn was before.
                         let asked = s.asked.as_ref().filter(|a| live && s.woke.is_none() && s.is_command(&a.1)).map(|a| a.0);
                         let note = &own(u)["notice"];
                         if let Some(key) = asked && note.is_object() && !matches!(str(&note["result"]), "compacted" | "cleared" | "started" | "stopped") {
@@ -556,9 +556,9 @@ impl Desk {
         for n in &new { if s.tasks.iter().any(|o| o.id == n.id && (o.goes != n.goes || o.agent && o.said != n.said)) && let Some(o) = s.outs.get_mut(&n.id) { o.at = o.at.checked_sub(Duration::from_secs(9)).unwrap_or(o.at); o.asked = false; if n.goes != Goes::Runs { s.outs.remove(&n.id); } } }
         // One of them is over, or a subagent goes on with something else.
         let did = new.iter().any(|n| s.tasks.iter().any(|o| o.id == n.id && o.goes == Goes::Runs && (n.goes != Goes::Runs || n.agent && o.said != n.said)));
-        // What ends while the model is at work is passed on to it in between, and nothing says when. It's told here as LiteMiyu tells it later.
+        // What ends while the model is at work is passed on to it in between, and nothing says when. It's told here as mi tells it later.
         if s.busy.is_some() { for n in new.iter().filter(|n| n.goes != Goes::Runs && n.parent.is_none() && s.tasks.iter().any(|o| o.id == n.id && o.goes == Goes::Runs)) {
-            // As LiteMiyu writes it, in whole seconds.
+            // As mi writes it, in whole seconds.
             let took = || if n.took < 60_000 { format!("{}s", n.took / 1000) } else { crate::say::took(n.took as f32 / 1e3) };
             let line = match (n.agent, n.goes) { (true, Goes::Done) => tr!("子代理完成 · {} · {}", n.title, took()), (true, Goes::Failed) => tr!("子代理出错 · {}", n.title), (true, _) => tr!("子代理已停止 · {}", n.title), (_, Goes::Done) => tr!("后台命令完成 · {} · {}", n.title, took()), (_, Goes::Failed) => tr!("后台命令失败 · {}", n.title), _ => tr!("后台命令已停止 · {}", n.title) };
             s.reports.push((n.id.clone(), line));
@@ -599,7 +599,7 @@ impl Desk {
                 self.says = can["say"].is_u64();
                 self.can = can.clone();
                 if let (Some(b), Some(s)) = (can["picture"]["maxBytes"].as_u64(), can["picture"]["maxSide"].as_u64()) { self.limit = Limit { bytes: b as usize, side: s as u32 }; }
-                if !can.is_object() { self.down = Some(zh!("LiteMiyu 版本过旧，请更新后使用。").into()); self.ready = false; return; }
+                if !can.is_object() { self.down = Some(zh!("mi 版本过旧，请更新后使用。").into()); self.ready = false; return; }
                 self.list();
                 self.ask("_litemiyu/presets/list", json!({}), About::Presets);
                 // What was looked at when the one before ended.
@@ -843,7 +843,7 @@ fn usage(s: &mut Session, u: &Value) {
     s.usage = Use { used, line: c["compactionLine"].as_u64(), parts: v["parts"].as_array().into_iter().flatten().filter_map(Value::as_str).map(Into::into).collect(), cost: str(&v["cost"]).into(), total: n("total"), input: n("input"), output: n("output"), cached: n("cacheRead"), folds: n("compactions"), bad: matches!(str(&c["state"]), "failed" | "over"), ..Use::default() };
     window(&mut s.usage, c);
 }
-/// How large the window is, as LiteMiyu tells it wherever it does.
+/// How large the window is, as mi tells it wherever it does.
 /// `/rename -` takes the title away.
 fn to_none(typed: &str) -> bool { typed.split_once(char::is_whitespace).is_some_and(|t| t.1.trim() == "-") }
 fn window(u: &mut Use, v: &Value) { (u.size, u.set, u.usual, u.tells) = (v["window"].as_u64().unwrap_or(0), v["set"].as_u64(), v["default"].as_u64(), v.get("set").is_some()); }
@@ -1000,7 +1000,7 @@ mod tests {
         d.answer(About::Undo("n".into()), Ok(json!({"turns": [1], "prompt": [{"type": "text", "text": "一"}]})));
         let s = d.get("n").unwrap();
         assert_eq!((s.turns.len(), s.busy.is_some(), s.draft.is_empty(), s.turns[0].fail.is_none()), (1, true, true, true));
-        // One LiteMiyu never kept.
+        // One mi never kept.
         let key = s.turns[0].key;
         d.answer(About::Say("n".into(), key), Err(Fault { code: -32603, text: "未设置模型".into(), data: json!({"class": "no_model"}) }));
         d.again("n", key);
@@ -1189,7 +1189,7 @@ mod tests {
                 let mut d = begun();
                 d.asks.clear();
                 { let s = d.get_mut("n").unwrap(); (s.title, s.turns, s.more) = ("自己起的".into(), turns.clone(), more); }
-                // LiteMiyu says it in both ways, one right after the other.
+                // mi says it in both ways, one right after the other.
                 if way != 1 { update(&mut d, "n", json!({"sessionUpdate": "session_info_update", "title": null})); }
                 if way != 0 { d.answer(About::Rename("n".into(), None), Ok(json!({"title": null}))); }
                 let asked = d.asked("session/list").len();

@@ -1,4 +1,4 @@
-//! What a turn changed. LiteMiyu only runs commands and doesn't say what became of files, so what's in the folder is written down before a turn and after it, and the two are compared.
+//! What a turn changed. mi only runs commands and doesn't say what became of files, so what's in the folder is written down before a turn and after it, and the two are compared.
 //! That's kept by git in a store of its own: the user's repository, its index and its objects are only read.
 
 use std::collections::{HashMap, HashSet};
@@ -34,9 +34,12 @@ pub struct Shot { /** The top of the repository, or the folder itself. */ pub ro
 
 /// How the store for a folder is written to.
 struct Store { root: PathBuf, at: PathBuf, /** The user's repository, if there's one: where it is, and its index. */ own: Option<(PathBuf, PathBuf)>, /** Its objects. */ objects: Option<PathBuf>, /** What this program keeps there itself, from its top. */ skips: Vec<PathBuf> }
-pub fn stores() -> PathBuf { qingqi::cache_dir().join("litemiyu-desktop/turns") }
+pub fn stores() -> PathBuf { crate::own::cache().join("turns") }
 /// Where this program writes by itself. That's nobody's work, wherever it is.
-fn owns(stores: &Path) -> Vec<PathBuf> { vec![stores.into(), qingqi::cache_dir().join("litemiyu-desktop"), qingqi::data_dir().join("litemiyu-desktop"), crate::keep::file().with_file_name("")] }
+fn owns(stores: &Path) -> Vec<PathBuf> {
+    use crate::own;
+    [stores.into()].into_iter().chain([own::cache(), own::data(), own::state()].iter().flat_map(|d| own::by_both(d))).collect()
+}
 impl Store {
     fn of(dir: &Path, all: &Path) -> Option<Store> {
         let ask = |a: &[&str]| crate::git::git(dir, true, a, None).ok().map(|o| say(&o));
@@ -483,12 +486,12 @@ mod tests {
     fn what_is_our_own_is_no_change() {
         let b = Bench::new("own", "echo 1 > x");
         // The folder that's worked in has the stores in it, as the user's own may.
-        let stores = b.dir.join(".cache/litemiyu-desktop/turns");
+        let stores = b.dir.join(".cache/mi-agent-desktop/turns");
         let was = shot(&b.dir, &stores).unwrap();
-        sh(&b.dir, "echo 2 > x; mkdir -p .cache/other .cache/litemiyu-desktop-x; echo a > .cache/other/y; echo b > .cache/litemiyu-desktop-x/z; echo c > .cache/litemiyu-desktop/turns/w");
-        assert_eq!(said(&since(&was, &stores).unwrap().1), "A.cache/litemiyu-desktop-x/z +1-0, A.cache/other/y +1-0, Mx +1-1");
+        sh(&b.dir, "echo 2 > x; mkdir -p .cache/other .cache/mi-agent-desktop-x; echo a > .cache/other/y; echo b > .cache/mi-agent-desktop-x/z; echo c > .cache/mi-agent-desktop/turns/w");
+        assert_eq!(said(&since(&was, &stores).unwrap().1), "A.cache/mi-agent-desktop-x/z +1-0, A.cache/other/y +1-0, Mx +1-1");
         let own = owns(&stores);
-        assert!([qingqi::cache_dir(), crate::keep::file().parent().unwrap().parent().unwrap().into()].iter().all(|d| own.contains(&d.join("litemiyu-desktop"))));
+        assert!([qingqi::cache_dir(), crate::keep::file().parent().unwrap().parent().unwrap().into()].iter().all(|d| ["mi-agent-desktop", "litemiyu-desktop"].iter().all(|n| own.contains(&d.join(n)))));
     }
     #[test]
     fn turns_are_put_together() {

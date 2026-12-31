@@ -43,7 +43,7 @@ pub fn find(own: &str) -> Option<PathBuf> {
 /// The program beside this one, or where it's installed.
 fn helper() -> Option<PathBuf> {
     let own = std::env::current_exe().ok()?;
-    [own.with_file_name("litemiyu-desktop-web"), "/usr/lib/litemiyu-desktop/web".into()].into_iter().find(|p| p.is_file())
+    [own.with_file_name("mi-agent-desktop-web"), "/usr/lib/mi-agent-desktop/web".into()].into_iter().find(|p| p.is_file())
 }
 
 struct Map { at: *mut u8, #[allow(dead_code)] fd: OwnedFd }
@@ -127,7 +127,7 @@ impl Web {
     pub fn tab(&self) -> Option<&Tab> { self.tabs.iter().find(|t| t.id == self.on) }
     pub fn line(&mut self) -> Option<&mut TextEdit> { match self.at { At::Page => None, At::Address => Some(&mut self.address), At::Reply => Some(&mut self.reply) } }
 
-    /// What LiteMiyu is told, so that the AI finds it. It starts nothing until then.
+    /// What mi is told, so that the AI finds it. It starts nothing until then.
     pub fn server(&self) -> Option<Value> {
         let (at, _, key, _) = self.door.as_ref().filter(|_| self.is_there())?;
         Some(json!({ "name": "desktop-browser", "command": helper()?, "args": ["mcp", at], "env": [{ "name": "LMD_WEB_KEY", "value": key }] }))
@@ -135,7 +135,7 @@ impl Web {
     fn open_door(&self) -> Option<(PathBuf, UnixListener, String, Sender<()>)> {
         use std::os::unix::fs::DirBuilderExt;
         let w = self.waker.clone()?;
-        let dir = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("litemiyu-desktop");
+        let dir = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("mi-agent-desktop");
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).ok()?;
         let at = dir.join(format!("browser-{}", std::process::id()));
         std::fs::remove_file(&at).ok();
@@ -187,7 +187,7 @@ impl Web {
             w.wake();
             child.wait().ok();
         });
-        let set = json!({ "program": p, "profile": qingqi::data_dir().join("litemiyu-desktop/browser"), "downloads": downloads(), "w": self.fit[0].max(1.0), "h": self.fit[1].max(1.0), "k": self.fit[2].max(1.0), "dark": self.dark, "halted": self.halted, "search": engine(&self.how.search), "language": std::env::var("LANG").unwrap_or_default().split('.').next().unwrap_or_default().replace('_', "-"), "key": self.door.as_ref().map(|d| &d.2), "args": self.how.args.split_whitespace().collect::<Vec<_>>() });
+        let set = json!({ "program": p, "profile": crate::own::data().join("browser"), "downloads": downloads(), "w": self.fit[0].max(1.0), "h": self.fit[1].max(1.0), "k": self.fit[2].max(1.0), "dark": self.dark, "halted": self.halted, "search": engine(&self.how.search), "language": std::env::var("LANG").unwrap_or_default().split('.').next().unwrap_or_default().replace('_', "-"), "key": self.door.as_ref().map(|d| &d.2), "args": self.how.args.split_whitespace().collect::<Vec<_>>() });
         to.send(format!("{set}\n")).ok();
         if !self.sees { to.send(format!("{}\n", json!({ "do": "see", "on": false }))).ok(); }
         self.link = Some(Link { to, from, map });

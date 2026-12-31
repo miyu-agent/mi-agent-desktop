@@ -28,9 +28,9 @@ keys! {
     column = "column-width", 480.0, 1600.0, 800.0, zh!("对话的最大宽度");
     narrow = "narrow-below", 400.0, 1600.0, 800.0, zh!("窗口窄于此值时左栏自动收起，打开时浮在对话上方");
     turns = "turns-at-once", 1.0, 200.0, 12.0, zh!("打开会话和向上滚动时，每次载入的轮数");
-    lines = "command-lines", -1.0, 60.0, -1.0, zh!("时间线里每条命令显示前几行，点开可以看全部。-1 为照 LiteMiyu 的 tui.timeline_preview_rows，0 为不显示");
-    think = "thinking-lines", -1.0, 60.0, -1.0, zh!("时间线里每段思考显示最后几行，点开可以看全部。-1 为照 LiteMiyu 的 tui.timeline_thought_rows，0 为不显示");
-    outs = "output-lines", -1.0, 60.0, -1.0, zh!("时间线里每条命令的输出显示最后几行。-1 为照 LiteMiyu 的 tui.timeline_output_rows，0 为不显示");
+    lines = "command-lines", -1.0, 60.0, -1.0, zh!("时间线里每条命令显示前几行，点开可以看全部。-1 为跟随终端界面的 tui.timeline_preview_rows，0 为不显示");
+    think = "thinking-lines", -1.0, 60.0, -1.0, zh!("时间线里每段思考显示最后几行，点开可以看全部。-1 为跟随终端界面的 tui.timeline_thought_rows，0 为不显示");
+    outs = "output-lines", -1.0, 60.0, -1.0, zh!("时间线里每条命令的输出显示最后几行。-1 为跟随终端界面的 tui.timeline_output_rows，0 为不显示");
     output = "output-height", 80.0, 4000.0, 280.0, zh!("展开步骤后输出的最大高度，超出时可滚动");
     tail = "background-lines", 1.0, 60.0, 12.0, zh!("右栏里点开一条后台命令，显示输出的最后几行");
     thumb = "thumbnail-height", 0.0, 1000.0, 120.0, zh!("时间线中图片未展开时的最大高度，0 为不显示");
@@ -54,7 +54,7 @@ impl Shade {
 
 /// What the user's file says.
 #[derive(Clone, PartialEq, Debug)]
-pub struct Set { pub nums: Nums, pub shade: Shade, /** An answer that's higher than the window stops at its beginning, unless LiteMiyu's own settings are to say. */ pub stop: Option<bool>, /** Steps are folded up once the answer begins, just as that. */ pub tuck: Option<bool>, /** Thoughts are shown whole, just as that. */ pub whole: Option<bool>, /** The desktop is told once an answer is there. */ pub notify: bool, /** What LiteMiyu's terminal does. */ pub own: Own, /** The program behind all this. */ pub agent: String, /** The browser page's. */ pub web: crate::web::How, /** The pages that answers lead to are asked for what they're called. */ pub pages: bool, /** The AI may use that. */ pub lends: bool, /** Which language is spoken, if it isn't the desktop's. */ pub tongue: Option<Tongue> }
+pub struct Set { pub nums: Nums, pub shade: Shade, /** An answer that's higher than the window stops at its beginning, unless mi's own settings are to say. */ pub stop: Option<bool>, /** Steps are folded up once the answer begins, just as that. */ pub tuck: Option<bool>, /** Thoughts are shown whole, just as that. */ pub whole: Option<bool>, /** The desktop is told once an answer is there. */ pub notify: bool, /** What mi's terminal does. */ pub own: Own, /** The program behind all this. */ pub agent: String, /** The browser page's. */ pub web: crate::web::How, /** The pages that answers lead to are asked for what they're called. */ pub pages: bool, /** The AI may use that. */ pub lends: bool, /** Which language is spoken, if it isn't the desktop's. */ pub tongue: Option<Tongue> }
 impl Default for Set { fn default() -> Self { Set { nums: Nums::default(), shade: Shade::System, stop: None, tuck: None, whole: None, notify: false, own: Own::default(), agent: crate::agent::AUTO.into(), web: crate::web::How { program: "auto".into(), search: "auto".into(), args: String::new() }, pages: true, lends: true, tongue: None } } }
 
 impl Set {
@@ -63,10 +63,10 @@ impl Set {
     pub fn language(&self) -> &'static str { match self.tongue { None => "system", Some(Tongue::Zh) => "zh", Some(Tongue::En) => "en" } }
     pub fn stops(&self) -> bool { self.stop.unwrap_or(self.own.stop) }
     pub fn tucks(&self) -> bool { self.tuck.unwrap_or(self.own.fold) }
-    /// The numbers, with those of LiteMiyu's terminal where the user has said nothing else.
+    /// The numbers, with those of mi's terminal where the user has said nothing else.
     pub fn all(&self) -> Nums { let or = |v: f32, o: f32| if v < 0.0 { o } else { v.floor() }; Nums { lines: or(self.nums.lines, self.own.lines), think: or(self.nums.think, self.own.think), outs: or(self.nums.outs, self.own.outs), ..self.nums } }
 }
-/// What LiteMiyu's terminal does with its steps. The interface doesn't tell of it, so it's read from where the user has set it.
+/// What mi's terminal does with its steps. The interface doesn't tell of it, so it's read from where the user has set it.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Own { pub lines: f32, pub think: f32, pub outs: f32, /** Thoughts are shown whole. */ pub whole: bool, pub fold: bool, pub stop: bool, /** What was typed anywhere can be found again, and not only what was in the same session. */ pub shared: bool, /** What opens links and files, if it isn't the desktop's. */ pub opener: String }
 impl Default for Own { fn default() -> Self { Own { lines: 0.0, think: 10.0, outs: 0.0, whole: false, fold: true, stop: true, shared: true, opener: String::new() } } }
@@ -96,11 +96,11 @@ impl Own {
 const WORDS: [(&str, &str, &str); 12] = [
     ("language", "system", zh!("界面的语言：system 跟随系统，zh 中文，en English")),
     ("colors", "system", zh!("配色：system 使用桌面主题的颜色，dark 深色，light 浅色")),
-    ("stop-at-start", "litemiyu", zh!("回答超过一屏时停在它的开头：yes 停下，no 一直跟到最后一行，litemiyu 照 LiteMiyu 的 tui.stop_at_answer_top")),
-    ("fold-steps", "litemiyu", zh!("回答开始以后把步骤收成一行：yes 收起，no 一直展开，litemiyu 照 LiteMiyu 的 tui.timeline_fold")),
-    ("expand-thoughts", "litemiyu", zh!("时间线里直接显示思考的全文：yes 显示，no 只显示最后几行，litemiyu 照 LiteMiyu 的 tui.timeline_expand_thought")),
+    ("stop-at-start", "mi", zh!("回答超过一屏时停在它的开头：yes 停下，no 一直跟到最后一行，mi 跟随终端界面的 tui.stop_at_answer_top")),
+    ("fold-steps", "mi", zh!("回答开始以后把步骤收成一行：yes 收起，no 一直展开，mi 跟随终端界面的 tui.timeline_fold")),
+    ("expand-thoughts", "mi", zh!("时间线里直接显示思考的全文：yes 显示，no 只显示最后几行，mi 跟随终端界面的 tui.timeline_expand_thought")),
     ("notify", "no", zh!("回答完成时发桌面通知，只在窗口没有焦点时发：yes 发送，no 不发")),
-    ("agent", "auto", zh!("LiteMiyu 的程序：auto 依次寻找 mi 和 litemiyu，也可以写程序的名称或者完整的路径")),
+    ("agent", "auto", zh!("mi 的程序：auto 依次寻找 mi 和 litemiyu，也可以写程序的名称或者完整的路径")),
     ("browser", "auto", zh!("浏览器页用的 Chrome 或 Chromium：auto 自动寻找，off 不要这一页，也可以写程序的名称或者完整的路径")),
     ("link-titles", "yes", zh!("回答末尾的链接写出网页的标题和图标：yes 打开网页去取，不带登录信息，也不访问本机和内网的地址；no 只写网站的名称")),
     ("browser-ai", "yes", zh!("AI 可以操作浏览器页：yes 可以，no 不可以。从新会话开始生效")),
@@ -116,13 +116,13 @@ pub fn read(s: &str) -> (Set, Vec<String>) {
     let (mut set, mut wrong) = (Set::default(), vec![]);
     for (n, l) in s.lines().enumerate().map(|(n, l)| (n + 1, l.trim())).filter(|(_, l)| !l.is_empty() && !l.starts_with('#')) {
         let Some((k, v)) = l.split_once('=').map(|(k, v)| (k.trim(), v.trim())) else { wrong.push(tr!("第 {} 行：应写成“名称 = 值”", n)); continue };
-        let on = match v { "yes" => Some(Some(true)), "no" => Some(Some(false)), "litemiyu" => Some(None), _ => None };
+        let on = match v { "yes" => Some(Some(true)), "no" => Some(Some(false)), "mi" | "litemiyu" => Some(None), _ => None };
         match k {
             "language" => match v { "system" => set.tongue = None, "zh" => set.tongue = Some(Tongue::Zh), "en" => set.tongue = Some(Tongue::En), _ => wrong.push(tr!("第 {} 行：{} 应为 system、zh 或 en", n, k)) },
             "colors" => if let Some(s) = Shade::ALL.iter().find(|s| s.1 == v) { set.shade = s.0; } else { wrong.push(tr!("第 {} 行：{} 应为 system、dark 或 light", n, k)); },
-            "stop-at-start" => if let Some(b) = on { set.stop = b; } else { wrong.push(tr!("第 {} 行：{} 应为 yes、no 或 litemiyu", n, k)); },
-            "fold-steps" => if let Some(b) = on { set.tuck = b; } else { wrong.push(tr!("第 {} 行：{} 应为 yes、no 或 litemiyu", n, k)); },
-            "expand-thoughts" => if let Some(b) = on { set.whole = b; } else { wrong.push(tr!("第 {} 行：{} 应为 yes、no 或 litemiyu", n, k)); },
+            "stop-at-start" => if let Some(b) = on { set.stop = b; } else { wrong.push(tr!("第 {} 行：{} 应为 yes、no 或 mi", n, k)); },
+            "fold-steps" => if let Some(b) = on { set.tuck = b; } else { wrong.push(tr!("第 {} 行：{} 应为 yes、no 或 mi", n, k)); },
+            "expand-thoughts" => if let Some(b) = on { set.whole = b; } else { wrong.push(tr!("第 {} 行：{} 应为 yes、no 或 mi", n, k)); },
             "link-titles" => if let Some(Some(b)) = on { set.pages = b; } else { wrong.push(tr!("第 {} 行：{} 应为 yes 或 no", n, k)); },
             "browser-ai" => if let Some(Some(b)) = on { set.lends = b; } else { wrong.push(tr!("第 {} 行：{} 应为 yes 或 no", n, k)); },
             "notify" => if let Some(Some(b)) = on { set.notify = b; } else { wrong.push(tr!("第 {} 行：{} 应为 yes 或 no", n, k)); },
@@ -171,7 +171,7 @@ pub fn write(p: &std::path::Path, name: &str, value: Option<&str>) -> std::io::R
 }
 /// The file with every setting in it, each as it is without one. `data/settings.conf` is this.
 pub fn reference() -> String {
-    let mut s = String::from(tr("# LiteMiyu 桌面版的设置。复制到 ~/.config/litemiyu-desktop/settings.conf，去掉要改的那一行开头的 #。\n# 窗口再次得到焦点时生效。没写或写错的项使用下面的默认值。长度的单位是逻辑像素。\n"));
+    let mut s = String::from(tr("# mi 桌面版的设置。复制到 ~/.config/mi-agent-desktop/settings.conf，去掉要改的那一行开头的 #。\n# 窗口再次得到焦点时生效。没写或写错的项使用下面的默认值。长度的单位是逻辑像素。\n"));
     for (k, v, about) in WORDS { s += &format!("\n# {}\n#{k} = {v}\n", tr(about)); }
     for k in KEYS { s += &tr!("\n# {}，{} 到 {}\n#{} = {}\n", tr(k.about), k.least, k.most, k.name, k.usual); }
     s
@@ -276,7 +276,7 @@ mod tests {
     }
     #[test]
     fn a_file_is_written_where_its_link_leads() {
-        let d = std::env::temp_dir().join(format!("litemiyu-desktop-look-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("mi-agent-desktop-look-{}", std::process::id()));
         std::fs::create_dir_all(d.join("a")).unwrap();
         let (file, link) = (d.join("a/mine.conf"), d.join("settings.conf"));
         std::fs::write(&file, "radius = 9\n").unwrap();
@@ -298,11 +298,18 @@ mod tests {
         assert_eq!((s.all().lines, s.all().think, s.all().outs, s.tucks(), Set { tuck: Some(true), ..s }.tucks()), (4.0, 12.0, 0.0, false, true));
     }
     #[test]
+    fn what_was_written_before_still_counts() {
+        for v in ["mi", "litemiyu"] { let (s, wrong) = read(&["stop-at-start", "fold-steps", "expand-thoughts"].map(|k| format!("{k} = no\n{k} = {v}\n")).concat()); assert_eq!((s, wrong), (Set::default(), vec![])); }
+        assert_eq!(read("fold-steps = me").1, ["第 1 行：fold-steps 应为 yes、no 或 mi"]);
+        // Somebody's own choice is taken as it is, and isn't looked for.
+        assert_eq!([read("agent = litemiyu").0.agent, read("").0.agent], ["litemiyu", crate::agent::AUTO]);
+    }
+    #[test]
     fn the_reference_is_up_to_date() {
         let all = reference();
         let on: String = all.lines().map(|l| match l.strip_prefix('#') { Some(l) if !l.starts_with(' ') => l, _ => "" }).collect::<Vec<_>>().join("\n");
         assert_eq!(read(&on), (Set::default(), vec![]));
-        assert_eq!(all, include_str!("../data/settings.conf"), "litemiyu-desktop --settings > data/settings.conf");
+        assert_eq!(all, include_str!("../data/settings.conf"), "mi-agent-desktop --settings > data/settings.conf");
     }
     #[test]
     fn as_in_the_design() {

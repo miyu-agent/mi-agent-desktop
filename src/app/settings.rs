@@ -15,7 +15,7 @@ const BROWSERS: [(&str, &str); 4] = [("google-chrome-stable", "Google Chrome"), 
 /// One of this program's own, by its name in the file.
 fn own(name: &str) -> Option<&'static Own> { OWN.iter().chain(&GIT).find(|o| o.name == name) }
 
-fn design() -> PathBuf { qingqi::config_dir().join("litemiyu-desktop/design.conf") }
+fn design() -> PathBuf { crate::own::config().join("design.conf") }
 /// What the file for how qingqi looks says of the ground of menus.
 fn ground() -> String {
     let s = std::fs::read_to_string(design()).unwrap_or_default();
@@ -36,7 +36,7 @@ impl App {
     /// The same for a single line.
     pub(super) fn sets_line(&mut self) -> Option<&mut TextEdit> { if !self.in_sets() { return None; } let s = self.sets.as_mut()?; if s.sure.is_some() { return None; } let at = s.typed.as_ref()?; if s.areas.contains_key(at) { None } else { s.edits.get_mut(at) } }
 
-    /// Asks LiteMiyu what's wanted.
+    /// Asks mi what's wanted.
     pub(super) fn sets_ask(&mut self) {
         let Some(s) = &mut self.sets else { return };
         while !s.wants.is_empty() { for (a, m, v) in std::mem::take(&mut s.wants) { match self.desk.config(m, v) { Some(n) => { s.asked.insert(n, (a, Instant::now())); } None => s.unasked(a) } } }
@@ -56,7 +56,7 @@ impl App {
         s.read_rest();
         self.sets_ask();
     }
-    /// LiteMiyu has begun, or ended, and may be another one than before.
+    /// mi has begun, or ended, and may be another one than before.
     pub(super) fn sets_can(&mut self) {
         let can = if self.desk.ready { self.desk.can.clone() } else { Value::Null };
         let Some(s) = &mut self.sets else { return };
@@ -113,7 +113,7 @@ impl App {
             if name == GROUND { s.ground = ground(); }
             // The AI is told of the browser as a session begins.
             if name.starts_with("browser") { s.fresh = true; }
-            // LiteMiyu says some of what's shown here, and says it in the same language.
+            // mi says some of what's shown here, and says it in the same language.
             if name == "language" && s.item(TONGUE).is_some() { s.put(At::Lite(TONGUE.into()), v.map_or("auto".into(), Value::from)); }
         }
         // The button in the sidebar had the last word until now.
@@ -126,7 +126,7 @@ impl App {
         let v = OWN.iter().filter(|o| matches!(o.can, Can::Count(_))).map(|o| (o.name, said(&self.own_now(o.name)))).chain([(SEEK, self.seek_own().to_owned())]).collect();
         if let Some(s) = &mut self.sets { s.own = v; }
     }
-    /// The effort by the name that LiteMiyu has for it, if any session has told that.
+    /// The effort by the name that mi has for it, if any session has told that.
     fn effort(&self, e: &str) -> String { self.desk.sessions.iter().flat_map(|s| &s.effort.all).find(|o| o.0 == e).map_or(e.into(), |o| o.1.clone()) }
     /// What this can be. Nothing if it isn't one of several.
     pub(super) fn options(&self, at: &At) -> Vec<Choice> {
@@ -197,7 +197,7 @@ impl App {
         self.drop(&key, Side::Below, rows);
         if let Some(m) = &mut self.menu { (m.least, m.most) = (wide.max(if long { 260.0 } else { 0.0 }), self.look.h32 * 9.5); if long { m.find = Some(TextEdit::default()); } m.plain = plain; }
     }
-    /// Sets one. This program's own take effect at once, and the others once LiteMiyu has said so.
+    /// Sets one. This program's own take effect at once, and the others once mi has said so.
     fn sets_put(&mut self, at: At, v: Value) {
         if matches!(at, At::Own(_) | At::Git(_)) { return self.own_set(at, v); }
         let Some(s) = &mut self.sets else { return };

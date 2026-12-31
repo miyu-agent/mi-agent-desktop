@@ -1,4 +1,4 @@
-"""icon.py <miyu-silhouette-white.svg> <miyu-silhouette-black.svg>: puts the silhouette, unchanged, on its ground. Writes data/litemiyu-desktop.svg and data/icons/*.png; the light one goes to light.svg, for comparison. Small sizes have less room around."""
+"""icon.py <miyu-silhouette-white.svg> <miyu-silhouette-black.svg>: puts the silhouette, unchanged, on its ground. Writes data/mi-agent-desktop.svg and data/icons/*.png; the light one goes to light.svg, for comparison. Small sizes have less room around."""
 import re, subprocess, sys
 import math
 
@@ -23,7 +23,7 @@ def make(out,src,top,low,edge,room,m=8,R=30):
 ''')
 
 white, black = sys.argv[1:3]
-make('data/litemiyu-desktop.svg', white, '#3f4b63', '#1f2634', '#ffffff22', 9)
+make('data/mi-agent-desktop.svg', white, '#3f4b63', '#1f2634', '#ffffff22', 9)
 make('/tmp/small.svg', white, '#3f4b63', '#1f2634', '#ffffff22', 4, 2)
 make('light.svg', black, '#ffffff', '#e6ebf3', '#0000001f', 9)
 for s in (16, 24, 32, 48):

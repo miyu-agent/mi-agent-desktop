@@ -1,4 +1,4 @@
-//! What was typed before, here and in LiteMiyu's terminal, and what's shown to find something of it again.
+//! What was typed before, here and in mi's terminal, and what's shown to find something of it again.
 
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -17,7 +17,7 @@ const LONG: usize = 64 << 10;
 #[derive(Clone, PartialEq, Debug)]
 pub struct Said { pub at: i64, pub text: String, pub turn: Option<i64> }
 
-/// Ours. LiteMiyu's own is only read.
+/// Ours. mi's own is only read.
 pub fn file() -> PathBuf { crate::keep::file().with_file_name("history.jsonl") }
 fn theirs() -> PathBuf { crate::agent::home().join("state/history.jsonl") }
 
@@ -70,7 +70,7 @@ pub fn add(p: &Path, text: &str, session: Option<&str>) -> std::io::Result<()> {
         std::fs::rename(&new, p)?;
     }
     let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-    // The time comes first, as in LiteMiyu's.
+    // The time comes first, as in mi's.
     let rest = json!({"text": text, "session": session}).to_string();
     open(p, false)?.write_all(format!("{{\"at\":{at},{}\n", &rest[1..]).as_bytes())
 }

@@ -1,4 +1,4 @@
-//! Looks for words in all sessions. LiteMiyu keeps each one in a file of its own. They're only read here, and nothing of them is kept.
+//! Looks for words in all sessions. mi keeps each one in a file of its own. They're only read here, and nothing of them is kept.
 
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::ops::Range;
@@ -22,7 +22,7 @@ const AFTER: usize = 120;
 
 /// What was found in a session: the newest message with all of the words.
 #[derive(Clone, PartialEq, Debug)]
-pub struct Hit { pub session: String, /** The number LiteMiyu gives the turn: the line it begins with, counted from 1. */ pub turn: Option<i64>, /** The user said it, or the AI. */ pub mine: bool, /** What's around it, in one line. */ pub text: String, /** Where it is in that, in bytes. */ pub at: Range<usize>, /** So many more messages of this session have the words. */ pub more: u32 }
+pub struct Hit { pub session: String, /** The number mi gives the turn: the line it begins with, counted from 1. */ pub turn: Option<i64>, /** The user said it, or the AI. */ pub mine: bool, /** What's around it, in one line. */ pub text: String, /** Where it is in that, in bytes. */ pub at: Range<usize>, /** So many more messages of this session have the words. */ pub more: u32 }
 
 /// Capital letters are the same as small ones. Every character stays one, so that they can be counted.
 fn fold(s: &str) -> String { s.chars().map(|c| { let mut l = c.to_lowercase(); match (l.next(), l.next()) { (Some(l), None) => l, _ => c } }).collect() }
@@ -88,7 +88,7 @@ fn said(mine: bool, v: &Value) -> Option<String> {
 /// Lines that turns are made of: the first that's for the AI begins one, `Alone` is one by itself, and `Over` ends one, unless it's gone on with later.
 #[derive(Clone, Copy, PartialEq)]
 enum Mark { Begin, Alone, Over(bool) }
-/// Where each turn begins, as `Log::turns` in LiteMiyu has it.
+/// Where each turn begins, as `Log::turns` in mi has it.
 fn turns(marks: &[(u64, Mark)]) -> Vec<u64> {
     let (mut all, mut open) = (vec![], false);
     for (row, m) in marks {
@@ -134,7 +134,7 @@ fn look(dir: &Path, ask: &Ask, gone: &dyn Fn() -> bool) -> Option<Hit> {
         let mine = kind == "user";
         if (mine || kind == "assistant") && said(mine, &v).is_some_and(|s| ask.fits(&fold(&s))) { hits.push((row, mine, f.stream_position().ok()? - line.len() as u64)); }
     }
-    // An old one, and it isn't known what was taken back. LiteMiyu doesn't open it either.
+    // An old one, and it isn't known what was taken back. mi doesn't open it either.
     if undone > 0 { return None; }
     let turns = turns(&marks);
     while let Some((row, mine, at)) = hits.pop() {
@@ -149,7 +149,7 @@ fn look(dir: &Path, ask: &Ask, gone: &dyn Fn() -> bool) -> Option<Hit> {
     None
 }
 
-/// A turn of a session: the number LiteMiyu gives it, when it began, in milliseconds since 1970 or 0, how the message begins, and whether commands were run.
+/// A turn of a session: the number mi gives it, when it began, in milliseconds since 1970 or 0, how the message begins, and whether commands were run.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Told { pub turn: i64, pub at: f64, pub said: String, pub did: bool }
 /// All turns of a session that weren't taken back, the first one first.
@@ -181,7 +181,7 @@ fn sketch(dir: &Path) -> Option<Vec<Told>> {
     }).collect())
 }
 
-/// Whether a session is called as what was said first in it begins, and more was said there. LiteMiyu takes so many characters of the first line, or what the user wants it to be called.
+/// Whether a session is called as what was said first in it begins, and more was said there. mi takes so many characters of the first line, or what the user wants it to be called.
 fn cut(dir: &Path, title: &str) -> bool {
     let mut s = vec![];
     if open(&dir.join("meta.json")).is_none_or(|f| f.take(LONG).read_to_end(&mut s).is_err()) { return false; }
@@ -212,7 +212,7 @@ pub fn is_cut(id: &str, title: &str, busy: bool) -> bool {
 /// What the thread and the window tell each other.
 #[derive(Default)]
 struct Desk { want: Option<(Ask, Vec<String>)>, got: Vec<Hit>, busy: bool, /** There's a thread. */ runs: bool }
-struct Shared { desk: Mutex<Desk>, /** Counts the questions, so that the thread sees that it's no longer asked. */ round: AtomicU32, /** Where they are, if not where LiteMiyu has them by then. */ sessions: Option<PathBuf>, waker: Option<Waker> }
+struct Shared { desk: Mutex<Desk>, /** Counts the questions, so that the thread sees that it's no longer asked. */ round: AtomicU32, /** Where they are, if not where mi has them by then. */ sessions: Option<PathBuf>, waker: Option<Waker> }
 impl Shared {
     fn wake(&self) { if let Some(w) = &self.waker { w.wake(); } }
     /// Until nothing more is asked.
@@ -297,7 +297,7 @@ mod tests {
     fn turns_are_told_in_short() {
         let d = place("outline");
         let l = [json!({"k":"user","text":"一\n二","at":10}), json!({"k":"assistant","calls":[{"id":"1"}],"at":20}), json!({"k":"tool","id":"1"}), json!({"k":"end","reason":"completed"}), json!({"k":"user","text":"取消的","at":30}), json!({"k":"end","reason":"completed"}), json!({"k":"withdraw","skip":[[4,6]]}), json!({"k":"user","text":"三","at":40}), json!({"k":"assistant","text":"好"}), json!({"k":"end","reason":"completed"})];
-        // `k` comes first in LiteMiyu's own lines.
+        // `k` comes first in mi's own lines.
         std::fs::write(d.join("log.jsonl"), l.iter().map(|v| { let mut o = v.as_object().unwrap().clone(); let k = o.remove("k").unwrap(); let r = Value::from(o).to_string(); format!("{{\"k\":{k}{}{}\n", if r.len() > 2 { "," } else { "" }, &r[1..]) }).collect::<String>()).unwrap();
         assert_eq!(sketch(&d).unwrap(), [Told { turn: 1, at: 10.0, said: "一 二".into(), did: true }, Told { turn: 8, at: 40.0, said: "三".into(), did: false }]);
         assert!(sketch(&d.join("none")).is_none());
@@ -310,7 +310,7 @@ mod tests {
     fn find(d: &Path, q: &str) -> Option<Hit> { look(d, &Ask::new(q), &|| false) }
     /// The turn, whose words they are and how many more there are.
     fn short(d: &Path, q: &str) -> Option<(Option<i64>, bool, u32)> { find(d, q).map(|h| (h.turn, h.mine, h.more)) }
-    /// A line as LiteMiyu writes it, with the kind first.
+    /// A line as mi writes it, with the kind first.
     fn u(t: &str) -> String { format!("{{\"k\":\"user\",\"context\":\"背景\",\"text\":{},\"at\":1}}", json!(t)) }
     fn a(t: &str) -> String { format!("{{\"k\":\"assistant\",\"reasoning\":\"思考过\",\"text\":{},\"calls\":[{{\"id\":\"1\",\"name\":\"shell\",\"args\":\"{{\\\"command\\\":\\\"参数\\\"}}\"}}],\"at\":1}}", json!(t)) }
     const END: &str = r#"{"k":"end","reason":"completed","at":1}"#;
@@ -343,13 +343,13 @@ mod tests {
         assert!(show("a", "").is_none() && show("abc", "ab").is_none());
     }
     #[test]
-    fn turns_have_the_numbers_of_litemiyu() {
+    fn turns_have_the_numbers_of_mi() {
         let d = place("turns");
         let (again, stop) = (r#"{"k":"resume","at":1}"#, r#"{"k":"end","reason":"restarted","at":1}"#);
         let lines = [&u("一"), &a("答一"), END, "", r#"{"k":"model","model":"m"}"#, &u("二"), "not json", &u("插话"), &a("答二"), stop, again, &a("接着二"), END, r#"{"k":"compact","upto":3,"trigger":"auto"}"#, r#"{"k":"compact","upto":3,"trigger":"manual"}"#, &u("三"), r#"{"k":"compact","upto":3,"trigger":"manual"}"#, &a("答三")];
         let s = session(&d, "s", &lines);
         for (q, turn) in [("答一", 1), ("插话", 6), ("答二", 6), ("接着", 6), ("答三", 16)] { assert_eq!(find(&s, q).unwrap().turn, Some(turn), "{q}"); }
-        // LiteMiyu itself was asked about these lines, with `_litemiyu/session/spoken` and `session/load`.
+        // mi itself was asked about these lines, with `_litemiyu/session/spoken` and `session/load`.
         let lines = [&u("甲一"), &a("乙一"), END, "", r#"{"k":"model","model":"m","at":1}"#, &u("甲二"), "not json", &u("甲三"), &a("乙二"), stop, again, &a("乙三"), END, r#"{"k":"compact","upto":3,"trigger":"auto"}"#, r#"{"k":"compact","upto":3,"trigger":"manual"}"#, &u("甲四"), &a("乙四"), END, &u("撤掉"), &a("撤掉"), END, r#"{"k":"withdraw","skip":[[18,21]],"at":1}"#, r#"{"k":"user","text":"块","typed":"甲五"}"#, &a("乙五"), r#"{"k":"end","reason":"interrupted"}"#, r#"{"k":"user","text":"回报","job":"j1","title":"t","reason":"done"}"#, &a("乙六"), END, r#"{"k":"user","text":"看","images":[]}"#, &a("乙七"), r#"{"k":"end","reason":"error"}"#];
         let s = session(&d, "s", &lines);
         for (q, turn) in [("甲一", 1), ("乙一", 1), ("甲二", 6), ("甲三", 6), ("乙二", 6), ("乙三", 6), ("甲四", 16), ("乙四", 16), ("甲五", 23), ("乙五", 23), ("乙六", 26), ("看", 29), ("乙七", 29)] { assert_eq!(find(&s, q).unwrap().turn, Some(turn), "{q}"); }

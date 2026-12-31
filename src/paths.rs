@@ -16,7 +16,7 @@ const MANY: usize = 1000;
 /// One that wasn't there is looked for again after this, once it's seen anew.
 const AGAIN: Duration = Duration::from_secs(2);
 
-/// What can't be in a path that's written without quotes, as in LiteMiyu.
+/// What can't be in a path that's written without quotes, as in mi.
 fn ends(c: char) -> bool { c.is_whitespace() || c.is_control() || matches!(c, '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>' | '"' | '\'' | '`' | '|' | ';' | ':' | ',' | '*' | '?' | '$' | '&' | '=' | '!' | '\\' | '#' | '“' | '”' | '‘' | '’' | '「' | '」' | '『' | '』' | '（' | '）' | '《' | '》' | '【' | '】' | '，' | '。' | '；' | '：' | '、' | '？' | '！' | '…' | '—' | '·' | '\u{fffc}') }
 /// Whether it's written like one: with a slash, or with an ending.
 fn like(s: &str) -> bool {
@@ -92,7 +92,7 @@ impl Paths {
 
 /// Endings of what's made to be looked at, and not to be worked on.
 const SHOWN: &str = " html htm xhtml pdf png jpg jpeg webp gif svg bmp avif ico tiff mp4 webm mkv mov mp3 wav ogg flac m4a doc docx xls xlsx ppt pptx odt ods odp epub md csv ";
-/// Those that would run something, as in LiteMiyu.
+/// Those that would run something, as in mi.
 const RUNS: &str = " desktop exe msi msp bat cmd lnk url reg hta vbs vbe jar jnlp appimage ";
 fn ending(p: &Path) -> String { p.extension().map_or(String::new(), |e| e.to_string_lossy().to_lowercase()) }
 pub fn among(p: &Path, v: &str) -> bool { let e = ending(p); !e.is_empty() && v.contains(&format!(" {e} ")) }
@@ -113,7 +113,7 @@ pub fn show(with: &str, p: &Path) -> Result<bool, String> {
     let other = runs(p);
     open(with, if other { p.parent().unwrap_or(p) } else { p }.as_os_str()).map(|()| other)
 }
-/// Opens something with the program the user has for that: `with`, if LiteMiyu was told one, and otherwise the desktop's.
+/// Opens something with the program the user has for that: `with`, if mi was told one, and otherwise the desktop's.
 pub fn open(with: &str, what: &std::ffi::OsStr) -> Result<(), String> {
     let mut v = with.split_whitespace();
     let mut c = match v.next() { Some(p) => { let mut c = Command::new(p); c.args(v); c } None => { let mut c = Command::new("gio"); c.arg("open"); c } };

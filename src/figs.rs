@@ -90,8 +90,8 @@ fn here(id: u64, [w, h, down]: [f32; 3]) -> Now { Now::Here(Rc::new(Fig { shot: 
 /// Beside the program itself, or where a package puts it.
 fn program() -> Option<PathBuf> {
     let own = std::env::current_exe().ok()?;
-    let near = own.with_file_name("litemiyu-desktop-figures");
-    [near, own.parent()?.join("../lib/litemiyu-desktop/figures"), "/usr/lib/litemiyu-desktop/figures".into()].into_iter().find(|p| p.is_file())
+    let near = own.with_file_name("mi-agent-desktop-figures");
+    [near, own.parent()?.join("../lib/mi-agent-desktop/figures"), "/usr/lib/mi-agent-desktop/figures".into()].into_iter().find(|p| p.is_file())
 }
 /// What `figures` says of what it can't draw. It only speaks Chinese, and that's said in the window's language where it's shown.
 #[cfg(test)]
@@ -123,7 +123,7 @@ fn work(rx: &Receiver<Ask>, news: &News, waker: &Waker) {
             helper = Helper::start();
         }
         let r = match &mut helper {
-            None => Err(zh!("未找到绘图程序 litemiyu-desktop-figures").into()),
+            None => Err(zh!("未找到绘图程序 mi-agent-desktop-figures").into()),
             Some(h) => h.ask(&a.line),
         };
         let r = match r {

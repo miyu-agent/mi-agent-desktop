@@ -1,4 +1,4 @@
-//! What's on the pages of the window for settings. They're in the order that LiteMiyu's own program for its settings has them, and what only this program has is where it belongs among that, or on the last one.
+//! What's on the pages of the window for settings. They're in the order that mi's own program for its settings has them, and what only this program has is where it belongs among that, or on the last one.
 
 use qingqi::el::{self, Cut, col, row, text};
 use serde_json::Value;
@@ -51,8 +51,8 @@ impl App {
     /// One of this program's own.
     fn set_own(&self, set: &Settings, at: At, o: &Own, w: f32) -> Line {
         let (now, label, mut help) = (self.own_now(o.name), tr(o.label), tr(o.help));
-        // Somebody has set LiteMiyu's own to another one.
-        if o.name == "language" { let its = set.value(TONGUE).map_or(String::new(), said); if !its.is_empty() && its != "auto" && now != "system" && now != *its { help = tr("LiteMiyu 使用的语言不同，重新选择后同步"); } }
+        // Somebody has set mi's own to another one.
+        if o.name == "language" { let its = set.value(TONGUE).map_or(String::new(), said); if !its.is_empty() && its != "auto" && now != "system" && now != *its { help = tr("mi 使用的语言不同，重新选择后同步"); } }
         if o.name == "browser" && crate::web::find("auto").is_none() { help = tr("未找到 Chrome 或 Chromium"); }
         let what = match o.can { Can::Switch => self.set_switch(&at, label, now == true), Can::One(_) | Can::Browser | Can::Search => self.set_choice(&at, w), Can::Count(u) => self.set_field(set, &at, "", None, tr(u)).w(COUNT) };
         let usual = (!self.own_usual(o.name)).then(String::new);
@@ -60,7 +60,7 @@ impl App {
         if matches!(o.can, Can::Search) && now == "own" { el = col().w_full().child(el).child(self.set_form(set, tr("搜索网址"), &At::Own(SEEK), None, self.set_field(set, &At::Own(SEEK), "https://example.com/?q=%s", None, "")).pb(6.0)); }
         Line { group: tr(o.group).into(), words: [label, tr(o.help), o.name].join("\n"), el }
     }
-    /// One of LiteMiyu's, by what it says of it.
+    /// One of mi's, by what it says of it.
     fn set_item(&self, set: &Settings, i: &Value, w: f32) -> Line {
         let key = s(&i["key"]);
         let at = At::Lite(key.into());
@@ -76,7 +76,7 @@ impl App {
             // On or off, which it says in words.
             "choice" if i["choices"].as_array().is_some_and(|c| c.iter().all(|c| matches!(s(&c["value"]), "true" | "false"))) => self.set_row(set, head, Some(&at), usual, self.set_switch(&at, &label, now == "true"), w),
             "choice" => self.set_row(set, head, Some(&at), usual, self.set_choice(&at, w), w),
-            // On or off, for a LiteMiyu that has such ones.
+            // On or off, for a mi that has such ones.
             "switch" => self.set_row(set, head, Some(&at), usual, self.set_switch(&at, &label, now == true), w),
             "multiline" => col().w_full().child(self.set_row(set, head, Some(&at), usual, el::el(), w)).child(col().w_full().px(IN).pb(8.0).child(self.set_text(set, &at).h(104.0))),
             "duration" => self.set_row(set, head, Some(&at), usual, row().gap(6.0).child(self.set_field(set, &at, "", None, "").w(64.0)).child(self.set_pick(&At::Unit(key.into())).w(96.0)), w),
@@ -119,8 +119,8 @@ impl App {
         [(At::Chat, tr("默认对话模型"), tr("新会话使用的模型")), (At::Sight, tr("默认多模态模型"), tr("对话模型不支持多模态时使用"))].into_iter().chain(tiers).map(|(at, label, help)| {
             let now = set.now(&at);
             let tier = TIERS.iter().any(|t| t.0 == now);
-            // It can't be chosen in the list, as LiteMiyu doesn't take it from here.
-            let help = if set.is_lost(&at) { if matches!(at, At::Tier(_)) { tr("默认模型正在使用此分级，请选择模型或更换默认模型") } else { tr("此分级未设置模型，请重新选择") } } else if set.is_shared(&at) { tr("来自系统共用，修改后保存到 LiteMiyu 的配置") } else if tier && set.tiers.is_none() { tr("模型分级，改用其他模型后无法在此处恢复") } else { help };
+            // It can't be chosen in the list, as mi doesn't take it from here.
+            let help = if set.is_lost(&at) { if matches!(at, At::Tier(_)) { tr("默认模型正在使用此分级，请选择模型或更换默认模型") } else { tr("此分级未设置模型，请重新选择") } } else if set.is_shared(&at) { tr("来自系统共用，修改后保存到 mi 的配置") } else if tier && set.tiers.is_none() { tr("模型分级，改用其他模型后无法在此处恢复") } else { help };
             let usual = ((at != At::Chat || set.tiers.is_some()) && !now.is_empty() && !set.is_shared(&at)).then(|| tr("未设置").to_owned());
             Line { group: String::new(), words: format!("{label}\n{help}\n{now}"), el: self.set_row(set, (label, help, ""), Some(&at), usual, self.set_list(&at, &self.set_called(set, &now)).w(PICK.min(w * 0.5)), w) }
         }).collect()
@@ -128,7 +128,7 @@ impl App {
     /// What a chosen model is called. Of a tier, that's also the one that's behind it.
     fn set_called(&self, set: &Settings, id: &str) -> String {
         let Some(t) = TIERS.iter().find(|t| t.0 == id) else { return set.called(id) };
-        // LiteMiyu may tell which one that is. Else it's known from what can be chosen in a session.
+        // mi may tell which one that is. Else it's known from what can be chosen in a session.
         if let Some(v) = &set.tiers { let m = &v[TIERS.iter().position(|o| o.0 == t.0).unwrap_or(0)]; return format!("@{}{}{}", tr(t.1), say::SEP, if m.is_empty() { tr("未设置").to_owned() } else { set.called(m) }); }
         let own = self.desk.sessions.iter().flat_map(|s| &s.model.all).find(|m| m.0 == id).map(|m| m.2.rsplit('/').next().unwrap_or_default().to_owned()).unwrap_or_default();
         format!("@{}{}", tr(t.1), if own.is_empty() { own } else { format!("{}{own}", say::SEP) })
@@ -137,8 +137,8 @@ impl App {
         if set.providers.is_none() { return self.set_read(set, List::Providers); }
         let tiers = set.tab == 2;
         let mut v = self.set_groups(self.set_models(set, w).into_iter().enumerate().filter(|(i, _)| (*i > 1) == tiers).map(|l| l.1).collect(), true);
-        // Until LiteMiyu lets it be done here, it's said where that is.
-        if set.tiers.is_none() { v.push(self.set_hint(tr("模型分级请在 LiteMiyu 的 /config 中设置")).pt(10.0)); }
+        // Until mi lets it be done here, it's said where that is.
+        if set.tiers.is_none() { v.push(self.set_hint(tr("模型分级请在 mi 的 /config 中设置")).pt(10.0)); }
         v
     }
     fn set_plain(&self, set: &Settings, page: Topic, w: f32) -> Vec<El> {
@@ -225,7 +225,7 @@ impl App {
         if let Some(r) = p.reason.as_ref().or(p.error.as_ref()) { out.push(self.set_wrong(r.as_str(), true)); }
         let key = match p.key.as_str() { "secret" => tr("已保存，留空则不更改"), "env" => tr("来自环境变量，填写后改用新的"), "none" => tr("不使用密钥"), _ if p.shared => tr("使用系统共用配置里的密钥，填写后改用新的"), _ => tr("未设置密钥") };
         out.extend([line(Of::Name, tr("显示名称"), &p.id), line(Of::Url, tr("地址"), tr("未填写时使用模型目录中的地址")), self.set_form(set, tr("接口"), &at(Of::Api), None, self.set_pick(&at(Of::Api))), line(Of::Key, tr("密钥"), key)]);
-        if p.shared { out.push(self.set_hint(tr("来自系统共用，修改后保存到 LiteMiyu 的配置"))); }
+        if p.shared { out.push(self.set_hint(tr("来自系统共用，修改后保存到 mi 的配置"))); }
         let ask = Ask::Refresh(id.into());
         let mut b = vec![self.set_button(tr("测试连接"), "set-refresh", Press::Refresh(id.into())).hint(tr("获取模型列表，不产生费用")), el::el().grow(1.0)];
         if !p.shared { b.push(self.set_drop(Gone::Provider(id.into()))); }

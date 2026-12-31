@@ -88,7 +88,7 @@ impl App {
     pub(super) fn set_files(&self) -> [El; 2] {
         let (l, t) = (&self.look, &self.tone);
         let at = |p: std::path::PathBuf| tr!("打开 {}", keep::short(&p.to_string_lossy()));
-        [(tr("LiteMiyu 配置文件"), "file-lite", false, at(crate::agent::home().join("config/config.toml"))), (tr("桌面版配置文件"), "file-own", true, at(keep::settings()))].map(|(label, key, own, hint)| row().hint(hint).key(key).label(label).w_full().h(28.0).px(IN).radius(l.r6 + 2.0).center_y().hover(t.over).on_press(Do::Set(Press::File(own))).child(self.small(label, t.faint)))
+        [(tr("mi 配置文件"), "file-lite", false, at(crate::agent::home().join("config/config.toml"))), (tr("桌面版配置文件"), "file-own", true, at(keep::settings()))].map(|(label, key, own, hint)| row().hint(hint).key(key).label(label).w_full().h(28.0).px(IN).radius(l.r6 + 2.0).center_y().hover(t.over).on_press(Do::Set(Press::File(own))).child(self.small(label, t.faint)))
     }
     /// A page that's one piece, and scrolls.
     pub(super) fn set_whole(&self, set: &Settings, v: Vec<El>) -> El { col().key("set-page").w_full().px(OUT).pt(2.0).pb(20.0).scroll(set.scroll.at).children(v) }
@@ -117,9 +117,9 @@ impl App {
 
     /// Nothing on the page can be asked.
     pub(super) fn set_unknown(&self) -> Vec<El> {
-        if self.desk.ready { return vec![self.set_note(tr("当前版本的 LiteMiyu 不支持在此修改，请更新。"))]; }
-        if self.desk.down.is_none() { return vec![self.set_note(tr("LiteMiyu 正在启动。"))]; }
-        vec![self.set_note(tr("LiteMiyu 未运行，无法读取设置。")), self.set_buttons([self.main(tr("重新启动"), "set-start", Do::Restart)])]
+        if self.desk.ready { return vec![self.set_note(tr("当前版本的 mi 不支持在此修改，请更新。"))]; }
+        if self.desk.down.is_none() { return vec![self.set_note(tr("mi 正在启动。"))]; }
+        vec![self.set_note(tr("mi 未运行，无法读取设置。")), self.set_buttons([self.main(tr("重新启动"), "set-start", Do::Restart)])]
     }
     pub(super) fn set_note(&self, s: impl Into<String>) -> El { text(s, self.look.t3, self.tone.dim).cut(Cut::Wrap(8)).line(self.look.t3 * 1.5).w_full().px(IN).py(8.0) }
     fn set_bad(&self, s: impl Into<String>, warn: bool) -> El { text(s, self.look.t4, if warn { self.tone.warn } else { self.tone.bad }).cut(Cut::Wrap(6)).line(self.look.t4 * 1.45).w_full() }

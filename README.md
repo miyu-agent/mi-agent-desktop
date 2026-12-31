@@ -1,8 +1,8 @@
-# LiteMiyu 桌面版
+# mi 桌面版
 
-[LiteMiyu](https://github.com/Shorin-Linux/yujian) 的图形界面，用清气编写。秒开、轻量、静置时不占用 CPU。
+[mi](https://github.com/miyu-agent/mi) 的图形界面，用清气编写。秒开、轻量、静置时不占用 CPU。
 
-只支持 Linux 的 Wayland 会话。需要先安装 LiteMiyu，并且添加过模型（`litemiyu config`）。
+只支持 Linux 的 Wayland 会话。需要先安装 mi，并且添加过模型（`mi config`）。
 
 现在能做的：对话、查看每一步、停止、回答时插话、撤回、编辑和重新运行、显示图片、公式和 mermaid 图、切换模型和思考强度、切换预设、附加文件和图片、重新打开以前的会话、置顶、改名、删除、多选、按项目归类、查看和提交 Git 更改、查看后台命令和子代理、在右栏里浏览网页。
 
@@ -14,22 +14,22 @@
 cd packaging && makepkg -si
 ```
 
-装好以后，从程序菜单打开“LiteMiyu”，或者运行 `litemiyu-desktop`。它先找 `mi`，再找 `litemiyu`，每个都先看 `PATH`，再看 `~/.local/bin`。名为 `mi` 的其他程序不会被使用。清气要和这个目录放在一起，或者用 `QINGQI=目录` 指定。
+装好以后，从程序菜单打开“mi”，或者运行 `mi-agent-desktop`。它先找 `mi`，再找 `litemiyu`，每个都先看 `PATH`，再看 `~/.local/bin`。名为 `mi` 的其他程序不会被使用。清气要和这个目录放在一起，或者用 `QINGQI=目录` 指定。
 
 ## 运行
 
 ```sh
 cargo build --release
-target/release/litemiyu-desktop
+target/release/mi-agent-desktop
 ```
 
-公式和 mermaid 图由另一个小程序 `figures` 画，需要时才启动，8 秒没有新的就退出。要看到它们，再编译一次，把它放在 `litemiyu-desktop` 旁边：
+公式和 mermaid 图由另一个小程序 `figures` 画，需要时才启动，8 秒没有新的就退出。要看到它们，再编译一次，把它放在 `mi-agent-desktop` 旁边：
 
 ```sh
 cd figures && cargo build --release
 ```
 
-浏览器页也由另一个小程序 `web` 运行，同样再编译一次，把 `litemiyu-desktop-web` 放在 `litemiyu-desktop` 旁边：
+浏览器页也由另一个小程序 `web` 运行，同样再编译一次，把 `mi-agent-desktop-web` 放在 `mi-agent-desktop` 旁边：
 
 ```sh
 cd web && cargo build --release
@@ -47,7 +47,7 @@ qingqi-core = { path = "…/qingqi/crates/core" }
 
 | 按键 | 作用 |
 |---|---|
-| Enter | 发送。AI 在思考或回答时立刻停下，带着新消息继续；在运行命令时等命令结束。LiteMiyu 没有这个接口时，等这一轮结束再发送 |
+| Enter | 发送。AI 在思考或回答时立刻停下，带着新消息继续；在运行命令时等命令结束。mi 没有这个接口时，等这一轮结束再发送 |
 | Shift+Enter、Alt+Enter、Ctrl+J | 换行 |
 | Ctrl+Enter | 不等正在运行的命令：中断它，把等待的消息和输入框里的内容合成一条立即发送。输入框里是命令时只执行命令，不中断。其他时候和 Enter 相同 |
 | Esc 两次 | 中断回答，等待的消息放回输入框 |
@@ -76,7 +76,7 @@ qingqi-core = { path = "…/qingqi/crates/core" }
 
 ## 打开文件
 
-回答和命令里写到的文件，存在就能点。文本、Markdown 和图片在右栏的“查看”里打开，HTML 和网址在右栏的浏览器页打开，PDF 和其他文件用系统的默认程序打开。没有浏览器页时，HTML 和网址也用默认程序打开，右键可以打开所在目录。LiteMiyu 的 `tui.opener` 写了别的程序就用它。二进制程序和 `.desktop` 这类能运行的文件不直接打开，只打开它所在的目录。一轮里改动的文件列在回答末尾。
+回答和命令里写到的文件，存在就能点。文本、Markdown 和图片在右栏的“查看”里打开，HTML 和网址在右栏的浏览器页打开，PDF 和其他文件用系统的默认程序打开。没有浏览器页时，HTML 和网址也用默认程序打开，右键可以打开所在目录。mi 的 `tui.opener` 写了别的程序就用它。二进制程序和 `.desktop` 这类能运行的文件不直接打开，只打开它所在的目录。一轮里改动的文件列在回答末尾。
 
 Markdown 里的链接也能点：回答里的从会话的目录找，“查看”里的从那个文件旁边找。`文件.md#标题`、`文件.rs#L12` 和 `文件.rs:12` 会跳到那个位置。找不到时说明缺的是哪个文件。鼠标停在链接上显示会打开什么，右键可以复制地址。
 
@@ -94,7 +94,7 @@ Markdown 里的链接也能点：回答里的从会话的目录找，“查看�
 
 ### 这一轮改了什么
 
-LiteMiyu 不报告文件的改动，所以桌面版在一轮开始和结束时各记一次目录里的内容，比较以后得到新建、修改、删除和加减的行数。记录写在 `~/.cache/litemiyu-desktop/turns`，不写进你的仓库，14 天没有用过就清理，清理以后仍然显示行数，看不到 Diff。
+mi 不报告文件的改动，所以桌面版在一轮开始和结束时各记一次目录里的内容，比较以后得到新建、修改、删除和加减的行数。记录写在 `~/.cache/mi-agent-desktop/turns`，不写进你的仓库，14 天没有用过就清理，清理以后仍然显示行数，看不到 Diff。
 
 - 仓库以外的目录只在不超过 4000 个文件、64 MB 时记录。
 - 桌面版自己的缓存和数据目录不算，家目录是 Git 仓库时也一样。
@@ -141,7 +141,7 @@ LiteMiyu 不报告文件的改动，所以桌面版在一轮开始和结束时�
 
 “上下文”列出上下文里有什么、各占多少，点右下角的数字也能打开。总数由模型报告，各部分是按字数估算的。快满时上面有压缩的按钮。点一类打开“明细”，停在这一类里最大的一项。
 
-“明细”按发送的顺序列出每一部分的原文，最上面的色带是它们各占多少，点一段跳到那里。↑ ↓ 换一项，← → 或 Tab 切换命令的输入、输出和错误，Ctrl+C 复制选中的文字。LiteMiyu 支持 `_litemiyu/session/context` 时列出下一次请求的完整内容；不支持时从会话的日志里读，缺少提示词和工具的说明，窗口里会写明。
+“明细”按发送的顺序列出每一部分的原文，最上面的色带是它们各占多少，点一段跳到那里。↑ ↓ 换一项，← → 或 Tab 切换命令的输入、输出和错误，Ctrl+C 复制选中的文字。mi 支持 `_litemiyu/session/context` 时列出下一次请求的完整内容；不支持时从会话的日志里读，缺少提示词和工具的说明，窗口里会写明。
 
 “后台”列出子代理和后台命令：点子代理在中间打开它的对话，点命令看输出，鼠标移上去可以停止。“查看”显示打开的文件和 Diff，可以后退和前进。窗口窄时右栏浮在对话上面，输入框下面的“x 个后台任务”打开它。
 
@@ -170,33 +170,33 @@ LiteMiyu 不报告文件的改动，所以桌面版在一轮开始和结束时�
 
 ## 设置
 
-左栏底部的齿轮、`/config` 和 Ctrl+, 打开设置窗口。分页和说法照 LiteMiyu 的配置程序：通用、外观、供应商和模型、提示词、预设、工具、技能，最后一页是只有桌面版才有的浏览器和 Git。工具或者技能只有一两项时放在“通用”里。
+左栏底部的齿轮、`/config` 和 Ctrl+, 打开设置窗口。分页和说法照 mi 的配置程序：通用、外观、供应商和模型、提示词、预设、工具、技能，最后一页是只有桌面版才有的浏览器和 Git。工具或者技能只有一两项时放在“通用”里。
 
-LiteMiyu 的设置由它自己写进 `config.toml`，终端里也会使用。界面语言同时改桌面版和 LiteMiyu 的。桌面版自己的设置写在 `settings.conf` 里，其中时间线的五项没有改过时照 LiteMiyu 的 `config.toml`。
+mi 的设置由它自己写进 `config.toml`，终端里也会使用。界面语言同时改桌面版和 mi 的。桌面版自己的设置写在 `settings.conf` 里，其中时间线的五项没有改过时照 mi 的 `config.toml`。
 
 - 没有“保存”按钮：开关和选项点了就生效，写的内容按 Enter 或者离开输入框时保存，Esc 恢复原来的内容。没有保存成功时，原因写在这一项的下面，值恢复成原来的。只有添加供应商、模型和预设要按按钮。
 - 改过的设置，指针放上去会出现箭头，点它恢复默认。
 - 密钥只能写入，不能查看，保存以后输入框清空。
 - “测试连接”取回模型列表，不产生费用。在模型的页面里测试会发送一句话，产生很少的费用。
-- 默认模型是模型分级里的一档时可以换成别的模型，但是 LiteMiyu 的接口还不能换回来。
+- 默认模型是模型分级里的一档时可以换成别的模型，但是 mi 的接口还不能换回来。
 - 只用键盘：Tab 在各处之间移动，↑ ↓ 逐个移动，← → 换选项或者进出列表，Enter 或者空格执行，直接输入文字就是搜索。Esc 返回上一层，最后关闭窗口。
 
-没有列在窗口里的设置写在文件里：把 [data/settings.conf](data/settings.conf) 复制到 `~/.config/litemiyu-desktop/settings.conf` 再修改，窗口再次得到焦点时生效。`litemiyu-desktop --settings` 输出同样的内容。
+没有列在窗口里的设置写在文件里：把 [data/settings.conf](data/settings.conf) 复制到 `~/.config/mi-agent-desktop/settings.conf` 再修改，窗口再次得到焦点时生效。`mi-agent-desktop --settings` 输出同样的内容。
 
 ## 文件
 
 | 位置 | 内容 |
 |---|---|
-| `~/.config/litemiyu-desktop/settings.conf` | 设置。设置窗口只改对应的那一行，其他内容保持原样 |
-| `~/.config/litemiyu-desktop/design.conf` | “菜单背景”，只对桌面版有效。`~/.config/qingqi/design.conf` 对所有用清气的程序有效 |
-| `~/.local/state/litemiyu-desktop/state` | 项目、置顶、未读、两边是否展开和多宽、git 页怎么分、没有暂存时怎样提交 |
-| `~/.local/state/litemiyu-desktop/history.jsonl` | 在桌面版里说过的话，Ctrl+R 用。LiteMiyu 自己的那份只读 |
-| `~/.local/state/litemiyu-desktop/turns/` | 每个会话最近 300 轮改动了哪些文件 |
-| `~/.cache/litemiyu-desktop/turns/` | 比较改动用的内容，可以随时删除 |
-| `~/.local/share/litemiyu-desktop/browser/` | 浏览器页的登录、Cookie 和缓存，由 Chrome 写入。关闭浏览器以后可以删除 |
-| `~/.cache/litemiyu-desktop/litemiyu.log` | LiteMiyu 的错误输出 |
+| `~/.config/mi-agent-desktop/settings.conf` | 设置。设置窗口只改对应的那一行，其他内容保持原样 |
+| `~/.config/mi-agent-desktop/design.conf` | “菜单背景”，只对桌面版有效。`~/.config/qingqi/design.conf` 对所有用清气的程序有效 |
+| `~/.local/state/mi-agent-desktop/state` | 项目、置顶、未读、两边是否展开和多宽、git 页怎么分、没有暂存时怎样提交 |
+| `~/.local/state/mi-agent-desktop/history.jsonl` | 在桌面版里说过的话，Ctrl+R 用。mi 自己的那份只读 |
+| `~/.local/state/mi-agent-desktop/turns/` | 每个会话最近 300 轮改动了哪些文件 |
+| `~/.cache/mi-agent-desktop/turns/` | 比较改动用的内容，可以随时删除 |
+| `~/.local/share/mi-agent-desktop/browser/` | 浏览器页的登录、Cookie 和缓存，由 Chrome 写入。关闭浏览器以后可以删除 |
+| `~/.cache/mi-agent-desktop/mi.log` | mi 的错误输出 |
 
-对话由 LiteMiyu 保存，桌面版不另外保存一份。
+对话由 mi 保存，桌面版不另外保存一份。
 
 代码怎么分、为什么这样做，见 [docs/结构.md](docs/结构.md)。
 

@@ -1,4 +1,4 @@
-//! What this program remembers itself: projects, sessions on top and unread ones, and how its window is set up. LiteMiyu knows nothing of it.
+//! What this program remembers itself: projects, sessions on top and unread ones, and how its window is set up. mi knows nothing of it.
 
 use std::path::{Path, PathBuf};
 
@@ -75,8 +75,8 @@ impl Keep {
     pub fn known(&mut self, is: impl Fn(&str) -> bool) { self.pins.retain(|p| is(p)); self.unread.retain(|p| is(p)); }
 }
 pub fn toggle(v: &mut Vec<String>, s: &str) -> bool { if let Some(i) = v.iter().position(|o| o == s) { v.remove(i); false } else { v.push(s.into()); true } }
-pub fn file() -> PathBuf { std::env::var_os("XDG_STATE_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| qingqi::home().join(".local/state")).join("litemiyu-desktop/state") }
-pub fn settings() -> PathBuf { qingqi::config_dir().join("litemiyu-desktop/settings.conf") }
+pub fn file() -> PathBuf { crate::own::state().join("state") }
+pub fn settings() -> PathBuf { crate::own::config().join("settings.conf") }
 
 /// The home folder is written as `~`.
 pub fn short(dir: &str) -> String { let h = qingqi::home(); let h = h.to_string_lossy(); match dir.strip_prefix(&*h) { Some("") => "~".into(), Some(r) if r.starts_with('/') && h.len() > 1 => format!("~{r}"), _ => dir.into() } }

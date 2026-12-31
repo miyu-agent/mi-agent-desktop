@@ -1198,7 +1198,7 @@ impl Drop for Tmp { fn drop(&mut self) { std::fs::remove_file(&self.0).ok(); } }
 fn tmp(s: &str) -> Result<Tmp, String> {
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let d = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    let p = d.join(format!("litemiyu-desktop-{}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let p = d.join(format!("mi-agent-desktop-{}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     let mut f = std::os::unix::fs::OpenOptionsExt::mode(std::fs::OpenOptions::new().write(true).create_new(true), 0o600).open(&p).map_err(|e| e.to_string())?;
     f.write_all(s.as_bytes()).map_err(|e| e.to_string())?;
     Ok(Tmp(p))

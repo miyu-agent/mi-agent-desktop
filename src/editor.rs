@@ -39,7 +39,7 @@ fn starts(app: &Path) -> Option<String> {
     for (k, x) in v.by_ref() { match k { "Exec" => exec = program(x), "Terminal" => shell = x == "true", _ => {} } }
     exec.filter(|_| !shell)
 }
-/// Opens it there. `with` is what LiteMiyu was told to open files with. If neither that nor the user's own program can go to a line, the file is just opened.
+/// Opens it there. `with` is what mi was told to open files with. If neither that nor the user's own program can go to a line, the file is just opened.
 pub fn open(with: &str, p: &Path, line: u32) -> Result<(), String> {
     let named = |s: &str| s.rsplit('/').next().unwrap_or_default().to_owned();
     let own = program(with);

@@ -35,7 +35,7 @@ class Page:
     def load(s):
         s.ev('Page.frameStartedLoading', frameId=s.id); s.ev('Runtime.executionContextsCleared')
         s.text = s.pre = s.said = ''; s.focus = False; s.scroll = 0; s.cur = ''; s.dead = False
-        for name in ('', 'litemiyu'): ctx[0] += 1; s.ev('Runtime.executionContextCreated', context={'id': ctx[0], 'uniqueId': f'u{ctx[0]}', 'name': name, 'origin': '/'.join(s.url.split('/')[:3]), 'auxData': {'frameId': s.id, 'isDefault': not name}})
+        for name in ('', 'mi-agent'): ctx[0] += 1; s.ev('Runtime.executionContextCreated', context={'id': ctx[0], 'uniqueId': f'u{ctx[0]}', 'name': name, 'origin': '/'.join(s.url.split('/')[:3]), 'auxData': {'frameId': s.id, 'isDefault': not name}})
         s.ctx = ctx[0]; s.main = f'u{ctx[0] - 1}'
         u, _, f = s.url.partition('#'); s.ev('Page.frameNavigated', frame={'id': s.id, 'url': u, **({'urlFragment': '#' + f} if f else {})}, type='Navigation')
         say({'method': 'Target.targetInfoChanged', 'params': {'targetInfo': s.info()}})

@@ -85,7 +85,7 @@ pub struct App {
     pub desk: Desk, pub keep: Keep, pub set: Set, theme: Theme, pub look: Look, pub tone: Tone, pub signs: Signs, pub pics: Pics, pub figs: Figs, pub k: f32, pub born: Instant,
     pub page: Page, pub focus: Focus, pub over_side: bool, /** How far the sidebar is out. */ slide: Way, /** It lies over the rest as long as the pointer is there. When that changes, and that it doesn't come out until the pointer was elsewhere. */ pub peek: bool, peek_at: Option<Instant>, peek_off: bool, /** How far it has gone from there to its own place. */ pub pins: Bend, pub area: Area, pub files: Vec<Added>, /** What was written for a new session. */ home: Note, pub find: TextEdit, pub name: TextEdit, pub filter: u8,
     pub flow: Flow, pub list: Scroll, pub pages: Scroll, pub hot: String, /** Sessions that something is to be done with together, and the one that a range begins at. */ pub picked: Vec<String>, anchor: Option<String>, pub menu: Option<Menu>, menus: u64, pub dialog: Option<Dialog>, pub toast: Option<(String, Instant)>, pub dropping: bool,
-    /** The first message, which has no session yet. */ first: Option<Note>, preset: String, since: Instant, /** When LiteMiyu was started. */ begun: Instant, escape: Option<Instant>,
+    /** The first message, which has no session yet. */ first: Option<Note>, preset: String, since: Instant, /** When mi was started. */ begun: Instant, escape: Option<Instant>,
     pub panel: Panel, /** The menu is about what's at the right. */ in_leaf: bool, mid: El, mid_marks: Marks,
     base: El, over: El, shown: Option<(u64, [f32; 4], El)>, /** The same of the one beside it. */ shown_by: Option<(u64, [f32; 4], El)>, /** When that closes, with the pointer on another line. */ strays: Option<Instant>, /** Which menu the window knows of. */ popped: Option<(u64, bool)>, /** What's in it has changed since. */ repop: bool, pub hint: Hint, pub mouse: Option<(f32, f32)>, pub held: Option<Held>, queue: Vec<In>, drawn: Instant, size: (f32, f32), pub focused: bool, reads: HashMap<u64, Kind>, /** Files that are still being read, by whose they are. */ adds: Vec<Option<String>>, /** It's to be sent once they have been. */ sends: bool, listed: Instant,
     /** Projects in the sidebar, and how far they're open. */ pub opens: HashMap<String, Bend>, /** The sidebar over the rest, a dialog, the user's messages at the right: how far they're there. */ pub drawer: Bend, pub dialog_in: Bend, pub rail_in: Bend, /** The button in the field stops something, and it sends something. */ pub stops: Bend, pub sends_now: Bend,
@@ -97,7 +97,7 @@ pub struct App {
     /** What was there as the turns began that go on, by session. */ watch: HashMap<String, (u32, turns::Start)>, /** So often something was asked for at the right: only the last one counts. And whether the list there may be another by now, with what it's being read for. */ pub asks: u32, made: usize, listing: Option<(String, usize)>,
     /** What's in the context, as long as that's looked at, and what it was asked for. */ pub ctx: Option<Context>, /** The window for settings, as long as it's open. */ pub sets: Option<Box<Settings>>, ctx_key: Option<(String, u64, usize, bool)>, pub raw: Raw,
     /** What the portal knows our window by. */ handle: String,
-    /** What was last saved. */ saved: Keep, /** How long drawing it took. */ cost: Duration, /** Which program LiteMiyu is, once that was started, and how often it was. */ program: String, launches: u32, waker: Waker, to: mpsc::Sender<Msg>, from: mpsc::Receiver<Msg>, saves: bool, /** Where LiteMiyu goes when the window does. */ left: Left,
+    /** What was last saved. */ saved: Keep, /** How long drawing it took. */ cost: Duration, /** Which program mi is, once that was started, and how often it was. */ program: String, launches: u32, waker: Waker, to: mpsc::Sender<Msg>, from: mpsc::Receiver<Msg>, saves: bool, /** Where mi goes when the window does. */ left: Left,
 }
 type Left = std::rc::Rc<std::cell::RefCell<Option<Desk>>>;
 impl Drop for App { fn drop(&mut self) { *self.left.borrow_mut() = Some(std::mem::take(&mut self.desk)); } }
@@ -114,7 +114,7 @@ const ENOUGH: f32 = 240.0;
 const STRAY: Duration = Duration::from_millis(300);
 /// So long after something was done it's looked at what has become of files.
 const SOON: Duration = Duration::from_millis(300);
-/// How long LiteMiyu has to have worked to be started again by itself.
+/// How long mi has to have worked to be started again by itself.
 const STEADY: Duration = Duration::from_secs(10);
 /// How long the sidebar takes, in seconds.
 const SLIDE: f32 = 0.24;
@@ -124,7 +124,7 @@ pub const LEAST: (f32, f32) = (190.0, 300.0);
 const EDGE: f32 = 5.0;
 const COMES: Duration = Duration::from_millis(160);
 const GOES: Duration = Duration::from_millis(320);
-/// As LiteMiyu says it.
+/// As mi says it.
 const BUSY: &str = zh!("回答进行中，请中断或等待完成");
 const TOAST: Duration = Duration::from_millis(2600);
 
@@ -203,7 +203,7 @@ impl App {
     fn announce(&self, id: &str) { if self.set.notify && !self.focused && let Some(s) = self.desk.get(id).filter(|s| s.agent.is_none()) { crate::notify::send(&s.title, if s.mark { tr("出错，未完成") } else { tr("回答完成") }); } }
     /// The AI of the next session may use the browser page, or not.
     fn lend(&mut self) { self.desk.servers = self.web.server().filter(|_| self.set.lends).into_iter().collect(); }
-    /// Starts LiteMiyu. Which program that is may have to be found out first, and nobody waits for that here.
+    /// Starts mi. Which program that is may have to be found out first, and nobody waits for that here.
     fn launch(&mut self) {
         (self.since, self.begun) = (Instant::now(), Instant::now());
         self.launches += 1;
@@ -214,21 +214,19 @@ impl App {
     }
     fn run(&mut self, program: String) {
         let (t, w) = (self.to.clone(), self.waker.clone());
-        let d = qingqi::cache_dir().join("litemiyu-desktop");
-        std::fs::create_dir_all(&d).ok();
         self.lend();
-        self.desk.start(&program, log(&d.join("litemiyu.log")), self.set.nums.turns as u32, move || { t.send(Msg::Agent).ok(); w.wake(); });
+        self.desk.start(&program, log(), self.set.nums.turns as u32, move || { t.send(Msg::Agent).ok(); w.wake(); });
         (self.program, self.begun) = (program, Instant::now());
     }
     /// By its name it's known where its files are, and some of its settings are only there.
     fn named(&mut self) { if self.saves && self.desk.ready { let was = crate::agent::home(); crate::agent::is_called(&self.desk.name); if crate::agent::home() != was { self.reread(); } } }
     /// Starts it again if it isn't there, for something that needs it.
     fn revive(&mut self) { if self.desk.down.is_some() { self.launch(); } }
-    /// Nothing can be asked of LiteMiyu now. It's started if it isn't there, and that's said.
+    /// Nothing can be asked of mi now. It's started if it isn't there, and that's said.
     fn is_off(&mut self) -> bool {
         if !self.desk.is_off() { return false; }
         self.revive();
-        self.tell(match &self.desk.down { Some(e) => tr!("LiteMiyu 启动失败：{}", e), None => tr("LiteMiyu 正在启动，请稍后再试").into() });
+        self.tell(match &self.desk.down { Some(e) => tr!("mi 启动失败：{}", e), None => tr("mi 正在启动，请稍后再试").into() });
         true
     }
     pub fn save(&mut self) { if self.saves { if let Err(e) = self.keep.share(&self.saved, &keep::file()) { self.tell(tr!("保存失败：{}", e)); } self.saved = self.keep.clone(); } }
@@ -389,7 +387,7 @@ impl App {
         let Some(s) = self.desk.current() else { return };
         let end: String = s.id.chars().rev().take(8).collect::<Vec<_>>().into_iter().rev().collect();
         let t = talk::paper(&s.title, &s.turns);
-        self.keep_as(What::Text(t), format!("litemiyu-session-{end}.md"), tr("已导出到"));
+        self.keep_as(What::Text(t), format!("mi-session-{end}.md"), tr("已导出到"));
     }
     /// Asks where to, and saves it there.
     fn keep_as(&mut self, what: What, name: String, said: &'static str) {
@@ -430,7 +428,7 @@ impl App {
         }
         // A message that waits for a command to end is taken back first, and the command goes on.
         if busy && c.name == "undo" && let Some(n) = self.desk.unsay_last(id.as_deref().unwrap_or_default()) { self.area.set(""); if let Some(n) = n { self.unite(n); } return Ran::Yes; }
-        // What can't be done now stays in the field, and so does what LiteMiyu may still refuse.
+        // What can't be done now stays in the field, and so does what mi may still refuse.
         if busy && matches!(c.name, "undo" | "redo" | "edit" | "clear" | "compact") { self.tell(tr!("回答进行中，不能使用 /{}，请中断或等待完成", name)); return Ran::Yes; }
         if c.name == "delete" && id.as_deref().is_some_and(|id| self.desk.works(id)) { self.tell(tr("回答进行中，请先中断再删除当前会话")); return Ran::Yes; }
         let id = id.unwrap_or_default();
@@ -470,7 +468,7 @@ impl App {
     /// Has the session have a window of its own. What was typed stays until that's done.
     fn set_window(&mut self, typed: &str, to: &str) {
         let Some(id) = self.written() else { return self.tell(tr("暂无会话")) };
-        if self.desk.can["window"].as_u64().is_none_or(|n| n == 0) { return self.tell(tr("当前版本的 LiteMiyu 不支持设置上下文窗口，请更新")); }
+        if self.desk.can["window"].as_u64().is_none_or(|n| n == 0) { return self.tell(tr("当前版本的 mi 不支持设置上下文窗口，请更新")); }
         match say::meant(to) { Some(n) => { self.desk.window(&id, n, typed); } None => self.tell(tr("用法：/context 200k，或 /context default 恢复默认")) }
     }
     fn rename(&mut self, id: &str) { let mut e = TextEdit::upto(200); e.insert(self.desk.get(id).map_or("", |s| &s.title)); e.set_selection(0, usize::MAX); self.name = e; self.dialog = Some(Dialog::Rename(id.into())); }
@@ -491,7 +489,7 @@ impl App {
     }
     /// The field is as it was before something in it was written anew.
     fn unedit(&mut self) { if let Some(e) = self.edit.take() { self.area.set(&e.before.text); self.files = e.before.files; } }
-    /// What LiteMiyu's terminal does with the last message.
+    /// What mi's terminal does with the last message.
     fn own(&mut self, what: &str) {
         let last = self.desk.current().and_then(|s| s.turns.iter().rev().find(|t| t.id.is_some() && matches!(t.from, From::User { .. }))).map(|t| (t.key, t.id));
         let (Some((key, Some(turn))), Some(id)) = (last, self.desk.now.clone()) else { return self.tell(match what { "undo" => tr("没有可撤回的消息"), "redo" => tr("没有可重新运行的消息"), _ => tr("没有可编辑的消息") }) };
@@ -1034,7 +1032,7 @@ impl App {
         if !self.has_field() { return; }
         self.focus = Focus::Say;
         if k == Key::Enter && !m.shift && !m.alt { return if m.ctrl { self.hurry() } else { self.send() }; }
-        // The keys that LiteMiyu has for the same.
+        // The keys that mi has for the same.
         let k = match k {
             Key::Enter | Key::Command('j') => Key::Text("\n".into()),
             Key::Command('h') => Key::Backspace,
@@ -1657,7 +1655,7 @@ impl App {
                 Msg::Found(n, r) => if n == self.launches { match r { Ok(p) => self.run(p), Err(e) => self.desk.lacks(e) } }
                 Msg::Agent => { if self.desk.hear() { any = true; self.named(); self.news(); self.sets_can(); self.renew_menu(); }
                     // Once is an accident. If it goes on like that, someone has to look at it.
-                    if self.desk.died && self.begun.elapsed() > STEADY { self.launch(); self.tell(tr("LiteMiyu 意外退出，已重新启动")); }
+                    if self.desk.died && self.begun.elapsed() > STEADY { self.launch(); self.tell(tr("mi 意外退出，已重新启动")); }
                     continue; }
                 Msg::Interface => { let t = qingqi::theme::load(); self.motion_set(); if t != self.theme { self.theme = t; self.tone = look::tone(&self.theme, self.keep.shade.unwrap_or(self.set.shade)); any = true; } continue; }
                 Msg::Files(id, v) => {
@@ -1731,8 +1729,16 @@ impl App {
         match one.checked_sub(self.drawn.elapsed()).filter(|_| self.desk.current().is_some_and(|s| s.busy.is_some())) { Some(d) => w.redraw_briefly_in(d), None => w.redraw_briefly() }
     }
 }
-/// Where what LiteMiyu says on stderr goes: after what's there, as that may be about what went wrong before.
-fn log(p: &std::path::Path) -> Option<std::fs::File> {
+/// What this program itself has to say about how it started goes to the same place.
+pub fn note(lines: impl Iterator<Item = String>) {
+    use std::io::Write;
+    let mut f = log();
+    for l in lines { eprintln!("{}: {l}", crate::own::NAME); if let Some(f) = &mut f { writeln!(f, "{}: {l}", crate::own::NAME).ok(); } }
+}
+/// Where what mi says on stderr goes: after what's there, as that may be about what went wrong before.
+fn log() -> Option<std::fs::File> {
+    let p = &crate::own::cache().join("mi.log");
+    std::fs::create_dir_all(p.parent()?).ok();
     if std::fs::metadata(p).is_ok_and(|m| m.len() > 1 << 20) { std::fs::rename(p, p.with_extension("log.old")).ok(); }
     std::fs::OpenOptions::new().create(true).append(true).open(p).ok()
 }
@@ -2006,7 +2012,7 @@ impl Program for App {
         if !self.queue.is_empty() || self.slide.moving() || moves { sooner(Duration::ZERO); }
         self.drawn = Instant::now();
         self.cost = self.drawn - from;
-        w.set_title(&match self.desk.current().filter(|s| !s.title.is_empty() && self.page == Page::Talk) { Some(s) => format!("{} · LiteMiyu", s.title), None => "LiteMiyu".into() });
+        w.set_title(&match self.desk.current().filter(|s| !s.title.is_empty() && self.page == Page::Talk) { Some(s) => format!("{} · mi", s.title), None => "mi".into() });
         if glides { w.redraw(); } else { match next { Some(Duration::ZERO) => if self.flow.moves() || self.panel.flow.moves() || self.panel.slide.moving() || self.panel.kind.moving() || self.panel.drawer.moving() || self.slide.moving() || self.lands.is_some() || self.drawer.moving() { w.redraw() } else { w.redraw_briefly() }, Some(d) => w.redraw_briefly_in(d), None => {} } }
     }
 
@@ -2085,7 +2091,7 @@ impl App {
         if let Some((from, b)) = &self.lands && matches!(self.shows(), Shows::Talk) && let Some(y) = e.find(&|e| e.key == "box").map(|e| e.rect[1]) && let Some(d) = bend::find(&mut e, "dock") { bend::shift(d, 0.0, ((from - y) * (1.0 - b.now()) * self.k).round() / self.k); }
         e
     }
-    /// What stands above the field while it works, as LiteMiyu has it: a light runs along the words. After that comes what keeps it.
+    /// What stands above the field while it works, as mi has it: a light runs along the words. After that comes what keeps it.
     fn pulse(&self, p: &mut Painter, r: [f32; 4]) -> Option<Duration> {
         let s = self.desk.current()?;
         let (since, k, t) = (s.busy?, self.k, &self.tone);
@@ -2344,10 +2350,10 @@ mod tests {
         }
     }
     #[test]
-    fn without_litemiyu_nothing_that_was_typed_is_lost() {
+    fn without_mi_nothing_that_was_typed_is_lost() {
         for t in ["/rename x", "/rename -", "/context 200k"] {
             let mut s = two();
-            s.set.agent = "/none/litemiyu".into();
+            s.set.agent = "/none/mi".into();
             s.desk.get_mut("a").unwrap().turns = vec![crate::talk::Turn::user("说了什么", vec![])];
             (s.desk.down, s.desk.ready) = (Some("退出了".into()), false);
             s.area.set(t); s.send();
@@ -2355,7 +2361,7 @@ mod tests {
         }
         // This is said like a message, once it can be.
         let mut s = two();
-        s.set.agent = "/none/litemiyu".into();
+        s.set.agent = "/none/mi".into();
         (s.desk.down, s.desk.ready) = (Some("退出了".into()), false);
         s.desk.get_mut("a").unwrap().turns = vec![crate::talk::Turn::user("说了什么", vec![])];
         s.desk.get_mut("a").unwrap().stage = Stage::Shut;
@@ -2408,7 +2414,7 @@ mod tests {
         let said = |s: &App| s.toast.as_ref().map(|t| t.0.clone()).unwrap_or_default();
         let sends = |s: &mut App, t: &str| { s.toast = None; s.area.set(t); s.send(); (said(s), s.area.edit.text.clone()) };
         let stays = |a: &str, t: &str| (a.to_owned(), t.to_owned());
-        assert_eq!(sends(&mut s, "/context 200k"), stays("当前版本的 LiteMiyu 不支持设置上下文窗口，请更新", "/context 200k"));
+        assert_eq!(sends(&mut s, "/context 200k"), stays("当前版本的 mi 不支持设置上下文窗口，请更新", "/context 200k"));
         s.desk.can = serde_json::json!({"window": 1});
         for t in ["/context 200 k", "/context 0", "/context 二十万"] { assert_eq!(sends(&mut s, t), stays("用法：/context 200k，或 /context default 恢复默认", t)); }
         // It's there until it has been done.
@@ -2493,7 +2499,7 @@ mod tests {
         let waits = |s: &App| s.desk.get("a").unwrap().queue.len();
         s.area.set("/loop off"); s.send();
         assert_eq!((waits(&s), &*s.area.edit.text), (1, ""));
-        // With one that can, it's there until LiteMiyu says what came of it.
+        // With one that can, it's there until mi says what came of it.
         s.desk.can = serde_json::json!({"loop": 3});
         for t in ["/loop off", "/loop 5m 看一眼"] { s.area.set(t); s.send(); assert_eq!((waits(&s), &*s.area.edit.text), (1, t)); }
     }

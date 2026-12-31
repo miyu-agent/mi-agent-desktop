@@ -1,4 +1,4 @@
-//! How LiteMiyu itself writes things in the language of the window: numbers, how long something took, the steps in one line, and what stands above the field while
+//! How mi itself writes things in the language of the window: numbers, how long something took, the steps in one line, and what stands above the field while
 //! it works. The same words in the same form as in the terminal, from its `meter.rs`, `status.rs`, `timeline.rs` and `tx`.
 
 use std::time::Duration;
@@ -20,7 +20,7 @@ pub fn count(n: u64) -> String {
 pub fn clock(s: u64) -> String { if s >= 3600 { format!("{}h {:02}m {:02}s", s / 3600, s / 60 % 60, s % 60) } else if s >= 60 { format!("{}m {:02}s", s / 60, s % 60) } else { format!("{s}s") } }
 /// `16.9s`, and from a minute on `1m 05s`.
 pub fn took(s: f32) -> String { let t = even((s.max(0.0) as f64 * 1000.0).round() as u64, 100); if t >= 600 { clock(t / 10) } else { format!("{}.{}s", t / 10, t % 10) } }
-/// About how many tokens a thought was. LiteMiyu goes by how long it is in the way it's sent, where some letters are two.
+/// About how many tokens a thought was. mi goes by how long it is in the way it's sent, where some letters are two.
 pub fn tokens(text: &str) -> String { if text.is_empty() { String::new() } else { count(((text.len() + text.bytes().filter(|b| matches!(b, b'\n' | b'\t' | b'"' | b'\\')).count()) as u64 / 3).max(1)) } }
 /// So much of it, with one more digit where that isn't a whole one: `54.7%`.
 pub fn part(n: u64, of: u64) -> String { tenths(even(n * 1000, of.max(1))) + "%" }
@@ -42,7 +42,7 @@ pub fn context(used: u64, size: u64) -> String { if size > 0 { format!("{}/{}({}
 pub fn window(set: Option<u64>, usual: Option<u64>) -> Option<String> { let n = count(set?); Some(match usual { Some(u) => tr!("{}（本会话设置，默认 {}）", n, count(u)), None => tr!("{}（本会话设置）", n) }) }
 /// The model's service has told that less fits than was set.
 pub fn smaller(set: Option<u64>, size: u64) -> Option<String> { (size > 0 && set.is_some_and(|n| size < n)).then(|| tr!("模型服务的实际窗口较小，为 {}", count(size))) }
-/// How many tokens somebody has written, as LiteMiyu's terminal reads it: `200000`, `200k`, `1.5m`. 0 for `default`.
+/// How many tokens somebody has written, as mi's terminal reads it: `200000`, `200k`, `1.5m`. 0 for `default`.
 pub fn meant(s: &str) -> Option<u64> {
     if s.eq_ignore_ascii_case("default") { return Some(0); }
     let (n, unit) = match s.as_bytes().last()? { b'k' | b'K' => (&s[..s.len() - 1], 1000), b'm' | b'M' => (&s[..s.len() - 1], 1_000_000), _ => (s, 1) };
@@ -80,7 +80,7 @@ pub fn steps(v: &[Step], span: f32) -> Vec<(String, bool)> {
 pub fn sign(kind: Kind, bad: bool) -> [char; 2] {
     if bad { ['\u{f00d}', '✗'] } else { match kind { Kind::Command => ['\u{f489}', '$'], Kind::View => ['\u{f0f6}', '⚙'], Kind::Think => ['\u{f0768}', '✳'], Kind::Wait => ['\u{f017}', '◷'], Kind::Agent | Kind::Other => ['\u{f0ad}', '⚙'] } }
 }
-/// How something in the background ended, from the line that LiteMiyu has for it. None when it was only stopped, or is something else.
+/// How something in the background ended, from the line that mi has for it. None when it was only stopped, or is something else.
 pub fn ended(line: &str) -> Option<bool> {
     let is = |v: [&str; 4]| v.iter().any(|s| line.starts_with(s));
     if is(["后台命令完成", "子代理完成", "Background command done", "Subagent done"]) { Some(true) } else if is(["后台命令失败", "子代理出错", "Background command failed", "Subagent stopped on an error"]) { Some(false) } else { None }

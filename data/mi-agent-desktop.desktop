@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=mi
+GenericName=AI Agent
+GenericName[zh_CN]=AI 助手
+GenericName[zh_TW]=AI 助手
+Comment=The window for mi
+Comment[zh_CN]=mi 桌面版
+Comment[zh_TW]=mi 桌面版
+Keywords=mi;mi-agent;litemiyu;miyu;yujian;agent;ai;
+Exec=mi-agent-desktop
+Icon=mi-agent-desktop
+Categories=Development;Utility;
+StartupNotify=true

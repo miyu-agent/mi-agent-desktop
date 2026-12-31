@@ -1,4 +1,4 @@
-//! The browser of the LiteMiyu window. The window starts this once a page is to be shown, and it starts Chrome or Chromium without a window. Nothing of
+//! The browser of the mi window. The window starts this once a page is to be shown, and it starts Chrome or Chromium without a window. Nothing of
 //! either is there otherwise.
 //!
 //! What the window wants comes as lines of JSON, and what it's told goes out the same way. Frames are handed over in memory that both have. The AI gets at
@@ -33,7 +33,7 @@ fn main() {
             let out = out::Out::new(std::io::stdout());
             if let Err(e) = serve(arg(2).parse().unwrap_or(-1), arg(3).parse().ok(), &out) { out.say(&json!({ "failed": e })); std::process::exit(1); }
         }
-        _ => { eprintln!("This belongs to litemiyu-desktop, which starts it by itself."); std::process::exit(2); }
+        _ => { eprintln!("This belongs to mi-agent-desktop, which starts it by itself."); std::process::exit(2); }
     }
 }
 
@@ -47,7 +47,7 @@ fn serve(frames: i32, calls: Option<i32>, out: &out::Out) -> Result<(), String> 
     let home = std::path::PathBuf::from(str(&set["profile"]));
     std::fs::create_dir_all(&home).map_err(|e| format!("{}: {e}", home.display()))?;
     { use std::os::unix::fs::PermissionsExt; std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o700)).ok(); }
-    // Chrome can't have what it knows twice. It's let go of when this ends.
+    // Chrome can't have what it knows twice. It's let go of when this ends. Windows from before the program had this name use the same folder, and know the file as this.
     let lock = std::fs::File::create(home.join("litemiyu.lock")).map_err(|e| e.to_string())?;
     // One that was just closed may still be on its way out.
     let until = Instant::now() + Duration::from_secs(4);
