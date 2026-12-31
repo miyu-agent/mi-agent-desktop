@@ -67,12 +67,12 @@ const LINE: &str = zh!("时间线");
 pub const OWN: [Own; 15] = [
     own(Topic::Common, "", "language", zh!("界面语言"), "", Can::One(&[("system", zh!("跟随系统")), ("zh", "中文"), ("en", "English")])),
     own(Topic::Common, "", "stop-at-start", zh!("停在回答开头"), zh!("回答超过一屏时停在开头，关闭时一直跟到最后一行"), Can::Switch),
-    own(Topic::Common, "", "notify", zh!("完成时发通知"), zh!("只在窗口没有焦点时发"), Can::Switch),
+    own(Topic::Common, "", "notify", zh!("完成时发通知"), zh!("回答完成或出错时，如果窗口没有焦点，就发桌面通知"), Can::Switch),
     own(Topic::Look, VIEW, "colors", zh!("明暗"), "", Can::One(&[("system", zh!("跟随系统")), ("dark", zh!("深色")), ("light", zh!("浅色"))])),
     own(Topic::Look, VIEW, "text-size", zh!("字号"), "", Can::One(&[("13", zh!("小")), ("14", zh!("默认")), ("15", zh!("大")), ("17", zh!("特大"))])),
     own(Topic::Look, VIEW, "motion", zh!("动画"), "", Can::One(&[("0", zh!("关")), ("0.6", zh!("快")), ("1", zh!("默认"))])),
-    own(Topic::Look, VIEW, GROUND, zh!("菜单背景"), zh!("菜单后面透出多少，合成器支持模糊时才看得到"), Can::One(&[("", zh!("跟随系统")), ("0.6", zh!("磨砂")), ("1", zh!("实色"))])),
-    own(Topic::Look, LINE, "fold-steps", zh!("自动折叠时间线"), zh!("回答开始以后，把步骤折叠为一行概要"), Can::Switch),
+    own(Topic::Look, VIEW, GROUND, zh!("菜单背景"), zh!("磨砂会隐约透出后面的内容，桌面不支持时仍是实色"), Can::One(&[("", zh!("跟随系统")), ("0.6", zh!("磨砂")), ("1", zh!("实色"))])),
+    own(Topic::Look, LINE, "fold-steps", zh!("自动折叠时间线"), zh!("回答开始以后，把步骤折叠为一行概要，关闭时一直展开"), Can::Switch),
     own(Topic::Look, LINE, "expand-thoughts", zh!("自动展开思考内容"), zh!("直接显示思考的全文，关闭时只显示最后几行"), Can::Switch),
     own(Topic::Look, LINE, "thinking-lines", zh!("思考预览行数"), zh!("最多显示思考的最后几行，0 为不显示"), Can::Count(zh!("行"))),
     own(Topic::Look, LINE, "command-lines", zh!("命令预览行数"), zh!("一条命令最多显示开头的几行，0 为不显示"), Can::Count(zh!("行"))),
@@ -82,7 +82,7 @@ pub const OWN: [Own; 15] = [
     own(Topic::Desk, zh!("浏览器"), "search", zh!("搜索引擎"), zh!("在地址栏里写的不是网址时，用它搜索"), Can::One(&[("https://www.google.com/search?q=%s", "Google"), ("https://www.bing.com/search?q=%s", "Bing"), ("https://duckduckgo.com/?q=%s", "DuckDuckGo"), ("https://www.baidu.com/s?wd=%s", zh!("百度"))])),
 ];
 /// Those about git, which the page for it goes by.
-pub const GIT: [Own; 1] = [own(Topic::Desk, "Git", "unstaged", zh!("没有暂存时提交"), zh!("按下提交，而一个文件都没有暂存时"), Can::One(&[("ask", zh!("先问")), ("all", zh!("全部暂存"))]))];
+pub const GIT: [Own; 1] = [own(Topic::Desk, "Git", "unstaged", zh!("没有暂存时提交"), zh!("一个文件都没有暂存就按下提交时，先问你还是全部暂存再提交"), Can::One(&[("ask", zh!("先问")), ("all", zh!("全部暂存"))]))];
 /// Where LiteMiyu's own are, by how their names begin, and how they're said here. An empty text is LiteMiyu's own. Those that aren't in this list are on the first page, as LiteMiyu has them.
 pub const LITE: [(&str, Topic, &str, &str, &str); 8] = [
     ("sessions.default", Topic::Common, zh!("会话"), "", zh!("新会话使用的预设")),
@@ -94,6 +94,10 @@ pub const LITE: [(&str, Topic, &str, &str, &str); 8] = [
     ("features.", Topic::Tools, zh!("工具"), "", ""),
     ("skills.", Topic::Skills, "", "", ""),
 ];
+/// What it means to switch one of LiteMiyu's own tools or skills, where its line only names what that does.
+pub fn told(of: &Value) -> Option<&'static str> {
+    match (str(&of["name"]), str(&of["source"])) { ("web", "") => Some(tr("开启后 AI 可以搜索和读取网页")), ("skill-creator", "builtin") => Some(tr("教 AI 怎样新建和修改技能，关闭后 AI 不再知道这些步骤")), _ => None }
+}
 /// On which page one of LiteMiyu's is.
 pub fn place(key: &str) -> Topic { LITE.iter().find(|l| key.starts_with(l.0)).map_or(Topic::Common, |l| l.1) }
 /// So long is a time, as LiteMiyu writes it: how many, and of what.
@@ -544,6 +548,14 @@ mod tests {
     fn fault(field: &str, text: &str) -> Fault { Fault { code: -32602, text: text.into(), data: json!({"field": field}) } }
     fn write(s: &mut Settings, at: &At, t: &str) { s.begin(at, true); s.edits.get_mut(at).unwrap().insert(t); }
 
+    #[test]
+    fn a_switch_says_what_it_changes() {
+        crate::words::set(crate::words::Tongue::Zh);
+        assert_eq!(told(&json!({"name": "web", "summary": "搜索网页、读取网页"})), Some("开启后 AI 可以搜索和读取网页"));
+        assert!(told(&json!({"name": "skill-creator", "source": "builtin"})).is_some());
+        // Somebody's own is described by themselves, whatever it's called.
+        assert_eq!([told(&json!({"name": "skill-creator", "source": "user"})), told(&json!({"name": "web", "source": "user"})), told(&json!({"name": "sql", "source": "user"}))], [None; 3]);
+    }
     #[test]
     fn a_page_is_read_once_and_only_if_that_can_be_asked() {
         let mut s = all();

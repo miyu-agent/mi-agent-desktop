@@ -475,7 +475,7 @@ impl App {
             let Some(r) = self.over.find(&|e| e.key == at.key() + "-area").map(|e| e.rect) else { continue };
             a.fit(p, k, r[2], letters);
             if let Some(w) = within { p.clip = cut(w); }
-            let c = a.paint(p, r, &ink, if *at == At::Prompt { tr("还没有写") } else { "" });
+            let c = a.paint(p, r, &ink, if *at == At::Prompt { tr("还没有写") } else { tr("不设") });
             p.clip = clip;
             if a.edit.focused { caret = Some(c); }
             if a.scroll.glide() { again = Some(Duration::ZERO); }

@@ -370,7 +370,7 @@ impl App {
             let on = i == self.raw.at;
             let lit = !on && hot.as_ref().is_some_and(|h| h.contains(&i));
             row().key(format!("ri-{i}")).label(b.called()).w_full().h(e.h).pl(10.0).pr(14.0).gap(10.0).radius(l.r6 + 2.0).center_y().fill(if on { t.pick } else if lit && !self.hot.starts_with("ri-") { t.over } else { [0; 4] }).hover(if on { [0; 4] } else { t.over }).on_press(Do::RawAt(i))
-                .child(el::el().size(6.0, 6.0).radius(2.0).fill(b.sort.colour(self.is_dark())))
+                .child(self.sign(b.sort.sign(), 14.0, b.sort.colour(self.is_dark())))
                 .child(text(b.called(), l.t3, t.ink).cut(if b.sort == Sort::View { Cut::Path } else { Cut::End }).grow(1.0)).child(self.small(count(b.tokens), t.dim))
         })).child(el::el().w_full().h(end - v.get(to).map_or(end, |e| e.y)))
     }

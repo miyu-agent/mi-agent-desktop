@@ -8,7 +8,7 @@ use crate::words::{tr, zh};
 
 /// To the nearest, and to the even one in the middle.
 fn even(n: u64, by: u64) -> u64 { let (q, r) = (n / by, n % by); q + (r * 2 > by || r * 2 == by && q % 2 == 1) as u64 }
-fn tenths(t: u64) -> String { if t.is_multiple_of(10) { (t / 10).to_string() } else { format!("{}.{}", t / 10, t % 10) } }
+pub fn tenths(t: u64) -> String { if t.is_multiple_of(10) { (t / 10).to_string() } else { format!("{}.{}", t / 10, t % 10) } }
 /// `950`, `12.3k`, `1.4M`, `1B`.
 pub fn count(n: u64) -> String {
     if n < 1000 { return n.to_string(); }
@@ -24,6 +24,16 @@ pub fn took(s: f32) -> String { let t = even((s.max(0.0) as f64 * 1000.0).round(
 pub fn tokens(text: &str) -> String { if text.is_empty() { String::new() } else { count(((text.len() + text.bytes().filter(|b| matches!(b, b'\n' | b'\t' | b'"' | b'\\')).count()) as u64 / 3).max(1)) } }
 /// So much of it, with one more digit where that isn't a whole one: `54.7%`.
 pub fn part(n: u64, of: u64) -> String { tenths(even(n * 1000, of.max(1))) + "%" }
+/// The tenths of a percent that each of these is of `of`, so that they add up to what `all` of them is said to be.
+pub fn shares(v: &[u64], all: u64, of: u64) -> Vec<u64> {
+    let of = of.max(1);
+    let mut out: Vec<u64> = v.iter().map(|n| n * 1000 / of).collect();
+    let mut order: Vec<usize> = (0..v.len()).collect();
+    order.sort_by_key(|i| std::cmp::Reverse(v[*i] * 1000 % of));
+    let left = even(all * 1000, of).saturating_sub(out.iter().sum());
+    for i in order.into_iter().take(left as usize) { out[i] += 1; }
+    out
+}
 
 /// What there is in the context: `4.1k/128k(3.2%)`.
 pub fn context(used: u64, size: u64) -> String { if size > 0 { format!("{}/{}({})", count(used), count(size), part(used, size)) } else { count(used) } }
@@ -90,6 +100,14 @@ mod tests {
     fn step(kind: Kind, state: State) -> Step { Step { id: String::new(), kind, title: "看看".into(), told: false, about: String::new(), command: String::new(), text: String::new(), pics: vec![], state, since: None, took: Some(1.0), open: false } }
     fn line(v: &[Step], s: f32, zh: bool) -> String { set(if zh { Tongue::Zh } else { Tongue::En }); steps(v, s).into_iter().map(|p| p.0).collect::<Vec<_>>().join(SEP) }
 
+    #[test]
+    fn shares_add_up() {
+        let v = [32_900, 20_000, 12_200, 10_200, 8_700, 3_900, 1_300, 829, 765, 206];
+        let of = shares(&v, 91_000, 128_000);
+        assert_eq!((of.iter().sum::<u64>(), part(91_000, 128_000)), (711, "71.1%".into()));
+        assert_eq!((of[0], of[9], tenths(of[1])), (257, 2, "15.6".into()));
+        assert_eq!((shares(&[], 0, 0), shares(&[1, 1, 1], 3, 3)), (vec![], vec![334, 333, 333]));
+    }
     #[test]
     fn numbers_are_as_in_the_terminal() {
         assert_eq!([0, 950, 1000, 1230, 12_345, 99_949, 128_000, 999_950, 1_400_000].map(count), ["0", "950", "1k", "1.2k", "12.3k", "99.9k", "128k", "1M", "1.4M"]);

@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::app::{App, Do};
 use crate::look::a;
-use crate::say::{context, count, part};
+use crate::say::{SEP, context, count, part, shares, tenths};
 use crate::signs::Sign;
 use crate::talk::{From, Kind, Part, State, Tell, Turn};
 use crate::view::El;
@@ -379,6 +379,15 @@ pub fn log(id: &str) -> Option<std::fs::File> {
     std::fs::File::open(&p).ok().filter(|f| f.metadata().is_ok_and(|m| m.is_file() && m.len() < 256 << 20))
 }
 
+/// It's all but time to pack it: a sixteenth of the way is left at most.
+fn is_due(used: u64, size: u64, line: u64) -> bool { size > 0 && line > 0 && used * 1600 >= size * line * 15 }
+/// What the bar shows of them, in so much room. Those that could hardly be seen are one at its end: which they are, and how much that is.
+fn slices(sums: &[(Sort, u64, usize)], all: u64, room: f32) -> (Vec<(Sort, u64)>, (Vec<Sort>, u64)) {
+    let (mut v, mut rest) = (vec![], (vec![], 0));
+    for (s, n, _) in sums { if *n * 100 < all || (*n as f32 / all.max(1) as f32 * room) < 2.0 { rest.0.push(*s); rest.1 += n; } else { v.push((*s, *n)); } }
+    (v, rest)
+}
+
 /// So many turns have a bar.
 const BARS: usize = 48;
 /// How far all of the page is from its sides. What lights up under the pointer reaches out as far as the second.
@@ -404,53 +413,67 @@ impl App {
         let sums = c.sums();
         let of = u.size.max(used).max(1) as f32;
         let full = (used as f32 / of * room).clamp(4.0, room);
-        let mut bar = row().h(8.0).w(room).radius(4.0).fill(t.soft).key("ctx-bar");
-        for (s, n, _) in &sums { let wide = *n as f32 / c.all as f32 * full; if wide >= 0.5 { bar = bar.child(el::el().h(8.0).w(wide).fill(s.colour(self.is_dark())).key(format!("cb-{s:?}")).on_press(Do::Nothing).hint(tr!("{} 约 {}", s.name(), count(*n)))); } }
+        let (big, (small, few)) = slices(&sums, c.all, full);
+        let v: Vec<(Sort, u64, String)> = big.iter().map(|(s, n)| (*s, *n, s.name().to_owned())).chain((few > 0).then(|| (Sort::Rest, few, small.iter().map(|s| s.name()).collect::<Vec<_>>().join(tr("、"))))).collect();
+        let by = (full - v.len().saturating_sub(1) as f32) / c.all as f32;
+        let mut bar = row().h(8.0).w(room).gap(1.0).radius(2.0).fill(t.soft).key("ctx-bar").children(v.into_iter().map(|(s, n, name)| el::el().h(8.0).w(n as f32 * by).radius(2.0).fill(s.colour(self.is_dark())).key(format!("cb-{s:?}-{n}")).on_press(Do::Nothing).hint(tr!("{} 约 {}", name, count(n)))));
         if let Some(p) = u.line.filter(|_| u.size > 0) { bar = bar.child(el::el().size(2.0, 14.0).pin(Some(p as f32 / 100.0 * room - 1.0), Some(-3.0), None, None).fill(a(t.ink, 0.55))); }
         e = e.child(line().child(bar));
         // Whether it's time to pack it.
         let left = u.line.filter(|_| u.size > 0).map(|p| match (u.size * p / 100).saturating_sub(used) { 0 => tr("下一条消息以前会自动压缩").into(), n => tr!("再用 {} 自动压缩", count(n)) });
         if let Some(left) = left {
-            let mut r = line().h(32.0).gap(8.0).center_y().child(self.small(left, if near { t.warn } else { t.dim }).grow(1.0));
-            if u.folds > 0 { r = r.child(self.small(tr!("已压缩 {} 次", u.folds), t.dim)); }
+            let mut r = line().h(32.0).center_y().child(self.small(left, if near { t.warn } else { t.dim }).grow(1.0));
+            // LiteMiyu counts both as one.
+            if u.folds > 0 { r = r.key("ctx-folds").on_press(Do::Nothing).hint(tr!("已压缩或清空 {} 次", u.folds)); }
             e = e.child(r);
         }
-        if near && idle { e = e.child(line().pt(2.0).pb(8.0).child(row().key("ctx-zip").label(tr("压缩上下文")).h(l.h36).px(14.0).radius(l.r10).center_y().fill(t.accent).hover(a(t.on, 0.08)).press(a(t.on, 0.15)).on_press(Do::Order("/compact")).child(self.t(tr_as("压缩上下文", "button"), t.on)))); }
+        // What can be done about it. They stay where they are while it works, but can't be pressed.
+        if s.agent.is_none() {
+            let b = |label: &'static str, sign: Sign, key: &str, main: bool, act: Do| {
+                let ink = if !idle { t.faint } else if main { t.on } else { t.ink };
+                let b = row().key(key).label(label).h(l.h32).grow(1.0).gap(7.0).radius(l.r10).center().fill(if main && idle { t.accent } else { t.soft }).child(self.sign(sign, 14.0, ink)).child(self.t(label, ink));
+                if !idle { b } else if main { b.hover(a(t.on, 0.08)).press(a(t.on, 0.15)).on_press(act) } else { b.hover(t.over).press(t.press).on_press(act) }
+            };
+            let due = is_due(used, u.size, u.line.unwrap_or(80));
+            e = e.child(line().pt(2.0).pb(8.0).gap(8.0).child(b(tr_as("压缩上下文", "button"), Sign::Zip, "ctx-zip", due, Do::Order("/compact"))).child(b(tr_as("清空上下文", "button"), Sign::Bin, "ctx-clear", false, Do::Order("/clear"))));
+        }
         // Each sort, and what there is of it. Numbers end at the same places.
         let cell = |w: f32, s: String| row().w(w).child(el::el().grow(1.0)).child(self.t(s, t.dim));
-        for (s, n, many) in &sums {
+        // They're of the same as the number on top, and add up to it.
+        let whole = if c.all.abs_diff(used) * 50 <= used { used } else { c.all };
+        let parts = shares(&sums.iter().map(|s| s.1).collect::<Vec<_>>(), whole, if u.size > 0 { u.size } else { whole });
+        for ((s, n, many), tenth) in sums.iter().zip(parts) {
             let mut r = row().key(format!("cs-{s:?}")).label(s.name()).w_full().h(l.h32).px(SIDE - OUT).gap(8.0).radius(l.r10).center_y()
                 .child(el::el().size(8.0, 8.0).radius(2.5).fill(s.colour(self.is_dark()))).child(row().grow(1.0).gap(8.0).center_y().child(self.t(s.name(), t.ink)).children((*many > 1).then(|| self.t(many.to_string(), t.dim))))
-                .child(row().child(cell(52.0, count(*n))).child(cell(56.0, part(*n, c.all))));
+                .child(row().child(cell(52.0, count(*n))).child(cell(56.0, if tenth == 0 && *n > 0 { "<0.1%".into() } else { tenths(tenth) + "%" })));
             r = if *s == Sort::Rest { r.on_press(Do::Nothing).hint(tr!("这个版本的 LiteMiyu 没有列出{}", c.lack.as_ref().map_or("", |l| &l.0))) } else { r.hover(t.over).on_press(Do::RawSort(*s)) };
             e = e.child(r);
         }
         // What each turn took, and all of them.
         let turns: Vec<(u32, [u64; 3])> = s.turns.iter().filter_map(|t| Some((t.key, t.end.as_ref()?.took?))).filter(|t| t.1[0] + t.1[2] > 0).collect();
-        if !turns.is_empty() || u.total > 0 { e = e.child(line().pt(10.0).child(el::el().w(room).h(1.0).fill(t.line))).child(line().pt(6.0).h(38.0).center_y().child(self.small(tr("用量"), t.dim))); }
+        if !turns.is_empty() || u.total > 0 {
+            let mut all = vec![];
+            if !u.cost.is_empty() { all.push(u.cost.clone()); }
+            if u.total > 0 { all.push(tr!("{} token", count(u.total))); }
+            if u.total > 0 && u.input > 0 { all.push(tr!("缓存命中 {}", part(u.cached, u.input))); }
+            let mut r = line().pt(6.0).h(38.0).gap(12.0).center_y().child(self.small(tr("用量"), t.dim)).child(el::el().grow(1.0)).child(self.small(all.join(SEP), t.dim));
+            if u.total > 0 { r = r.key("ctx-sum").on_press(Do::Nothing).hint(tr!("输入 {}，输出 {}", count(u.input), count(u.output))); }
+            e = e.child(line().pt(10.0).child(el::el().w(room).h(1.0).fill(t.line))).child(r);
+        }
         if turns.len() > 1 {
             let v = &turns[turns.len().saturating_sub(BARS)..];
             let most = v.iter().map(|t| t.1[0] + t.1[2]).max().unwrap_or(1).max(1) as f32;
             let wide = ((room + 2.0) / v.len() as f32 - 2.0).clamp(2.0, 14.0);
             let high = 56.0;
-            let dark = self.is_dark();
+            // Shades of one colour, as those above stand for something else.
+            let [out, new, old] = [0.85, 0.45, 0.18].map(|v| a(t.ink, v));
             e = e.child(line().h(high).gap(2.0).children(v.iter().map(|(k, [i, c, o])| {
                 let h = |n: u64| (n as f32 / most * high).max(if n > 0 { 1.0 } else { 0.0 });
                 col().key(format!("cu-{k}")).w(wide).h(high).on_press(Do::Jump(*k)).hint(tr!("输入 {}，缓存命中 {}，输出 {}，点击跳到这一轮", count(*i), part(*c, (*i).max(1)), count(*o))).child(el::el().grow(1.0))
-                    .child(col().w_full().radius(2.0).child(el::el().w_full().h(h(*o)).fill(Sort::Say.colour(dark))).child(el::el().w_full().h(h(i.saturating_sub(*c))).fill(Sort::User.colour(dark))).child(el::el().w_full().h(h(*c)).fill(a(Sort::User.colour(dark), 0.35))))
+                    .child(col().w_full().radius(2.0).child(el::el().w_full().h(h(*o)).fill(out)).child(el::el().w_full().h(h(i.saturating_sub(*c))).fill(new)).child(el::el().w_full().h(h(*c)).fill(old)))
             })));
             let key = |c: Color, s: &str| row().gap(6.0).center_y().child(el::el().size(8.0, 8.0).radius(2.5).fill(c)).child(self.small(s, t.dim));
-            e = e.child(line().pt(8.0).pb(6.0).gap(14.0).child(key(Sort::Say.colour(dark), tr("输出"))).child(key(Sort::User.colour(dark), tr("新的输入"))).child(key(a(Sort::User.colour(dark), 0.35), tr("缓存命中"))));
-        }
-        let pair = |k: &str, v: String| line().h(26.0).center_y().child(self.small(k, t.dim).grow(1.0)).child(self.small(v, t.ink));
-        if !u.cost.is_empty() { e = e.child(pair(tr("花费"), u.cost.clone())); }
-        if u.total > 0 {
-            e = e.child(pair(tr("共"), tr!("{} token", count(u.total))).key("ctx-sum").on_press(Do::Nothing).hint(tr!("输入 {}，输出 {}", count(u.input), count(u.output))));
-            if u.input > 0 { e = e.child(pair(tr("缓存命中"), part(u.cached, u.input))); }
-        }
-        if idle {
-            let b = |s: &'static str, sign: Sign, key: &str, act: Do| row().key(key).label(s).h(28.0).px(8.0).gap(6.0).radius(l.r6).center_y().hover(t.over).press(t.press).on_press(act).child(self.sign(sign, 14.0, t.dim)).child(self.small(s, t.dim));
-            e = e.child(row().w_full().pt(10.0).gap(4.0).children((!near).then(|| b(tr_as("压缩上下文", "button"), Sign::Zip, "ctx-zip", Do::Order("/compact")))).child(b(tr_as("清空上下文", "button"), Sign::Bin, "ctx-clear", Do::Order("/clear"))));
+            e = e.child(line().pt(8.0).pb(6.0).gap(14.0).child(key(out, tr("输出"))).child(key(new, tr("新的输入"))).child(key(old, tr("缓存命中"))));
         }
         e
     }
@@ -531,6 +554,20 @@ mod tests {
         let c = of(&turns, 7);
         assert!(c.all <= 8 && c.lack.as_ref().unwrap().1 == 0 && c.sums().len() == 2);
         assert_eq!(of(&[], 0).sums(), []);
+    }
+    #[test]
+    fn the_bar_has_what_can_be_seen() {
+        let v = [(Sort::Run, 900, 3), (Sort::Think, 82, 2), (Sort::User, 9, 1), (Sort::Prompt, 9, 1)];
+        assert_eq!(slices(&v, 1000, 300.0), (vec![(Sort::Run, 900), (Sort::Think, 82)], (vec![Sort::User, Sort::Prompt], 18)));
+        // In less room more of them go together.
+        assert_eq!(slices(&v, 1000, 20.0).0, [(Sort::Run, 900)]);
+        assert_eq!(slices(&[], 1, 20.0), (vec![], (vec![], 0)));
+    }
+    #[test]
+    fn it_is_due_shortly_before_it_is_packed() {
+        assert!(!is_due(91_000, 128_000, 80) && is_due(96_000, 128_000, 80) && is_due(120_000, 128_000, 80));
+        assert!(!is_due(18_000, 128_000, 16) && is_due(19_300, 128_000, 16));
+        assert!(!is_due(9, 0, 80) && !is_due(120_000, 128_000, 0));
     }
     #[test]
     fn arguments_are_laid_out_in_their_order() {
