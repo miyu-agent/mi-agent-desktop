@@ -1073,7 +1073,7 @@ fn covers(root: &Path, was: &str, new: &str, rebase: bool) -> Result<Vec<String>
 }
 /// Pulls if the branch follows one, and then pushes to where the user has said yes to, if there was something to push.
 fn sync(root: &Path, r: &Repo, g: Option<&Goal>, stop: &Stop) -> Result<Vec<Did>, String> {
-    let got = match r.upstream.as_ref().map(|_| pull(root, r, stop)) { Some(Err(e)) => return Ok(vec![Did::Moved, Did::Bad(e)]), Some(Ok(t)) => t, None => None };
+    let got = match r.upstream.as_ref().map(|_| pull(root, r, stop)) { Some(Err(e)) => return Ok(vec![Did::Moved, Did::Bad(if g.is_some() { tr!("{}。没有推送", e) } else { e })]), Some(Ok(t)) => t, None => None };
     let sent = g.map_or(Ok(None), |g| push(root, g, false, stop));
     Ok(vec![Did::Moved, match (got, sent) { (Some(g), Ok(Some(t))) => Did::Said(tr!("{}，推送到 {}", g, t)), (None, Ok(Some(t))) => Did::Said(tr!("已推送到 {}", t)), (g, Ok(None)) => Did::Said(g.unwrap_or_else(|| tr("已经是最新的").into())), (Some(g), Err(e)) => Did::Bad(tr!("{}。{}", g, e)), (None, Err(e)) => Did::Bad(e) }])
 }
@@ -1552,7 +1552,7 @@ mod tests {
         let d = &p.0;
         shared(d);
         sh(d, "cd other; printf 'theirs\\n' > keep; git rm -q a/x; git commit -qam t; git push -q; cd ..; printf 'ours\\n' > keep; echo 4 >> a/x; git commit -qam o");
-        assert_eq!(go(d, sync(d)).unwrap(), [Did::Moved, Did::Bad("拉取以后有冲突：a/x、keep。解决以后暂存并提交".into())]);
+        assert_eq!(go(d, sync(d)).unwrap(), [Did::Moved, Did::Bad("拉取以后有冲突：a/x、keep。解决以后暂存并提交。没有推送".into())]);
         let r = at(d);
         assert_eq!((names(&r.torn), r.files.len(), r.midst, r.ahead), ("Ua/x Ukeep".into(), 0, Some("合并"), 1));
         let shown = changed(d, &r.torn[1], false);
@@ -2099,7 +2099,7 @@ E
         // Nothing is pushed with that open, whether it follows something or not.
         sh(d, "git merge --abort; git branch far; git switch -qc feat; git branch -q -u origin/main");
         let v = go(d, sync(d)).unwrap();
-        assert_eq!((v.last(), sh(d, "git -C far.git branch")), (Some(&Did::Bad("拉取以后有冲突：keep。解决以后暂存并提交".into())), "* main".into()));
+        assert_eq!((v.last(), sh(d, "git -C far.git branch")), (Some(&Did::Bad("拉取以后有冲突：keep。解决以后暂存并提交。没有推送".into())), "* main".into()));
         sh(d, "git branch -q --unset-upstream");
         assert_eq!((bad(d, sync(d)), sh(d, "git -C far.git branch")), ("没有推送：正在合并，先完成它".into(), "* main".into()));
         // One after the other, also when it's settled by what git remembers of the last time.

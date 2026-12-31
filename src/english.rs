@@ -1132,4 +1132,5 @@ Files that are changed or opened show up here",
     "还在读取这里的 Git 仓库，稍等再试" => "The git repository here is still being read. Try again in a moment",
     "Git {}，现在退出可能会停在一半，最好等它完成。" => "Git is still busy ({}). It may be left half done if you quit now, so it's better to wait.",
     "Git 已经完成了，可以退出。" => "Git is done. You can quit now.",
+    "{}。没有推送" => "{}. Nothing was pushed",
 }
