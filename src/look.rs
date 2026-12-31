@@ -199,6 +199,11 @@ pub struct Tone {
     /** Behind buttons and fields, a field in use, under the pointer, and pressed. */ pub soft: Color, pub used: Color, pub over: Color, pub press: Color,
     /** Between things, and around what's on top. */ pub line: Color, pub edge: Color, /** The line of time. */ pub rail: Color,
     /** Behind code. */ pub code: Color, /** What's chosen, and text that's selected. */ pub pick: Color, /** One of several that something is to be done with. */ pub picked: Color, pub select: Color, /** Over what's behind a dialog. */ pub shade: Color,
+    /** A side that lies over the rest. */ pub float: Color, /** How far shadows reach, by what they do on a dark ground. */ pub lifts: f32,
+}
+impl Tone {
+    /// How wide a shadow is. On a light ground, a third of it says as much.
+    pub fn lift(&self, by: f32) -> f32 { by * self.lifts }
 }
 
 pub fn a(c: Color, by: f32) -> Color { [c[0], c[1], c[2], (by * 255.0).round() as u8] }
@@ -238,6 +243,8 @@ pub fn tone(t: &Theme, shade: Shade) -> Tone {
         dim: readable(ink, 0.86, &on_all), faint: readable(ink, 0.72, &on_all), link: clear(mix(ink, accent, 0.8), ink, &on_all),
         soft: a(ink, 0.08), used: a(ink, 0.11), over: a(ink, 0.10), press: a(ink, 0.15), line: a(ink, 0.09), edge: a(ink, 0.12), rail: mix(view, ink, 0.2),
         code, pick: a(accent, 0.26), picked: a(accent, 0.16), select: a(accent, 0.35), shade: if dark { [0, 0, 0, 0x99] } else { [0x1c, 0x24, 0x2c, 0x59] },
+        // It keeps its colour, and as much shows through as through a menu.
+        float: { let c = over(view, chrome); [c[0], c[1], c[2], menu[3]] }, lifts: if dark { 1.0 } else { 0.36 },
     }
 }
 

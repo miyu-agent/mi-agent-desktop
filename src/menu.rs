@@ -172,7 +172,7 @@ pub fn status(s: &Session) -> Vec<Row> {
     v.extend(usage(s));
     v
 }
-pub fn words(sel: bool, field: bool) -> Vec<Row> { let mut v = vec![with(entry(tr("复制"), Sign::Copy, Cmd::Copy), |e| { e.off = !sel; e.key = "Ctrl+C".into(); })]; if field { v.push(with(entry(tr("粘贴"), Sign::File, Cmd::Paste), |e| e.key = "Ctrl+V".into())); } v.push(with(entry(tr("全选"), Sign::Chats, Cmd::All(field)), |e| e.key = "Ctrl+A".into())); v }
+pub fn words(sel: bool, field: bool) -> Vec<Row> { let mut v = vec![with(entry(tr("复制"), Sign::Copy, Cmd::Copy), |e| { e.off = !sel; e.key = "Ctrl+C".into(); })]; if field { v.push(with(entry(tr("粘贴"), Sign::File, Cmd::Paste), |e| e.key = "Ctrl+V".into())); } v.push(with(entry(tr("全选"), Sign::All, Cmd::All(field)), |e| e.key = "Ctrl+A".into())); v }
 
 /// What's cut off at an end of the list fades away towards it. `r` is where the list is, in pixels, and `more` whether there's more above and below.
 pub fn fade(v: &mut [qingqi::paint::Quad], r: [f32; 4], more: (bool, bool), k: f32) {
@@ -266,7 +266,7 @@ impl Menu {
             if std::mem::take(&mut self.rolls) && qingqi::design::motion() && by.abs() > 0.5 { self.scroll.to(was); self.scroll.wheel(by / 6.0, true, false); self.goes = true; } }
         let pic = |s: Sign, size: f32, c: Color| qingqi::el::picture(Some(signs.get(s, (size * k).round() as u32)), size, c);
         let say = |s: &str, size: f32, c: Color| text(s, size, c).cut(Cut::End);
-        let mut e = col().key("menu").radius(l.r16).fill(t.menu).border(t.edge).shadow(28.0).on_press(Do::Nothing);
+        let mut e = col().key("menu").radius(l.r16).fill(t.menu).border(t.edge).shadow(t.lift(28.0)).on_press(Do::Nothing);
         if let Some(f) = &self.find {
             e = e.child(row().h(head).w_full().px(EDGE).pt(EDGE).child(row().w_full().h(l.h36).radius(l.r10).fill(t.used).px(10.0).gap(8.0).center_y().key("menu-seek").on_press(Do::Seek).child(pic(Sign::Find, 14.0, t.dim)).child(el::field(f, if self.from == From::Button("branch".into()) { tr("搜索，或者输入新分支的名字") } else { tr("搜索模型") }, l.t3, t.ink, t.faint, t.select).key("menu-find").w_full())));
         }

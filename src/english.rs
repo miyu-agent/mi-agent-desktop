@@ -8,6 +8,7 @@ macro_rules! english { ($($zh:literal => $en:literal,)*) => { pub const ALL: &st
 english! {
     // view
     "运行中" => "Running",
+    "{} 个" => "{} running",
     "{} 个后台任务" => "{0} background {0|task|tasks}",
     "出错" => "Failed",
     "未读" => "Unread",
@@ -308,7 +309,7 @@ english! {
     "这张图片无法转换" => "this image can't be converted",
     // app/hunt
     "AI：" => "AI: ",
-    "另有 {} 条" => "{} more",
+    "另有 {} 处" => "{0} more {0|match|matches}",
     "正在查找" => "Searching",
     "没有找到" => "Nothing found",
     "搜索会话的标题、目录和说过的话" => "Search titles, folders and what was said",
@@ -582,7 +583,7 @@ Files that are changed or opened show up here",
     // panel
     "后台" => "Tasks",
     "后台命令和子代理" => "Background commands and subagents",
-    "查看" => "View",
+    "查看" => "Files",
     "查看@kind" => "Viewed files",
     "查看打开的文件和差异" => "Open files and diffs",
     "上下文里有什么" => "What's in the context",
