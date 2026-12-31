@@ -33,18 +33,22 @@ const MADE: &[&str] = &["node_modules", "target", ".venv", "venv", "__pycache__"
 pub struct Shot { /** The top of the repository, or the folder itself. */ pub root: PathBuf, pub tree: String }
 
 /// How the store for a folder is written to.
-struct Store { root: PathBuf, at: PathBuf, /** The user's repository, if there's one: where it is, and its index. */ own: Option<(PathBuf, PathBuf)>, /** Its objects. */ objects: Option<PathBuf> }
+struct Store { root: PathBuf, at: PathBuf, /** The user's repository, if there's one: where it is, and its index. */ own: Option<(PathBuf, PathBuf)>, /** Its objects. */ objects: Option<PathBuf>, /** What this program keeps there itself, from its top. */ skips: Vec<PathBuf> }
 pub fn stores() -> PathBuf { qingqi::cache_dir().join("litemiyu-desktop/turns") }
+/// Where this program writes by itself. That's nobody's work, wherever it is.
+fn owns(stores: &Path) -> Vec<PathBuf> { vec![stores.into(), qingqi::cache_dir().join("litemiyu-desktop"), qingqi::data_dir().join("litemiyu-desktop"), crate::keep::file().with_file_name("")] }
 impl Store {
     fn of(dir: &Path, all: &Path) -> Option<Store> {
         let ask = |a: &[&str]| crate::git::git(dir, true, a, None).ok().map(|o| say(&o));
         let top = ask(&["rev-parse", "--path-format=absolute", "--show-toplevel", "--absolute-git-dir", "--git-path", "index", "--git-path", "objects"]);
+        // The top of a repository is told without any links in it.
+        let skips = |root: &Path| owns(all).into_iter().filter_map(|d| d.strip_prefix(root).ok().map(Into::into).or_else(|| Some(d.canonicalize().ok()?.strip_prefix(root).ok()?.into()))).filter(|d: &PathBuf| d.as_os_str() != "").collect::<Vec<PathBuf>>();
         let name = |root: &Path| { let mut h = DefaultHasher::new(); root.hash(&mut h); all.join(format!("{:016x}", h.finish())) };
-        if let Some(t) = top { let v: Vec<&str> = t.lines().collect(); if let [root, dir, index, objects] = v[..] && !root.is_empty() { let root = PathBuf::from(root); return Some(Store { at: name(&root), root, own: Some((dir.into(), index.into())), objects: Some(objects.into()) }); } }
+        if let Some(t) = top { let v: Vec<&str> = t.lines().collect(); if let [root, dir, index, objects] = v[..] && !root.is_empty() { let root = PathBuf::from(root); return Some(Store { skips: skips(&root), at: name(&root), root, own: Some((dir.into(), index.into())), objects: Some(objects.into()) }); } }
         let root = dir.canonicalize().ok()?;
         // A folder that has everything in it isn't what's worked on.
         if qingqi::home().starts_with(&root) || !is_small(&root) { return None; }
-        Some(Store { at: name(&root), root, own: None, objects: None })
+        Some(Store { skips: skips(&root), at: name(&root), root, own: None, objects: None })
     }
     fn git(&self, index: Option<&Path>, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, String> {
         let mut c = Command::new("git");
@@ -87,10 +91,12 @@ impl Store {
             let mut names = vec![];
             for p in v.split(|b| *b == 0).filter(|p| !p.is_empty() && !p.ends_with(b"/")) {
                 use std::os::unix::ffi::OsStrExt;
-                let at = self.root.join(std::ffi::OsStr::from_bytes(p));
+                let p = std::ffi::OsStr::from_bytes(p);
+                if self.skips.iter().any(|d| Path::new(p).starts_with(d)) { continue; }
+                let at = self.root.join(p);
                 // Something that isn't a file, like a socket, can't be kept either.
                 match std::fs::symlink_metadata(&at) { Ok(m) if m.len() > LARGE || !(m.is_file() || m.is_symlink()) => continue, _ => {} }
-                names.push(p);
+                names.push(p.as_bytes());
             }
             if names.len() > MANY { return None; }
             if !names.is_empty() { let mut i = names.join(&0u8); i.push(0); self.git(Some(&index), &["update-index", "--add", "--remove", "-z", "--stdin"], Some(&i)).ok()?; }
@@ -473,6 +479,17 @@ mod tests {
         }
     }
     impl Drop for Bench { fn drop(&mut self) { std::fs::remove_dir_all(&self.all).ok(); } }
+    #[test]
+    fn what_is_our_own_is_no_change() {
+        let b = Bench::new("own", "echo 1 > x");
+        // The folder that's worked in has the stores in it, as the user's own may.
+        let stores = b.dir.join(".cache/litemiyu-desktop/turns");
+        let was = shot(&b.dir, &stores).unwrap();
+        sh(&b.dir, "echo 2 > x; mkdir -p .cache/other .cache/litemiyu-desktop-x; echo a > .cache/other/y; echo b > .cache/litemiyu-desktop-x/z; echo c > .cache/litemiyu-desktop/turns/w");
+        assert_eq!(said(&since(&was, &stores).unwrap().1), "A.cache/litemiyu-desktop-x/z +1-0, A.cache/other/y +1-0, Mx +1-1");
+        let own = owns(&stores);
+        assert!([qingqi::cache_dir(), crate::keep::file().parent().unwrap().parent().unwrap().into()].iter().all(|d| own.contains(&d.join("litemiyu-desktop"))));
+    }
     #[test]
     fn turns_are_put_together() {
         let mut b = Bench::new("sum", "printf '1\\n2\\n3\\n' > old; seq 50 > b; echo x > same");
