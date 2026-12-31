@@ -116,8 +116,8 @@ impl App {
             let now = set.now(&at);
             let tier = TIERS.iter().any(|t| t.0 == now);
             // It can't be chosen in the list, as LiteMiyu doesn't take it from here.
-            let help = if tier { tr("模型分级里的一档，改用别的模型以后不能在这里换回来") } else { help };
-            let usual = (at != At::Chat && !now.is_empty()).then(|| tr("未设置").to_owned());
+            let help = if set.is_shared(&at) { tr("来自系统共用，修改后保存到 LiteMiyu 的配置") } else if tier && set.tiers.is_none() { tr("模型分级里的一档，改用别的模型以后不能在这里换回来") } else { help };
+            let usual = ((at != At::Chat || set.tiers.is_some()) && !now.is_empty() && !set.is_shared(&at)).then(|| tr("未设置").to_owned());
             Line { group: String::new(), words: format!("{label}\n{help}\n{now}"), el: self.set_row(set, (label, help, ""), Some(&at), usual, self.set_list(&at, &self.set_called(set, &now)).w(PICK.min(w * 0.5)), w) }
         }).collect()
     }
@@ -130,7 +130,10 @@ impl App {
     fn set_defaults(&self, set: &Settings, w: f32) -> Vec<El> {
         if set.providers.is_none() { return self.set_read(set, List::Providers); }
         let tiers = set.tab == 2;
-        self.set_groups(self.set_models(set, w).into_iter().enumerate().filter(|(i, _)| (*i > 1) == tiers).map(|l| l.1).collect(), true)
+        let mut v = self.set_groups(self.set_models(set, w).into_iter().enumerate().filter(|(i, _)| (*i > 1) == tiers).map(|l| l.1).collect(), true);
+        // Until LiteMiyu lets it be done here, it's said where that is.
+        if set.tiers.is_none() { v.push(self.set_hint(tr("模型分级（旗舰、普通、轻量）还不能在这里设置：在 LiteMiyu 里输入 /config，在“供应商和模型”的“模型分级”里选择。")).pt(10.0)); }
+        v
     }
     fn set_plain(&self, set: &Settings, page: Topic, w: f32) -> Vec<El> {
         let mut v = self.set_lines(set, page, w);
@@ -321,18 +324,16 @@ impl App {
         let t = &self.tone;
         let Some(v) = set.trees.get(id) else { return self.set_read(set, List::Tree(id.into())) };
         let groups = v["groups"].as_array().into_iter().flatten();
-        let copy = self.set_button(tr("复制…"), "set-copy", Press::Copy(id.into()));
         let mut out = vec![];
         if v["preset"]["builtin"] == true {
-            out.push(self.set_hint(tr("内置的预设不能修改，可以复制一份再改。")));
+            out.push(self.set_hint(tr("内置的预设不能修改，要改就新建一个。")));
             out.push(el::el().h(10.0));
             for g in groups.filter(|g| g["title"].is_string()) { out.push(row().w_full().h(self.look.h32).px(IN).center_y().child(self.t(s(&g["title"]), t.ink).grow(1.0)).child(self.t(if g["on"] == g["total"] { tr("全部开启").into() } else if g["on"] == 0 { tr("全部关闭").into() } else { format!("{}/{}", g["on"], g["total"]) }, t.dim))); }
-            out.push(self.set_buttons([copy]));
             return out;
         }
         let at = At::Preset(id.into());
         out.push(self.set_form(set, s(&v["words"]["nameRow"]), &at, None, self.set_field(set, &at, "", None, "")));
-        out.push(self.set_buttons([self.set_button(s(&v["words"]["toggleAll"]), "set-every", Press::Every(id.into())), copy, el::el().grow(1.0), self.set_drop(Gone::Preset(id.into()))]));
+        out.push(self.set_buttons([self.set_button(s(&v["words"]["toggleAll"]), "set-every", Press::Every(id.into())), self.set_button(tr("复制…"), "set-copy", Press::Copy(id.into())), el::el().grow(1.0), self.set_drop(Gone::Preset(id.into()))]));
         for a in [Ask::Every(id.into()), Ask::May(id.into()), Ask::Remove(Gone::Preset(id.into()))] { out.extend(self.set_came(set, &a)); }
         for g in groups {
             let of: Vec<&Value> = v["features"].as_array().into_iter().flatten().filter(|f| f["group"] == g["group"]).collect();

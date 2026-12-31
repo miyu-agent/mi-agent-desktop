@@ -29,11 +29,18 @@ use crate::words::tr;
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Whence { pub session: String, pub name: String, pub turn: Option<i64>, pub begun: f64 }
 impl Whence {
+    /// Which one of the session's turns it is, from 1, and whether it's the last.
+    fn nth(&self) -> Option<(usize, bool)> { let (t, v) = (self.turn?, outline(&self.session)?); let n = v.iter().position(|o| o.turn == t)?; Some((n + 1, n + 1 == v.len())) }
     fn said(&self) -> String {
         if self.turn.is_none() && self.begun <= 0.0 { return tr("整个会话").into(); }
-        let n = self.turn.and_then(|t| outline(&self.session)?.iter().position(|o| o.turn == t));
-        join([n.map(|n| tr!("第 {} 轮", n + 1)).unwrap_or_default(), if self.begun > 0.0 { moment(self.begun as i64, false) } else { String::new() }])
+        join([self.nth().map(|n| tr!("第 {} 轮", n.0)).unwrap_or_default(), if self.begun > 0.0 { moment(self.begun as i64, false) } else { String::new() }])
     }
+}
+/// Whether this is the last turn of these, if any is known. One that still goes on comes after it, unless it's that one.
+fn is_last(turn: i64, v: impl DoubleEndedIterator<Item = Option<i64>>, goes: bool) -> Option<bool> {
+    let mut v = v.rev().flatten();
+    let last = v.next()?;
+    Some(last == turn || goes && v.next() == Some(turn))
 }
 fn join<const N: usize>(v: [String; N]) -> String { v.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(SEP) }
 
@@ -49,6 +56,8 @@ pub enum Go {
     /** All that a command wrote. */ Output(String),
 }
 impl Go {
+    /// The turn that one can go back to from here, or that this is about.
+    fn whence_of_turn(&self) -> Option<&Whence> { match self { Go::Session { turn, .. } => turn.as_ref()?.whence(), g => g.whence() } }
     fn whence(&self) -> Option<&Whence> { match self { Go::File { of: Some((.., w)), .. } | Go::Turn { whence: w, .. } | Go::Session { whence: w, .. } => Some(w), _ => None } }
 }
 /// What a difference is of, for people: a commit with this title, or what isn't in one yet.
@@ -56,13 +65,13 @@ fn stands(of: &Of, title: &str) -> String {
     match &of.commit { Some(c) => tr!("提交 {}{}{}", &c[..c.len().min(7)], if title.is_empty() { "" } else { SEP }, title), None => if of.staged { tr("暂存的更改") } else { tr("没提交的改动") }.into() }
 }
 /// It's there now: what it's called, where it's from, how many lines are new and gone in all of it, where it is if it's a file, and its text, unless it's a picture.
-pub struct Got { pub go: Go, pub name: String, pub about: String, pub lines: Option<(u32, u32)>, pub file: Option<PathBuf>, pub text: Option<String> }
+pub struct Got { pub go: Go, pub name: String, pub about: String, /** Which turn of its session it's from, and whether that was the last one then. */ pub nth: Option<(usize, bool)>, pub lines: Option<(u32, u32)>, pub file: Option<PathBuf>, pub text: Option<String> }
 /// What came of looking for it.
 pub enum Came { Here(Box<Got>), /** Another program has it, or its folder if it could have run. */ Outside(Result<bool, String>), /** There's no such file. */ None(PathBuf) }
 
 /// Gets it. That may take a while, so a thread of its own is to do it. `with` opens what can't be seen here.
 pub fn get(go: Go, with: &str) -> Came {
-    let here = |go: Go, name: String, about: String, file: Option<PathBuf>, text: Option<String>| Came::Here(Box::new(Got { go, name, about, lines: None, file, text }));
+    let here = |go: Go, name: String, about: String, file: Option<PathBuf>, text: Option<String>| Came::Here(Box::new(Got { nth: go.whence_of_turn().and_then(Whence::nth), go, name, about, lines: None, file, text }));
     let sum = |v: &mut dyn Iterator<Item = &File>| v.filter_map(|f| f.lines).reduce(|a, b| (a.0.saturating_add(b.0), a.1.saturating_add(b.1)));
     let with_lines = |c: Came, lines: Option<(u32, u32)>| match c { Came::Here(g) => Came::Here(Box::new(Got { lines, ..*g })), c => c };
     match &go {
@@ -99,7 +108,7 @@ pub fn get(go: Go, with: &str) -> Came {
             let at = Some(root.join(&f.path)).filter(|p| of.commit.is_none() && p.is_file());
             let (n, about) = (name(Path::new(&f.path)), stands(of, from));
             let lines = f.lines;
-            with_lines(here(go, n, about, at, Some(if s.is_empty() { tr("没有可以显示的差异。\n").into() } else { s })), lines)
+            with_lines(here(go, n, about, at, Some(if s.is_empty() { tr("没有可以显示的 Diff。\n").into() } else { s })), lines)
         }
         Go::Git { root, file: None, of, from } => {
             let v = of.commit.as_ref().and_then(|c| crate::git::inside(root, c).ok()).unwrap_or_default();
@@ -188,7 +197,7 @@ fn matched(told: Vec<Told>, mut kept: std::collections::HashMap<i64, (f64, Made)
 }
 
 /// What's open.
-pub struct Leaf { pub go: Go, pub name: String, pub about: String, pub lines: Option<(u32, u32)>, pub file: Option<PathBuf>, pub holds: Holds }
+pub struct Leaf { pub go: Go, pub name: String, pub about: String, /** As in `Got`. */ pub nth: Option<(usize, bool)>, pub lines: Option<(u32, u32)>, pub file: Option<PathBuf>, pub holds: Holds }
 pub enum Holds { Text(Vec<Turn>), Picture }
 /// How one comes to look at something: it's new, and there may be another page that one goes back to in the end. Or it's there instead of what was, or one goes back to it or forward.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -324,6 +333,11 @@ impl App {
         let way = |(key, s, on, act): (&str, &str, bool, Do)| row().key(key).label(s).h(l.h32 - 4.0).px(10.0).center_y().radius(round).hover(if on || act == Do::Nothing { [0; 4] } else { t.over }).child(self.small(s, if on { t.ink } else if act == Do::Nothing { t.faint } else { t.dim })).on_press(if on { Do::Nothing } else { act });
         row().padding(2.0).radius(l.r10).fill(t.soft).child(mark("ways", on, round, t.pick)).children(v.map(way))
     }
+    /// What the turn is called that this came from: the last one that's over, or by its number once there's another.
+    fn turn_of(&self, f: &Leaf) -> String {
+        let last = f.go.whence_of_turn().and_then(|w| { let s = self.desk.get(&w.session)?; is_last(w.turn?, s.turns.iter().map(|t| t.id), s.busy.is_some()) });
+        match f.nth { Some((n, was)) if !last.unwrap_or(was) => tr!("第 {} 轮", n), _ => tr("最近一轮").into() }
+    }
     pub fn leaf(&self, e: El, w: f32, h: f32) -> El {
         let (l, t, n) = (&self.look, &self.tone, &self.panel);
         let Some(f) = &n.leaf else { return self.list(e, w, h - HEAD) };
@@ -342,10 +356,10 @@ impl App {
             .children((!back || !n.was.is_empty()).then(|| b(Sign::Close, "leaf-shut", tr("关闭"), Do::Shut)));
         // Both ways to look at it, if there's something to be seen in each, or how far it goes.
         let ways = match &f.go {
-            Go::File { of: Some((m, i, _)), .. } if m.items[*i].change.as_ref().is_some_and(crate::sides::One::shows) => Some(self.ways(w, [("way-diff", tr("差异"), false, Do::Flip), ("way-file", tr("内容"), true, Do::Flip)])),
-            Go::Turn { made, one: Some(i), .. } if made.items[*i].size.is_some() && !among(&made.items[*i].path, OUTSIDE) => Some(self.ways(w, [("way-diff", tr("差异"), true, Do::Flip), ("way-file", tr("内容"), false, Do::Flip)])),
-            Go::Turn { one: None, whence, .. } if !whence.session.is_empty() => Some(self.ways(w, [("way-turn", tr("这一轮"), true, Do::Flip), ("way-all", tr("整个会话"), false, Do::Flip)])),
-            Go::Session { turn: Some(_), .. } => Some(self.ways(w, [("way-turn", tr("这一轮"), false, Do::Flip), ("way-all", tr("整个会话"), true, Do::Flip)])),
+            Go::File { of: Some((m, i, _)), .. } if m.items[*i].change.as_ref().is_some_and(crate::sides::One::shows) => Some(self.ways(w, [("way-diff", tr("Diff"), false, Do::Flip), ("way-file", tr("内容"), true, Do::Flip)])),
+            Go::Turn { made, one: Some(i), .. } if made.items[*i].size.is_some() && !among(&made.items[*i].path, OUTSIDE) => Some(self.ways(w, [("way-diff", tr("Diff"), true, Do::Flip), ("way-file", tr("内容"), false, Do::Flip)])),
+            Go::Turn { one: None, whence, .. } if !whence.session.is_empty() => Some(self.ways(w, [("way-turn", &self.turn_of(f), true, Do::Flip), ("way-all", tr("整个会话"), false, Do::Flip)])),
+            Go::Session { turn: Some(_), .. } => Some(self.ways(w, [("way-turn", &self.turn_of(f), false, Do::Flip), ("way-all", tr("整个会话"), true, Do::Flip)])),
             _ => None,
         };
         let low = ways.is_some() as u8 as f32 * (l.h32 + 12.0);
@@ -392,11 +406,11 @@ impl App {
     /// Above the list: which of the two it is, what that comes to, and the way to all of it at once.
     fn about_all(&self, of: usize, p: &Past, none: bool, w: f32) -> El {
         let (l, t) = (&self.look, &self.tone);
-        let (one, all, whole) = (tr("最近一轮"), tr("整个会话"), tr("看全部差异"));
+        let (one, all, whole) = (tr("最近一轮"), tr("整个会话"), tr("看全部 Diff"));
         let either = self.either([("past-last", one, of == TURNS, if none { Do::Nothing } else { Do::Span(TURNS) }), ("past-all", all, of == ALL, Do::Span(ALL))]);
         let (n, lines) = (tr!("{} 个文件", p.made.items.len()), p.made.lines().filter(|_| !p.vague));
         // What there's room for: how many lines come before how many files.
-        let see = tr("看差异");
+        let see = tr("看 Diff");
         let about = |s: &str| s.chars().map(|c| if c.is_ascii() { l.t4 * 0.52 } else { l.t4 }).sum::<f32>();
         let mut room = w - 32.0 - (about(one) + about(all) + 44.0) - (about(see) + 16.0) - 10.0;
         let mut fits = |s: f32| { let on = room >= s; if on { room -= s; } on };
@@ -525,6 +539,17 @@ impl App {
 mod tests {
     use super::*;
     #[test]
+    fn the_last_turn_is_the_last_that_is_over() {
+        let of = |t, v: &[Option<i64>], goes| is_last(t, v.iter().copied(), goes);
+        assert_eq!(of(2, &[Some(1), Some(2)], false), Some(true));
+        assert_eq!(of(1, &[Some(1), Some(2)], false), Some(false));
+        // While the third is on its way, whether its number is known or not, the second is still it.
+        assert_eq!(of(2, &[Some(1), Some(2), None], true), Some(true));
+        assert_eq!(of(2, &[Some(1), Some(2), Some(3)], true), Some(true));
+        assert_eq!(of(2, &[Some(1), Some(2), Some(3)], false), Some(false));
+        assert_eq!(of(2, &[], false), None);
+    }
+    #[test]
     fn files_are_read_or_left_to_others() {
         let d = std::env::temp_dir().join(format!("lmd-leaf-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
@@ -575,7 +600,7 @@ mod tests {
     #[test]
     fn one_goes_back_the_way_one_came() {
         let mut p = Panel::new(true);
-        let l = |s: &str| Leaf { go: Go::Output(s.into()), name: s.into(), about: String::new(), lines: None, file: None, holds: Holds::Picture };
+        let l = |s: &str| Leaf { go: Go::Output(s.into()), name: s.into(), about: String::new(), nth: None, lines: None, file: None, holds: Holds::Picture };
         let at = |p: &Panel| (p.leaf.as_ref().map(|l| l.name.clone()).unwrap_or_default(), p.was.len(), p.next.len());
         p.tab = Tab::File;
         p.look(l("a"), Step::New(Some(Tab::File)));

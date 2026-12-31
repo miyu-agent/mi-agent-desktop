@@ -35,8 +35,10 @@ const SHUT: f32 = 32.0;
 const LEAST: (f32, f32) = (200.0, 150.0);
 /// So many lines of the message are in sight at most.
 const LINES: f32 = 6.0;
-/// What's beside the message: at the left, and at the right with the button in it.
-const BESIDE: (f32, f32) = (11.0, 34.0);
+/// What's around the message: at the left, above, and below when the buttons are there.
+const BOX: (f32, f32, f32) = (11.0, 9.0, 38.0);
+/// How high what's to be done with it is.
+const DOES: f32 = 28.0;
 /// Something that takes longer than this is said.
 const LONG: Duration = Duration::from_millis(250);
 
@@ -75,8 +77,11 @@ pub struct Bench {
     /** The last commit is to be replaced, which is this one. */ pub amend: Option<Amend>,
     /** What all of this is of, see `Git::age`, and which log. */ age: u32, of: u64, rows: Vec<graph::Row>, lanes: usize, /** Commits that are open, by where they are. */ opens: Vec<(usize, String)>,
     /** How high what's said about them is, and whether that has the title in it. It depends on how wide it is. */ tall: HashMap<String, (f32, bool)>, tall_of: (u32, u32),
-    /** How high the message is. */ words: f32, /** What it was before the history was folded or took everything. */ was: Option<u16>, /** Since when git is at work. */ since: Option<Instant>,
+    /** How high the message is. */ words: f32, sheet: Sheet, /** What it was before the history was folded or took everything. */ was: Option<u16>, /** Since when git is at work. */ since: Option<Instant>,
 }
+/// How the box with the message is laid out: how wide the text and the buttons are, and whether those are below it.
+#[derive(Default)]
+struct Sheet { room: f32, does: f32, low: bool }
 /// A commit that's to be replaced, and what it says.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Amend { id: String, said: String }
@@ -208,14 +213,17 @@ impl App {
     /// The message, the button, and the files.
     fn work(&self, r: &Repo, w: f32, h: f32) -> El {
         let (l, t, b) = (&self.look, &self.tone, &self.panel.bench);
-        let busy = self.git.busy.filter(|_| b.since.is_some_and(|s| s.elapsed() >= LONG));
-        let writes = busy == Some(tr("正在写提交说明"));
         let used = self.focus == Focus::Words && self.dialog.is_none();
-        let box_h = self.whole(b.words + 16.0);
-        let say = row().w_full().h(box_h).pl(BESIDE.0).pt(8.0).radius(l.r10).fill(if used { t.used } else { t.soft }).key("words").label(tr("提交说明")).on_press(Do::Words).child(el::el().key("words-text").w((w - 24.0 - BESIDE.0 - BESIDE.1).max(20.0)).h(b.words))
-            .child(if writes { row().size(24.0, 24.0).center().child(self.spin(14.0)) } else { self.button(Sign::Spark, 24.0, l.r6, 15.0, "git-words", tr("让 AI 写提交说明。用这个会话的模型，会用模型额度"), Do::WriteWords) }.pin(None, Some(5.0), Some(5.0), None));
-        let mut e = col().w_full().h(h).child(col().w_full().px(12.0).pt(2.0).pb(8.0).gap(8.0).child(say).child(self.big(r, busy)));
-        let mut used = 2.0 + box_h + 8.0 + l.h34 + 8.0;
+        let on = &b.sheet;
+        // As high as one line while that's enough. More of it has all of the width, and what's to be done with it is below.
+        let box_h = self.whole(b.words + BOX.1 + if on.low { BOX.2 } else { BOX.1 });
+        let mut say = row().w_full().h(box_h).pl(BOX.0).pt(BOX.1).radius(l.r10).fill(if used { t.used } else { t.soft }).key("words").label(tr("提交说明")).on_press(Do::Words).child(el::el().key("words-text").w(on.room).h(b.words)).child(self.does(r).pin(None, None, Some(5.0), Some(5.0)));
+        if on.low {
+            let s = self.bench_busy().map_or_else(|| if r.branch.is_empty() { String::new() } else { tr!("提交到 {}", r.branch) }, str::to_owned);
+            say = say.child(row().w((w - 24.0 - BOX.0 - on.does - 13.0).max(0.0)).h(DOES).center_y().child(text(s, l.t4, t.faint).cut(Cut::Middle)).pin(Some(BOX.0), None, None, Some(5.0)));
+        }
+        let mut e = col().w_full().h(h).child(col().w_full().px(12.0).pt(2.0).pb(8.0).child(say));
+        let mut used = 2.0 + box_h + 8.0;
         if let Some(m) = r.midst {
             let s = if m == zh!("合并") { tr("正在合并。解决冲突并暂存以后提交，就完成了。").to_owned() } else { tr!("正在{}。解决冲突并暂存以后，在终端里继续或者放弃。", tr_as(m, "git")) };
             e = e.child(row().w_full().h(24.0).px(14.0).gap(7.0).child(row().h(20.0).center_y().child(self.sign(Sign::Info, 14.0, t.warn))).child(self.small(s, t.dim)));
@@ -229,28 +237,36 @@ impl App {
         let to = (from + ((h - used).max(0.0) / FILE) as usize + 2).min(v.len());
         e.child(col().w_full().grow(1.0).key("files").px(8.0).scroll(at).child(el::el().h(from as f32 * FILE)).children(v[from..to].iter().map(|n| match n { Line::Head(g, n) => self.head_of(*g, *n), Line::File(g, f) => self.changed(*g, f, w) })).child(el::el().h((v.len() - to) as f32 * FILE + 6.0)))
     }
-    /// The large button, with what else it could be beside it.
-    fn big(&self, r: &Repo, busy: Option<&'static str>) -> El {
+    /// What git is at, once that takes a while.
+    pub fn bench_busy(&self) -> Option<&'static str> { self.git.busy.filter(|_| self.panel.bench.since.is_some_and(|s| s.elapsed() >= LONG)) }
+    /// What can be done with the message: have it written, what comes next, and what else that could be.
+    fn does(&self, r: &Repo) -> El {
         let (l, t, b) = (&self.look, &self.tone, &self.panel.bench);
+        let busy = self.bench_busy();
+        let writes = busy == Some(tr("正在写提交说明"));
         let n = next(r, b.amend.is_some());
         let written = !self.words.edit.text.trim().is_empty() || r.midst == Some(zh!("合并"));
-        let (word, sign, on) = match n {
-            Next::Commit(0) => (tr("提交").into(), Sign::Tick, written), Next::Commit(n) => (tr!("提交 {} 个文件", n), Sign::Tick, written), Next::Amend => (tr("修补上次提交").into(), Sign::Tick, true),
-            Next::Settle(n) => (tr!("先解决 {} 个冲突", n), Sign::Bad, false), Next::Push(n) => (tr!("推送 {} 个提交", n), Sign::Send, true), Next::Publish => (tr("发布分支").into(), Sign::Send, true),
-            Next::Sync(..) => (tr("同步更改").into(), Sign::Sync, true), Next::Pull(n) => (tr!("拉取 {} 个提交", n), Sign::End, true), Next::Nothing => (tr("提交").into(), Sign::Tick, false),
+        let (word, many, sign, on) = match n {
+            Next::Commit(0) => (tr("提交").to_owned(), 0, Sign::Tick, written), Next::Commit(n) => (tr!("提交 {} 个文件", n), n, Sign::Tick, written), Next::Amend => (tr("修补上次提交").into(), 0, Sign::Tick, true),
+            Next::Settle(n) => (tr!("先解决 {} 个冲突", n), n, Sign::Bad, false), Next::Push(n) => (tr!("推送 {} 个提交", n), n as usize, Sign::Send, true), Next::Publish => (tr("发布分支").into(), 0, Sign::Send, true),
+            Next::Sync(..) => (tr("同步更改").into(), 0, Sign::Sync, true), Next::Pull(n) => (tr!("拉取 {} 个提交", n), n as usize, Sign::End, true), Next::Nothing => (tr("提交").into(), 0, Sign::Tick, false),
+        };
+        // The button has room for its sign and a number only, so all of it is said in the hint.
+        let hint = match (busy, n) {
+            (Some(b), _) => b.to_owned(),
+            (None, Next::Commit(_)) if !r.branch.is_empty() => tr!("{}到 {}（Ctrl+Enter）", word, r.branch),
+            (None, Next::Commit(_) | Next::Amend) => tr!("{}（Ctrl+Enter）", word),
+            _ => word.clone(),
         };
         let on = on && busy.is_none();
         let off = matches!(n, Next::Settle(_) | Next::Nothing) || busy.is_some();
-        let (ink, over) = if on { (t.on, a(t.on, 0.1)) } else { (if off { t.faint } else { t.ink }, t.over) };
-        let hot = !off && self.hot == "git-commit" && self.menu.is_none();
-        let e = row().w_full().h(l.h34).radius(l.r10).fill(match (on, hot) { (true, false) => t.accent, (true, true) => mix(t.accent, t.on, 0.1), (_, true) => t.press, _ => t.soft });
-        let go = row().key("git-commit").label(&*word).grow(1.0).h_full().gap(7.0).center().radius(l.r10);
-        let go = if let Some(b) = busy { go.child(self.spin(14.0)).child(self.t(b, t.dim)) } else { go.child(self.sign(sign, 15.0, ink)).child(self.t(word, ink)) };
-        let go = if off { go } else { go.on_press(Do::Git(Go::Next)) };
-        let e = e.child(go);
-        if busy.is_some() && self.git.waits { return e.child(row().key("git-cancel").label(tr("取消")).hint(tr("取消")).size(34.0, l.h34).center().radius(l.r10).hover(over).on_press(Do::Git(Go::Cancel)).child(self.sign(Sign::Close, 13.0, t.dim))); }
-        if b.amend.is_some() { return e.child(row().key("git-unamend").label(tr("不修补了")).hint(tr("不修补了，写新的提交")).size(34.0, l.h34).center().radius(l.r10).hover(over).on_press(Do::Git(Go::Unamend)).child(self.sign(Sign::Close, 13.0, ink))); }
-        e.child(row().h_full().center_y().child(el::el().size(1.0, 18.0).fill(a(ink, 0.2)))).child(row().key("git-ways").label(tr("其他提交方式")).hint(tr("其他提交方式")).size(33.0, l.h34).center().radius(l.r10).fill(if self.is_open("git-ways") { over } else { [0; 4] }).hover(over).on_press(Do::Git(Go::Ways)).child(self.sign(Sign::Down, 13.0, ink)))
+        let (ink, over) = if on { (t.on, a(t.on, 0.12)) } else { (if off { t.faint } else { t.ink }, t.over) };
+        let go = row().key("git-commit").label(&*word).hint(hint).h(DOES).px(8.0).gap(5.0).radius(l.r6).center().on_press(if off { Do::Nothing } else { Do::Git(Go::Next) }).hover(if off { [0; 4] } else { over });
+        let go = if busy.is_some() && !writes { go.child(self.spin(14.0)) } else { go.child(self.sign(sign, 15.0, ink)).children((many > 0).then(|| self.small(many.to_string(), ink))) };
+        let beside = |key: &str, hint: &str, s: Sign, g: Go| row().key(key).label(hint).hint(hint).size(22.0, DOES).center().radius(l.r6).fill(if self.is_open(key) { over } else { [0; 4] }).hover(over).on_press(Do::Git(g)).child(self.sign(s, 12.0, if on { ink } else { t.dim }));
+        let more = if busy.is_some() && self.git.waits { beside("git-cancel", tr("取消"), Sign::Close, Go::Cancel) } else if b.amend.is_some() { beside("git-unamend", tr("不修补了，写新的提交"), Sign::Close, Go::Unamend) } else { beside("git-ways", tr("其他提交方式"), Sign::Down, Go::Ways) };
+        let spark = if writes { row().size(DOES, DOES).center().child(self.spin(14.0)) } else { self.button(Sign::Spark, DOES, l.r6, 15.0, "git-words", tr("让 AI 写提交说明。用这个会话的模型，会用模型额度"), Do::WriteWords) };
+        row().h(DOES).gap(4.0).center_y().child(spark).child(row().h(DOES).radius(l.r6).center_y().fill(if on { t.accent } else { t.soft }).child(go).child(el::el().size(1.0, 14.0).fill(a(ink, 0.25))).child(more))
     }
     fn head_of(&self, g: Group, n: usize) -> El {
         let (l, t) = (&self.look, &self.tone);
@@ -382,7 +398,7 @@ impl App {
         let all = marks(&c.refs);
         if all.len() > if w < 420.0 { 1 } else { 2 } || all.iter().any(|r| r.0.name.chars().count() > 12) { e = e.child(row().w_full().py(2.0).gap(8.0).child(row().w(l.t4 * 3.2).child(self.small(tr("指向它"), t.faint))).child(text(c.refs.iter().map(|r| &*r.name).collect::<Vec<_>>().join("\n"), l.t4, t.dim).cut(Cut::Wrap(12)).line(l.t4 * 1.5).grow(1.0))); }
         let n = match self.git.inside.get(&c.id) { Some(Some(v)) => Some(v.len()), _ => None };
-        e.child(row().w_full().h(30.0).pt(4.0).center_y().child(self.small(n.map_or(tr("正在读取文件").into(), |n| tr!("{} 个文件", n)), t.faint).grow(1.0)).children(n.filter(|n| *n > 0).map(|_| self.act_on(None, tr("全部差异"), &format!("cw-{}", c.id), Do::Git(Go::Whole(c.id.clone()))).h(24.0).pr(6.0).pl(6.0))))
+        e.child(row().w_full().h(30.0).pt(4.0).center_y().child(self.small(n.map_or(tr("正在读取文件").into(), |n| tr!("{} 个文件", n)), t.faint).grow(1.0)).children(n.filter(|n| *n > 0).map(|_| self.act_on(None, tr("全部 Diff"), &format!("cw-{}", c.id), Do::Git(Go::Whole(c.id.clone()))).h(24.0).pr(6.0).pl(6.0))))
     }
     /// What's below an open commit, where `past` of it is above what's in sight.
     fn opened(&self, c: &Commit, w: f32, past: f32, h: f32) -> El {
@@ -413,9 +429,16 @@ impl App {
         if self.panel.bench.age != self.git.age { self.renewed(); }
         let (w, k) = (self.panel_wide(), self.k);
         self.amend_ends();
+        let does = self.git.repo().map_or(0.0, |r| self.does(r).wide(p, k, 1e4));
+        let st = Style { size: (letters.size * k * 64.0) as i32, bold: false, mono: false };
+        let (all, said) = (w - 24.0 - BOX.0 - 11.0, self.words.edit.shown().0);
+        let short = all - does - 2.0;
+        let low = said.contains('\n') || said.len() > 400 || p.line(&said, st).width / k > short - 2.0;
+        let sheet = Sheet { room: if low { all } else { short }.max(20.0), does, low };
         let b = &mut self.panel.bench;
         if self.git.busy.is_none() { b.since = None; } else if b.since.is_none() { b.since = Some(Instant::now()); }
-        b.words = self.words.fit(p, k, (w - 24.0 - BESIDE.0 - BESIDE.1).max(20.0), letters).clamp(letters.line, letters.line * LINES);
+        b.words = self.words.fit(p, k, sheet.room, letters).clamp(letters.line, letters.line * LINES);
+        b.sheet = sheet;
         let of = (w.to_bits(), k.to_bits());
         if b.tall_of != of { (b.tall_of, b.tall) = (of, HashMap::new()); }
         let missing: Vec<usize> = b.opens.iter().filter(|o| !b.tall.contains_key(&o.1)).map(|o| o.0).collect();

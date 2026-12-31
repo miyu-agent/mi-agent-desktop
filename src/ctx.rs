@@ -408,7 +408,7 @@ impl App {
         let line = || row().w_full().px(SIDE - OUT);
         let room = w - SIDE * 2.0;
         e = e.child(line().pr(0.0).h(36.0).gap(8.0).center_y().child(row().key("ctx-all").hint(tr("总数由模型报告，各部分是估算的")).on_press(Do::Nothing).grow(1.0).child(self.t(context(used, u.size), if near || u.bad { t.warn } else { t.ink })))
-            .child(row().key("raw").label(tr("原始内容")).hint(tr("按发送的顺序看每一部分的原文")).h(28.0).px(8.0).gap(6.0).radius(l.r6).center_y().hover(t.over).on_press(Do::Raw(0)).child(self.sign(Sign::Lines, 14.0, t.dim)).child(self.small(tr("原始内容"), t.dim))));
+            .child(row().key("raw").label(tr("明细")).hint(tr("按发送的顺序看每一部分的原文")).h(28.0).px(8.0).gap(6.0).radius(l.r6).center_y().hover(t.over).on_press(Do::Raw(0)).child(self.sign(Sign::Lines, 14.0, t.dim)).child(self.small(tr("明细"), t.dim))));
         // How full it is, and of what.
         let sums = c.sums();
         let of = u.size.max(used).max(1) as f32;
@@ -416,7 +416,13 @@ impl App {
         let (big, (small, few)) = slices(&sums, c.all, full);
         let v: Vec<(Sort, u64, String)> = big.iter().map(|(s, n)| (*s, *n, s.name().to_owned())).chain((few > 0).then(|| (Sort::Rest, few, small.iter().map(|s| s.name()).collect::<Vec<_>>().join(tr("、"))))).collect();
         let by = (full - v.len().saturating_sub(1) as f32) / c.all as f32;
-        let mut bar = row().h(8.0).w(room).gap(1.0).radius(2.0).fill(t.soft).key("ctx-bar").children(v.into_iter().map(|(s, n, name)| el::el().h(8.0).w(n as f32 * by).radius(2.0).fill(s.colour(self.is_dark())).key(format!("cb-{s:?}-{n}")).on_press(Do::Nothing).hint(tr!("{} 约 {}", name, count(n)))));
+        // More than what's seen can be pointed at, and there's nothing between two of them.
+        let (mut x, last) = (0.0, v.len().saturating_sub(1));
+        let mut bar = row().h(8.0).w(room).radius(2.0).fill(t.soft).key("ctx-bar").children(v.into_iter().enumerate().map(|(i, (s, n, name))| {
+            let (at, wide, l, r) = (x, n as f32 * by, if i > 0 { 0.5 } else { 0.0 }, if i < last { 0.5 } else { 0.0 });
+            x += wide + 1.0;
+            row().pin(Some(at - l), Some(-6.0), None, None).size(l + wide + r, 20.0).pl(l).center_y().key(format!("cb-{s:?}-{n}")).on_press(Do::Nothing).hint(tr!("{} 约 {}", name, count(n))).child(el::el().h(8.0).w(wide).radius(2.0).fill(s.colour(self.is_dark())))
+        }));
         if let Some(p) = u.line.filter(|_| u.size > 0) { bar = bar.child(el::el().size(2.0, 14.0).pin(Some(p as f32 / 100.0 * room - 1.0), Some(-3.0), None, None).fill(a(t.ink, 0.55))); }
         e = e.child(line().child(bar));
         // Whether it's time to pack it.
@@ -467,9 +473,10 @@ impl App {
             let high = 56.0;
             // Shades of one colour, as those above stand for something else.
             let [out, new, old] = [0.85, 0.45, 0.18].map(|v| a(t.ink, v));
-            e = e.child(line().h(high).gap(2.0).children(v.iter().map(|(k, [i, c, o])| {
+            e = e.child(line().h(high).children(v.iter().enumerate().map(|(at, (k, [i, c, o]))| {
                 let h = |n: u64| (n as f32 / most * high).max(if n > 0 { 1.0 } else { 0.0 });
-                col().key(format!("cu-{k}")).w(wide).h(high).on_press(Do::Jump(*k)).hint(tr!("输入 {}，缓存命中 {}，输出 {}，点击跳到这一轮", count(*i), part(*c, (*i).max(1)), count(*o))).child(el::el().grow(1.0))
+                let (l, r) = (if at > 0 { 1.0 } else { 0.0 }, if at + 1 < v.len() { 1.0 } else { 0.0 });
+                col().key(format!("cu-{k}")).w(l + wide + r).pl(l).pr(r).h(high).on_press(Do::Jump(*k)).hint(tr!("输入 {}，缓存命中 {}，输出 {}，点击跳到这一轮", count(*i), part(*c, (*i).max(1)), count(*o))).child(el::el().grow(1.0))
                     .child(col().w_full().radius(2.0).child(el::el().w_full().h(h(*o)).fill(out)).child(el::el().w_full().h(h(i.saturating_sub(*c))).fill(new)).child(el::el().w_full().h(h(*c)).fill(old)))
             })));
             let key = |c: Color, s: &str| row().gap(6.0).center_y().child(el::el().size(8.0, 8.0).radius(2.5).fill(c)).child(self.small(s, t.dim));

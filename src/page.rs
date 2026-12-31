@@ -640,11 +640,11 @@ impl Pen<'_, '_> {
             let lines = all.iter().filter_map(|i| m.items[*i].change.as_ref()?.lines).reduce(|a, b| (a.0 + b.0, a.1 + b.1)).map(|n| counts(n, t)).unwrap_or_default();
             let n = self.ends(&lines, end, y, row);
             if m.trees.is_some() {
-                let s = tr("看差异");
+                let s = tr("看 Diff");
                 let bw = self.wide(s, small) + self.px(16.0);
                 let x = if n > 0.0 { end - n - self.px(6.0) - bw } else { end + self.px(8.0) - bw };
                 self.label(s, small, t.dim, x + self.px(8.0), y, row, f32::MAX);
-                self.c.hits.push(Hit { at: [x, y + (row - b) / 2.0, bw, b], act: Act::Diff(None), hint: tr("在右栏看全部差异"), sign: None, over: t.over, round: self.px(l.r6), shy: false });
+                self.c.hits.push(Hit { at: [x, y + (row - b) / 2.0, bw, b], act: Act::Diff(None), hint: tr("在右栏看全部 Diff"), sign: None, over: t.over, round: self.px(l.r6), shy: false });
             }
             y += row;
             later.push(Put::Fill { at: [pad, y, w - pad * 2.0, self.px(1.0).round().max(1.0)], round: 0.0, color: t.line });
@@ -686,13 +686,13 @@ impl Pen<'_, '_> {
         // It's opened, or if there's more to how it has changed, that's shown.
         let diff = f.change.as_ref().is_some_and(|c| c.lines.is_some_and(|l| l != (0, 0)));
         let act = if diff && (gone || how != Some(How::New) && !crate::leaf::is_other(&f.path)) { Act::Diff(Some(n as u32)) } else { Act::File(f.path.clone()) };
-        let hint = match &act { Act::Diff(_) => tr("看差异"), _ => tr("打开") };
+        let hint = match &act { Act::Diff(_) => tr("看 Diff"), _ => tr("打开") };
         if !gone || diff { self.c.hits.push(Hit { at: [0.0, y, w, high], act, hint, sign: None, over: t.over, round: self.px(l.r12), shy: false }); }
         let i = self.px(16.0);
         self.logo(&f.path, 16.0, pad, y, high, gone);
         let (b, end) = (self.px(28.0), w - pad);
         let own = self.ends(&tail(f, t), end, y, high);
-        if diff { self.c.hits.push(Hit { at: [end - own - self.px(6.0), y + (high - b) / 2.0, own + self.px(12.0), b], act: Act::Diff(Some(n as u32)), hint: tr("看差异"), sign: None, over: t.over, round: self.px(l.r6), shy: false }); }
+        if diff { self.c.hits.push(Hit { at: [end - own - self.px(6.0), y + (high - b) / 2.0, own + self.px(12.0), b], act: Act::Diff(Some(n as u32)), hint: tr("看 Diff"), sign: None, over: t.over, round: self.px(l.r6), shy: false }); }
         let mut stop = end - cols[0] - self.px(10.0);
         let word = word(f);
         let word_w = self.wide(word, small);

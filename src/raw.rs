@@ -39,6 +39,8 @@ struct Bin { from: usize, to: usize, most: usize, w: f32 }
 /// No less than this can be seen, and pressed.
 const THIN: f32 = 3.0;
 const GAP: f32 = 1.0;
+/// How high all of what can be pointed at is.
+const STRIP: f32 = 28.0;
 /// How the parts share this much room. Those that would be too thin and are next to each other are one, but not the one that's shown.
 fn bins(sizes: &[(u64, u8)], at: usize, all: u64, room: f32) -> Vec<Bin> {
     let by = room / all.max(1) as f32;
@@ -161,7 +163,8 @@ impl Page {
         if self.bare { show(&mut v, &mut put, &self.pics); }
         let several = self.parts.len() > 1;
         for (i, (of, r)) in self.parts.iter().enumerate() {
-            if several { if i > 0 { put(&mut v, 29.0, What::Rule); } put(&mut v, 26.0, What::Label(*of)); }
+            // Only what went wrong is set apart by a line. What the others are is said above them.
+            if several { if i > 0 { if *of == Of::Bad { put(&mut v, 29.0, What::Rule); } else { put(&mut v, 14.0, What::Word(String::new())); } } put(&mut v, 26.0, What::Label(*of)); }
             if r.is_empty() { put(&mut v, 26.0, What::Word(if *of == Of::Out { tr("没有输出") } else { tr("没有内容") }.into())); }
             else {
                 let from = self.rows.len();
@@ -317,25 +320,36 @@ impl App {
         // What isn't told is the first, and can't be pressed.
         let n = lack.is_some() as usize;
         let sizes: Vec<(u64, u8)> = lack.into_iter().map(|l| (l, 0)).chain(c.bits.iter().map(|b| (b.tokens, b.group()))).collect();
-        row().w(room).h(20.0).gap(GAP).children(bins(&sizes, self.raw.at + n, c.all, room).into_iter().map(|b| {
-            if b.from < n { return row().key("rt-lack").w(b.w).h(20.0).center_y().on_press(Do::Nothing).hint(tr!("{}：没有列出，约 {}", c.lack.as_ref().map_or("", |l| &l.0), count(sizes[0].0))).child(el::el().w(b.w).h(8.0).radius(2.0).fill(Sort::Rest.colour(dark))); }
+        let v = bins(&sizes, self.raw.at + n, c.all, room);
+        // What the pointer is on is said by one mark that goes along, and all else stays as it is.
+        let lit = if self.hot == "rt-lack" { Some("rm-0".to_owned()) } else { hot.and_then(|h| v.iter().find(|b| b.from >= n && h.start <= b.to - n && h.end > b.from - n)).map(|b| format!("rm-{}", b.from)) };
+        let last = v.len().saturating_sub(1);
+        row().w(room).h(STRIP).child(mark("raw-strip", lit.as_deref(), 3.0, a(t.ink, 0.5))).children(v.into_iter().enumerate().map(|(at, b)| {
+            // The room between two of them is theirs, so that there's always one the pointer is on.
+            let (l, r) = (if at > 0 { GAP / 2.0 } else { 0.0 }, if at < last { GAP / 2.0 } else { 0.0 });
+            let of = |e: El| row().w(l + b.w + r).h(STRIP).pl(l).center_y().child(el::el().key(format!("rm-{}", b.from)).pin(Some(l - 2.0), Some((STRIP - 16.0) / 2.0), None, None).size(b.w + 4.0, 16.0)).child(e);
+            if b.from < n { return of(el::el().w(b.w).h(8.0).radius(2.0).fill(Sort::Rest.colour(dark))).key("rt-lack").on_press(Do::Nothing).hint(tr!("{}：没有列出，约 {}", c.lack.as_ref().map_or("", |l| &l.0), count(sizes[0].0))); }
             let (from, to, most) = (b.from - n, b.to - n, b.most - n);
             let q = &c.bits[most];
             let on = (from..=to).contains(&self.raw.at);
-            let lit = hot.as_ref().is_some_and(|h| h.start <= to && h.end > from);
             let ink = q.sort.colour(dark);
-            let (h, ink) = if on { (18.0, if b.w < 8.0 { t.ink } else { ink }) } else if lit { (14.0, ink) } else { (8.0, a(ink, if hot.is_some() { 0.45 } else { 0.8 })) };
+            let (h, ink) = if on { (18.0, if b.w < 8.0 { t.ink } else { ink }) } else { (8.0, a(ink, 0.8)) };
             let more = to - from;
             let tokens = c.bits[from..=to].iter().map(|b| b.tokens).sum();
-            let hint = if more > 0 { tr!("{} 等 {} 部分，约 {}", short(q.called()), more + 1, count(tokens)) } else { tr!("{}，约 {}", short(q.called()), count(tokens)) };
-            row().key(format!("rt-{from}-{to}")).label(q.called()).w(b.w).h(20.0).center_y().on_press(Do::RawAt(most)).hint(hint).child({ let e = el::el().w(b.w).h(h).radius((b.w / 2.0).min(if on { 4.0 } else { 2.0 })).fill(ink); if on && b.w >= 8.0 { e.ring(t.ink, 2.0) } else { e } })
+            // What it is goes first, as that's what the colour stands for.
+            let name = short(q.called());
+            let name = name.trim_end_matches(['。', '，', '；', '：', '.', ',', ';', ':']);
+            let name = if q.called() != q.sort.name() { tr!("{}：{}", q.sort.name(), name) } else { name.to_owned() };
+            let hint = if more > 0 { tr!("{} 等 {} 部分，约 {}", name, more + 1, count(tokens)) } else { tr!("{}，约 {}", name, count(tokens)) };
+            let bar = el::el().w(b.w).h(h).radius((b.w / 2.0).min(if on { 4.0 } else { 2.0 })).fill(ink);
+            of(if on && b.w >= 8.0 { bar.ring(t.ink, 2.0) } else { bar }).key(format!("rt-{from}-{to}")).label(q.called()).on_press(Do::RawAt(most)).hint(hint)
         }))
     }
     /// Every part as it's sent, in a window over the rest.
     pub fn raw(&self, s: &Shape) -> El {
         let (l, t) = (&self.look, &self.tone);
         let (w, h) = (1160f32.min(s.w - 32.0), 860f32.min(s.h - 32.0));
-        let title = row().w_full().h(54.0).pl(EDGE).pr(12.0).center_y().child(text(tr("原始内容"), l.t2, t.ink).bold().cut(Cut::End).grow(1.0)).child(self.button(Sign::Close, l.h32, l.r6, 14.0, "no", tr("关闭（Esc）"), Do::No));
+        let title = row().w_full().h(54.0).pl(EDGE).pr(12.0).center_y().child(text(tr("明细"), l.t2, t.ink).bold().cut(Cut::End).grow(1.0)).child(self.button(Sign::Close, l.h32, l.r6, 14.0, "no", tr("关闭（Esc）"), Do::No));
         let e = col().key("dialog").w(w).h(h).radius(l.r16).fill(crate::look::over(t.menu, t.view)).border(t.edge).shadow(t.lift(40.0)).on_press(Do::Nothing).child(title);
         let Some(c) = &self.ctx else { return self.shaded(e) };
         let has = |n: u8| n == 0 || c.bits.iter().any(|b| b.group() == n);

@@ -137,7 +137,7 @@ pub struct Settings {
     pub page: Option<Topic>, /** What's looked at there, the last one on top, and how far down what's under it was. */ pub subs: Vec<(Sub, f32)>,
     /** What has the keys, by its name in the window, and where that was among the others. It's shown once a key was used. */ pub focus: String, pub nth: usize, pub ring: bool, /** It's to be brought into sight. */ pub seek: bool,
     /** What's written in. */ pub typed: Option<At>, pub edits: HashMap<At, TextEdit>, pub areas: HashMap<At, Area>, pub scroll: Scroll, /** The list beside that, if there's room for both, and which part of the page this is. */ pub side: Scroll, pub split: bool, pub tab: usize, /** Where the long list on the page begins, and how much of the page is in sight. */ pub top: f32,
-    /** What LiteMiyu can do. */ pub can: Value, pub lite: Option<Value>, pub providers: Option<Vec<Provider>>, pub chat: String, pub sight: String, /** The three tiers, if LiteMiyu tells of them. */ pub tiers: Option<[String; 3]>, pub catalog: Option<Value>, pub presets: Option<Value>, pub trees: HashMap<String, Value>, /** The new preset is to be like this one. */ copies: Option<(String, Value)>, pub prompt: Option<(String, bool)>, pub skills: Option<Value>, pub tools: Option<Value>,
+    /** What LiteMiyu can do. */ pub can: Value, pub lite: Option<Value>, pub providers: Option<Vec<Provider>>, pub chat: String, pub sight: String, /** The three tiers, if LiteMiyu tells of them. */ pub tiers: Option<[String; 3]>, /** Which of the chosen models are from what's shared with other programs, by the names LiteMiyu has for them. */ shared: Vec<String>, pub catalog: Option<Value>, pub presets: Option<Value>, pub trees: HashMap<String, Value>, /** The new preset is to be like this one. */ copies: Option<(String, Value)>, pub prompt: Option<(String, bool)>, pub skills: Option<Value>, pub tools: Option<Value>,
     /** What has to be asked, and what was. */ pub wants: Vec<(Ask, &'static str, Value)>, pub asked: HashMap<u64, (Ask, Instant)>, /** What came of it: whether that's good, and what there is to say. */ pub came: Vec<(Ask, bool, String)>,
     pub sure: Option<Sure>, /** The list of a button is open. */ pub picks: Option<At>, /** What's to be added comes with a key, a variable or nothing. */ pub auth: usize, pub api: usize, pub base: usize,
     /** Something was changed that new sessions go by, or the list of presets. */ pub fresh: bool, pub again: bool, /** What was in a field as it was sent. */ sent: HashMap<At, String>, /** What something is to be, until LiteMiyu has said what it is. */ hopes: HashMap<At, Value>, /** What a time is counted in, if that was chosen. */ units: HashMap<String, char>, /** This program's own that were written, for whoever has them, and those that are numbers. */ pub todo: Vec<(At, Value)>, pub own: HashMap<&'static str, String>, /** The window has closed, and this only waits until all is saved. */ pub shut: bool, /** What this program's file for the look of qingqi says of menus. */ pub ground: String,
@@ -409,7 +409,13 @@ impl Settings {
         true
     }
     /// Which models were chosen.
-    fn chosen(&mut self, v: &Value) { (self.chat, self.sight) = (said(&v["chat"]), said(&v["vision"])); let t = TIERS.map(|t| v.get(&t.0[1..]).map(said)); self.tiers = if t.iter().all(Option::is_some) { Some(t.map(Option::unwrap_or_default)) } else { None }; }
+    fn chosen(&mut self, v: &Value) {
+        (self.chat, self.sight) = (said(&v["chat"]), said(&v["vision"]));
+        self.tiers = (self.can["models"].as_u64().unwrap_or(0) > 2).then(|| TIERS.map(|t| said(&v[&t.0[1..]])));
+        self.shared = v["shared"].as_array().into_iter().flatten().map(said).collect();
+    }
+    /// Whether this chosen model is one that's shared with other programs, and so can't be cleared here.
+    pub fn is_shared(&self, at: &At) -> bool { let of = match at { At::Chat => "chat", At::Sight => "vision", At::Tier(i) => &TIERS[*i].0[1..], _ => return false }; self.shared.iter().any(|s| s == of) }
     fn preset_changed(&mut self, v: &Value) { self.set_item(v["setting"].clone()); self.again = true; self.read(List::Presets, true); }
     /// What went wrong is said beside what it's about.
     fn failed(&mut self, a: Ask, e: Fault) {
@@ -526,7 +532,10 @@ impl Settings {
     pub fn is_saving(&self) -> bool { self.asked.values().any(|q| matches!(q.0, Ask::Put(_))) }
     /// The models one can choose for this: what they're called for LiteMiyu, their name, and whose they are.
     pub fn choices(&self, at: &At) -> Vec<(String, String, String)> {
-        self.providers.iter().flatten().flat_map(|p| p.models.iter().filter(|m| m.usable && (*at != At::Sight || m.images)).map(|m| (format!("{}/{}", p.id, m.id), m.name.to_string(), p.name.clone()))).collect()
+        let fits = |m: &Model| m.usable && (*at != At::Sight || m.images);
+        // A tier stands for its model, and can be chosen once it has one.
+        let tiers = self.tiers.iter().filter(|_| matches!(at, At::Chat | At::Sight)).flatten().zip(TIERS).filter_map(|(id, t)| { let (p, m) = id.split_once('/')?; let p = self.provider(p)?; let m = p.model(m).filter(|m| fits(m))?; Some((t.0.to_owned(), format!("@{}", tr(t.1)), format!("{}/{}", p.name, m.name))) });
+        tiers.chain(self.providers.iter().flatten().flat_map(|p| p.models.iter().filter(|m| fits(m)).map(|m| (format!("{}/{}", p.id, m.id), m.name.to_string(), p.name.clone())))).collect()
     }
     /// What a chosen model is called.
     pub fn called(&self, id: &str) -> String {
@@ -660,14 +669,25 @@ mod tests {
         let mut s = all();
         s.turn(Topic::Models);
         answer(&mut s, |_, _| Ok(json!({"providers": [], "chat": "@lite"})));
-        assert_eq!((s.tabs(), s.now(&At::Chat).as_str()), (2, "@lite"));
-        s.providers = None;
-        s.read_page(Topic::Models, false);
-        answer(&mut s, |_, _| Ok(json!({"providers": [], "flagship": "a/b", "normal": null, "lite": null})));
-        assert_eq!((s.tabs(), s.now(&At::Tier(0)).as_str(), s.now(&At::Tier(1)).as_str()), (3, "a/b", ""));
-        s.put(At::Tier(1), "a/c".into());
-        answer(&mut s, |_, p| { assert_eq!(p, &json!({"normal": "a/c"})); Ok(json!({"flagship": "a/b", "normal": "a/c", "lite": null})) });
-        assert_eq!(s.now(&At::Tier(1)), "a/c");
+        assert_eq!((s.tabs(), s.now(&At::Chat).as_str(), s.is_shared(&At::Chat)), (2, "@lite", false));
+        let mut s = Settings::new(json!({"settings": 1, "models": 3}));
+        s.turn(Topic::Models);
+        let mut list = json!({"providers": [relay(&["a", "b", "c"])], "chat": "@lite", "vision": null, "flagship": "relay/a", "normal": null, "lite": "relay/b", "shared": ["lite"]});
+        for i in 1..3 { list["providers"][0]["models"][i]["images"] = false.into(); }
+        answer(&mut s, |_, _| Ok(list.clone()));
+        let now = |s: &Settings| [At::Chat, At::Sight, At::Tier(0), At::Tier(1), At::Tier(2)].map(|a| format!("{}{}", s.now(&a), if s.is_shared(&a) { "*" } else { "" })).join(" ");
+        // Where the one for conversations is from doesn't depend on the tier it names.
+        assert_eq!((s.tabs(), now(&s).as_str()), (3, "@lite  relay/a  relay/b*"));
+        // One without a model can't be chosen, and for pictures its model has to see them.
+        let of = |s: &Settings, a: At| s.choices(&a).iter().map(|c| c.0.clone()).collect::<Vec<_>>().join(" ");
+        assert_eq!([At::Chat, At::Sight, At::Tier(1)].map(|a| of(&s, a)), ["@flagship @lite relay/a relay/b relay/c", "@flagship relay/a", "relay/a relay/b relay/c"]);
+        s.put(At::Tier(1), "relay/c".into());
+        answer(&mut s, |_, p| { assert_eq!(p, &json!({"normal": "relay/c"})); Err(fault("normal", "应为列表中的模型")) });
+        assert_eq!((now(&s).as_str(), s.came(&Ask::Put(At::Tier(1)))), ("@lite  relay/a  relay/b*", Some((false, "应为列表中的模型"))));
+        // Once it's cleared here, what's shared is in the same answer.
+        s.put(At::Tier(0), Value::Null);
+        answer(&mut s, |_, p| { assert_eq!(p, &json!({"flagship": null})); Ok(json!({"chat": "@lite", "vision": null, "flagship": "relay/c", "normal": null, "lite": "relay/b", "shared": ["flagship", "lite"]})) });
+        assert_eq!((now(&s).as_str(), s.wants.len()), ("@lite  relay/c*  relay/b*", 0));
     }
     #[test]
     fn a_preset_can_begin_like_another_one() {

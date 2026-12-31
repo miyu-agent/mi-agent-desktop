@@ -22,7 +22,7 @@ pub enum Tab { Tasks, /** The repository: what isn't committed, and what was. */
 const TABS: [(Tab, &str, Sign, &str, &str); 5] = [
     (Tab::Tasks, "tab-tasks", Sign::Shell, zh!("后台"), zh!("后台命令和子代理")),
     (Tab::Git, "tab-git", Sign::Branch, zh!("Git"), zh!("Git：更改和历史")),
-    (Tab::File, "tab-file", Sign::Eye, zh!("查看"), zh!("查看打开的文件和差异")),
+    (Tab::File, "tab-file", Sign::Eye, zh!("查看"), zh!("查看打开的文件和 Diff")),
     (Tab::Context, "tab-ctx", Sign::Stack, zh!("上下文"), zh!("上下文里有什么")),
     (Tab::Web, "tab-web", Sign::Web, zh!("浏览器"), zh!("浏览器，AI 也能操作")),
 ];

@@ -30,7 +30,10 @@ pub enum Row { Do(Entry), Head(String), Line, Pair(String, String), Meter(f32, b
 #[derive(Clone, PartialEq, Debug)]
 pub enum From { /** The button with this key. */ Button(String), Place, /** What's being written. */ Words }
 
-pub struct Menu { /** Tells one from the next. */ pub id: u64, pub from: From, pub at: [f32; 4], pub side: Side, pub rows: Vec<Row>, /** What's chosen with the keys. */ pub at_row: Option<usize>, /** What's looked for, if that can be done in it. */ pub find: Option<TextEdit>, /** What's always in sight below the rest: what it is, and the choices. */ pub foot: Option<(&'static str, Vec<(String, bool, Cmd)>)>, /** No more of the rows than this are in sight at once, in points. */ pub most: f32, /** So many of those choices are beside each other, or 0 if that isn't known yet. */ cols: usize, /** What's chosen comes into sight step by step. */ rolls: bool, /** It has begun to. */ pub goes: bool, pub least: f32, pub size: Option<(f32, f32)>, pub scroll: Scroll, pub wanted: bool }
+/// What it is, and what there is to choose from, with the one that's chosen.
+pub type Foot = (&'static str, Vec<(String, bool, Cmd)>);
+
+pub struct Menu { /** Tells one from the next. */ pub id: u64, pub from: From, pub at: [f32; 4], pub side: Side, pub rows: Vec<Row>, /** What's chosen with the keys. */ pub at_row: Option<usize>, /** What's looked for, if that can be done in it. */ pub find: Option<TextEdit>, /** What's always in sight below the rest: what it is, and the choices, which are in a menu beside it. */ pub foot: Option<Foot>, /** That one, once it's open. */ pub sub: Option<Box<Menu>>, /** This is such a one. */ under: bool, /** No more of the rows than this are in sight at once, in points. */ pub most: f32, /** What's chosen comes into sight step by step. */ rolls: bool, /** It has begun to. */ pub goes: bool, pub least: f32, pub size: Option<(f32, f32)>, pub scroll: Scroll, pub wanted: bool }
 
 pub fn entry(label: impl Into<String>, sign: Sign, cmd: Cmd) -> Row { Row::Do(Entry { label: label.into(), sign: Some(sign), key: String::new(), tick: None, bad: false, off: false, cmd }) }
 fn tick(label: impl Into<String>, on: bool, cmd: Cmd) -> Row { Row::Do(Entry { label: label.into(), sign: None, key: String::new(), tick: Some(on), bad: false, off: false, cmd }) }
@@ -63,7 +66,7 @@ pub fn models(m: &Choice, find: &str) -> Vec<Row> {
     if v.is_empty() { v.push(Row::Head(if m.all.is_empty() { tr("没有可以选择的模型").into() } else { tr("无匹配的模型").into() })); }
     v
 }
-pub fn efforts(e: &Choice) -> Option<(&'static str, Vec<(String, bool, Cmd)>)> { (!e.all.is_empty()).then(|| (tr("思考强度"), e.all.iter().map(|(v, n, _)| (n.clone(), *v == e.now, Cmd::Effort(v.clone()))).collect())) }
+pub fn efforts(e: &Choice) -> Option<Foot> { (!e.all.is_empty()).then(|| (tr("思考强度"), e.all.iter().map(|(v, n, _)| (n.clone(), *v == e.now, Cmd::Effort(v.clone()))).collect())) }
 pub fn is_long(m: &Choice) -> bool { m.all.len() > MANY }
 pub fn dirs(now: &str, k: &Keep) -> Vec<Row> {
     let mut all: Vec<&String> = k.dirs.iter().collect();
@@ -188,62 +191,68 @@ pub fn fade(v: &mut [qingqi::paint::Quad], r: [f32; 4], more: (bool, bool), k: f
 
 /// Names of models that are longer than this has room for are cut in the middle.
 const MODELS: f32 = 316.0;
-const EDGE: f32 = 6.0;
+pub const EDGE: f32 = 6.0;
+/// The number of a menu beside another is as much more than that one's.
+const UNDER: u64 = 1 << 32;
+/// What's between it and the one it's beside. That's a part of it, on whichever side it is, so that the pointer gets there.
+pub const APART: f32 = 4.0;
+fn beside(f: &Foot) -> Vec<Row> { f.1.iter().map(|(s, on, c)| tick(s, *on, c.clone())).collect() }
 impl Menu {
-    pub fn new(id: u64, from: From, at: [f32; 4], side: Side, rows: Vec<Row>) -> Menu { Menu { id, from, at, side, rows, at_row: None, find: None, foot: None, most: 508.0, cols: 0, rolls: false, goes: false, least: 0.0, size: None, scroll: Scroll::default(), wanted: false } }
+    pub fn new(id: u64, from: From, at: [f32; 4], side: Side, rows: Vec<Row>) -> Menu { Menu { id, from, at, side, rows, at_row: None, find: None, foot: None, sub: None, under: false, most: 508.0, rolls: false, goes: false, least: 0.0, size: None, scroll: Scroll::default(), wanted: false } }
     /// What's looked for, if that can be done.
     fn sought(&self) -> &str { self.find.as_ref().map_or("", |f| &f.text) }
     /// The next one in this direction that can be chosen, around the ends.
     pub fn step(&mut self, by: isize) {
-        let n = self.rows.len() as isize;
+        let n = (self.rows.len() + self.foot.is_some() as usize) as isize;
         // From the one that's chosen already, if there is one.
         let now = || self.rows.iter().position(|r| matches!(r, Row::Do(e) if e.tick == Some(true))).filter(|_| self.sought().is_empty());
         let from = self.at_row.or_else(now).map_or(if by > 0 { -1 } else { n }, |i| i as isize);
-        if let Some(i) = (1..=n).map(|k| (from + by * k).rem_euclid(n) as usize).find(|i| matches!(&self.rows[*i], Row::Do(e) if !e.off)) { self.at_row = Some(i); (self.wanted, self.rolls) = (true, true); }
+        if let Some(i) = (1..=n).map(|k| (from + by * k).rem_euclid(n) as usize).find(|i| self.rows.get(*i).is_none_or(|r| matches!(r, Row::Do(e) if !e.off))) { self.at_row = Some(i); if i < self.rows.len() { (self.wanted, self.rolls) = (true, true); } }
     }
-    pub fn cmd(&self, i: usize, j: usize) -> Option<Cmd> { if i == self.rows.len() { return Some(self.foot.as_ref()?.1.get(j)?.2.clone()); } match self.rows.get(i)? { Row::Do(e) if !e.off => Some(e.cmd.clone()), _ => None } }
-    /// The next of what's below the rest.
-    pub fn turn(&self, by: isize) -> Option<Cmd> {
-        let v = &self.foot.as_ref()?.1;
-        let i = v.iter().position(|v| v.1).map_or(0, |i| i as isize + by);
-        v.get(usize::try_from(i).ok()?).map(|v| v.2.clone())
+    pub fn cmd(&self, i: usize) -> Option<Cmd> { match self.rows.get(i)? { Row::Do(e) if !e.off => Some(e.cmd.clone()), _ => None } }
+    /// Where the line is that opens the menu beside it, counted like the rows.
+    pub fn foot_at(&self) -> Option<usize> { self.foot.as_ref().map(|_| self.rows.len()) }
+    /// Opens the menu beside it. With the keys, the one that's chosen in there is where they go on.
+    pub fn open(&mut self, keys: bool, most: f32) {
+        let Some(f) = &self.foot else { return };
+        let s = self.sub.get_or_insert_with(|| { let mut m = Menu::new(self.id + UNDER, From::Place, [0.0; 4], Side::Beside, beside(f)); (m.under, m.most) = (true, most); Box::new(m) });
+        if keys { s.at_row = None; s.step(1); if let Some(i) = f.1.iter().position(|v| v.1) { s.at_row = Some(i); } self.at_row = Some(self.rows.len()); }
     }
+    /// Closes it. The keys are where it was opened from.
+    pub fn shut(&mut self) -> bool { let was = self.sub.take().is_some_and(|s| s.at_row.is_some()); if was { self.at_row = self.foot_at(); } was }
+    /// What a line of it is known by.
+    pub fn key(&self, i: usize) -> String { format!("{}-{i}", if self.under { "under" } else { "entry" }) }
     fn high(&self, l: &Look) -> f32 { self.rows.iter().map(|r| row_high(r, l)).sum::<f32>() + EDGE * 2.0 }
     fn head(&self, l: &Look) -> f32 { if self.find.is_some() { l.h36 + EDGE } else { 0.0 } }
-    fn tail(&self) -> f32 { self.foot.as_ref().map_or(0.0, |f| FOOT + f.1.len().div_ceil(self.cols.max(1)) as f32 * SEG) }
+    fn tail(&self, l: &Look) -> f32 { if self.foot.is_some() { 1.0 + EDGE * 2.0 + l.h32 } else { 0.0 } }
     pub fn has_models(&self) -> bool { self.rows.iter().any(|r| matches!(r, Row::Do(Entry { cmd: Cmd::Model(_), .. }))) }
     /// What's in it from now on. True if that's something else. It stays as large as it is.
-    pub fn renew(&mut self, rows: Vec<Row>, foot: Option<(&'static str, Vec<(String, bool, Cmd)>)>) -> bool {
+    pub fn renew(&mut self, rows: Vec<Row>, foot: Option<Foot>) -> bool {
         if self.rows == rows && self.foot == foot { return false; }
-        if self.foot.as_ref().map(|f| f.1.len()) != foot.as_ref().map(|f| f.1.len()) { self.cols = 0; }
+        // There may be others to choose from now, or none.
+        match &foot { None => self.sub = None, Some(f) => if let Some(s) = &mut self.sub { let v = beside(f); if v.len() != s.rows.len() { s.forget(); s.at_row = None; } s.rows = v; } }
         (self.rows, self.foot) = (rows, foot);
         true
     }
-    pub fn is_measured(&self) -> bool { self.size.is_some() && self.cols > 0 }
+    pub fn is_measured(&self) -> bool { self.size.is_some() }
     /// Has it measured again.
-    pub fn forget(&mut self) { (self.size, self.cols) = (None, 0); }
+    pub fn forget(&mut self) { self.size = None; if let Some(s) = &mut self.sub { s.size = None; } }
     /// How large it is, in a window this high.
     pub fn measure(&mut self, p: &mut Painter, k: f32, l: &Look, window: f32) {
         let wide = |p: &mut Painter, s: &str, size: f32| p.line(s, Style { size: (size * k * 64.0) as i32, bold: false, mono: false }).width / k;
+        let foot = self.foot.as_ref().map(|(name, v)| wide(p, name, l.t3) + v.iter().map(|v| wide(p, &v.0, l.t4)).fold(0.0, f32::max) + 24.0 + 24.0 + 20.0);
         let w = self.rows.iter().map(|r| match r {
             Row::Do(e) => wide(p, &e.label, l.t3) + if e.key.is_empty() { 0.0 } else { 24.0 + wide(p, &e.key, l.t4) } + if e.sign.is_some() { 26.0 } else { 0.0 } + if e.tick.is_some() { 26.0 } else { 0.0 } + 20.0,
             Row::Head(s) => wide(p, s, l.t4) + 20.0,
             Row::Pair(a, b) => wide(p, a, l.t3) + wide(p, b, l.t3) + 20.0 + 32.0,
             Row::Words(s, _) => s.lines().map(|s| wide(p, s, l.t3)).fold(0.0, f32::max).min(300.0) + 20.0,
             _ => 0.0,
-        }).fold(self.least, f32::max).ceil() + EDGE * 2.0;
-        let w = self.size.map_or(w.clamp(180.0, if self.has_models() { MODELS } else { 420.0 }), |s| s.0);
+        }).chain(foot).fold(self.least, f32::max).ceil() + EDGE * 2.0;
+        let w = self.size.map_or(w.clamp(if self.under { 120.0 } else { 180.0 }, if self.has_models() { MODELS } else { 420.0 }), |s| s.0);
         for r in &mut self.rows { if let Row::Words(s, n) = r { *n = el::fit(p, s, Style { size: (l.t3 * k * 64.0) as i32, bold: false, mono: false }, (w - EDGE * 2.0 - 20.0) * k, Cut::Wrap(LINES)).len(); } }
-        self.cols = 1;
-        if let Some((_, v)) = &self.foot {
-            let one = v.iter().map(|v| wide(p, &v.0, l.t4) + 12.0).fold(1.0, f32::max);
-            let fit = (((w - EDGE * 2.0 - 8.0) / one) as usize).clamp(1, v.len().max(1));
-            // The rows are as full as each other.
-            self.cols = v.len().max(1).div_ceil(v.len().max(1).div_ceil(fit));
-        }
         if self.size.is_some() { return; }
         // Another model may have something below, and there's to be room for it.
-        let foot = if self.has_models() { self.tail().max(FOOT + SEG) } else { self.tail() };
+        let foot = if self.has_models() { 1.0 + EDGE * 2.0 + l.h32 } else { self.tail(l) };
         let (all, more) = (self.high(l), self.head(l) + foot);
         // It doesn't cover what it came from, if there's room for that at all.
         let room = if matches!(self.from, From::Button(_)) { (self.at[1]).max(window - self.at[1] - self.at[3]) - 8.0 } else { window - 40.0 };
@@ -258,7 +267,7 @@ impl Menu {
     pub fn more(&self) -> (bool, bool) { (self.scroll.at > 0.5, self.scroll.at < self.scroll.most() - 0.5) }
     pub fn view(&mut self, k: f32, l: &Look, t: &Tone, signs: &Signs, h: f32) -> El {
         let all = self.high(l);
-        let (head, tail) = (self.head(l), self.tail());
+        let (head, tail) = (self.head(l), self.tail(l));
         let h = h - tail;
         self.scroll.fit(h - head, all);
         if std::mem::take(&mut self.wanted) && let Some(i) = self.at_row.or(self.rows.iter().position(|r| matches!(r, Row::Do(e) if e.tick == Some(true)))) { let y: f32 = self.rows[..i].iter().map(|r| row_high(r, l)).sum::<f32>() + EDGE; let was = self.scroll.at; self.scroll.show(y, l.h32, 30.0);
@@ -271,7 +280,7 @@ impl Menu {
             e = e.child(row().h(head).w_full().px(EDGE).pt(EDGE).child(row().w_full().h(l.h36).radius(l.r10).fill(t.used).px(10.0).gap(8.0).center_y().key("menu-seek").on_press(Do::Seek).child(pic(Sign::Find, 14.0, t.dim)).child(el::field(f, if self.from == From::Button("branch".into()) { tr("搜索，或者输入新分支的名字") } else { tr("搜索模型") }, l.t3, t.ink, t.faint, t.select).key("menu-find").w_full())));
         }
         let over = self.scroll.most() > 0.5;
-        let mut e = e.child(col().key("menu-rows").w_full().h(h - head).px(EDGE).py(EDGE).scroll(if over { self.scroll.at } else { 0.0 }).child(crate::bend::mark("rows", self.at_row.map(|i| format!("entry-{i}-0")).as_deref(), l.r10, t.over)).children(self.rows.iter().enumerate().map(|(i, r)| match r {
+        let mut e = e.child(col().key("menu-rows").w_full().h(h - head).px(EDGE).py(EDGE).scroll(if over { self.scroll.at } else { 0.0 }).child(crate::bend::mark("rows", self.at_row.map(|i| self.key(i)).as_deref(), l.r10, t.over)).children(self.rows.iter().enumerate().map(|(i, r)| match r {
             Row::Line => col().h(9.0).w_full().px(10.0).pt(4.0).child(el::el().h(1.0).w_full().fill(t.line)),
             Row::Head(s) => row().h(28.0).w_full().px(10.0).pt(4.0).center_y().child(say(s, l.t4, t.dim)),
             Row::Pair(a, b) => row().h(28.0).w_full().px(10.0).gap(12.0).center_y().child(say(a, l.t3, t.dim).grow(1.0)).child(text(b.as_str(), l.t3, t.ink)),
@@ -280,7 +289,7 @@ impl Menu {
             Row::Do(e) => {
                 let c = if e.off { [t.faint[0], t.faint[1], t.faint[2], t.faint[3] / 2] } else if e.bad { t.bad } else { t.ink };
                 let mut o = row().h(l.h32).w_full().px(10.0).gap(10.0).center_y().radius(l.r10);
-                if !e.off { o = o.key(format!("entry-{i}-0")).label(e.label.as_str()).hover(t.over).on_press(Do::Entry(i, 0)); }
+                if !e.off { o = o.key(self.key(i)).label(e.label.as_str()).hover(t.over).on_press(if self.under { Do::Under(i) } else { Do::Entry(i) }); }
                 if let Some(s) = e.sign { o = o.child(pic(s, 16.0, c)); }
                 o = o.child(text(e.label.as_str(), l.t3, c).cut(if matches!(e.cmd, Cmd::Model(_)) { Cut::Middle } else { Cut::End }).grow(1.0));
                 if !e.key.is_empty() { o = o.child(text(e.key.as_str(), l.t4, t.dim)); }
@@ -289,26 +298,18 @@ impl Menu {
             }
         })));
         if let Some((name, v)) = &self.foot {
-            let mut o = col().w_full().h(tail).child(el::el().h(1.0).w_full().fill(t.line)).child(row().h(26.0).w_full().px(EDGE + 10.0).pt(2.0).center_y().child(say(name, l.t4, t.dim)));
-            let on = v.iter().position(|v| v.1).map(|i| format!("entry-{}-{i}", self.rows.len()));
-            let mut b = col().w_full().radius(l.r10).fill(t.soft).padding(2.0).child(crate::bend::mark("effort", on.as_deref(), (l.r10 - 2.0).max(0.0), t.pick));
-            for (n, c) in v.chunks(self.cols.max(1)).enumerate() {
-                b = b.child(row().w_full().h(SEG).children((0..self.cols).map(|j| match c.get(j) {
-                    Some((s, on, _)) => { let i = n * self.cols + j; row().key(format!("entry-{}-{i}", self.rows.len())).label(s.as_str()).grow(1.0).h_full().center().radius((l.r10 - 2.0).max(0.0)).hover(t.over).on_press(Do::Entry(self.rows.len(), i)).child(text(s.as_str(), l.t4, if *on { t.ink } else { t.dim })) }
-                    None => row().grow(1.0).h_full(),
-                })));
-            }
-            o = o.child(row().w_full().px(EDGE).child(b));
-            e = e.child(o);
+            let i = self.rows.len();
+            let now = v.iter().find(|v| v.1).map_or("", |v| &v.0);
+            let on = self.at_row == Some(i) || self.sub.is_some();
+            let o = row().key(self.key(i)).label(*name).w_full().h(l.h32).px(10.0).gap(8.0).center_y().radius(l.r10).fill(if on { t.over } else { [0; 4] }).hover(if on { [0; 4] } else { t.over }).on_press(Do::Entry(i))
+                .child(text(*name, l.t3, t.ink).cut(Cut::End).grow(1.0)).child(text(now, l.t4, t.dim)).child(pic(Sign::Right, 14.0, t.dim));
+            e = e.child(col().w_full().h(tail).child(el::el().h(1.0).w_full().fill(t.line)).child(col().w_full().padding(EDGE).child(o)));
         }
         e
     }
 }
-/// How high a row of the choices at the bottom is, and what's around them.
-const SEG: f32 = 26.0;
 /// No more of what's to be done than this.
 const LINES: usize = 8;
-const FOOT: f32 = 1.0 + 26.0 + 4.0 + EDGE + 2.0;
 fn row_high(r: &Row, l: &Look) -> f32 { match r { Row::Do(_) => l.h32, Row::Head(_) | Row::Pair(..) => 28.0, Row::Line => 9.0, Row::Meter(..) => 18.0, Row::Words(_, n) => (*n).max(1) as f32 * l.t3 * 1.5 + 4.0 } }
 
 #[cfg(test)]
@@ -321,7 +322,7 @@ mod tests {
         let mut v = vec![];
         for _ in 0..4 { m.step(1); v.push(m.at_row.unwrap()); }
         m.step(-1);
-        assert_eq!((v, m.at_row, m.cmd(1, 0), m.cmd(3, 0), m.cmd(9, 0)), (vec![0, 2, 4, 0], Some(4), None, None, None));
+        assert_eq!((v, m.at_row, m.cmd(1), m.cmd(3), m.cmd(9)), (vec![0, 2, 4, 0], Some(4), None, None, None));
     }
     #[test]
     fn models_are_grouped_and_found() {
@@ -339,12 +340,27 @@ mod tests {
         assert_eq!((v("/", false).split(' ').count(), known("quit").map(|c| c.name), known("review").is_none()), (23, Some("exit"), true));
     }
     #[test]
-    fn what_is_below_is_turned_through() {
-        let e = Choice { now: "low".into(), all: ["default", "low", "high"].map(|v| (v.into(), v.into(), String::new())).into() };
-        let mut m = Menu::new(1, From::Place, [0.0; 4], Side::Below, models(&Choice::default(), ""));
-        m.foot = efforts(&e);
-        assert_eq!((m.turn(1), m.turn(-1), m.cmd(1, 2), m.cmd(1, 3)), (Some(Cmd::Effort("high".into())), Some(Cmd::Effort("default".into())), Some(Cmd::Effort("high".into())), None));
-        m.foot = efforts(&Choice { now: "high".into(), ..e });
-        assert_eq!((m.turn(1), efforts(&Choice::default())), (None, None));
+    fn what_is_below_opens_beside_it() {
+        let e = |now: &str, v: &[&str]| Choice { now: now.into(), all: v.iter().map(|v| ((*v).into(), (*v).into(), String::new())).collect() };
+        let two = Choice { now: "a/x".into(), all: [("a/x", "x", "a"), ("a/y", "y", "a")].map(|(a, b, c)| (a.into(), b.into(), c.into())).into() };
+        let mut m = Menu::new(1, From::Place, [0.0; 4], Side::Below, models(&two, ""));
+        m.foot = efforts(&e("low", &["default", "low", "high"]));
+        // The keys get to it below the last model, and from there to the first again.
+        for _ in 0..2 { m.step(1); }
+        assert_eq!((m.at_row, m.foot_at(), m.cmd(3)), (Some(3), Some(3), None));
+        m.step(1); assert_eq!(m.at_row, Some(1)); m.step(-1);
+        m.open(true, 300.0);
+        let s = m.sub.as_mut().unwrap();
+        assert_eq!((s.id != 1, s.at_row, s.cmd(2), s.key(2), s.rows.len()), (true, Some(1), Some(Cmd::Effort("high".into())), "under-2".into(), 3));
+        // Another model has others, and one may have none.
+        assert!(m.renew(models(&two, ""), efforts(&e("a", &["a", "b", "c", "d"]))));
+        assert_eq!(m.sub.as_ref().map(|s| (s.rows.len(), s.at_row)), Some((4, None)));
+        assert!(m.renew(models(&two, ""), None) && m.sub.is_none() && m.foot_at().is_none());
+        m.foot = efforts(&e("a", &["a"]));
+        m.open(false, 300.0);
+        assert!(!m.shut() && m.sub.is_none());
+        m.open(true, 300.0); m.at_row = None;
+        assert!(m.shut() && m.at_row == Some(3));
+        assert_eq!(efforts(&Choice::default()), None);
     }
 }

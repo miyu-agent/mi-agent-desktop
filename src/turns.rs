@@ -131,7 +131,7 @@ impl Store {
         let mut v = vec!["diff", "--no-ext-diff", "--no-textconv", "-M", "--no-color", a, b, "--"];
         v.extend(f.was.as_deref());
         v.push(&f.path);
-        self.git(None, &v, None).map_or_else(|_| Diff { hunks: vec![], note: Some(zh!("差异已经清理")) }, |o| parse(&String::from_utf8_lossy(&o[..o.len().min(2 << 20)])))
+        self.git(None, &v, None).map_or_else(|_| Diff { hunks: vec![], note: Some(zh!("Diff 已经清理")) }, |o| parse(&String::from_utf8_lossy(&o[..o.len().min(2 << 20)])))
     }
 }
 /// Whether git would leave it alone, or it's too large to be kept: then nothing is known of how it changed.
@@ -190,7 +190,7 @@ pub fn came(start: Option<(&Start, f64)>, said: &str, done: &[String], dir: &Pat
 }
 /// How files changed, as a text for the right: all of them, or that one.
 pub fn told(m: &Made, one: Option<usize>, stores: &Path) -> String {
-    if m.trees.is_none() && m.each.is_empty() { return tr("差异没有保存。\n").into(); }
+    if m.trees.is_none() && m.each.is_empty() { return tr("Diff 没有保存。\n").into(); }
     let items: Vec<(usize, &Item)> = m.items.iter().enumerate().filter(|(n, _)| one.is_none_or(|o| o == *n)).collect();
     let mut roots: Vec<PathBuf> = vec![];
     let (mut known, mut lost) = (vec![], false);
@@ -211,7 +211,7 @@ pub fn told(m: &Made, one: Option<usize>, stores: &Path) -> String {
         t += &crate::sides::told(&v, &std::mem::take(&mut loose), root, &|a, i| s.git(None, a, i), &|o| these.iter().find(|k| *k.0 == o.file).map_or_else(Diff::default, |k| s.diff(&k.1.a, &k.1.b, &o.file)), one.is_none());
     }
     if !loose.is_empty() { t += &crate::sides::told(&[], &loose, Path::new("/"), &|_, _| Err(String::new()), &|_| Diff::default(), one.is_none()); }
-    match (t.is_empty(), lost) { (true, true) => tr("差异已经清理，只剩下行数。\n").into(), (true, false) => tr("没有可以显示的差异。\n").into(), (false, true) => tr!("> 一部分差异已经清理，不在这里。\n\n{}", t), (false, false) => t }
+    match (t.is_empty(), lost) { (true, true) => tr("Diff 已经清理，只剩下行数。\n").into(), (true, false) => tr("没有可以显示的 Diff。\n").into(), (false, true) => tr!("> 一部分 Diff 已经清理，不在这里。\n\n{}", t), (false, false) => t }
 }
 
 /// A file that turns have changed: what it's called by now, what it was called before the first of them that did, what was there then, and whether it wasn't.

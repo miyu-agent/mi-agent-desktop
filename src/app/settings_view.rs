@@ -147,7 +147,7 @@ impl App {
     /// What takes one back to what it is without the user, once that's near. The room for it is there before.
     fn set_undo(&self, set: &Settings, at: &At, usual: Option<String>) -> Option<El> {
         let (u, key) = (usual?, at.key());
-        Some(if self.is_near(set, &key) { self.button(Sign::Undo, 28.0, self.look.r6 + 2.0, 14.0, &format!("un{key}"), &if u.is_empty() { tr("恢复默认").into() } else { tr!("恢复默认：{}", u) }, Do::Set(Press::Usual(at.clone()))) } else { el::el().size(28.0, 28.0) })
+        Some(if self.is_near(set, &key) { self.button(Sign::Undo, 28.0, self.look.r6 + 2.0, 14.0, &format!("un{key}"), &if matches!(at, At::Chat | At::Sight | At::Tier(_)) { tr("清除").into() } else if u.is_empty() { tr("恢复默认").into() } else { tr!("恢复默认：{}", u) }, Do::Set(Press::Usual(at.clone()))) } else { el::el().size(28.0, 28.0) })
     }
     /// One that can be set: its name, a line about what it's for, what went wrong with it, and at its right what sets it.
     pub(super) fn set_row(&self, set: &Settings, name: (&str, &str, &str), at: Option<&At>, usual: Option<String>, what: El, w: f32) -> El {
