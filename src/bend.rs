@@ -29,9 +29,9 @@ impl Bend {
 pub fn mark<S>(group: &str, chosen: Option<&str>, round: f32, color: Color) -> El<S> { el().key(format!("{MARK}{group}\u{1}{}", chosen.unwrap_or_default())).pin(Some(0.0), Some(0.0), None, None).size(0.0, 0.0).radius(round).fill(color) }
 const MARK: &str = "mark\u{1}";
 
-struct One { key: String, from: [f32; 4], to: [f32; 4], t: f32, shown: f32, used: bool, /** It was in sight. */ seen: bool }
+struct One { key: String, from: [f32; 4], to: [f32; 4], t: f32, shown: f32, used: bool, /** It was in sight. */ seen: bool, /** It was in something that scrolls. */ inside: bool }
 /// Farther than this it doesn't slide, but is there.
-const FAR: f32 = 300.0;
+const FAR: f32 = 200.0;
 /// Where one is, and between which heights it's in sight there.
 fn place_of<S>(e: &El<S>, key: &str, clip: (f32, f32)) -> Option<([f32; 4], (f32, f32))> {
     if e.key == key { return Some((e.rect, clip)); }
@@ -62,14 +62,14 @@ impl Marks {
             let seen = found.is_some_and(|(q, c)| q[1] + q[3] > c.0 && q[1] < c.1);
             let motion = qingqi::design::motion() && long > 0.0;
             let old = self.0.get(&group).is_some();
-            let o = self.0.entry(group).or_insert_with(|| One { key: key.clone(), from: to.unwrap_or_default(), to: to.unwrap_or_default(), t: 1.0, shown: to.is_some() as u8 as f32, used: true, seen });
+            let o = self.0.entry(group).or_insert_with(|| One { key: key.clone(), from: to.unwrap_or_default(), to: to.unwrap_or_default(), t: 1.0, shown: to.is_some() as u8 as f32, used: true, seen, inside: sight.1 < f32::MAX });
             o.used = true;
             if let Some(to) = to {
                 if o.shown <= 0.0 && old { (o.from, o.to, o.t) = (to, to, 1.0); }
-                else if o.key != key { let from = o.now(); (o.from, o.to, o.t) = if seen && o.seen && (from[1] - to[1]).abs() < FAR { (from, to, 0.0) } else { (to, to, 1.0) }; }
+                else if o.key != key { let from = o.now(); (o.from, o.to, o.t) = if seen && o.seen && o.inside == (sight.1 < f32::MAX) && (from[1] - to[1]).abs() < FAR { (from, to, 0.0) } else { (to, to, 1.0) }; }
                 // The same one is elsewhere: it isn't left behind.
                 else if o.to != to { let by: [f32; 4] = std::array::from_fn(|i| to[i] - o.to[i]); o.from = std::array::from_fn(|i| o.from[i] + by[i]); o.to = to; }
-                (o.key, o.seen) = (key, seen);
+                (o.key, o.seen, o.inside) = (key, seen, sight.1 < f32::MAX);
             }
             let want = to.is_some() as u8 as f32;
             if motion { o.t = (o.t + dt / long).min(1.0); o.shown = if want > o.shown { (o.shown + dt / 0.12).min(1.0) } else { (o.shown - dt / 0.12).max(want) }; } else { (o.t, o.shown) = (1.0, want); }
