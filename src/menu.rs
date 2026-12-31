@@ -99,6 +99,8 @@ pub fn usage(s: &Session) -> Vec<Row> {
     let pair = |a: &str, b: String| Row::Pair(a.into(), b);
     let mut v = vec![pair(tr("上下文"), if u.size > 0 { tr!("{} / {}（{}）", count(u.used), count(u.size), part(u.used, u.size)) } else { count(u.used) })];
     if u.size > 0 { let p = u.used as f32 / u.size as f32; v.push(Row::Meter(p, p * 100.0 >= u.line.unwrap_or(80) as f32 * 0.875)); }
+    if let Some(w) = crate::say::window(u.set, u.usual) { v.push(pair(tr("上下文窗口"), w)); } else if u.size == 0 && u.tells { v.push(pair(tr("上下文窗口"), tr("未知，可用 /context 200k 设置").into())); }
+    if let Some(s) = crate::say::smaller(u.set, u.size) { v.push(Row::Words(s, 0)); }
     let folds = if u.folds > 0 { tr!("已压缩或清空 {} 次", u.folds) } else { String::new() };
     let line = u.line.map(|l| tr!("到 {}% 自动压缩", l)).unwrap_or_default();
     let both = [folds, line].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(SEP);
@@ -124,12 +126,14 @@ pub fn timer(id: &str, t: &Timer) -> Vec<Row> {
 }
 /// What's typed after a `/`, as in LiteMiyu's terminal, in its order and its words: other names for it, whether there has to be a session, and whether LiteMiyu itself does it.
 pub struct Own { pub name: &'static str, pub also: &'static [&'static str], pub about: &'static str, pub inside: bool, pub theirs: bool }
+/// Those that take something after their name. With any other that's a message like all others: `/help 是做什么的`.
+pub const TAKES: [&str; 9] = ["new", "sessions", "rename", "compact", "context", "loop", "model", "effort", "preset"];
 const fn here(name: &'static str, also: &'static [&'static str], about: &'static str) -> Own { Own { name, also, about, inside: false, theirs: false } }
 const fn inside(name: &'static str, also: &'static [&'static str], about: &'static str) -> Own { Own { name, also, about, inside: true, theirs: false } }
 pub const OWN: [Own; 22] = [
     here("new", &[], zh!("新建会话")), here("sessions", &["resume"], zh!("切换会话")), inside("rename", &[], zh!("重命名会话")), inside("delete", &[], zh!("删除当前会话")),
     inside("undo", &["rewind"], zh!("撤回最近发送的消息")), inside("redo", &[], zh!("从最近发送的消息重新运行")), inside("edit", &[], zh!("编辑最近发送的消息并重新发送")), inside("jump", &[], zh!("跳转到发送过的消息")),
-    Own { theirs: true, ..inside("clear", &["reset"], zh!("清空上下文")) }, Own { theirs: true, ..inside("compact", &[], zh!("压缩上下文")) }, inside("context", &[], zh!("查看上下文窗口")), Own { theirs: true, ..here("loop", &[], zh!("循环执行")) },
+    Own { theirs: true, ..inside("clear", &["reset"], zh!("清空上下文")) }, Own { theirs: true, ..inside("compact", &[], zh!("压缩上下文")) }, inside("context", &[], zh!("查看或设置上下文窗口")), Own { theirs: true, ..here("loop", &[], zh!("循环执行")) },
     inside("stop", &[], zh!("停止当前会话的所有任务")), here("model", &[], zh!("切换模型")), here("effort", &[], zh!("调整思考强度")), here("preset", &[], zh!("切换预设")), here("config", &["settings"], zh!("打开配置")),
     inside("status", &[], zh!("查看会话状态")), inside("copy", &[], zh!("复制最近的回答")), inside("export", &[], zh!("导出当前会话")), here("help", &[], zh!("查看按键和命令")), here("exit", &["quit"], zh!("退出")),
 ];

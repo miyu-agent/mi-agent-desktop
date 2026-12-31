@@ -388,9 +388,11 @@ impl App {
     fn command(&mut self, t: &str) -> Ran {
         let Some(t) = t.trim().strip_prefix('/') else { return Ran::Theirs };
         let (name, rest) = t.split_once(char::is_whitespace).map_or((t, ""), |(a, b)| (a, b.trim()));
-        if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_')) { return Ran::Theirs; }
+        if !name.starts_with(|c: char| c.is_ascii_alphabetic()) || !name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')) { return Ran::Theirs; }
         let there = self.written().and_then(|id| self.desk.get(&id));
         let Some(c) = menu::known(name) else { return if !rest.is_empty() || there.is_some_and(|s| s.commands.iter().any(|c| c.0 == name)) { Ran::Theirs } else { Ran::No } };
+        if !rest.is_empty() && !menu::TAKES.contains(&c.name) { return Ran::Theirs; }
+        if c.name == "context" && !rest.is_empty() { self.set_window(t, rest); return Ran::Yes; }
         let id = self.desk.now.clone();
         let busy = self.desk.current().is_some_and(|s| s.busy.is_some());
         if c.inside && id.is_none() {
@@ -429,6 +431,12 @@ impl App {
             _ => self.quits = true,
         }
         Ran::Yes
+    }
+    /// Has the session have a window of its own. What was typed stays until that's done.
+    fn set_window(&mut self, typed: &str, to: &str) {
+        let Some(id) = self.written() else { return self.tell(tr("还没有会话")) };
+        if self.desk.can["window"].as_u64().is_none_or(|n| n == 0) { return self.tell(tr("现在的 LiteMiyu 还不能从桌面版设置窗口")); }
+        match say::meant(to) { Some(n) => { self.desk.window(&id, n, typed); } None => self.tell(tr("用法：/context 200k，或者 /context default 恢复默认")) }
     }
     fn rename(&mut self, id: &str) { let mut e = TextEdit::upto(200); e.insert(self.desk.get(id).map_or("", |s| &s.title)); e.set_selection(0, usize::MAX); self.name = e; self.dialog = Some(Dialog::Rename(id.into())); }
     fn presets(&mut self) { let (side, now) = match self.desk.current() { Some(s) => (Side::Above, s.preset.0.clone()), None => (Side::Below, if self.preset.is_empty() { self.desk.usual.clone() } else { self.preset.clone() }) }; let v = menu::presets(&self.desk.presets, &now); self.drop("preset", side, v); }
@@ -488,6 +496,8 @@ impl App {
             let now = |s: &App, id: &str| s.desk.now.as_deref() == Some(id);
             match n {
                 News::Tell(t) => self.tell(t),
+                News::Window(Ok((typed, t))) => { if self.area.edit.text.trim().strip_prefix('/') == Some(&typed) { self.area.set(""); } self.tell(t); }
+                News::Window(Err(e)) => self.tell(e),
                 News::Config(n, r) => self.sets_came(n, r),
                 News::Did(id) => self.stirred(&id),
                 News::Ended(id) if { self.announce(&id); false } => {}
@@ -2096,5 +2106,37 @@ mod tests {
         assert_eq!(place(&mut s).unwrap()[1], 486.0);
         s.base.rect[1] = 700.0;
         let q = place(&mut s).unwrap(); assert_eq!(q[1] + q[3], 694.0);
+    }
+    #[test]
+    fn a_window_is_set_from_the_field() {
+        let mut s = talks();
+        let said = |s: &App| s.toast.as_ref().map(|t| t.0.clone()).unwrap_or_default();
+        let sends = |s: &mut App, t: &str| { s.toast = None; s.area.set(t); s.send(); (said(s), s.area.edit.text.clone()) };
+        let stays = |a: &str, t: &str| (a.to_owned(), t.to_owned());
+        assert_eq!(sends(&mut s, "/context 200k"), stays("现在的 LiteMiyu 还不能从桌面版设置窗口", "/context 200k"));
+        s.desk.can = serde_json::json!({"window": 1});
+        for t in ["/context 200 k", "/context 0", "/context 二十万"] { assert_eq!(sends(&mut s, t), stays("用法：/context 200k，或者 /context default 恢复默认", t)); }
+        // It's there until it has been done.
+        assert_eq!(sends(&mut s, "/context 200k "), stays("", "/context 200k "));
+        s.desk.news.push(News::Window(Err("应为整数".into()))); s.news();
+        assert_eq!((said(&s), &*s.area.edit.text), ("应为整数".into(), "/context 200k "));
+        s.desk.news.push(News::Window(Ok(("context 200k".into(), "上下文窗口 200k".into())))); s.news();
+        assert_eq!((said(&s), &*s.area.edit.text), ("上下文窗口 200k".into(), ""));
+        // Something else that's written by then isn't touched.
+        s.area.set("别的"); s.desk.news.push(News::Window(Ok(("context 200k".into(), "x".into())))); s.news();
+        assert_eq!(s.area.edit.text, "别的");
+    }
+    #[test]
+    fn a_command_that_takes_nothing_is_none_with_something_after_it() {
+        let mut s = talks();
+        for t in ["/help 是做什么的", "/status x", "/undo 是什么意思", "/copy 一下", "/export 到哪里", "/exit now", "/delete 这个", "/stop 是做什么的", "/clear 是什么", "/config x", "/你好", "/foo 是什么意思", "/usr/bin 里有什么", "/review", "/rewind x"] { assert!(matches!(s.command(t), Ran::Theirs), "{t}"); }
+        assert!(!s.quits && s.dialog.is_none() && s.exports.is_none() && s.toast.is_none());
+        assert!(matches!(s.command("/foo"), Ran::No));
+        for t in ["/help", "/rename 新的名字", "/sessions 一", "/status "] { assert!(matches!(s.command(t), Ran::Yes), "{t}"); }
+        // On the way to a first message too, and while one is answered.
+        s.desk.get_mut("a").unwrap().busy = Some(Instant::now());
+        assert!(matches!(s.command("/clear 是什么"), Ran::Theirs) && matches!(s.command("/clear"), Ran::Yes));
+        s.desk.now = None;
+        assert!(matches!(s.command("/undo 是什么意思"), Ran::Theirs));
     }
 }
