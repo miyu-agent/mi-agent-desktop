@@ -149,19 +149,12 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::app;
     use crate::desk::{Session, Stage};
     use crate::git::{Commit, Did, File, Found, Git, How, Repo};
     use crate::talk::Turn;
     use std::time::Instant;
     use super::super::{LATE, SOON};
-    /// The window's own side of it, without a window or anything that's started.
-    pub fn app() -> App {
-        let f = [0.5; 4];
-        let t = qingqi::theme::Theme { chrome: f, view: f, text: f, accent: f, accent_text: f, menu: f, border: f, selected: f, airy: false, icon_theme: String::new(), font: String::new(), font_size: 14.0 };
-        let mut s = App::new(t, Waker::idle(), false, Default::default());
-        (s.desk.ready, s.desk.listed) = (true, true);
-        s
-    }
     fn session(id: &str, title: &str, stage: Stage) -> Session { let mut s = Session::default(); (s.id, s.title, s.dir, s.stage) = (id.into(), title.into(), format!("/x/{id}"), stage); s }
     fn hit(id: &str, turn: i64) -> Hit { Hit { session: id.into(), turn: Some(turn), mine: true, text: "独角兽".into(), at: 0..9, more: 0 } }
     /// It was looked for, and that's what was found.

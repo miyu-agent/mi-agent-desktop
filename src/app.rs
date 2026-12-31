@@ -1188,9 +1188,7 @@ impl App {
     /// There's something that the right could be about.
     pub fn has_panel(&self) -> bool { self.page == Page::Talk && self.desk.root().is_some_and(|s| !s.fresh) }
     /// There's room for it beside the conversation.
-    pub fn fits(&self) -> bool { self.spare() >= LEAST.1 }
-    /// So much is left for it beside the conversation.
-    pub fn spare(&self) -> f32 { self.size.0 - if !self.is_slim() && self.keep.side { self.wide() } else { 0.0 } - BESIDE }
+    pub fn fits(&self) -> bool { self.beside_side(true) - BESIDE.0 >= LEAST.1 }
     pub fn has_out(&self) -> bool { self.has_panel() && if self.fits() { self.keep.panel } else { self.panel.over } }
     pub fn bring_out(&mut self) { if !self.has_out() { if self.fits() { self.keep.panel = true; self.save(); } else { self.panel.over = true; } self.look_git(); } }
     /// Shows what a subagent does, or with no name what it was sent by.
@@ -1373,20 +1371,26 @@ impl App {
     pub fn grips_on(&self, right: bool) -> bool { matches!(self.held, Some(Held::Grip(r, _)) if r == right) }
     /// Where the edge is that can be taken: at the right of the sidebar, or at the left of what's at the right.
     fn grips(&self, right: bool) -> f32 { if right { self.size.0 - self.panel_wide() - if self.fits() { 0.0 } else { 8.0 } } else { self.wide() + if self.keep.side && !self.is_slim() { 0.0 } else { 8.0 } } }
+    pub fn sides_move(&self) -> bool { self.slide.moving() }
+    /// How much of the window what's at the left takes, or will take.
+    pub fn side_wide(&self, end: bool) -> f32 { if self.is_slim() { 0.0 } else { (self.wide() * if end { self.keep.side as u8 as f32 } else { self.slide.now() }).round() } }
     /// Has both sides go where they belong. What's between them is laid out anew all the while.
-    fn slides(&mut self) {
+    pub fn slides(&mut self) {
         let to = (!self.is_slim() && self.keep.side) as u8 as f32;
         let right = (self.has_panel() && self.fits() && self.keep.panel) as u8 as f32;
         if self.fits() { self.panel.over = false; }
         if !self.has_panel() { self.panel.over = false; }
         self.panel.slide.go(right);
+        let web = (self.panel.tab == Tab::Web) as u8 as f32;
+        // Where nobody sees it, there's nothing to go through.
+        if self.panel.slide.now() == 0.0 && self.panel.drawer.now() == 0.0 { self.panel.kind.put(web); } else { self.panel.kind.go(web); }
         self.slide.go(to);
     }
     pub fn shape(&self, high: f32) -> Shape {
         let (w, h) = self.size;
         let slim = self.is_slim();
         let docked = !slim && self.keep.side;
-        let side = if slim { 0.0 } else { (self.wide() * self.slide.now()).round() };
+        let side = self.side_wide(false);
         let panel = (self.panel_wide() * self.panel.slide.now()).round();
         let stage = w - side - panel;
         Shape { w, h, slim, docked, side, stage, panel, dock: (self.look.n.column - 60.0).min(stage - if slim { 16.0 } else { 36.0 }).max(80.0), field: high }
@@ -1465,7 +1469,7 @@ impl App {
         match act {
             Some(Do::Git(crate::changes::Go::Split)) => { if clicks > 1 { self.keep.log = None; self.save(); } else { self.held = Some(Held::Split(y - self.split_at())); } }
             Some(Do::Grip(right)) => {
-                if clicks > 1 { if right { self.keep.wide.1 = None; } else { self.keep.wide.0 = None; } self.save(); return; }
+                if clicks > 1 { if right { self.let_go(); } else { self.keep.wide.0 = None; } self.save(); return; }
                 self.held = Some(Held::Grip(right, x - self.grips(right)));
             }
             Some(Do::Words) => { self.focus = Focus::Words; self.held = Some(Held::Words); self.queue.push(In::Down { x, y, clicks, extend }); }
@@ -1653,7 +1657,7 @@ impl Program for App {
                     Some(Held::Seek) => { self.seek(x, 1, true); return w.redraw_popups(); }
                     Some(Held::Grip(right, by)) => {
                         let to = x - by;
-                        if right { let (a, r) = if self.fits() { (self.spare(), 0.0) } else { (self.size.0 - 48.0, 8.0) }; self.keep.wide.1 = Some((self.size.0 - r - to).clamp(LEAST.1, a.clamp(LEAST.1, 1200.0)) as u16); }
+                        if right { self.pull(self.size.0 - if self.fits() { 0.0 } else { 8.0 } - to); }
                         else { let r = if self.keep.side && !self.is_slim() { 0.0 } else { 8.0 }; self.keep.wide.0 = Some((to - r).clamp(LEAST.0, 480.0) as u16); }
                         return w.redraw();
                     }
@@ -1727,6 +1731,7 @@ impl Program for App {
         if std::mem::take(&mut self.quits) { self.close(w); }
         if std::mem::take(&mut self.opens_sets) { self.act(Do::Set(crate::settings::Press::Begin(crate::settings::Topic::Common)), w); }
         if !self.is_slim() { self.over_side = false; }
+        self.panel_shares();
         self.slides();
         let peeps = self.peep();
         let dt = self.drawn.elapsed().as_secs_f32().clamp(0.003, STEP);
@@ -1826,6 +1831,7 @@ impl Program for App {
         }
         if let Some(d) = self.draw_leaf(p) { sooner(d); }
         let of_web = self.web_draw(p);
+        if let Some(d) = self.web.due() { sooner(d); }
         // What runs says for how long, and what's shown of it may have become more.
         if (self.rect("tasks").is_some()) && let Some(root) = self.desk.root().map(|s| s.id.clone()) {
             if self.desk.root().is_some_and(|s| s.jobs > 0) { sooner(Duration::from_millis(1000 - (talk::now() as u64) % 1000)); }
@@ -1878,7 +1884,7 @@ impl Program for App {
         self.drawn = Instant::now();
         self.cost = self.drawn - from;
         w.set_title(&match self.desk.current().filter(|s| !s.title.is_empty() && self.page == Page::Talk) { Some(s) => format!("{} · LiteMiyu", s.title), None => "LiteMiyu".into() });
-        if glides { w.redraw(); } else { match next { Some(Duration::ZERO) => if self.flow.moves() || self.panel.flow.moves() || self.panel.slide.moving() || self.panel.drawer.moving() || self.slide.moving() || self.lands.is_some() || self.drawer.moving() { w.redraw() } else { w.redraw_briefly() }, Some(d) => w.redraw_briefly_in(d), None => {} } }
+        if glides { w.redraw(); } else { match next { Some(Duration::ZERO) => if self.flow.moves() || self.panel.flow.moves() || self.panel.slide.moving() || self.panel.kind.moving() || self.panel.drawer.moving() || self.slide.moving() || self.lands.is_some() || self.drawer.moving() { w.redraw() } else { w.redraw_briefly() }, Some(d) => w.redraw_briefly_in(d), None => {} } }
     }
 
     fn popups(&mut self) -> Vec<Popup> {
@@ -1945,7 +1951,7 @@ impl App {
         if self.lands.is_some() && matches!(self.shows(), Shows::Talk) && let Some((_, l)) = &mut self.lands { if l.end() == 0.0 { l.go(1.0); } else if !l.moving() { self.lands = None; } }
         if self.lands.is_some() && self.leaves.as_ref().is_none_or(|l| l.key.is_none() && self.first.is_none()) && self.lands.as_ref().is_some_and(|l| l.1.end() == 0.0) { self.lands = None; }
         let mut any = self.lands.is_some();
-        for b in self.opens.values_mut().chain([&mut self.drawer, &mut self.pins, &mut self.panel.slide, &mut self.panel.drawer, &mut self.stops, &mut self.sends_now, &mut self.dialog_in, &mut self.rail_in]).chain(self.lands.as_mut().map(|l| &mut l.1)) { b.step(if m > 0.0 { dt / m } else { 1.0 }); any |= b.moving(); }
+        for b in self.opens.values_mut().chain([&mut self.drawer, &mut self.pins, &mut self.panel.slide, &mut self.panel.drawer, &mut self.panel.kind, &mut self.stops, &mut self.sends_now, &mut self.dialog_in, &mut self.rail_in]).chain(self.lands.as_mut().map(|l| &mut l.1)) { b.step(if m > 0.0 { dt / m } else { 1.0 }); any |= b.moving(); }
         any
     }
     /// All that isn't on top or in the conversation, in its place.
@@ -2007,3 +2013,19 @@ fn put(what: &What, to: &std::path::Path) -> std::io::Result<()> {
 }
 /// Everything it started ends, and what there is of it is kept.
 pub fn finish(mut desk: Desk) { desk.stop_all(Duration::from_secs(31)); }
+
+/// The window's own side of it, without a window or anything that's started.
+#[cfg(test)]
+pub fn app() -> App {
+    let f = [0.5; 4];
+    let t = qingqi::theme::Theme { chrome: f, view: f, text: f, accent: f, accent_text: f, menu: f, border: f, selected: f, airy: false, icon_theme: String::new(), font: String::new(), font_size: 14.0 };
+    let mut s = App::new(t, Waker::idle(), false, Default::default());
+    (s.desk.ready, s.desk.listed) = (true, true);
+    s
+}
+#[cfg(test)]
+impl App {
+    /// The window is so wide, and all is where it goes.
+    pub fn sized(&mut self, w: f32) { self.size = (w, 900.0); self.rests(); }
+    pub fn rests(&mut self) { self.slides(); self.slide = Way::new(self.slide.end(), SLIDE); for b in [&mut self.panel.slide, &mut self.panel.kind, &mut self.panel.drawer] { b.put(b.end()); } self.slides(); let k = &mut self.panel.kind; k.put(k.end()); }
+}

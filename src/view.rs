@@ -29,8 +29,8 @@ pub const FIELD: [f32; 4] = [14.0, 12.0, 14.0, 6.0];
 /// How high something in the list of all sessions is.
 pub const ROW: f32 = 48.0;
 
-/// The conversation is at least this wide where something is beside it.
-pub const BESIDE: f32 = 480.0;
+/// The conversation is at least this wide where something is beside it. While the user pulls at the edge it may get narrower, down to the other.
+pub const BESIDE: (f32, f32) = (640.0, 480.0);
 /// How much of the room the folder and the branch get, by how much they want.
 fn share(room: f32, dir: f32, on: f32) -> (f32, f32) {
     /// Less of one says nothing.

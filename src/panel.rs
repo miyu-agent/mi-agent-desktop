@@ -13,7 +13,7 @@ use crate::flow::Flow;
 use crate::leaf::{Go, Leaf, Past};
 use crate::signs::Sign;
 use crate::talk::clean;
-use crate::view::{El, HEAD};
+use crate::view::{BESIDE, El, HEAD};
 use crate::words::{tr, zh};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -29,21 +29,52 @@ const TABS: [(Tab, &str, Sign, &str, &str); 5] = [
 
 pub struct Panel {
     pub tab: Tab, /** The command whose output is shown. */ pub open: Option<String>, /** The rows of the tree that are folded or open, other than they'd be by themselves, and the one the keys go from. */ pub flip: BTreeSet<String>, pub at: Option<String>,
-    pub scroll: Scroll, /** It lies over the rest. */ pub over: bool, /** How far it's out, beside the conversation and over it. */ pub slide: Bend, pub drawer: Bend,
+    pub scroll: Scroll, /** It lies over the rest. */ pub over: bool, /** How far it's out, beside the conversation and over it. */ pub slide: Bend, pub drawer: Bend, /** How far it's from the width of all the others to that of the browser page. */ pub kind: Bend, /** For which of the two the edge was pulled, and how wide the window was. */ pub pulled: Option<(bool, f32)>,
     /** What's looked at, what was before it and after it, with how far that was scrolled, and the page one came from to all that. */ pub leaf: Option<Leaf>, pub was: Vec<(Go, f32)>, pub next: Vec<(Go, f32)>, pub from: Option<Tab>, pub flow: Flow,
     /** What a session has changed, what that was read for, and what's to be said of turns that nothing is known of. */ pub past: Option<((String, usize), Option<Past>, String)>,
     /** What the page about the repository has of its own. */ pub bench: Bench,
 }
 impl Panel {
-    pub fn new(out: bool) -> Self { Panel { tab: Tab::Tasks, open: None, flip: BTreeSet::new(), at: None, scroll: Scroll::default(), over: false, slide: Bend::new(out as u8 as f32, 0.24), drawer: Bend::new(0.0, 0.26), leaf: None, was: vec![], next: vec![], from: None, flow: Flow::default(), past: None, bench: Bench::default() } }
+    pub fn new(out: bool) -> Self { Panel { tab: Tab::Tasks, open: None, flip: BTreeSet::new(), at: None, scroll: Scroll::default(), over: false, slide: Bend::new(out as u8 as f32, 0.24), drawer: Bend::new(0.0, 0.26), kind: Bend::new(0.0, 0.24), pulled: None, leaf: None, was: vec![], next: vec![], from: None, flow: Flow::default(), past: None, bench: Bench::default() } }
 }
 
+/// How much of the room the pages other than the browser get unless the user says so, and up to how many points.
+const USUAL: (f32, f32) = (0.235, 560.0);
 /// How wide a short text is, about: letters that fill a square, and others.
 pub fn about(s: &str, size: f32) -> f32 { s.chars().map(|c| if c.is_ascii() { size * 0.58 } else { size }).sum() }
 
 impl App {
-    /// How wide it is beside the conversation.
-    pub fn panel_wide(&self) -> f32 { self.keep.wide.1.map_or(self.look.n.panel, f32::from).max(LEAST.1).min(if self.fits() { self.spare() } else { (self.size().0 - 48.0).max(200.0) }).round() }
+    /// How wide the window is without what's at the left, or will be once that has gone where it goes.
+    pub fn beside_side(&self, end: bool) -> f32 { self.size().0 - self.side_wide(end) }
+    /// How wide what's at the right is by now. From one kind of page to the other it takes a moment.
+    pub fn panel_wide(&self) -> f32 { let (room, to) = (self.beside_side(false), self.panel.kind.now()); (self.panel_of(false, room) * (1.0 - to) + self.panel_of(true, room) * to).round() }
+    /// How wide it will be.
+    pub fn panel_end(&self) -> f32 { self.panel_of(self.panel.tab == Tab::Web, self.beside_side(true)).round() }
+    /// So wide in so much room, for the browser page or for the others.
+    fn panel_of(&self, web: bool, room: f32) -> f32 {
+        let (w, n, usual) = (self.size().0, self.look.n.panel, crate::look::Nums::default().panel);
+        let want = match if web { self.keep.share.1 } else { self.keep.share.0 } { Some(s) => s as f32 / 1e4 * room, None if web => room / 2.0, None if n != usual => n, None => (room * USUAL.0).clamp(n, USUAL.1) };
+        // On its way out it's still beside the conversation.
+        if !self.fits() && self.panel.slide.now() == 0.0 { return want.max(LEAST.1).min((w - 48.0).max(200.0)); }
+        want.min(room - if self.panel.pulled == Some((web, w)) { BESIDE.1 } else { BESIDE.0 }).max(LEAST.1)
+    }
+    /// The edge is pulled to where it's so wide.
+    pub fn pull(&mut self, wide: f32) {
+        let (w, room, web) = (self.size().0, self.beside_side(true), self.panel.tab == Tab::Web);
+        let most = if self.fits() { room - BESIDE.1 } else { w - 48.0 };
+        self.keep_share(web, (wide.min(most).max(LEAST.1) / room * 1e4).round() as u16);
+        self.panel.pulled = Some((web, w));
+    }
+    fn keep_share(&mut self, web: bool, s: u16) { *if web { &mut self.keep.share.1 } else { &mut self.keep.share.0 } = Some(s); }
+    /// It's as wide again as it is if nobody pulls.
+    pub fn let_go(&mut self) { if self.panel.tab == Tab::Web { self.keep.share.1 = None; } else { self.keep.share.0 = None; } self.panel.pulled = None; }
+    /// Of a width that was written in points it keeps the share that was to be seen, now that the window has a size.
+    pub fn panel_shares(&mut self) {
+        let Some(w) = self.keep.wide.1.take() else { return };
+        let room = self.beside_side(true);
+        if self.keep.share.0.is_none() { self.keep_share(false, (f32::from(w).min(room - BESIDE.1).max(LEAST.1) / room.max(LEAST.1) * 1e4).round() as u16); }
+        self.save();
+    }
     /// `over` is how far it is from the edges of the window: what's in it is as far down as it would be without that.
     pub fn panel(&self, w: f32, h: f32, over: f32) -> El {
         let (l, t, n) = (&self.look, &self.tone, &self.panel);
@@ -112,6 +143,89 @@ pub fn told(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::app;
+    use crate::desk::Stage;
     #[test]
     fn output_is_read_like_in_a_terminal() { assert_eq!(told("\u{1b}[1;31m错\u{1b}[0m\r\n 1%\r 50%\r100%\n\u{1b}]0;x\u{7}好\u{1b}(B"), "错\n100%\n好"); }
+    /// A window this wide with a conversation, at rest.
+    fn at(w: f32) -> App {
+        let mut s = app();
+        let mut one = Session::default();
+        (one.id, one.stage) = ("a".into(), Stage::Open);
+        (s.desk.sessions, s.desk.now, s.keep.panel) = (vec![one], Some("a".into()), true);
+        s.sized(w);
+        s
+    }
+    /// How wide it is with the Git page, and with the browser page.
+    fn both(s: &mut App) -> (f32, f32) { let mut v = [Tab::Git, Tab::Web].map(|t| { s.panel.tab = t; s.rests(); assert_eq!(s.panel_wide(), s.panel_end()); s.panel_wide() }).into_iter(); (v.next().unwrap(), v.next().unwrap()) }
+    #[test]
+    fn it_goes_with_the_window() {
+        // The left takes 252 of these, and the conversation keeps 640.
+        for (w, git, web) in [(2560.0, 542.0, 1154.0), (3840.0, 560.0, 1794.0), (1783.0, 360.0, 766.0), (1280.0, 360.0, 388.0), (1200.0, 308.0, 308.0)] {
+            let mut s = at(w);
+            assert!(s.fits(), "{w}"); assert_eq!(both(&mut s), (git, web), "{w}");
+            s.keep.share = (Some(3000), Some(6000));
+            let v = both(&mut s);
+            assert!(w - 252.0 - v.0.max(v.1) >= 640.0 && v.0 <= v.1, "{w}: {v:?}");
+        }
+        // There's no room beside the conversation, and it lies over it.
+        let mut s = at(1190.0);
+        assert!(!s.fits()); assert_eq!(both(&mut s), (360.0, 469.0));
+        s.keep.side = false; s.rests();
+        assert!(s.fits()); assert_eq!(both(&mut s), (360.0, 550.0));
+        // What the settings say is just that.
+        let mut s = at(2560.0); s.look.n.panel = 700.0; assert_eq!(both(&mut s).0, 700.0);
+    }
+    #[test]
+    fn pulled_it_keeps_its_share() {
+        let mut s = at(2252.0);
+        s.panel.tab = Tab::Git; s.rests();
+        s.pull(800.0);
+        assert_eq!((s.keep.share, both(&mut s)), ((Some(4000), None), (800.0, 1000.0)));
+        s.sized(1752.0); assert_eq!(both(&mut s).0, 600.0);
+        // The conversation comes first, but what was chosen isn't forgotten.
+        s.sized(1352.0); assert_eq!((both(&mut s).0, s.keep.share.0), (440.0, Some(4000)));
+        s.sized(1282.0); assert_eq!((both(&mut s).0, s.keep.share.0), (390.0, Some(4000)));
+        // Pulled, it may take more, up to a point and until the window is another.
+        s.panel.tab = Tab::Git; s.rests(); s.pull(900.0);
+        assert_eq!(both(&mut s), (550.0, 390.0));
+        s.sized(1283.0); assert_eq!(both(&mut s).0, 391.0);
+        s.sized(2252.0); assert_eq!(both(&mut s).0, 1068.0);
+        s.panel.tab = Tab::Web; s.rests(); s.pull(100.0);
+        assert_eq!(both(&mut s), (1068.0, 300.0));
+        s.let_go(); assert_eq!((both(&mut s).1, s.keep.share.0), (1000.0, Some(5340)));
+        // Lying over the conversation, it goes as far as the pointer.
+        s.sized(1000.0); s.panel.tab = Tab::Git; s.rests(); s.pull(5000.0);
+        assert_eq!(both(&mut s).0, 952.0);
+    }
+    #[test]
+    fn from_one_kind_to_the_other_it_goes_step_by_step() {
+        let mut s = at(2252.0);
+        s.panel.tab = Tab::Git; s.rests();
+        let (from, side) = (s.panel_wide(), s.side_wide(false));
+        s.panel.tab = Tab::Web;
+        s.slides();
+        assert_eq!((s.panel_wide(), s.panel_end()), (from, 1000.0));
+        let mut was = from;
+        while s.panel.kind.moving() { s.panel.kind.step(0.016); let now = s.panel_wide(); assert!(now >= was && now - was < 150.0 && now <= 1000.0); was = now; }
+        assert_eq!(was, 1000.0);
+        // The right shrinks along with what the left takes, and there's never a gap between them.
+        s.keep.side = false; s.slides();
+        assert_eq!((s.panel_wide(), s.side_wide(false), s.panel_end()), (1000.0, side, 1126.0));
+        // Shut, it's the other at once.
+        s.keep.panel = false; s.rests(); s.panel.tab = Tab::Git; s.slides();
+        assert!(!s.panel.kind.moving());
+    }
+    #[test]
+    fn points_become_a_share() {
+        let mut s = at(2252.0);
+        s.keep.wide.1 = Some(500); s.panel_shares();
+        assert_eq!((s.keep.wide.1, s.keep.share), (None, (Some(2500), None)));
+        // One that has a share already keeps that.
+        s.keep.wide.1 = Some(900); s.panel_shares();
+        assert_eq!(s.keep.share, (Some(2500), None));
+        // It was never seen wider than there was room.
+        let mut s = at(1252.0); s.keep.wide.1 = Some(1200); s.panel_shares();
+        assert_eq!(s.keep.share.0, Some(5200));
+    }
 }

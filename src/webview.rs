@@ -151,9 +151,10 @@ impl App {
         self.web.shade(self.is_dark());
         let k = self.k;
         // The AI may be the first to open something there.
-        if r.is_none() && !self.web.runs() { self.web.expect(self.panel_wide(), self.size().1 - crate::view::HEAD - 46.0, k); }
-        let r = r?;
-        self.web.fit(r[2], r[3], k);
+        if r.is_none() && !self.web.runs() { self.web.expect(self.panel_end(), self.size().1 - crate::view::HEAD - 46.0, k); }
+        let Some(r) = r else { self.web.unfit(); return None };
+        let moves = self.panel.kind.moving() || self.panel.slide.moving() || self.sides_move();
+        self.web.fit(r[2], r[3], k, moves);
         let old = p.clip;
         let px = |v: f32| (v * k).round();
         let (x, y) = (px(r[0]), px(r[1]));

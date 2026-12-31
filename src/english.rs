@@ -982,7 +982,7 @@ english! {
     "正文的大小。大标题、标题和小字从它算出来" => "Size of the text. Titles and small text follow from it",
     "动画的时间乘以它，0 为没有动画" => "How long animations take is multiplied by this; 0 turns them off",
     "左栏的宽度" => "Width of the sidebar",
-    "右栏的宽度" => "Width of the right sidebar",
+    "右栏平时的宽度。没有写时在很宽的窗口里会宽一些，最多 560。浏览器页平时占一半。拖动过右栏的边以后按拖动的比例" => "Usual width of the right sidebar. If not set, it is wider in very wide windows, up to 560. The browser page usually takes half. Once you drag the edge, the share you chose is kept",
     "对话最宽多少" => "Greatest width of the conversation",
     "窗口比它窄时，左栏平时收起，打开时浮在对话上面" => "In a window narrower than this, the sidebar is hidden and lies over the conversation when it's opened",
     "打开会话时载入最近几轮，往上翻时每次再载入几轮" => "How many turns are loaded when a session is opened, and again whenever you scroll up to the first of them",
