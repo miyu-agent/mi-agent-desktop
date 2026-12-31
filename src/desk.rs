@@ -46,7 +46,7 @@ pub struct Out { pub text: String, /** What was before that isn't there. */ pub 
 pub fn kept(i: usize) -> Value { json!({"kept": i}) }
 
 /// A message that LiteMiyu has, and that isn't in the conversation yet: what it calls it, once that's known.
-pub struct Handed { key: u32, id: Option<String>, waits: bool, at: Instant, pub note: Note }
+pub struct Handed { key: u32, id: Option<String>, waits: bool, /** It's to be taken back, and that hasn't been answered yet. */ back: bool, at: Instant, pub note: Note }
 impl Handed {
     /// One that goes out at once isn't seen to wait.
     pub fn is_seen(&self) -> bool { self.waits || self.at.elapsed() > Duration::from_millis(250) }
@@ -95,18 +95,20 @@ impl Session {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Preset { pub id: String, pub name: String }
 
-enum About { Hello, List, /** Where, and with which preset. */ New(String, String), Load(String), More(String), Say(String, u32), /** Which session, what of it, and what that was before. */ Set(String, String, String), /** It's to be said in the middle of a turn there. */ Hand(String, u32), /** That's to be taken back. */ Back(String, u32), Undo(String), /** And what was typed for it, if that was. */ Rename(String, Option<String>), Delete(String), Presets, Preset(String, String), /** Only what went wrong matters. */ Aid, /** It says itself what came of it. */ Says, Stopped, Spoken(String), /** What goes on in this one in the background. */ Jobs(String), /** What one of those wrote. */ Output(String, String), /** This subagent is looked at. */ View(String), /** What's in the context of this one. */ Context(String), /** Something about settings, by its number. */ Config(u64), /** The window of this one was set, by what was typed. */ Window(String, String), /** It says itself what came of what was typed. */ Typed(String), Nothing }
+pub enum About { Hello, List, /** Where, and with which preset. */ New(String, String), Load(String), More(String), Say(String, u32), /** Which session, what of it, and what that was before. */ Set(String, String, String), /** It's to be said in the middle of a turn there. */ Hand(String, u32), /** That's to be taken back. */ Back(String, u32), Undo(String), /** And what was typed for it, if that was. */ Rename(String, Option<String>), Delete(String), Presets, Preset(String, String), /** Only what went wrong matters. */ Aid, /** It says itself what came of it. */ Says, Stopped, Spoken(String), /** What goes on in this one in the background. */ Jobs(String), /** What one of those wrote. */ Output(String, String), /** This subagent is looked at. */ View(String), /** What's in the context of this one. */ Context(String), /** Something about settings, by its number. */ Config(u64), /** The window of this one was set, by what was typed. */ Window(String, String), /** It says itself what came of what was typed. */ Typed(String, String), Nothing }
 /// What whoever shows it should know.
 #[derive(Clone, PartialEq, Debug)]
-pub enum News { /** Say this for a moment. */ Tell(String), /** This session has ended a turn. */ Ended(String), /** Something was done in this one that may have changed files. */ Did(String), /** It has been opened, begun or loaded again: what was known of its turns means nothing now. */ Opened(String), /** This one is gone, and whether it was looked at. */ Gone(String, bool), /** There's no new session, though one was wanted. */ Unbegun, /** Its message is to be written again. */ Draft(String), /** Changing to this preset has a price, as is said here, with what can be done. */ Costs { session: String, preset: String, text: String }, /** What's in the context of this one, if that can be told. */ Context(String, Option<Value>), /** All sessions are known. */ Listed, /** What was typed has been done, and what's to be said of that. Else why not. */ Ran(Result<(String, String), String>), /** What came of what was asked about settings. */ Config(u64, Result<Value, Fault>), /** What was said in this one: which turn, when, and the beginning of it. */ Spoken(String, Vec<(i64, i64, String)>) }
+pub enum News { /** Say this for a moment. */ Tell(String), /** This session has ended a turn. */ Ended(String), /** Something was done in this one that may have changed files. */ Did(String), /** It has been opened, begun or loaded again: what was known of its turns means nothing now. */ Opened(String), /** This one is gone, and whether it was looked at. */ Gone(String, bool), /** There's no new session, though one was wanted. */ Unbegun, /** Its message is to be written again. */ Draft(String), /** Changing to this preset has a price, as is said here, with what can be done. */ Costs { session: String, preset: String, text: String }, /** What's in the context of this one, if that can be told. */ Context(String, Option<Value>), /** All sessions are known. */ Listed, /** What was typed in this session has been done, and what's to be said of that. Else why not. */ Ran { id: String, typed: String, said: Result<String, String> }, /** What came of what was asked about settings. */ Config(u64, Result<Value, Fault>), /** What was said in this one: which turn, when, and the beginning of it. */ Spoken(String, Vec<(i64, i64, String)>) }
 
 pub struct Desk {
+    #[cfg(test)] pub asks: Vec<(String, Value, Option<About>)>,
+    /** The commands that LiteMiyu hasn't answered yet: where they were typed, and what. */ typed: Vec<(String, String)>,
     link: Option<Link<About>>, pub sessions: Vec<Session>, pub presets: Vec<Preset>, pub usual: String, pub limit: Limit, /** It can tell what's in a context. */ tells: bool, /** It can take in what's said in the middle of a turn. */ pub says: bool, /** All that it can do, as it says itself. */ pub can: Value,
     /** Why nothing works, if that's so. */ pub down: Option<String>, /** It worked, and then ended by itself. */ pub died: bool, pub ready: bool, pub listed: bool, /** There's no model yet. */ pub bare: bool,
     /** A new session that nothing has been said in, and one that's on its way with the directory and preset it's for. */ pub fresh: Option<String>, coming: Option<(String, String)>, /** The one that's looked at. */ pub now: Option<String>,
     pub news: Vec<News>, /** What the AI can use besides LiteMiyu's own tools, for every session that's opened. */ pub servers: Vec<Value>, turns: u32, told: Vec<String>, /** One that's to be looked at as soon as it has been loaded. */ pub next: Option<String>,
 }
-impl Default for Desk { fn default() -> Self { Desk { servers: vec![], link: None, sessions: vec![], presets: vec![], usual: String::new(), limit: Limit::default(), tells: false, says: false, can: Value::Null, down: None, died: false, ready: false, listed: false, bare: false, fresh: None, coming: None, now: None, news: vec![], turns: 12, told: vec![], next: None } } }
+impl Default for Desk { fn default() -> Self { Desk { #[cfg(test)] asks: vec![], typed: vec![], servers: vec![], link: None, sessions: vec![], presets: vec![], usual: String::new(), limit: Limit::default(), tells: false, says: false, can: Value::Null, down: None, died: false, ready: false, listed: false, bare: false, fresh: None, coming: None, now: None, news: vec![], turns: 12, told: vec![], next: None } } }
 
 /// Seconds since 1970 of a time written like `2026-12-29T06:36:14.889Z`.
 pub fn time(s: &str) -> i64 {
@@ -136,6 +138,14 @@ impl Desk {
             Err(e) => self.down = Some(e),
         }
     }
+    /// What was asked for in this way, and its answer, as if there were somebody to ask.
+    #[cfg(test)]
+    pub fn asked(&self, method: &str) -> Vec<&Value> { self.asks.iter().filter(|a| a.0.ends_with(method)).map(|a| &a.1).collect() }
+    #[cfg(test)]
+    pub fn reply(&mut self, method: &str, r: Result<Value, Fault>) { let a = self.asks.iter_mut().find(|a| a.0.ends_with(method) && a.2.is_some()).unwrap().2.take().unwrap(); self.answer(a, r); }
+    #[cfg(test)]
+    fn ask(&mut self, method: &str, params: Value, about: About) { self.asks.push((method.into(), params, Some(about))); }
+    #[cfg(not(test))]
     fn ask(&mut self, method: &str, params: Value, about: About) { if let Some(l) = &mut self.link { l.ask(method, params, about); } }
     /// Asks something about settings. What comes of it is news with this number. None if there's nobody to ask.
     pub fn config(&mut self, method: &str, params: Value) -> Option<u64> { if !self.ready { return None; } let l = self.link.as_mut()?; let n = l.last() + 1; l.ask(method, params, About::Config(n)); Some(n) }
@@ -284,7 +294,7 @@ impl Desk {
         let mut p = json!({"sessionId": id});
         if now { p["now"] = true.into(); }
         let key = talk::key();
-        if !n.is_empty() { p["prompt"] = blocks(&n).into(); s.handed.push(Handed { key, id: None, waits: false, at: Instant::now(), note: n }); }
+        if !n.is_empty() { p["prompt"] = blocks(&n).into(); s.handed.push(Handed { key, id: None, waits: false, back: false, at: Instant::now(), note: n }); }
         self.ask("_litemiyu/session/say", p, About::Hand(id.into(), key));
     }
     /// Doesn't wait for a command that's running: it's stopped, and all that waits is said as one. True if there's something like that.
@@ -303,10 +313,18 @@ impl Desk {
         let s = self.get_mut(id)?;
         let n = s.handed.iter().filter(|h| h.is_seen()).count();
         if i >= n { return (i - n < s.queue.len()).then(|| s.queue.remove(i - n)); }
-        let h = s.handed.iter().filter(|h| h.is_seen()).nth(i)?;
+        let h = s.handed.iter_mut().filter(|h| h.is_seen()).nth(i)?;
         let (key, m) = (h.key, h.id.clone()?);
+        h.back = true;
         self.ask("_litemiyu/session/unsay", json!({"sessionId": id, "message": m}), About::Back(id.into(), key));
         None
+    }
+    /// Takes back the one that was said last. None if none waits, or it's already on its way back. One that LiteMiyu has comes later.
+    pub fn unsay_last(&mut self, id: &str) -> Option<Option<Note>> {
+        let s = self.get_mut(id)?;
+        if let Some(n) = s.queue.pop() { return Some(Some(n)); }
+        let i = s.handed.iter().filter(|h| h.is_seen()).enumerate().filter(|h| !h.1.back && h.1.id.is_some()).last()?.0;
+        Some(self.unsay(id, i))
     }
     pub fn stop(&mut self, id: &str) {
         let Some(s) = self.get_mut(id).filter(|s| s.busy.is_some()) else { return };
@@ -325,6 +343,7 @@ impl Desk {
     /// Gives it another title, or none. `typed` is the command that says so, and is told of once it's done.
     pub fn rename(&mut self, id: &str, to: &str, typed: Option<&str>) {
         if self.get(id).is_some_and(|s| matches!(s.stage, Stage::Locked | Stage::Bad(_))) { return self.news.push(News::Tell(tr("会话没有打开，现在不能改名").into())); }
+        if let Some(t) = typed && self.asks_already(id, t) { return; }
         // Only an open one can be, and this one may not be.
         let shut = self.get(id).is_some_and(|s| s.stage == Stage::Shut);
         if shut { let p = json!({"sessionId": id, "cwd": self.get(id).unwrap().dir, "mcpServers": []}); self.ask("session/resume", p, About::Aid); }
@@ -369,15 +388,25 @@ impl Desk {
     /// Sets the window of a session to so many tokens, or with 0 to what it is without that. None if this LiteMiyu can't.
     pub fn window(&mut self, id: &str, to: u64, typed: &str) -> Option<()> {
         self.can["window"].as_u64().filter(|n| *n > 0)?;
+        if self.asks_already(id, typed) { return Some(()); }
         self.ask("_litemiyu/session/window", json!({"sessionId": id, "window": to}), About::Window(id.into(), typed.into()));
         Some(())
     }
+    /// Whether the same was typed there just before, and has no answer yet. If not it's remembered: whoever keeps Enter down means it once.
+    fn asks_already(&mut self, id: &str, typed: &str) -> bool { let is = self.typed.iter().any(|t| t.0 == id && t.1 == typed); if !is { self.typed.push((id.into(), typed.into())); } is }
+    /// That has its answer.
+    pub fn settled(&mut self, id: &str, typed: &str) { self.typed.retain(|t| !(t.0 == id && t.1 == typed)); }
+    /// It isn't running, or not ready yet.
+    pub fn is_off(&self) -> bool { self.down.is_some() || self.link.is_some() && !self.ready }
+    /// The AI does something there, or one of its subagents does. A command in the background isn't that.
+    pub fn works(&self, id: &str) -> bool { self.get(id).is_some_and(|s| s.busy.is_some() || s.tasks.iter().any(|j| j.agent && j.works && j.goes == Goes::Runs)) }
     /// Begins a loop in the middle of a turn, or ends one: that has no need to wait. False if this LiteMiyu can't.
     pub fn turn_loop(&mut self, id: &str, words: &str, typed: &str) -> bool {
         if self.can["loop"].as_u64().is_none_or(|n| n < 3) { return false; }
+        if self.asks_already(id, typed) { return true; }
         let (what, mut p) = (if matches!(words, "off" | "stop" | "clear") { "stop" } else { "start" }, json!({"sessionId": id}));
         if what == "start" { p["words"] = words.into(); }
-        self.ask(&format!("_litemiyu/session/loop/{what}"), p, About::Typed(typed.into()));
+        self.ask(&format!("_litemiyu/session/loop/{what}"), p, About::Typed(id.into(), typed.into()));
         true
     }
     pub fn stop_timer(&mut self, id: &str) { self.ask("_litemiyu/session/loop/stop", json!({"sessionId": id}), About::Says); }
@@ -408,6 +437,10 @@ impl Desk {
         any
     }
 
+    #[cfg(test)]
+    pub fn told_said(&mut self, id: &str, m: &str) { self.told("_litemiyu/session/said", json!({"sessionId": id, "messages": [m], "state": "delivered"})); }
+    #[cfg(test)]
+    pub fn runs_job(&mut self, id: &str, agent: bool, works: bool) { let j = Job { id: "j".into(), agent, fork: false, title: String::new(), command: String::new(), goes: Goes::Runs, said: String::new(), since: 0, took: 0, parent: None, session: String::new(), talks: false, works, tokens: 0 }; self.get_mut(id).unwrap().tasks = vec![j]; }
     fn told(&mut self, k: &str, v: Value) {
         let id = str(&v["sessionId"]).to_owned();
         let Some(s) = self.sessions.iter_mut().find(|s| s.id == id) else { return };
@@ -659,7 +692,7 @@ impl Desk {
                 self.news.push(News::Draft(id));
             },
             // It went out just before. That's told of by itself.
-            (About::Back(..), Err(_)) => {}
+            (About::Back(id, key), Err(_)) => if let Some(h) = self.get_mut(&id).and_then(|s| s.handed.iter_mut().find(|h| h.key == key)) { h.back = false; },
             (About::Set(id, ..), Ok(v)) => if let Some(s) = self.get_mut(&id) { options(s, &v["configOptions"]); },
             (About::Undo(id), Ok(v)) => {
                 let Some(s) = self.get_mut(&id) else { return };
@@ -694,11 +727,11 @@ impl Desk {
             }
             (About::Rename(id, typed), Ok(v)) => {
                 let t = str(&v["title"]).to_owned();
-                if let Some(t) = typed { let said = if to_none(&t) { tr("已清除标题").to_owned() } else { tr!("已改名：{}", str(&v["title"])) }; self.news.push(News::Ran(Ok((t, said)))); }
+                if let Some(t) = typed { let said = if to_none(&t) { tr("已清除标题").to_owned() } else { tr!("已改名：{}", str(&v["title"])) }; self.news.push(News::Ran { id: id.clone(), typed: t, said: Ok(said) }); }
                 if let Some(s) = self.get_mut(&id) { s.title = t; }
             }
-            (About::Rename(_, Some(_)), Err(e)) => self.news.push(News::Ran(Err(e.text))),
-            (About::Typed(t), r) => self.news.push(News::Ran(r.map(|v| (t, str(&v["said"]).to_owned())).map_err(|e| e.text))),
+            (About::Rename(id, Some(typed)), Err(e)) => self.news.push(News::Ran { id, typed, said: Err(unnamed(&e)) }),
+            (About::Typed(id, typed), r) => self.news.push(News::Ran { id, typed, said: r.map(|v| str(&v["said"]).to_owned()).map_err(|e| e.text) }),
             (About::Delete(id), Ok(_)) => { self.sessions.retain(|s| s.id != id); let shown = self.now.as_ref() == Some(&id); if shown { self.now = None; } self.news.push(News::Gone(id, shown)); }
             (About::Delete(id), Err(e)) => { if let Some(s) = self.get_mut(&id) && s.stage == Stage::Open { s.stage = Stage::Shut; } self.news.push(News::Tell(e.text)); if self.now.as_ref() == Some(&id) { self.open(&id); } }
             (About::Presets, Ok(v)) => { self.presets = v["presets"].as_array().into_iter().flatten().map(|p| Preset { id: str(&p["id"]).into(), name: str(&p["name"]).into() }).collect(); self.usual = str(&v["default"]).into(); }
@@ -718,7 +751,8 @@ impl Desk {
             (About::Stopped | About::Spoken(_), Err(e)) => self.news.push(News::Tell(e.text)),
             (About::Says, r) => { let t = match r { Ok(v) => str(&v["said"]).to_owned(), Err(e) => e.text }; if !t.is_empty() { self.news.push(News::Tell(t)); } }
             (About::Set(id, what, was), Err(e)) => { if let Some(s) = self.get_mut(&id) { (if what == "model" { &mut s.model } else { &mut s.effort }).now = was; } self.news.push(News::Tell(e.text)); }
-            (About::Rename(..) | About::Preset(..) | About::Aid, Err(e)) => self.news.push(News::Tell(e.text)),
+            (About::Rename(..), Err(e)) => self.news.push(News::Tell(unnamed(&e))),
+            (About::Preset(..) | About::Aid, Err(e)) => self.news.push(News::Tell(e.text)),
             (About::Jobs(id), Ok(v)) => self.jobs(&id, &v),
             (About::Window(id, typed), Ok(v)) => {
                 let Some(s) = self.get_mut(&id) else { return };
@@ -728,9 +762,9 @@ impl Desk {
                 all.extend(crate::say::smaller(u.set, u.size));
                 // It has no line to tell where nothing is packed by itself, or where it didn't know how much fits.
                 if u.set.is_some() && u.line.or((was == 0).then_some(100)).is_some_and(|l| u.used * 100 > u.size * l) { all.push(tr("现在的内容放不下，下一次请求以前会自动压缩").into()); }
-                self.news.push(News::Ran(Ok((typed, all.join("\n")))));
+                self.news.push(News::Ran { id, typed, said: Ok(all.join("\n")) });
             }
-            (About::Window(..), Err(e)) => self.news.push(News::Ran(Err(e.text))),
+            (About::Window(id, typed), Err(e)) => self.news.push(News::Ran { id, typed, said: Err(e.text) }),
             (About::Context(id), r) => self.news.push(News::Context(id, r.ok())),
             (About::Output(id, job), r) => if let Some(o) = self.get_mut(&id).and_then(|s| s.outs.get_mut(&job)) {
                 o.asked = false;
@@ -751,6 +785,8 @@ impl Desk {
         if self.now.as_deref() == Some(id) { self.open(id); }
     }
 }
+/// Why it has no other title, said so that one knows what that's about.
+fn unnamed(e: &Fault) -> String { tr!("改名没有成功：{}", e.text) }
 /// This turn is over, and something else may go on.
 fn over(s: &mut Session, key: u32, cut: bool) {
     s.stops = false;
@@ -1088,15 +1124,16 @@ mod tests {
         let mut d = begun();
         let mut told = |typed: Option<&str>, r: Result<Value, Fault>| { d.news.clear(); d.answer(About::Rename("n".into(), typed.map(Into::into)), r); (d.news.pop(), d.get("n").unwrap().title.clone()) };
         let ok = |t: &str| Ok(json!({"title": t}));
-        let ran = |t: &str, s: &str| Some(News::Ran(Ok((t.into(), s.into()))));
+        let ran = |t: &str, s: &str| Some(News::Ran { id: "n".into(), typed: t.into(), said: Ok(s.into()) });
+        let not = |t: &str| Some(News::Ran { id: "n".into(), typed: t.into(), said: Err("改名没有成功：不行".into()) });
         assert_eq!(told(Some("rename 新的"), ok("新的")), (ran("rename 新的", "已改名：新的"), "新的".into()));
         assert_eq!(told(Some("rename 计划 -"), ok("计划 -")), (ran("rename 计划 -", "已改名：计划 -"), "计划 -".into()));
         // In a window of its own one sees that it's done.
         assert_eq!(told(None, ok("别的")), (None, "别的".into()));
         let no = |code: i64| Err(Fault { code, text: "不行".into(), data: Value::Null });
-        assert_eq!(told(Some("rename x"), no(-32600)), (Some(News::Ran(Err("不行".into()))), "别的".into()));
-        assert_eq!(told(Some("rename x"), no(-32002)).0, Some(News::Ran(Err("不行".into()))));
-        assert_eq!((told(None, no(-32600)).0, told(None, no(-32002)).0), (Some(News::Tell("不行".into())), None));
+        assert_eq!(told(Some("rename x"), no(-32600)), (not("rename x"), "别的".into()));
+        assert_eq!(told(Some("rename x"), no(-32002)).0, not("rename x"));
+        assert_eq!((told(None, no(-32600)).0, told(None, no(-32002)).0), (Some(News::Tell("改名没有成功：不行".into())), None));
         assert_eq!(told(Some("rename -"), ok("说过的话")), (ran("rename -", "已清除标题"), "说过的话".into()));
     }
     #[test]
@@ -1107,7 +1144,7 @@ mod tests {
         assert_eq!(d.window("n", 200_000, "/context 200k"), Some(()));
         let used = |d: &mut Desk, used: u64, window: Value| update(d, "n", json!({"sessionUpdate": "usage_update", "used": used, "size": 1, "_meta": {"litemiyu": {"session": {"context": {"used": used, "window": window, "default": 1_000_000, "set": null, "compactionLine": 80, "state": null}}}}}));
         used(&mut d, 1000, json!(1_000_000));
-        let told = |d: &mut Desk, r: Result<Value, Fault>| { d.news.clear(); d.answer(About::Window("n".into(), "/context x".into()), r); match d.news.pop() { Some(News::Ran(Ok((t, s)))) => { assert_eq!(t, "/context x"); s } Some(News::Ran(Err(e))) => format!("! {e}"), n => panic!("{n:?}") } };
+        let told = |d: &mut Desk, r: Result<Value, Fault>| { d.news.clear(); d.answer(About::Window("n".into(), "/context x".into()), r); match d.news.pop() { Some(News::Ran { typed, said: Ok(s), .. }) => { assert_eq!(typed, "/context x"); s } Some(News::Ran { said: Err(e), .. }) => format!("! {e}"), n => panic!("{n:?}") } };
         let says = |w: u64, usual: Value, set: Value| Ok(json!({"window": w, "default": usual, "set": set}));
         assert_eq!(told(&mut d, says(200_000, json!(1_000_000), json!(200_000))), "上下文窗口 200k（本会话设置，默认 1M）");
         let u = &d.get("n").unwrap().usage;

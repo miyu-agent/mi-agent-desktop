@@ -41,8 +41,7 @@ pub fn with(r: Row, f: impl FnOnce(&mut Entry)) -> Row { let Row::Do(mut e) = r 
 
 pub fn session(s: &Session, k: &Keep) -> Vec<Row> {
     let id = s.id.clone();
-    let busy = s.busy.is_some();
-    vec![entry(if k.pins.contains(&id) { tr("取消置顶") } else { tr("置顶") }, Sign::Pin, Cmd::Pin(id.clone())), with(entry(tr("重命名…"), Sign::Pen, Cmd::Rename(id.clone())), |e| e.off = busy), entry(tr("复制会话编号"), Sign::Copy, Cmd::CopyId(id.clone())), Row::Line, with(entry(tr("删除…"), Sign::Bin, Cmd::Delete(id)), |e| e.bad = true)]
+    vec![entry(if k.pins.contains(&id) { tr("取消置顶") } else { tr("置顶") }, Sign::Pin, Cmd::Pin(id.clone())), entry(tr("重命名…"), Sign::Pen, Cmd::Rename(id.clone())), entry(tr("复制会话编号"), Sign::Copy, Cmd::CopyId(id.clone())), Row::Line, with(entry(tr("删除…"), Sign::Bin, Cmd::Delete(id)), |e| e.bad = true)]
 }
 /// The same for several at once.
 pub fn several(v: &[String], k: &Keep) -> Vec<Row> { vec![entry(if v.iter().all(|i| k.pins.contains(i)) { tr("取消置顶") } else { tr("置顶") }, Sign::Pin, Cmd::PinAll), Row::Line, with(entry(&tr!("删除 {} 个会话…", v.len()), Sign::Bin, Cmd::DeleteAll), |e| e.bad = true)] }
@@ -338,8 +337,10 @@ mod tests {
     use super::*;
     #[test]
     fn what_cannot_be_chosen_is_passed_over() {
-        let mut s = Session::default(); (s.id, s.busy) = ("a".into(), Some(std::time::Instant::now()));
-        let mut m = Menu::new(1, From::Place, [0.0; 4], Side::Below, session(&s, &Keep::default()));
+        let mut s = Session::default(); s.id = "a".into();
+        let mut rows = session(&s, &Keep::default());
+        if let Row::Do(e) = &mut rows[1] { e.off = true; }
+        let mut m = Menu::new(1, From::Place, [0.0; 4], Side::Below, rows);
         let mut v = vec![];
         for _ in 0..4 { m.step(1); v.push(m.at_row.unwrap()); }
         m.step(-1);
@@ -359,6 +360,12 @@ mod tests {
         assert_eq!((v("/re", false), v("/c", false), v("/q", true), v("/x", false)), ("/sessions /rename /undo /redo /clear /review".into(), "/clear /compact /context /config /copy".into(), "/exit".into(), String::new()));
         assert_eq!(v("/", true), "/new /sessions /loop /model /effort /preset /config /help /exit /review");
         assert_eq!((v("/", false).split(' ').count(), known("quit").map(|c| c.name), known("review").is_none()), (23, Some("exit"), true));
+    }
+    #[test]
+    fn a_title_can_be_given_at_any_time() {
+        let mut s = Session::default();
+        s.busy = Some(std::time::Instant::now());
+        assert!(session(&s, &Keep::default()).iter().all(|r| !matches!(r, Row::Do(e) if e.off)));
     }
     #[test]
     fn what_is_below_opens_beside_it() {

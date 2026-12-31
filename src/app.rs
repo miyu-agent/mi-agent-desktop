@@ -214,6 +214,13 @@ impl App {
     }
     /// Starts it again if it isn't there, for something that needs it.
     fn revive(&mut self) { if self.desk.down.is_some() { self.launch(); } }
+    /// Nothing can be asked of LiteMiyu now. It's started if it isn't there, and that's said.
+    fn is_off(&mut self) -> bool {
+        if !self.desk.is_off() { return false; }
+        self.revive();
+        self.tell(match &self.desk.down { Some(e) => tr!("LiteMiyu 没有启动：{}", e), None => tr("LiteMiyu 正在启动，请稍后再试").into() });
+        true
+    }
     pub fn save(&mut self) { if self.saves { if let Err(e) = self.keep.share(&self.saved, &keep::file()) { self.tell(tr!("没有保存：{}", e)); } self.saved = self.keep.clone(); } }
     pub fn tell(&mut self, s: impl Into<String>) { self.toast = Some((s.into(), Instant::now() + TOAST)); }
     pub fn size(&self) -> (f32, f32) { self.size }
@@ -402,6 +409,7 @@ impl App {
     fn command(&mut self, t: &str) -> Ran {
         let (c, name, rest) = match self.parsed(t) { Ok(o) => o, Err(r) => return r };
         let t = t.trim().trim_start_matches('/');
+        if matches!(c.name, "context" | "rename") && !rest.is_empty() && self.is_off() { return Ran::Yes; }
         if c.name == "context" && !rest.is_empty() { self.set_window(t, rest); return Ran::Yes; }
         let id = self.desk.now.clone();
         let busy = self.desk.current().is_some_and(|s| s.busy.is_some());
@@ -410,9 +418,11 @@ impl App {
             self.area.set("");
             return Ran::Yes;
         }
+        // A message that waits for a command to end is taken back first, and the command goes on.
+        if busy && c.name == "undo" && let Some(n) = self.desk.unsay_last(id.as_deref().unwrap_or_default()) { self.area.set(""); if let Some(n) = n { self.unite(n); } return Ran::Yes; }
         // What can't be done now stays in the field, and so does what LiteMiyu may still refuse.
         if busy && matches!(c.name, "undo" | "redo" | "edit" | "clear" | "compact") { self.tell(tr!("回答进行中，不能使用 /{}，请中断或等待完成", name)); return Ran::Yes; }
-        if busy && c.name == "delete" { self.tell(tr("回答进行中，请先中断再删除当前会话")); return Ran::Yes; }
+        if c.name == "delete" && id.as_deref().is_some_and(|id| self.desk.works(id)) { self.tell(tr("回答进行中，请先中断再删除当前会话")); return Ran::Yes; }
         let id = id.unwrap_or_default();
         if busy && c.name == "loop" && self.desk.turn_loop(&id, rest, t) { return Ran::Yes; }
         if c.theirs { return Ran::Theirs; }
@@ -505,14 +515,22 @@ impl App {
             }
         }
     }
+    /// A command has been done, so it goes from where it was typed: from the field, or from what's kept for that session.
+    fn untype(&mut self, id: &str, typed: &str) {
+        let is = |t: &str| t.trim().strip_prefix('/') == Some(typed);
+        if self.written().as_deref() == Some(id) {
+            // While a message is written anew, what was there before waits.
+            match &mut self.edit { Some(e) => if is(&e.before.text) { e.before.text.clear(); }, None => if is(&self.area.edit.text) { self.area.set(""); } }
+        } else if self.desk.fresh.as_deref() == Some(id) { if is(&self.home.text) { self.home.text.clear(); } }
+        else if let Some(s) = self.desk.get_mut(id) && is(&s.draft.text) { s.draft.text.clear(); }
+    }
     fn news(&mut self) {
         let mut none = false;
         for n in std::mem::take(&mut self.desk.news) {
             let now = |s: &App, id: &str| s.desk.now.as_deref() == Some(id);
             match n {
                 News::Tell(t) => self.tell(t),
-                News::Ran(Ok((typed, t))) => { if self.area.edit.text.trim().strip_prefix('/') == Some(&typed) { self.area.set(""); } self.tell(t); }
-                News::Ran(Err(e)) => self.tell(e),
+                News::Ran { id, typed, said } => { self.desk.settled(&id, &typed); if said.is_ok() { self.untype(&id, &typed); } self.tell(match said { Ok(t) | Err(t) => t }); }
                 News::Config(n, r) => self.sets_came(n, r),
                 News::Did(id) => self.stirred(&id),
                 News::Ended(id) if { self.announce(&id); false } => {}
@@ -583,7 +601,16 @@ impl App {
         self.picked.clear();
         self.save();
     }
-    fn delete_all(&mut self) { self.dialog = match &self.picked[..] { [] => return, [one] => Some(Dialog::Delete(one.clone())), all => Some(Dialog::DeleteAll(all.to_vec())) }; }
+    fn delete_all(&mut self) { self.to_delete(self.picked.clone()); }
+    /// Asks whether these are to be deleted. If the AI works in one of them that isn't even asked, as in the terminal, and they stay chosen.
+    fn to_delete(&mut self, mut v: Vec<String>) {
+        if self.keeps(&v) { return; }
+        self.dialog = match v.len() { 0 => return, 1 => Some(Dialog::Delete(v.remove(0))), _ => Some(Dialog::DeleteAll(v)) };
+    }
+    /// Whether one of these can't be deleted now, which is said.
+    fn keeps(&mut self, v: &[String]) -> bool { let works = v.iter().any(|id| self.desk.works(id)); if works { self.tell(tr(BUSY)); } works }
+    /// It has been agreed to. Something may have begun in one of them meanwhile.
+    fn deletes(&mut self, v: Vec<String>) { if self.keeps(&v) { return; } self.picked.clear(); for id in v { self.desk.delete(&id); } }
     /// The session that's written to, also when it hasn't begun.
     fn written(&self) -> Option<String> { self.desk.now.clone().or(self.desk.fresh.clone()) }
     pub fn act(&mut self, d: Do, w: &mut Window) {
@@ -727,8 +754,9 @@ impl App {
         match self.dialog.take() {
             Some(Dialog::Undo { id, turn, .. }) => self.desk.undo(&id, turn),
             Some(Dialog::Redo { id, key, .. }) => { self.desk.again(&id, key); self.flow.follow(false); }
-            Some(Dialog::Delete(id)) => { self.picked.clear(); self.desk.delete(&id); }
-            Some(Dialog::DeleteAll(v)) => { self.picked.clear(); for id in v { self.desk.delete(&id); } }
+            Some(Dialog::Delete(id)) => self.deletes(vec![id]),
+            Some(Dialog::DeleteAll(v)) => self.deletes(v),
+            Some(Dialog::Rename(id)) if self.is_off() => self.dialog = Some(Dialog::Rename(id)),
             Some(Dialog::Rename(id)) => { let t = self.name.text.trim().to_owned(); self.desk.rename(&id, &t, None); }
             Some(Dialog::Costs { id, preset, .. }) => self.desk.preset(&id, &preset, true),
             Some(Dialog::Quit(_)) => w.close(),
@@ -747,7 +775,7 @@ impl App {
             Cmd::CopyId(t) | Cmd::CopyDir(t) => { w.copy_text(&t); self.tell(tr("已复制")); }
             Cmd::PinAll => self.pin_all(),
             Cmd::DeleteAll => self.delete_all(),
-            Cmd::Delete(id) => self.dialog = Some(Dialog::Delete(id)),
+            Cmd::Delete(id) => self.to_delete(vec![id]),
             Cmd::Model(v) => if let Some(id) = self.written() { self.desk.choose(&id, "model", &v); },
             Cmd::Effort(v) => if let Some(id) = self.written() { self.desk.choose(&id, "effort", &v); },
             Cmd::Dir(d) => self.go_home(Some(d)),
@@ -1369,7 +1397,7 @@ impl App {
                 let id = self.at_row.clone().or_else(|| find.then(|| self.order(true).into_iter().next()).flatten());
                 if let Some(id) = id { self.act(if all { Do::Open(id) } else { Do::Project(id) }, w); }
             }
-            Key::Delete if all && (!find || self.find.sel == (self.find.text.len(), self.find.text.len())) => if self.picked.is_empty() { if let Some(id) = self.at_row.clone() { self.dialog = Some(Dialog::Delete(id)); } } else { self.delete_all(); },
+            Key::Delete if all && (!find || self.find.sel == (self.find.text.len(), self.find.text.len())) => if self.picked.is_empty() { if let Some(id) = self.at_row.clone() { self.to_delete(vec![id]); } } else { self.delete_all(); },
             _ => return false,
         }
         true
@@ -2218,6 +2246,8 @@ mod tests {
             assert_eq!((&m.from, m.side, m.at), (&menu::From::Button(key.into()), Side::Above, [r[0], r[1] - 6.0, r[2], r[3] + 12.0]), "{typed}");
         }
     }
+    fn two() -> App { let mut s = talks(); let mut b = Session::default(); (b.id, b.stage) = ("b".into(), Stage::Open); s.desk.sessions.push(b); s.desk.can = serde_json::json!({"window": 1, "loop": 3}); s }
+    fn no(t: &str) -> crate::acp::Fault { crate::acp::Fault { code: -32600, text: t.into(), data: serde_json::Value::Null } }
     /// Waits until something has come.
     fn comes(s: &mut App) { for _ in 0..600 { if s.take() { return; } std::thread::sleep(Duration::from_millis(5)); } panic!("nothing came"); }
     #[test]
@@ -2246,6 +2276,106 @@ mod tests {
         }
     }
     #[test]
+    fn a_waiting_message_is_taken_back_first() {
+        let mut s = two();
+        s.desk.says = true;
+        s.desk.get_mut("a").unwrap().busy = Some(Instant::now());
+        let field = |s: &App| (s.area.edit.text.clone(), s.files.len());
+        for t in ["一", "二"] { s.area.set(t); if t == "二" { s.files.push(crate::files::Added { file: crate::talk::File { name: "x".into(), picture: false, src: None }, block: serde_json::json!({"type": "x"}) }); } s.send(); }
+        for m in ["m1", "m2"] { s.desk.reply("session/say", Ok(serde_json::json!({"message": m, "state": "waiting"}))); }
+        assert_eq!(field(&s), (String::new(), 0));
+        s.area.set("/undo"); s.send();
+        assert_eq!((field(&s), s.desk.asked("unsay").last().map(|p| p["message"].clone())), ((String::new(), 0), Some("m2".into())));
+        // Again, before that one is back.
+        s.area.set("/rewind"); s.hurry();
+        assert_eq!((s.desk.asked("unsay").len(), s.desk.asked("unsay").last().map(|p| p["message"].clone())), (2, Some("m1".into())));
+        s.desk.reply("unsay", Ok(serde_json::json!({}))); s.news();
+        assert_eq!(field(&s), ("二".into(), 1));
+        // That one had just gone out. With nothing left it isn't possible, and what goes on isn't stopped.
+        s.desk.reply("unsay", Err(no("不在了"))); s.news();
+        s.desk.told_said("a", "m1");
+        (s.area.edit.text, s.files) = (String::new(), vec![]);
+        s.area.set("/undo"); s.send();
+        assert_eq!((field(&s).0, s.toast.as_ref().map(|t| t.0.clone()), s.desk.asked("unsay").len()), ("/undo".into(), Some("回答进行中，不能使用 /undo，请中断或等待完成".into()), 2));
+        // One that's only kept here is back at once. The others don't do that.
+        s.desk.get_mut("a").unwrap().queue.push(Note { text: "三".into(), files: vec![] });
+        for t in ["/redo", "/edit"] { s.area.set(t); s.send(); assert_eq!(field(&s).0, t); }
+        s.area.set("/undo"); s.send();
+        assert_eq!((field(&s).0, s.desk.get("a").unwrap().busy.is_some()), ("三".into(), true));
+    }
+    #[test]
+    fn what_came_of_a_command_is_for_where_it_was_typed() {
+        let ok = serde_json::json!({"title": "x", "said": "好", "window": 200_000});
+        for (t, m, busy) in [("/rename x", "session/rename", false), ("/context 200k", "session/window", false), ("/loop 5m 看", "loop/start", true)] {
+            let begin = || { let mut s = two(); s.desk.get_mut("a").unwrap().busy = busy.then(Instant::now); s.area.set(t); s.send(); s };
+            // Pressed again and again it's still asked for once, and after the answer it can be asked for again.
+            let mut s = begin();
+            s.send(); s.hurry();
+            assert_eq!((s.desk.asked(m).len(), &*s.area.edit.text), (1, t));
+            s.desk.reply(m, Err(no("不行"))); s.news();
+            s.send();
+            assert_eq!((s.desk.asked(m).len(), &*s.area.edit.text), (2, t));
+            // Somebody else has typed the same meanwhile.
+            let mut s = begin();
+            s.turn_to("b"); s.area.set(t);
+            s.desk.reply(m, Ok(ok.clone())); s.news();
+            assert_eq!((&*s.area.edit.text, &*s.desk.get("a").unwrap().draft.text), (t, ""));
+            // Another session may well want the same.
+            let mut s = begin();
+            s.turn_to("b"); s.desk.get_mut("b").unwrap().busy = busy.then(Instant::now); s.area.set(t); s.send();
+            assert_eq!(s.desk.asked(m).len(), 2);
+            // A message is written anew, and what was typed before waits below that.
+            let mut s = begin();
+            s.edit = Some(Edit { id: "a".into(), turn: 1, key: 1, before: Note { text: t.into(), files: vec![] } }); s.area.set(t);
+            s.desk.reply(m, Ok(ok.clone())); s.news();
+            assert_eq!((&*s.area.edit.text, s.edit.as_ref().map(|e| e.before.text.clone())), (t, Some(String::new())));
+        }
+    }
+    #[test]
+    fn without_litemiyu_nothing_that_was_typed_is_lost() {
+        for t in ["/rename x", "/rename -", "/context 200k"] {
+            let mut s = two();
+            s.set.agent = "/none/litemiyu".into();
+            s.desk.get_mut("a").unwrap().turns = vec![crate::talk::Turn::user("说了什么", vec![])];
+            (s.desk.down, s.desk.ready) = (Some("退出了".into()), false);
+            s.area.set(t); s.send();
+            assert_eq!((&*s.area.edit.text, s.toast.is_some(), s.desk.asks.len()), (t, true, 0), "{t}");
+        }
+        // This is said like a message, once it can be.
+        let mut s = two();
+        s.set.agent = "/none/litemiyu".into();
+        (s.desk.down, s.desk.ready) = (Some("退出了".into()), false);
+        s.desk.get_mut("a").unwrap().turns = vec![crate::talk::Turn::user("说了什么", vec![])];
+        s.desk.get_mut("a").unwrap().stage = Stage::Shut;
+        s.area.set("/loop 5m 看"); s.send();
+        assert_eq!(s.desk.get("a").unwrap().queue.iter().map(|n| &*n.text).collect::<Vec<_>>(), ["/loop 5m 看"]);
+    }
+    #[test]
+    fn what_works_is_not_deleted() {
+        let mut s = two();
+        s.desk.get_mut("b").unwrap().busy = Some(Instant::now());
+        let says = |s: &App| (s.dialog.is_some(), s.toast.as_ref().map(|t| t.0.clone()), s.picked.len());
+        let not = Some("回答进行中，请中断或等待完成".to_owned());
+        // One of them is enough, and all stay chosen.
+        for v in [vec!["b"], vec!["a", "b"]] {
+            let n = v.len();
+            (s.picked, s.toast, s.dialog) = (v.into_iter().map(Into::into).collect(), None, None);
+            s.delete_all();
+            assert_eq!(says(&s), (false, not.clone(), n));
+        }
+        // It has begun while that was asked.
+        s.deletes(vec!["a".into(), "b".into()]);
+        assert_eq!((says(&s), s.desk.asks.len()), ((false, not.clone(), 2), 0));
+        // So is a subagent that works, but no command in the background.
+        s.desk.get_mut("b").unwrap().busy = None;
+        for (agent, works, asks) in [(true, true, false), (true, false, true), (false, true, true)] {
+            s.desk.runs_job("b", agent, works);
+            (s.picked, s.toast, s.dialog) = (vec!["b".into()], None, None);
+            s.delete_all();
+            assert_eq!(says(&s).0, asks, "{agent} {works}");
+        }
+    }
+    #[test]
     fn the_window_is_held_by_its_top() {
         let (mut s, mut p) = (talks(), Painter::new("sans"));
         s.desk.sessions[0].title = "说了什么".into();
@@ -2271,12 +2401,12 @@ mod tests {
         for t in ["/context 200 k", "/context 0", "/context 二十万"] { assert_eq!(sends(&mut s, t), stays("用法：/context 200k，或者 /context default 恢复默认", t)); }
         // It's there until it has been done.
         assert_eq!(sends(&mut s, "/context 200k "), stays("", "/context 200k "));
-        s.desk.news.push(News::Ran(Err("应为整数".into()))); s.news();
+        s.desk.news.push(News::Ran { id: "a".into(), typed: "context 200k".into(), said: Err("应为整数".into()) }); s.news();
         assert_eq!((said(&s), &*s.area.edit.text), ("应为整数".into(), "/context 200k "));
-        s.desk.news.push(News::Ran(Ok(("context 200k".into(), "上下文窗口 200k".into())))); s.news();
+        s.desk.news.push(News::Ran { id: "a".into(), typed: "context 200k".into(), said: Ok("上下文窗口 200k".into()) }); s.news();
         assert_eq!((said(&s), &*s.area.edit.text), ("上下文窗口 200k".into(), ""));
         // Something else that's written by then isn't touched.
-        s.area.set("别的"); s.desk.news.push(News::Ran(Ok(("context 200k".into(), "x".into())))); s.news();
+        s.area.set("别的"); s.desk.news.push(News::Ran { id: "a".into(), typed: "context 200k".into(), said: Ok("x".into()) }); s.news();
         assert_eq!(s.area.edit.text, "别的");
     }
     #[test]
@@ -2289,9 +2419,9 @@ mod tests {
                 s.toast = None; s.area.set(t); s.send();
                 assert_eq!((said(&s), &*s.area.edit.text), (String::new(), t));
                 // It says no: what was typed is still there. Then it's done.
-                s.desk.news.push(News::Ran(Err("上一条消息尚未处理完毕".into()))); s.news();
+                s.desk.news.push(News::Ran { id: "a".into(), typed: t[1..].into(), said: Err("上一条消息尚未处理完毕".into()) }); s.news();
                 assert_eq!((said(&s), &*s.area.edit.text), ("上一条消息尚未处理完毕".into(), t));
-                s.desk.news.push(News::Ran(Ok((t[1..].into(), "好了".into())))); s.news();
+                s.desk.news.push(News::Ran { id: "a".into(), typed: t[1..].into(), said: Ok("好了".into()) }); s.news();
                 assert_eq!((said(&s), &*s.area.edit.text), ("好了".into(), ""));
             }
         }
