@@ -96,7 +96,7 @@ pub fn usage(s: &Session) -> Vec<Row> {
     let pair = |a: &str, b: String| Row::Pair(a.into(), b);
     let mut v = vec![pair(tr("上下文"), if u.size > 0 { tr!("{} / {}（{}）", count(u.used), count(u.size), part(u.used, u.size)) } else { count(u.used) })];
     if u.size > 0 { let p = u.used as f32 / u.size as f32; v.push(Row::Meter(p, p * 100.0 >= u.line.unwrap_or(80) as f32 * 0.875)); }
-    let folds = if u.folds > 0 { tr!("{} 次", u.folds) } else { String::new() };
+    let folds = if u.folds > 0 { tr!("已压缩或清空 {} 次", u.folds) } else { String::new() };
     let line = u.line.map(|l| tr!("到 {}% 自动压缩", l)).unwrap_or_default();
     let both = [folds, line].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(SEP);
     if !both.is_empty() { v.push(pair(tr("压缩"), both)); }

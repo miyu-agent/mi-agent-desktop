@@ -48,7 +48,7 @@ impl Store {
     }
     fn git(&self, index: Option<&Path>, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, String> {
         let mut c = Command::new("git");
-        for v in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX", "GIT_NAMESPACE"] { c.env_remove(v); }
+        for v in ["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX", "GIT_NAMESPACE"] { c.env_remove(v); }
         c.current_dir(&self.root).env("GIT_WORK_TREE", &self.root).env("GIT_LITERAL_PATHSPECS", "1").env("GIT_OPTIONAL_LOCKS", "0").env("GIT_NO_LAZY_FETCH", "1").env("GIT_TERMINAL_PROMPT", "0");
         match (&self.own, &self.objects) {
             (Some((dir, _)), Some(o)) => { c.env("GIT_DIR", dir).env("GIT_OBJECT_DIRECTORY", self.at.join("objects")).env("GIT_ALTERNATE_OBJECT_DIRECTORIES", o); }
@@ -526,7 +526,7 @@ mod tests {
     }
     #[test]
     fn what_was_only_there_for_a_while_is_told_from_the_rest() {
-        let made = |v: &[(&str, How, &str)]| Made { items: v.iter().map(|(p, how, was)| Item { path: Path::new("/w").join(p), size: (*how != How::Gone).then_some(1), change: Some(File { path: (*p).into(), was: Some(was.to_string()).filter(|w| !w.is_empty()), how: *how, fresh: false, lines: None }) }).collect(), ..Made::default() };
+        let made = |v: &[(&str, How, &str)]| Made { items: v.iter().map(|(p, how, was)| Item { path: Path::new("/w").join(p), size: (*how != How::Gone).then_some(1), change: Some(File { mark: 0, path: (*p).into(), was: Some(was.to_string()).filter(|w| !w.is_empty()), how: *how, fresh: false, lines: None }) }).collect(), ..Made::default() };
         let one = made(&[("a/new", How::New, ""), ("old", How::Changed, ""), ("b/x", How::New, "")]);
         let two = made(&[("b/y", How::Moved, "b/x"), ("mine", How::Gone, ""), ("moved", How::Moved, "was")]);
         let back = made(&[("mine", How::New, "")]);

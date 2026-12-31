@@ -120,14 +120,14 @@ impl App {
             let words = if leave { tr("刚才填写的内容可能不会保存。") } else { &q.text };
             let mut reply = b.reply.clone();
             reply.focused = self.in_web() && b.at == At::Reply && self.focused;
-            let card = col().w((r[2] - 32.0).clamp(160.0, 380.0)).padding(18.0).gap(12.0).radius(l.r16).fill(t.menu).border(t.edge).shadow(18.0).key("web-ask").on_press(Do::Nothing)
+            let card = col().w((r[2] - 32.0).clamp(160.0, 380.0)).padding(18.0).gap(12.0).radius(l.r16).fill(t.menu).border(t.edge).shadow(t.lift(18.0)).key("web-ask").on_press(Do::Nothing)
                 .child(self.t(title, t.ink).bold()).children((!words.is_empty()).then(|| text(words, l.t3, t.ink).cut(Cut::Wrap(10)).w_full()))
                 .children((q.kind == "prompt").then(|| row().w_full().h(l.h36).px(12.0).radius(l.r10).center_y().fill(t.used).key("web-reply").on_press(Do::Web(Act::Reply)).child(field(&reply, "", l.t3, t.ink, t.faint, t.select).key("web-reply-text").w_full())))
                 .child(row().w_full().gap(8.0).child(el::el().grow(1.0)).children(ask.then(|| self.plain(if leave { tr("留下") } else { tr("取消") }, None, "web-no", Do::Web(Act::Answer(false))))).child(self.main(if leave { tr("离开") } else { tr("确定") }, "web-yes", Do::Web(Act::Answer(true)))));
             v.push(col().pin(Some(r[0]), Some(r[1]), None, None).size(r[2], r[3]).fill(t.shade).center_x().pt(24.0).key("web-veil").on_press(Do::Nothing).child(card));
         } else if let Some((what, _)) = b.ai.as_ref().filter(|_| !b.halted) {
             let (w, name) = ((r[2] - 24.0).max(0.0), tr!("AI：{}", what));
-            v.push(row().pin(Some(r[0] + 12.0), Some(r[1] + r[3] - 50.0), None, None).w(w).center_x().child(row().h(38.0).pl(14.0).pr(6.0).gap(8.0).radius(l.r12).center_y().fill(t.menu).border(t.edge).shadow(14.0).key("web-ai").on_press(Do::Nothing)
+            v.push(row().pin(Some(r[0] + 12.0), Some(r[1] + r[3] - 50.0), None, None).w(w).center_x().child(row().h(38.0).pl(14.0).pr(6.0).gap(8.0).radius(l.r12).center_y().fill(t.menu).border(t.edge).shadow(t.lift(14.0)).key("web-ai").on_press(Do::Nothing)
                 .child(self.spin(14.0)).child(self.small(name, t.ink)).child(self.web_halt(tr("停下"), "web-halt", true))));
         } else if !b.over.is_empty() && self.hands.inside {
             v.push(row().pin(Some(r[0] + 6.0), Some(r[1] + r[3] - 30.0), None, None).h(24.0).px(9.0).radius(8.0).center_y().fill(t.menu).border(t.edge).child(self.link_words(&b.over, r[2] - 40.0)));

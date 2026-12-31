@@ -336,7 +336,7 @@ impl App {
         let (l, t) = (&self.look, &self.tone);
         let (w, h) = (1160f32.min(s.w - 32.0), 860f32.min(s.h - 32.0));
         let title = row().w_full().h(54.0).pl(EDGE).pr(12.0).center_y().child(text(tr("原始内容"), l.t2, t.ink).bold().cut(Cut::End).grow(1.0)).child(self.button(Sign::Close, l.h32, l.r6, 14.0, "no", tr("关闭（Esc）"), Do::No));
-        let e = col().key("dialog").w(w).h(h).radius(l.r16).fill(crate::look::over(t.menu, t.view)).border(t.edge).shadow(40.0).on_press(Do::Nothing).child(title);
+        let e = col().key("dialog").w(w).h(h).radius(l.r16).fill(crate::look::over(t.menu, t.view)).border(t.edge).shadow(t.lift(40.0)).on_press(Do::Nothing).child(title);
         let Some(c) = &self.ctx else { return self.shaded(e) };
         let has = |n: u8| n == 0 || c.bits.iter().any(|b| b.group() == n);
         let way = |n: u8| row().key(format!("rf-{n}")).label(group(n)).h(l.h32 - 4.0).px(10.0).center_y().radius((l.r10 - 2.0).max(0.0)).on_press(Do::RawOnly(n)).child(self.small(group(n), if self.raw.filter == n { t.ink } else { t.dim }));

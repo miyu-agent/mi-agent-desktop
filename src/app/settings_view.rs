@@ -70,11 +70,11 @@ impl App {
             let pages = col().w(s.nav).h_full().px(8.0).pb(8.0).child(row().h(TOP).px(10.0).center_y().child(text(tr("设置"), l.t2, t.ink).bold())).child(col().w_full().grow(1.0).gap(1.0).child(mark("set-pages", on.as_deref(), l.r10, t.pick)).children(set.pages().map(nav))).children(self.set_files());
             row().size(s.w, s.h).child(pages).child(el::el().size(1.0, s.h).fill(t.line)).child(right)
         };
-        e = e.key("dialog").radius(l.r16).fill(t.menu).border(t.edge).shadow(40.0).on_press(Do::Nothing);
+        e = e.key("dialog").radius(l.r16).fill(t.menu).border(t.edge).shadow(t.lift(40.0)).on_press(Do::Nothing);
         if let Some(q) = &set.sure {
             let (yes, no) = (Do::Set(Press::Sure), Do::Set(Press::Unsure));
             let yes = row().h(l.h36).px(14.0).radius(l.r10).center_y().key("sure-yes").label(&*q.yes).fill(t.soft).hover(t.over).press(t.press).on_press(yes).child(self.t(&*q.yes, if q.bad { t.bad } else { t.ink }));
-            let mut b = col().key("sure").w(400.0f32.min(s.w - 32.0)).padding(22.0).radius(l.r16).fill(t.menu).border(t.edge).shadow(40.0).on_press(Do::Nothing).child(text(&*q.title, l.t2, t.ink).bold().cut(Cut::Wrap(4)).w_full());
+            let mut b = col().key("sure").w(400.0f32.min(s.w - 32.0)).padding(22.0).radius(l.r16).fill(t.menu).border(t.edge).shadow(t.lift(40.0)).on_press(Do::Nothing).child(text(&*q.title, l.t2, t.ink).bold().cut(Cut::Wrap(4)).w_full());
             if !q.about.is_empty() { b = b.child(text(&*q.about, l.t3, t.dim).cut(Cut::Wrap(8)).line(l.t3 * 1.5).w_full().pt(8.0)); }
             b = b.child(row().w_full().pt(16.0).gap(8.0).child(el::el().grow(1.0)).child(self.plain(tr("取消"), None, "sure-no", no)).child(yes));
             e = e.child(col().key("sure-shade").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radius(l.r16).center().fill(t.shade).on_press(Do::Nothing).child(b));
