@@ -10,6 +10,9 @@ use crate::words::tr;
 pub struct Keep { pub side: bool, /** So is what's at the right. */ pub panel: bool, /** How wide what's at the left is, if that was changed, and what's at the right as it was written before that was a share: it becomes one as soon as the window has a size. */ pub wide: (Option<u16>, Option<u16>), /** How much of the window, without what's at the left, the right gets by the ten thousand, if that was changed: for all that's there, and for the browser page. */ pub share: (Option<u16>, Option<u16>), /** How much of the page about the repository its history gets, by the thousand, if that was changed. */ pub log: Option<u16>, /** That's of every branch. */ pub every: bool, /** With nothing prepared, a commit takes everything without asking. */ pub takes: bool, /** Another look than the settings say, chosen with the button. */ pub shade: Option<Shade>, /** Where the last new session was. */ pub dir: String, pub projects: Vec<String>, /** Those of them whose sessions are shown. */ pub open: Vec<String>, pub pins: Vec<String>, pub unread: Vec<String>, /** Directories that sessions were begun in, the last one first. */ pub dirs: Vec<String> }
 impl Default for Keep { fn default() -> Self { Keep { side: true, panel: false, wide: (None, None), share: (None, None), log: None, every: true, takes: false, shade: None, dir: String::new(), projects: vec![], open: vec![], pins: vec![], unread: vec![], dirs: vec![] } } }
 
+/// So many sessions are remembered that aren't there.
+const LOST: usize = 100;
+
 /// One value per line. Paths can hold anything but a line break, and one with that isn't remembered.
 impl Keep {
     pub fn read(s: &str) -> Self {
@@ -71,7 +74,14 @@ impl Keep {
         self.dirs.truncate(8);
     }
     pub fn used(&mut self, dir: &str) { self.dir = dir.into(); self.dirs.retain(|d| d != dir); self.dirs.insert(0, dir.into()); self.dirs.truncate(8); }
-    /// Those of a list that are there no more aren't to be remembered for ever.
+    /// All sessions are listed. One that isn't among them may be there again later, as when mi's folder is only being moved. Only when there are too many of those the oldest are forgotten.
+    pub fn listed(&mut self, is: impl Fn(&str) -> bool) {
+        for v in [&mut self.pins, &mut self.unread] {
+            let mut more = v.iter().filter(|p| !is(p)).count().saturating_sub(LOST);
+            v.retain(|p| is(p) || { let stays = more == 0; more = more.saturating_sub(1); stays });
+        }
+    }
+    /// This one has been deleted.
     pub fn known(&mut self, is: impl Fn(&str) -> bool) { self.pins.retain(|p| is(p)); self.unread.retain(|p| is(p)); }
 }
 pub fn toggle(v: &mut Vec<String>, s: &str) -> bool { if let Some(i) = v.iter().position(|o| o == s) { v.remove(i); false } else { v.push(s.into()); true } }
@@ -93,6 +103,13 @@ mod tests {
         assert_eq!((Keep::read(&k.text()), k.dirs.join(","), k.dir.as_str()), (k.clone(), "/x,/y".into(), "/x"));
         k.known(|p| p == "1");
         assert_eq!((k.pins.len(), k.unread.len()), (1, 0));
+        // None is forgotten because there's no session at all right now.
+        k.listed(|_| false);
+        assert_eq!(k.pins, ["1"]);
+        k.unread = (0..150).map(|n| n.to_string()).collect();
+        k.listed(|p| p == "0");
+        assert_eq!((k.unread.len(), &*k.unread[0], &*k.unread[1]), (101, "0", "50"));
+        k.unread.clear();
         assert!(toggle(&mut k.pins, "3") && !toggle(&mut k.pins, "3"));
         // Whatever is in the file, it's read.
         assert_eq!(Keep::read("side no\n\nproject\nproject \nfoo bar\nproject /a\nproject /a\ncolors pink"), Keep { side: false, projects: vec!["/a".into()], ..Keep::default() });

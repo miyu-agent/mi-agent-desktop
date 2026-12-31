@@ -560,7 +560,7 @@ impl App {
                 News::Listed => {
                     let k = self.keep.clone();
                     let all: Vec<String> = self.desk.sessions.iter().map(|s| s.id.clone()).collect();
-                    self.keep.known(|i| all.iter().any(|a| a == i));
+                    self.keep.listed(|i| all.iter().any(|a| a == i));
                     if k != self.keep { self.save(); }
                     if self.is_home() && self.desk.fresh.is_none() { let (d, p) = self.at_home(); self.desk.begin(&d, &p); }
                 }
