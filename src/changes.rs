@@ -858,7 +858,7 @@ fn more(r: &Repo, wide: bool) -> Vec<Row> {
         with(entry(tr("查看全部更改"), Sign::Diff, Cmd::Do(Do::AllChanges)), |e| e.off = r.staged.is_empty() && r.files.is_empty() && r.torn.is_empty()),
         go(tr("全部暂存"), Sign::Plus, Go::All(Group::Files, Deed::Stage), r.files.is_empty(), String::new()), go(tr("全部取消暂存"), Sign::Minus, Go::All(Group::Staged, Deed::Unstage), r.staged.is_empty(), String::new()),
         with(go(tr("放弃全部更改…"), Sign::Undo, Go::All(Group::Files, Deed::Drop), r.files.is_empty(), String::new()), |e| e.bad = true),
-        Row::Line, with(entry(tr("历史显示全部分支"), Sign::Branch, Cmd::Do(Do::Git(Go::Every(!wide)))), |e| (e.sign, e.tick) = (None, Some(wide))),
+        Row::Line, with(entry(tr("历史显示全部分支"), Sign::Branch, Cmd::Do(Do::Git(Go::Every(!wide)))), |e| e.tick = Some(wide)),
     ];
     if let Some(g) = &r.other { v.insert(2, go(&tr!("直接推送到 {}…", g.said()), Sign::Send, Go::PushAside, r.ahead == 0, n(r.ahead))); }
     v

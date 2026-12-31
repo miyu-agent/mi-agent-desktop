@@ -196,7 +196,7 @@ impl Panel {
         let was = self.leaf.take().map(|l| (l.go, self.flow.scroll.at));
         match step {
             Step::New(from) => {
-                if self.tab == Tab::File && let Some(w) = was { self.was.push(w); if self.was.len() > TRAIL { self.was.remove(0); } } else { self.was.clear(); self.from = from; }
+                if self.tab == Tab::File && let Some(w) = was { self.was.push(w); if self.was.len() > TRAIL { self.was.remove(0); } if from.is_some() { self.from = from; } } else { self.was.clear(); self.from = from; }
                 self.next.clear();
             }
             Step::Same => {}
@@ -207,6 +207,13 @@ impl Panel {
         self.flow = if matches!(l.go, Go::Output(_)) && at == 0.0 { Flow::default() } else { Flow::read(at) };
         if let Some(s) = spot.filter(|_| at == 0.0) { self.flow.aim(s); }
         (self.tab, self.leaf) = (Tab::File, Some(l));
+    }
+    /// What one can go forth to once this is left for the list, and nothing if it's left for another page.
+    pub fn left(&mut self) -> Vec<(Go, f32)> {
+        let mut v = std::mem::take(&mut self.next);
+        if self.from.is_some_and(|f| f != Tab::File) { return vec![]; }
+        v.extend(self.leaf.as_ref().map(|l| (l.go.clone(), self.flow.scroll.at)));
+        v
     }
     /// What was read is let go of.
     pub fn shut(&mut self) { self.leaf = None; self.was.clear(); self.next.clear(); if let Some(t) = self.from.take() && self.tab == Tab::File && t != Tab::File { self.tab = t; self.scroll.to(0.0); } self.flow = Flow::default(); }
@@ -221,9 +228,8 @@ const OUTSIDE: &str = " html htm xhtml pdf doc docx xls xlsx ppt pptx odt ods od
 
 /// It may look like text to a program, but isn't any.
 pub fn is_closed(p: &Path) -> bool { among(p, " pdf doc docx xls xlsx ppt pptx odt ods odp epub ") }
-/// There's nothing of it to be read here.
-/// There's something to be seen of how it has changed. Else it's shown as it is.
-pub fn differs(i: &turns::Item) -> bool { i.size.is_none() || i.change.as_ref().is_some_and(crate::sides::One::shows) }
+/// It's shown how it has changed, if that's known. A new picture is shown as it is.
+pub fn differs(i: &turns::Item) -> bool { i.size.is_none() || i.change.as_ref().is_some_and(|c| c.how != How::New || !among(&i.path, PICTURES)) }
 /// What can be done with a file here.
 pub enum Read { Text(String), Picture, /** It's for another program. */ Outside }
 pub fn read(p: &Path) -> Read {

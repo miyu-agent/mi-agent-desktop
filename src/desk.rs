@@ -395,7 +395,7 @@ impl Desk {
                         let n = own(u)["turn"].as_i64();
                         let key = if what == "usage_update" && n.is_none() { s.ended } else { s.woke.or(s.asked.as_ref().map(|a| a.0)) };
                         // A command is no turn of LiteMiyu's: what comes of it has the number of whatever turn was before.
-                        let asked = s.asked.as_ref().filter(|a| live && s.is_command(&a.1)).map(|a| a.0);
+                        let asked = s.asked.as_ref().filter(|a| live && s.woke.is_none() && s.is_command(&a.1)).map(|a| a.0);
                         let note = &own(u)["notice"];
                         if let Some(key) = asked && note.is_object() && !matches!(str(&note["result"]), "compacted" | "cleared" | "started" | "stopped") {
                             // Nothing has become of it. That's said for a moment, and leaves nothing behind.

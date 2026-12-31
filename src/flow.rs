@@ -483,6 +483,12 @@ impl Flow {
                     let from = lines.partition_point(|l| y + (l.0 + 1) as f32 * high <= c[1]);
                     for l in lines[from..].iter().take_while(|l| y + l.0 as f32 * high < c[3]) { let n = v.p.line(&l.1.to_string(), *style); v.p.text(&n, *style, x - n.width, y + l.0 as f32 * high + (high - tall) / 2.0 + up, *color); }
                 }
+                Put::Marks { at, high, lines, style, new, old } => {
+                    let (x, y, c) = (s.x + at[0], s.y + at[1], v.p.clip);
+                    let (up, tall) = v.p.fonts.line(*style);
+                    let from = lines.partition_point(|l| y + (l.0 + 1) as f32 * high <= c[1]);
+                    for l in lines[from..].iter().take_while(|l| y + l.0 as f32 * high < c[3]) { let n = v.p.line(if l.1 == '+' { "+" } else { "−" }, *style); v.p.text(&n, *style, (x - n.width / 2.0).round(), y + l.0 as f32 * high + (high - tall) / 2.0 + up, if l.1 == '+' { *new } else { *old }); }
+                }
                 Put::Pane { at, id, ord, rich } => {
                     let q = on(*at);
                     let o = self.panes.entry(*id).or_default();

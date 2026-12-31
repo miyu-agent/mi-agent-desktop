@@ -51,6 +51,7 @@ pub enum Put {
     Roll { at: [f32; 4], id: u64, rich: Rich },
     /// The numbers of lines, which end at `at` across and begin there from above. For each: the row it's on, the number, and the line it is in the file as it is now, which is `file` unless it's what is being read.
     Gutter { at: [f32; 2], high: f32, rows: usize, lines: Vec<(u32, u32, u32)>, file: Option<Rc<std::path::Path>>, style: Style, color: Color },
+    /** What became of a line, beside it: its row, and the sign. `at` is the middle of the column. */ Marks { at: [f32; 2], high: f32, lines: Vec<(u32, char)>, style: Style, new: Color, old: Color },
     /// Text in a place that scrolls. Which one it is outlasts what's laid out.
     Pane { at: [f32; 4], id: u64, ord: u64, rich: Rich },
 }
@@ -680,14 +681,17 @@ impl Pen<'_, '_> {
         let (pad, st, small) = (self.px(12.0), self.base(), self.style(l.t4, false, false));
         let dir = self.w.dir.to_path_buf();
         let place = f.path.parent().filter(|d| *d != dir).map(|d| d.strip_prefix(&dir).map_or_else(|_| crate::keep::short(&d.to_string_lossy()), |d| d.to_string_lossy().into_owned())).unwrap_or_default();
+        // What it was called before comes first.
+        let was = f.change.as_ref().filter(|c| c.how == How::Moved).and_then(|c| { let (a, b) = (std::path::Path::new(c.was.as_ref()?), std::path::Path::new(&c.path)); Some(if a.parent() == b.parent() { a.file_name()?.to_string_lossy().into_owned() } else { a.to_string_lossy().into_owned() }) });
+        let place = match was { Some(w) if place.is_empty() => format!("← {w}"), Some(w) => format!("← {w}  {place}"), None => place };
         let name = f.path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
         let gone = f.size.is_none();
         let how = f.change.as_ref().map(|c| c.how);
         // However it's come to, how it has changed is what's shown, if there's something to be seen of that.
-        let diff = f.change.as_ref().is_some_and(|c| c.lines.is_some_and(|l| l != (0, 0))) || !gone && crate::leaf::differs(f);
+        let diff = crate::leaf::differs(f);
         let act = Act::Diff(Some(n as u32));
         let hint = if diff { tr("看 Diff") } else { tr("打开") };
-        if !gone || diff { self.c.hits.push(Hit { at: [0.0, y, w, high], act: act.clone(), hint, sign: None, over: t.over, round: self.px(l.r12), shy: false }); }
+        self.c.hits.push(Hit { at: [0.0, y, w, high], act: act.clone(), hint, sign: None, over: t.over, round: self.px(l.r12), shy: false });
         let i = self.px(16.0);
         self.logo(&f.path, 16.0, pad, y, high, gone);
         let (b, end) = (self.px(28.0), w - pad);
@@ -697,7 +701,7 @@ impl Pen<'_, '_> {
             let sw = self.wide(s, st);
             self.label(s, st, ink_of(h, &t), end - (c + sw) / 2.0, y, high, f32::MAX);
             // The letter stands for a word.
-            if !gone || diff { self.c.hits.push(Hit { at: [end - c - self.px(4.0), y + (high - b) / 2.0, c + self.px(8.0), b], act, hint: h.word(), sign: None, over: [0; 4], round: 0.0, shy: false }); }
+            self.c.hits.push(Hit { at: [end - c - self.px(4.0), y + (high - b) / 2.0, c + self.px(8.0), b], act, hint: h.word(), sign: None, over: [0; 4], round: 0.0, shy: false });
         }
         let end = end - cols[1];
         self.ends(&tail(f, t), end, y, high);
@@ -938,26 +942,11 @@ impl Pen<'_, '_> {
         let (px, st, small) = (self.px(12.0), self.style(l.t4, false, true), self.style(l.t4, false, false));
         let s = plain(text);
         let shown = s.clone();
-        let s = s.trim_end_matches('\n').to_owned();
-        // The number of each line: the one it has now, or had.
-        let mut lines: Vec<(usize, char, Option<u32>, u32)> = vec![];
-        let (mut at, mut old, mut new) = (0, None, None::<u32>);
-        for p in s.split('\n') {
-            let c = p.chars().next().unwrap_or(' ');
-            let now = new.unwrap_or(1);
-            let n = if let Some(h) = p.strip_prefix("@@ -") {
-                let one = |s: Option<&str>| s.and_then(|s| s.split([',', ' ']).next()?.parse::<u32>().ok());
-                (old, new) = (one(Some(h)), one(h.split_once(" +").map(|h| h.1)));
-                None
-            } else {
-                let up = |n: &mut Option<u32>| { let v = *n; if let Some(n) = n { *n += 1; } v };
-                match c { '-' => up(&mut old), '+' => up(&mut new), '\\' => None, _ => { up(&mut old); up(&mut new) } }
-            };
-            lines.push((at, if p.starts_with("@@") { '@' } else if p.starts_with("+++ ") || p.starts_with("--- ") { ' ' } else { c }, n, now.max(1)));
-            at += p.len() + 1;
-        }
+        let (s, lines) = apart(s.trim_end_matches('\n'));
         let most = lines.iter().filter_map(|l| l.2).max();
-        let gutter = most.map_or(0.0, |n| self.wide(&"0".repeat(n.to_string().len().max(2)), st) + self.px(12.0));
+        let digits = most.map_or(0.0, |n| self.wide(&"0".repeat(n.to_string().len().max(2)), st) + self.px(8.0));
+        let sign = if lines.iter().any(|l| matches!(l.1, '+' | '-')) { self.wide("+", st) } else { 0.0 };
+        let gutter = digits + if sign > 0.0 { sign + self.px(8.0) } else { self.px(4.0) };
         let spans = if s.len() > MOST * 4 { vec![Span::new(s.len(), st, t.ink)] } else { lines.iter().enumerate().map(|(i, p)| Span::new(lines.get(i + 1).map_or(s.len(), |n| n.0), st, match p.1 { '@' => t.faint, '+' | '-' => t.ink, _ => mix(t.ink, t.dim, 0.5) })).collect() };
         let high = self.px(l.t4 * 1.62);
         let r = Rich::new(self.w.p, s, spans, w - px * 2.0 - gutter, rich::Set { high, pad: 0.0, round: 0.0 });
@@ -967,11 +956,11 @@ impl Pen<'_, '_> {
         // One ground for all lines beside each other that are of the same sort.
         let mut run: Option<(char, usize, usize)> = None;
         let mut grounds = vec![];
-        let (mut k, mut numbers) = (0, vec![]);
+        let (mut k, mut numbers, mut signs) = (0, vec![], vec![]);
         for n in 0..r.rows() {
             let b = r.begins(n);
             while k + 1 < lines.len() && lines[k + 1].0 <= b { k += 1; }
-            if lines[k].0 == b && let Some(v) = lines[k].2 { numbers.push((n as u32, v, lines[k].3)); }
+            if lines[k].0 == b { numbers.extend(lines[k].2.map(|v| (n as u32, v, lines[k].3))); if matches!(lines[k].1, '+' | '-') { signs.push((n as u32, lines[k].1)); } }
             let c = lines[k].1;
             match &mut run { Some(u) if u.0 == c => u.2 = n + 1, _ => { grounds.extend(run.take()); run = Some((c, n, n + 1)); } }
         }
@@ -982,7 +971,8 @@ impl Pen<'_, '_> {
         let mut v = lang.split('\u{1f}').skip(1);
         let (name, add, del) = (v.next().unwrap_or_default().to_owned(), v.next().unwrap_or_default().to_owned(), v.next().unwrap_or_default().to_owned());
         let file: Option<Rc<std::path::Path>> = v.next().filter(|p| !p.is_empty()).map(|p| std::path::Path::new(p).into());
-        if !numbers.is_empty() { self.c.puts.push(Put::Gutter { at: [x + px + gutter - self.px(12.0), top], high, rows, lines: numbers, file: file.clone(), style: st, color: t.faint }); }
+        if !numbers.is_empty() { self.c.puts.push(Put::Gutter { at: [x + px + digits - self.px(8.0), top], high, rows, lines: numbers, file: file.clone(), style: st, color: t.faint }); }
+        if !signs.is_empty() { self.c.puts.push(Put::Marks { at: [x + px + digits + sign / 2.0, top], high, lines: signs, style: st, new: a(t.ok, 0.75), old: a(t.bad, 0.75) }); }
         self.top("", &shown, x, y, w, None);
         let end = x + w - self.px(76.0);
         // Of the only one there is, it's said above all of this.
@@ -1220,9 +1210,52 @@ impl Chunk {
     }
 }
 
+/// What a line of a difference is, where it begins in what's shown, the number it has or had, and the one that it's at now.
+type Lined = (usize, char, Option<u32>, u32);
+/// Takes a difference apart: its lines as they are in the file, and what became of each. As many as a part says it has belong to it, whatever they look like.
+fn apart(s: &str) -> (String, Vec<Lined>) {
+    let mut out = String::with_capacity(s.len());
+    let mut lines: Vec<Lined> = vec![];
+    let (mut old, mut new, mut left) = (None::<u32>, None::<u32>, (0u32, 0u32));
+    // Not everyone who writes one by hand puts a space before what stays.
+    let inset = s.split('\n').all(|p| p.is_empty() || p.starts_with([' ', '+', '-', '@', '\\']) || ["diff ", "index "].iter().any(|h| p.starts_with(h)));
+    for p in s.split('\n') {
+        let now = new.unwrap_or(1).max(1);
+        let up = |n: &mut Option<u32>| { let v = *n; if let Some(n) = n { *n += 1; } v };
+        let inside = left != (0, 0);
+        let (c, n, text) = if let Some(h) = p.strip_prefix("@@ -").filter(|_| !inside) {
+            let one = |s: Option<&str>| -> Option<(u32, u32)> { let mut v = s?.split(' ').next()?.split(','); Some((v.next()?.parse().ok()?, v.next().map_or(Some(1), |n| n.parse().ok())?)) };
+            let (a, b) = (one(Some(h)), one(h.split_once(" +").map(|h| h.1)));
+            (old, new, left) = (a.map(|a| a.0), b.map(|b| b.0), (a.map_or(0, |a| a.1), b.map_or(0, |b| b.1)));
+            ('@', None, p)
+        } else if p.starts_with("@@") && !inside { ('@', None, p) } else if !inside && (p.starts_with("+++ ") || p.starts_with("--- ")) { (' ', None, p) } else {
+            match p.chars().next() {
+                Some('-') => { left.0 = left.0.saturating_sub(1); ('-', up(&mut old), &p[1..]) }
+                Some('+') => { left.1 = left.1.saturating_sub(1); ('+', up(&mut new), &p[1..]) }
+                Some('\\') => ('\\', None, p),
+                _ => { left = (left.0.saturating_sub(1), left.1.saturating_sub(1)); up(&mut old); (' ', up(&mut new), if inside || inset { p.strip_prefix(' ').unwrap_or(p) } else { p }) }
+            }
+        };
+        if !lines.is_empty() { out.push('\n'); }
+        lines.push((out.len(), c, n, now));
+        out += text;
+    }
+    (out, lines)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_line_that_differs_is_shown_as_it_is_in_the_file() {
+        let (s, v) = apart("@@ -4,4 +4,3 @@ x\n ## a\n--- `b`\n-- c\n+- d\n \ty\n\\ No newline");
+        assert_eq!(s, "@@ -4,4 +4,3 @@ x\n## a\n-- `b`\n- c\n- d\n\ty\n\\ No newline");
+        assert_eq!(v.iter().map(|l| (l.1, l.2)).collect::<Vec<_>>(), [('@', None), (' ', Some(4)), ('-', Some(5)), ('-', Some(6)), ('+', Some(5)), (' ', Some(6)), ('\\', None)]);
+        assert!(v.iter().all(|l| l.0 == 0 || s.as_bytes()[l.0 - 1] == b'\n'));
+        // Written by hand, without saying where it is and without a space before what stays.
+        assert_eq!(apart("a\n-b\n+c\n d").0, "a\nb\nc\n d");
+        assert_eq!(apart("--- a/x\n+++ b/x\n@@ -1 +1 @@\n-b\n+c").0, "--- a/x\n+++ b/x\n@@ -1 +1 @@\nb\nc");
+    }
     #[test]
     fn whole_parts_go_first() {
         assert_eq!(shorter("09:54 · magpie/deepseek/flash · 3.4s · 15.4k(C55%) · 448 tok/s"), ["09:54 · magpie/deepseek/flash · 3.4s · 15.4k(C55%) · 448 tok/s", "09:54 · magpie/deepseek/flash · 3.4s · 15.4k(C55%)", "09:54 · flash · 3.4s · 15.4k(C55%)", "09:54 · flash · 3.4s", "09:54 · flash"]);

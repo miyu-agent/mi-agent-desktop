@@ -391,6 +391,7 @@ impl App {
         let busy = self.desk.current().is_some_and(|s| s.busy.is_some());
         if c.inside && id.is_none() {
             self.tell(match c.name { "undo" => tr("没有可撤回的消息"), "redo" => tr("没有可重新运行的消息"), "edit" => tr("没有可编辑的消息"), "copy" => tr("没有可复制的回答"), "stop" => tr("没有运行中的任务"), "jump" => tr("没有可跳转的消息"), "clear" | "compact" | "context" => tr("上下文为空"), _ => tr("还没有会话") });
+            self.area.set("");
             return Ran::Yes;
         }
         if c.theirs { if busy && c.name != "loop" { self.tell(tr(BUSY)); return Ran::Yes; } return Ran::Theirs; }
@@ -605,7 +606,7 @@ impl App {
                 };
                 self.visit(to, Step::Same);
             }
-            Do::Back => match self.panel.was.last() { Some((g, _)) => { let g = g.clone(); self.visit(g, Step::Back); } None => self.act(Do::Shut, w) },
+            Do::Back => match self.panel.was.last() { Some((g, _)) => { let g = g.clone(); self.visit(g, Step::Back); } None => { let next = self.panel.left(); self.act(Do::Shut, w); self.panel.next = next; } },
             Do::Forth => if let Some((g, _)) = self.panel.next.last() { let g = g.clone(); self.visit(g, Step::Forth); },
             Do::Past(n) => if let Some(p) = self.panel.past.as_ref().and_then(|p| p.1.as_ref()) && let Some(f) = p.made.items.get(n) {
                 self.panel.at = Some(format!("see-{}", f.path.display()));
@@ -916,7 +917,7 @@ impl App {
                 (Key::Command('w'), _) if self.has_field() && !self.area.edit.text.is_empty() => return self.edits(p, Key::Backspace, Mods { ctrl: true, ..Mods::default() }, w),
                 (Key::Command('q'), _) => return self.close(w),
                 (Key::Command('w'), _) => { if let Some(d) = self.one_to_shut() { self.act(d, w); } return; }
-                (Key::Left | Key::Right, false) if m.alt && !m.shift && self.is_reading() => return self.act(if k == Key::Left { Do::Back } else { Do::Forth }, w),
+                (Key::Left | Key::Right, false) if m.alt && !m.shift && (self.is_reading() || k == Key::Right && self.goes_forth()) => return self.act(if k == Key::Left { Do::Back } else { Do::Forth }, w),
                 (Key::Up | Key::Down, false) if m.alt && !m.shift => return self.beside(if k == Key::Up { -1 } else { 1 }, w),
                 _ if self.page != Page::Talk && self.page_key(&k, m, w) => return,
                 (Key::Command('r'), _) if self.has_field() && !self.in_words() => return self.look_back(),
@@ -1005,13 +1006,15 @@ impl App {
         if self.menu.as_ref().is_some_and(|m| m.id == id) { self.menu = None; }
     }
     fn escape(&mut self) {
-        if self.panel.over { self.panel.over = false; return; }
+        if self.panel.over { if self.is_reading() { self.asks += 1; self.panel.shut(); } else { self.panel.over = false; } return; }
         if !self.picked.is_empty() { return self.picked.clear(); }
         if self.over_side { self.over_side = false; return; }
         if self.peek { (self.peek, self.peek_off) = (false, true); return; }
         if self.page != Page::Talk { self.page = Page::Talk; self.focus = Focus::Say; return; }
         if self.flow.clear() { return; }
         if self.edit.is_some() { return self.unedit(); }
+        // What's open at the right goes first, wherever it was opened from. Only then it's about the answer.
+        if self.is_reading() { self.asks += 1; return self.panel.shut(); }
         let Some(id) = self.desk.current().filter(|s| s.busy.is_some()).map(|s| s.id.clone()) else { return };
         if self.escape.is_some_and(|e| e.elapsed().as_secs_f32() * 1000.0 < self.set.nums.escape) { self.escape = None; self.toast = None; self.desk.stop(&id); } else { self.escape = Some(Instant::now()); self.tell(tr("再按一次 Esc 中断")); }
     }
@@ -1096,13 +1099,15 @@ impl App {
     fn called(&self, id: &str) -> String { self.desk.get(id).map_or(String::new(), |s| crate::view::named(&s.title)) }
     /// Something is read at the right.
     fn is_reading(&self) -> bool { self.panel.tab == Tab::File && self.panel.leaf.is_some() && self.has_out() }
+    /// From the list one can go back to what one left for it.
+    fn goes_forth(&self) -> bool { self.panel.tab == Tab::File && self.panel.leaf.is_none() && !self.panel.next.is_empty() && self.has_out() }
     /// Has something got for the right. Until it's there, what was there stays.
     pub fn visit(&mut self, go: Go, step: Step) {
         // A web page is best seen as one.
         if let Go::File { path, .. } = &go && self.web.is_there() && self.has_panel() && crate::webview::is_page(path) && path.is_file() { let p = path.clone(); return self.web_file(&p); }
         self.asks += 1;
-        // What was just opened is what Escape closes, until something is written.
-        if step == Step::New(Some(Tab::File)) { self.focus = Focus::Shelf; }
+        // One goes on writing where one was. Escape closes it all the same.
+        if step == Step::New(Some(Tab::File)) { self.focus = Focus::Say; }
         if let Go::Output(j) = &go {
             let Some((o, n)) = self.desk.root().and_then(|s| Some((s.outs.get(j)?, s.tasks.iter().find(|t| t.id == *j)?))) else { return self.tell(tr("这条命令的输出已经不在了")) };
             let text = format!("{}{}", if o.cut { tr("> 输出太长，只有末尾的部分。\n\n") } else { "" }, leaf::fenced(&panel::told(&o.text), "", false));
@@ -1118,12 +1123,20 @@ impl App {
         let go = if leaf::differs(i) { Go::Turn { made, one: Some(n), whence } } else { Go::File { path: i.path.clone(), spot: None, of: Some((made.clone(), n, whence)) } };
         self.visit(go, Step::New(Some(Tab::File)));
     }
+    /// What a turn has made, as its card tells of it: without what was only cleared away.
+    fn without_passing(&self, id: &str, turn: u32, made: Arc<Made>) -> Arc<Made> {
+        let v = self.desk.get(id).map_or(vec![], |s| crate::turns::passing(s.turns.iter().take_while(|t| t.key != turn).filter_map(|t| t.made.as_ref()), &made));
+        if v.is_empty() || v.len() == made.items.len() { return made; }
+        let mut m = Made::clone(&made);
+        for i in v.into_iter().rev() { m.items.remove(i); if i < m.each.len() { m.each.remove(i); } }
+        m.into()
+    }
     /// What the list at the right is about: the session, and how often there was something new in it.
     fn look_past(&mut self) {
         if !self.has_out() || self.panel.tab != Tab::File || self.panel.leaf.is_some() { return; }
         let Some(s) = self.desk.root() else { return };
         let key = (s.id.clone(), self.made);
-        if self.panel.past.as_ref().is_some_and(|p| p.0.0 != key.0) { self.panel.past = None; }
+        if self.panel.past.as_ref().is_some_and(|p| p.0.0 != key.0) { self.panel.past = None; self.panel.next.clear(); }
         if self.panel.past.as_ref().is_some_and(|p| p.0 == key) || self.listing.as_ref() == Some(&key) || !self.saves { return; }
         self.listing = Some(key.clone());
         let (goes, dir, whence) = (s.busy.is_some(), PathBuf::from(&s.dir), Whence { session: s.id.clone(), name: self.called(&s.id), ..Whence::default() });
@@ -1163,7 +1176,7 @@ impl App {
             Act::Show(p) => { self.dialog = Some(Dialog::Picture(p)); None }
             Act::Turn(id) => { self.figs.turn(id); self.flow.stay(); self.flow.again(); None }
             Act::File(p) => { let of = made.and_then(|(m, w)| Some((m.item(&p)?, m, w))).map(|(n, m, w)| (m, n, w)); self.visit(Go::File { path: p, spot: None, of }, Step::New(Some(Tab::File))); None }
-            Act::Diff(n) => { if let Some((made, whence)) = made { if let Some(n) = n { self.show_file(made, n as usize, whence); } else { self.visit(Go::Turn { made, one: None, whence }, Step::New(Some(Tab::File))); } } None }
+            Act::Diff(n) => { if let Some((made, whence)) = made { if let Some(n) = n { self.show_file(made, n as usize, whence); } else { let made = self.without_passing(&id, turn, made); self.visit(Go::Turn { made, one: None, whence }, Step::New(Some(Tab::File))); } } None }
             Act::Place(p) => { if let Some(d) = p.parent() { self.outside(d.into()); } None }
             Act::Fetch(u) => { self.pics.fetch(&u); self.flow.stay(); self.flow.renew(); None }
             Act::Link(u) => { self.follow_link(&u, false, w); None }

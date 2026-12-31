@@ -378,7 +378,7 @@ impl App {
                 News::Say(s) => self.tell(s),
                 News::Saved(n) => self.tell(tr!("已下载 {}", n)),
                 News::Front => self.web_front(),
-                News::Over => { self.focus = Focus::Say; if self.panel.tab == Tab::Web { self.panel.tab = Tab::Git; } }
+                News::Over => self.focus = Focus::Say,
                 News::Failed => if self.focus == Focus::Web { self.focus = Focus::Say; },
                 News::Files(v) => self.web_files(v),
                 News::Choose(v) => {
