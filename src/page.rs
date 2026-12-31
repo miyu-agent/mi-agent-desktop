@@ -238,7 +238,7 @@ fn counts(n: (u32, u32), t: &Tone) -> Vec<(String, Color)> { [(n.0, '+', t.ok), 
 /// What's at the end of a file's row: how many lines, or how large it is if it has none.
 fn tail(f: &Item, t: &Tone) -> Vec<(String, Color)> { match (f.change.as_ref().and_then(|c| c.lines), f.size) { (Some(n), _) => counts(n, t), (None, Some(n)) => vec![(crate::paths::size(n), t.dim)], _ => vec![] } }
 /// By which the files that aren't shown at once are unfolded.
-fn rest_of(turn: u32) -> u64 { hash(&(turn, "made")) }
+pub fn rest_of(turn: u32) -> u64 { hash(&(turn, "made")) }
 /// So many cards are there at once.
 const CARDS: usize = 6;
 

@@ -1011,6 +1011,7 @@ english! {
     "回答里和点开以后的图片最高多少" => "Greatest height of images in replies and of expanded ones",
     "回答里的 mermaid 图最高多少，更高的缩小显示" => "Greatest height of mermaid diagrams in replies; higher ones are scaled down",
     "输入框最高多少" => "Greatest height of the input box",
+    "单击展开的文字后等待多少毫秒再收起，这段时间内再次点击为双击选词" => "How long to wait after a click on expanded text before folding it, in milliseconds. A second click within that time selects a word",
     "步骤收起和展开的时间，毫秒" => "How long folding and unfolding steps takes, in milliseconds",
     "回答逐步显示时每秒最多画几次" => "Most redraws per second while a reply comes in",
     "两次 Esc 相隔不超过多少毫秒时中断回答" => "Two presses of Esc within this many milliseconds interrupt the reply",
