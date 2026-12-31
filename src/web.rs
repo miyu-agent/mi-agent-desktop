@@ -85,6 +85,19 @@ pub enum At { Page, Address, Reply }
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct How { pub program: String, pub search: String, pub args: String }
 
+pub const GOOGLE: &str = "https://www.google.com/search?q=%s";
+pub const BING: &str = "https://www.bing.com/search?q=%s";
+/// What words are looked for with, `auto` being the one that can be reached from where this computer is.
+pub fn engine(s: &str) -> &str { if s != "auto" { s } else if zone(std::env::var("TZ").ok().as_deref(), Path::new("/etc/localtime")).is_some_and(|z| is_mainland(&z)) { BING } else { GOOGLE } }
+/// Shanghai's time, by any of its names.
+fn is_mainland(zone: &str) -> bool { matches!(zone, "PRC" | "Asia/Shanghai" | "Asia/Chongqing" | "Asia/Chungking" | "Asia/Harbin" | "Asia/Urumqi" | "Asia/Kashgar") }
+/// The name of the time zone: what the variable says, or else the file that the system's own is. None if that has no name.
+fn zone(var: Option<&str>, system: &Path) -> Option<String> {
+    let of = |p: &str| p.rsplit_once("zoneinfo/").map(|(_, z)| z.trim_start_matches("posix/").trim_start_matches("right/").to_owned());
+    let link = |p: &Path| of(&std::fs::read_link(p).ok()?.to_string_lossy());
+    match var.map(|v| v.trim_start_matches(':')).filter(|v| !v.is_empty()) { Some(p) if p.starts_with('/') => of(p).or_else(|| link(Path::new(p))), Some(z) => Some(z.into()), None => link(system) }
+}
+
 pub struct Web {
     how: How, program: Option<PathBuf>, waker: Option<Waker>, link: Option<Link>,
     /** Where the AI comes in, what it has to say there, and whoever waits for it to come. */ door: Option<(PathBuf, UnixListener, String, Sender<()>)>, calls: Arc<Mutex<bool>>,
@@ -103,7 +116,7 @@ impl Web {
     }
     /// Looks for Chrome, and lets the AI in if it's there.
     pub fn begin(&mut self) { self.program = find(&self.how.program).filter(|_| helper().is_some()); if self.program.is_some() && self.door.is_none() { self.door = self.open_door(); } }
-    pub fn set(&mut self, how: How) { if how != self.how { self.how = how; self.begin(); } }
+    pub fn set(&mut self, how: How) { if how != self.how { if how.search != self.how.search { self.tell("engine", json!({ "search": engine(&how.search) })); } self.how = how; self.begin(); } }
     /// There's a browser that can be used. Without one there's no such page.
     pub fn is_there(&self) -> bool { self.program.is_some() }
     pub fn runs(&self) -> bool { self.link.is_some() }
@@ -170,7 +183,7 @@ impl Web {
             w.wake();
             child.wait().ok();
         });
-        let set = json!({ "program": p, "profile": qingqi::data_dir().join("litemiyu-desktop/browser"), "downloads": downloads(), "w": self.fit[0].max(1.0), "h": self.fit[1].max(1.0), "k": self.fit[2].max(1.0), "dark": self.dark, "halted": self.halted, "search": self.how.search, "language": std::env::var("LANG").unwrap_or_default().split('.').next().unwrap_or_default().replace('_', "-"), "key": self.door.as_ref().map(|d| &d.2), "args": self.how.args.split_whitespace().collect::<Vec<_>>() });
+        let set = json!({ "program": p, "profile": qingqi::data_dir().join("litemiyu-desktop/browser"), "downloads": downloads(), "w": self.fit[0].max(1.0), "h": self.fit[1].max(1.0), "k": self.fit[2].max(1.0), "dark": self.dark, "halted": self.halted, "search": engine(&self.how.search), "language": std::env::var("LANG").unwrap_or_default().split('.').next().unwrap_or_default().replace('_', "-"), "key": self.door.as_ref().map(|d| &d.2), "args": self.how.args.split_whitespace().collect::<Vec<_>>() });
         to.send(format!("{set}\n")).ok();
         if !self.sees { to.send(format!("{}\n", json!({ "do": "see", "on": false }))).ok(); }
         self.link = Some(Link { to, from, map });
@@ -281,6 +294,24 @@ fn downloads() -> PathBuf {
 mod tests {
     use super::*;
     fn web() -> Web { let mut w = Web::new(None, How::default()); w.link = Some(Link { to: channel().0, from: channel().1, map: Map::new().unwrap() }); w }
+    #[test]
+    fn where_it_is_says_what_words_are_looked_for_with() {
+        let d = std::env::temp_dir().join(format!("lm-zone-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let system = |to: &str| { let l = d.join("localtime"); std::fs::remove_file(&l).ok(); std::os::unix::fs::symlink(to, &l).unwrap(); l };
+        let of = |var: Option<&str>, l: &Path| zone(var, l).is_some_and(|z| is_mainland(&z));
+        let (here, there) = (system("../usr/share/zoneinfo/Asia/Shanghai"), d.join("other"));
+        std::os::unix::fs::symlink("/usr/share/zoneinfo/Asia/Tokyo", &there).ok();
+        assert_eq!([of(None, &here), of(Some(""), &here), of(None, &there)], [true, true, false]);
+        // The variable comes first, in each way it can be written.
+        assert_eq!([Some("Asia/Tokyo"), Some("UTC"), Some("CST-8")].map(|v| of(v, &here)), [false; 3]);
+        assert_eq!([Some("Asia/Shanghai"), Some(":Asia/Urumqi"), Some("PRC"), Some("/usr/share/zoneinfo/Asia/Harbin"), Some(":/usr/share/zoneinfo/posix/Asia/Kashgar"), here.to_str()].map(|v| of(v, &there)), [true; 6]);
+        // Not a link, or there's none.
+        std::fs::remove_file(&here).unwrap(); std::fs::write(&here, "TZif").unwrap();
+        assert_eq!([of(None, &here), of(None, &d.join("gone")), of(None, &system("/usr/share/zoneinfo/PRC")), of(None, &system("/usr/share/zoneinfo/Asia/Hong_Kong"))], [false, false, true, false]);
+        assert_eq!(engine("https://x/?q=%s"), "https://x/?q=%s");
+        std::fs::remove_dir_all(&d).ok();
+    }
     #[test]
     fn frames_are_given_back() {
         let mut w = web();

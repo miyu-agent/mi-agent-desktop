@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 
 use super::*;
-use crate::settings::{APIS, Ask, At, Can, GIT, GROUND, List, OWN, Of, Own, Press, Settings, Sub, TABS, TONGUE, Then, Topic, UNITS, said};
+use crate::settings::{APIS, Ask, At, Can, GIT, GROUND, List, OWN, Of, Own, Press, SEEK, Settings, Sub, TABS, TONGUE, Then, Topic, UNITS, said};
 use crate::words::{tr, tr_as};
 
 /// One of several: what's set by it, and what it's called.
@@ -79,31 +79,37 @@ impl App {
             "unstaged" => if self.keep.takes { "all" } else { "ask" }.into(),
             GROUND => self.sets.as_ref().map_or("", |s| &s.ground).into(),
             "expand-thoughts" => self.set.own.whole.into(), "thinking-lines" => (self.set.all().think as i64).into(), "command-lines" => (self.set.all().lines as i64).into(), "output-lines" => (self.set.all().outs as i64).into(),
-            "browser" => self.set.web.program.as_str().into(), "browser-ai" => self.set.lends.into(), "search" => self.set.web.search.as_str().into(),
+            "browser" => self.set.web.program.as_str().into(), "browser-ai" => self.set.lends.into(), "search" => if self.sets.as_ref().is_some_and(|s| s.seeks) || !self.seek_own().is_empty() { "own" } else { self.set.web.search.as_str() }.into(),
             _ => self.set.nums.get(name).map_or(Value::Null, |n| n.to_string().into()),
         }
     }
     /// Nobody has set it to anything else.
     pub(super) fn own_usual(&self, name: &str) -> bool {
         match name {
-            "stop-at-start" => self.set.stop.is_none(), "fold-steps" => self.set.tuck.is_none(), "expand-thoughts" => self.set.whole.is_none(), "browser-ai" => self.set.lends, "browser" | "search" => look::usual(name) == self.own_now(name).as_str(), "notify" => !self.set.notify, "language" => self.set.tongue.is_none(),
+            "stop-at-start" => self.set.stop.is_none(), "fold-steps" => self.set.tuck.is_none(), "expand-thoughts" => self.set.whole.is_none(), "browser-ai" => self.set.lends, "browser" | "search" => look::usual(name) == self.own_now(name).as_str(), SEEK => true, "notify" => !self.set.notify, "language" => self.set.tongue.is_none(),
             "colors" => self.own_now(name) == "system", GROUND => self.own_now(name) == "",
             "unstaged" => !self.keep.takes,
             _ => look::KEYS.iter().find(|k| k.name == name).is_none_or(|k| self.set.nums.get(name) == Some(k.usual)),
         }
     }
+    /// The address that's searched with, if it's none of those that have a name here.
+    fn seek_own(&self) -> &str { let s = self.set.web.search.as_str(); if ["auto", crate::web::GOOGLE, crate::web::BING].contains(&s) { "" } else { s } }
     fn own_set(&mut self, at: At, v: Value) {
         let name = match at { At::Own(n) => n, At::Git(_) => { self.keep.takes = v == "all"; return self.save(); } _ => return };
+        // To write one of one's own begins with nothing, and changes nothing yet.
+        if name == "search" && let Some(s) = &mut self.sets { s.seeks = v == "own"; if s.seeks { s.begin(&At::Own(SEEK), true); return; } }
+        let (name, at) = if name == SEEK { ("search", SEEK) } else { (name, name) };
         let v = match v { Value::Null => None, Value::Bool(b) => Some(if b { "yes" } else { "no" }.to_owned()), v => Some(said(&v)) };
         let most = look::KEYS.iter().find(|k| k.name == name).map_or(0.0, |k| k.most);
-        let bad = v.as_ref().filter(|v| own(name).is_some_and(|o| matches!(o.can, Can::Count(_))) && !v.parse::<u32>().is_ok_and(|n| n as f32 <= most)).map(|_| tr!("应为 {} 到 {} 的整数", 0, most));
+        let bad = v.as_ref().filter(|v| own(name).is_some_and(|o| matches!(o.can, Can::Count(_))) && !v.parse::<u32>().is_ok_and(|n| n as f32 <= most)).map(|_| tr!("应为 {} 到 {} 的整数", 0, most)).or_else(|| v.as_ref().filter(|v| at == SEEK && !(v.contains("%s") && (v.starts_with("https://") || v.starts_with("http://")))).map(|_| tr("应为网址，用 %s 代表要搜索的内容").into()));
         // What's usual needn't be written.
         let v = v.filter(|v| match name { GROUND => !v.is_empty(), _ => match look::KEYS.iter().find(|k| k.name == name) { Some(k) => v.parse() != Ok(k.usual), None => look::usual(name) != Some(v) } });
         let r = match bad { Some(b) => Err(b), None => look::write(&if name == GROUND { design() } else { keep::settings() }, name, v.as_deref()).map_err(|e| tr!("无法保存：{}", e)) };
         if let Some(s) = &mut self.sets {
             let good = r.is_ok();
-            s.own_came(&At::Own(name), r.err());
+            s.own_came(&At::Own(at), r.err());
             if !good { return; }
+            if name == "search" { s.seeks = false; s.edits.remove(&At::Own(SEEK)); }
             if name == GROUND { s.ground = ground(); }
             // The AI is told of the browser as a session begins.
             if name.starts_with("browser") { s.fresh = true; }
@@ -117,7 +123,7 @@ impl App {
     }
     /// Has the window know those that are numbers, as they're written in.
     fn sets_owns(&mut self) {
-        let v = OWN.iter().filter(|o| matches!(o.can, Can::Count(_))).map(|o| (o.name, said(&self.own_now(o.name)))).collect();
+        let v = OWN.iter().filter(|o| matches!(o.can, Can::Count(_))).map(|o| (o.name, said(&self.own_now(o.name)))).chain([(SEEK, self.seek_own().to_owned())]).collect();
         if let Some(s) = &mut self.sets { s.own = v; }
     }
     /// The effort by the name that LiteMiyu has for it, if any session has told that.
@@ -129,7 +135,10 @@ impl App {
         let count = |v: &[&str]| v.iter().enumerate().map(|(i, b)| (i.into(), (*b).into())).collect::<Vec<Choice>>();
         match at {
             At::Own(n) | At::Git(n) => {
-                let mut v = match own(n).map(|o| &o.can) { Some(Can::One(v)) => of(v), Some(Can::Browser) => { let mut v: Vec<Choice> = vec![("auto".into(), tr("自动").into())]; for (n, called) in BROWSERS { if crate::web::find(n).is_some() && !v.iter().any(|o| o.1 == called) { v.push((n.into(), called.into())); } } v.push(("off".into(), tr("不使用").into())); v } _ => vec![] };
+                let mut v = match own(n).map(|o| &o.can) { Some(Can::One(v)) => of(v), Some(Can::Browser) => { let mut v: Vec<Choice> = vec![("auto".into(), tr("自动").into())]; for (n, called) in BROWSERS { if crate::web::find(n).is_some() && !v.iter().any(|o| o.1 == called) { v.push((n.into(), called.into())); } } v.push(("off".into(), tr("不使用").into())); v }
+                    // What it comes to by itself is said with it.
+                    Some(Can::Search) => vec![("auto".into(), tr!("自动（{}）", if crate::web::engine("auto") == crate::web::BING { tr("必应") } else { tr("谷歌") })), (crate::web::GOOGLE.into(), tr("谷歌").into()), (crate::web::BING.into(), tr("必应").into()), ("own".into(), tr("自定义").into())],
+                    _ => vec![] };
                 let now = self.own_now(n);
                 // One that was written by hand is there too.
                 if !v.is_empty() && !v.iter().any(|o| o.0 == now) { let t = said(&now); let t = t.split_once("://").map_or(t.as_str(), |t| t.1.split('/').next().unwrap_or(t.1)).to_owned(); v.push((now, t)); }

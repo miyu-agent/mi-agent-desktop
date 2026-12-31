@@ -54,7 +54,7 @@ pub enum List { Lite, Providers, Catalog, Presets, Tree(String), Prompt, Skills,
 pub enum Ask { List(List), Put(At), Add, Refresh(String), Test(String, Option<String>), Remove(Gone), /** How LiteMiyu asks whether a preset may go. */ May(String), Every(String) }
 
 /// What one of them can be: on or off, one of these, a whole number of something, or whatever else is found where it's shown.
-pub enum Can { Switch, One(&'static [(&'static str, &'static str)]), Count(&'static str), Browser }
+pub enum Can { Switch, One(&'static [(&'static str, &'static str)]), Count(&'static str), Browser, Search }
 /// One of this program's own: where it is, what it's called in the file and here, and what it's for.
 pub struct Own { pub page: Topic, pub group: &'static str, pub name: &'static str, pub label: &'static str, pub help: &'static str, pub can: Can }
 const fn own(page: Topic, group: &'static str, name: &'static str, label: &'static str, help: &'static str, can: Can) -> Own { Own { page, group, name, label, help, can } }
@@ -79,10 +79,12 @@ pub const OWN: [Own; 15] = [
     own(Topic::Look, LINE, "output-lines", zh!("输出预览行数"), zh!("命令的输出最多显示最后几行，0 为不显示"), Can::Count(zh!("行"))),
     own(Topic::Desk, zh!("浏览器"), "browser", zh!("使用的浏览器"), zh!("右栏的浏览器页用它显示网页"), Can::Browser),
     own(Topic::Desk, zh!("浏览器"), "browser-ai", zh!("允许 AI 操作"), zh!("AI 可以在浏览器页里打开网页、点击和填写，从新会话开始生效"), Can::Switch),
-    own(Topic::Desk, zh!("浏览器"), "search", zh!("搜索引擎"), zh!("在地址栏里写的不是网址时，用它搜索"), Can::One(&[("https://www.google.com/search?q=%s", "Google"), ("https://www.bing.com/search?q=%s", "Bing"), ("https://duckduckgo.com/?q=%s", "DuckDuckGo"), ("https://www.baidu.com/s?wd=%s", zh!("百度"))])),
+    own(Topic::Desk, zh!("浏览器"), "search", zh!("搜索引擎"), zh!("地址栏里写的不是网址时用它搜索。自动：时区是上海时用必应，其他用谷歌"), Can::Search),
 ];
 /// Those about git, which the page for it goes by.
 pub const GIT: [Own; 1] = [own(Topic::Desk, "Git", "unstaged", zh!("没有暂存时提交"), zh!("一个文件都没有暂存就按下提交时，先问你还是全部暂存再提交"), Can::One(&[("ask", zh!("先问")), ("all", zh!("全部暂存"))]))];
+/// Where the address is written that's searched with, if it's none of those in the list.
+pub const SEEK: &str = "search-address";
 /// Where LiteMiyu's own are, by how their names begin, and how they're said here. An empty text is LiteMiyu's own. Those that aren't in this list are on the first page, as LiteMiyu has them.
 pub const LITE: [(&str, Topic, &str, &str, &str); 8] = [
     ("sessions.default", Topic::Common, zh!("会话"), "", zh!("新会话使用的预设")),
@@ -140,6 +142,7 @@ pub struct Settings {
     /** What LiteMiyu can do. */ pub can: Value, pub lite: Option<Value>, pub providers: Option<Vec<Provider>>, pub chat: String, pub sight: String, /** The three tiers, if LiteMiyu tells of them. */ pub tiers: Option<[String; 3]>, /** Which of the chosen models are from what's shared with other programs, by the names LiteMiyu has for them. */ shared: Vec<String>, pub catalog: Option<Value>, pub presets: Option<Value>, pub trees: HashMap<String, Value>, /** The new preset is to be like this one. */ copies: Option<(String, Value)>, pub prompt: Option<(String, bool)>, pub skills: Option<Value>, pub tools: Option<Value>,
     /** What has to be asked, and what was. */ pub wants: Vec<(Ask, &'static str, Value)>, pub asked: HashMap<u64, (Ask, Instant)>, /** What came of it: whether that's good, and what there is to say. */ pub came: Vec<(Ask, bool, String)>,
     pub sure: Option<Sure>, /** The list of a button is open. */ pub picks: Option<At>, /** What's to be added comes with a key, a variable or nothing. */ pub auth: usize, pub api: usize, pub base: usize,
+    /** An address to search with is being written, though there's none yet. */ pub seeks: bool,
     /** Something was changed that new sessions go by, or the list of presets. */ pub fresh: bool, pub again: bool, /** What was in a field as it was sent. */ sent: HashMap<At, String>, /** What something is to be, until LiteMiyu has said what it is. */ hopes: HashMap<At, Value>, /** What a time is counted in, if that was chosen. */ units: HashMap<String, char>, /** This program's own that were written, for whoever has them, and those that are numbers. */ pub todo: Vec<(At, Value)>, pub own: HashMap<&'static str, String>, /** The window has closed, and this only waits until all is saved. */ pub shut: bool, /** What this program's file for the look of qingqi says of menus. */ pub ground: String,
 }
 

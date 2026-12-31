@@ -533,6 +533,7 @@ impl Browser {
             "files" => { let f: Vec<&str> = v["paths"].as_array().into_iter().flatten().filter_map(Value::as_str).collect(); if !f.is_empty() { self.cdp.tell(s("session"), "DOM.setFileInputFiles", json!({ "files": f, "backendNodeId": v["node"] })); } }
             "drop" => { let f: Vec<&str> = v["paths"].as_array().into_iter().flatten().filter_map(Value::as_str).collect(); let z = self.st().fit.z; for t in ["dragEnter", "dragOver", "drop"] { self.input("Input.dispatchDragEvent", json!({ "type": t, "x": n("x") / z, "y": n("y") / z, "data": { "items": [], "files": f, "dragOperationsMask": 1 } })); } }
             "go" => { let a = { let s_ = self.st(); address::read(s("to"), &s_.search) }; if let Some(a) = a { self.open(&a, v["new"] == true); } }
+            "engine" => { self.st().search = s("search").into(); }
             "new" => { self.st().front = true; self.cdp.tell("", "Target.createTarget", json!({ "url": "about:blank" })); }
             "tab" => { self.show(id); }
             "close" => { self.close(id); }

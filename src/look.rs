@@ -54,7 +54,7 @@ impl Shade {
 /// What the user's file says.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Set { pub nums: Nums, pub shade: Shade, /** An answer that's higher than the window stops at its beginning, unless LiteMiyu's own settings are to say. */ pub stop: Option<bool>, /** Steps are folded up once the answer begins, just as that. */ pub tuck: Option<bool>, /** Thoughts are shown whole, just as that. */ pub whole: Option<bool>, /** The desktop is told once an answer is there. */ pub notify: bool, /** What LiteMiyu's terminal does. */ pub own: Own, /** The program behind all this. */ pub agent: String, /** The browser page's. */ pub web: crate::web::How, /** The AI may use that. */ pub lends: bool, /** Which language is spoken, if it isn't the desktop's. */ pub tongue: Option<Tongue> }
-impl Default for Set { fn default() -> Self { Set { nums: Nums::default(), shade: Shade::System, stop: None, tuck: None, whole: None, notify: false, own: Own::default(), agent: "litemiyu".into(), web: crate::web::How { program: "auto".into(), search: "https://www.google.com/search?q=%s".into(), args: String::new() }, lends: true, tongue: None } } }
+impl Default for Set { fn default() -> Self { Set { nums: Nums::default(), shade: Shade::System, stop: None, tuck: None, whole: None, notify: false, own: Own::default(), agent: "litemiyu".into(), web: crate::web::How { program: "auto".into(), search: "auto".into(), args: String::new() }, lends: true, tongue: None } } }
 
 impl Set {
     /// The language of the window by now, and its name in the file.
@@ -102,7 +102,7 @@ const WORDS: [(&str, &str, &str); 11] = [
     ("agent", "litemiyu", zh!("LiteMiyu 的程序，可以写完整的路径")),
     ("browser", "auto", zh!("浏览器页用的 Chrome 或 Chromium：auto 自动寻找，off 不要这一页，也可以写程序的名称或者完整的路径")),
     ("browser-ai", "yes", zh!("AI 可以操作浏览器页：yes 可以，no 不可以。从新会话开始生效")),
-    ("search", "https://www.google.com/search?q=%s", zh!("在浏览器页的地址栏里写的不是网址时，用什么搜索，%s 是写的内容")),
+    ("search", "auto", zh!("在浏览器页的地址栏里写的不是网址时，用什么搜索：auto 自动，时区是上海时用必应，其他用谷歌；也可以写网址，%s 是写的内容，例如 https://www.google.com/search?q=%s")),
     ("browser-args", "", zh!("启动浏览器页的 Chrome 时另外加上的参数，用空格隔开")),
 ];
 
@@ -125,7 +125,7 @@ pub fn read(s: &str) -> (Set, Vec<String>) {
             "notify" => if let Some(Some(b)) = on { set.notify = b; } else { wrong.push(tr!("第 {} 行：{} 可以写 yes 或 no", n, k)); },
             "browser" => set.web.program = v.into(),
             "browser-args" => set.web.args = v.into(),
-            "search" => if v.contains("%s") && (v.starts_with("https://") || v.starts_with("http://")) { set.web.search = v.into(); } else { wrong.push(tr!("第 {} 行：{} 是一个网址，里面有 %s", n, k)); },
+            "search" => if v == "auto" || v.contains("%s") && (v.starts_with("https://") || v.starts_with("http://")) { set.web.search = v.into(); } else { wrong.push(tr!("第 {} 行：{} 是一个网址，里面有 %s", n, k)); },
             "agent" => if v.is_empty() { wrong.push(tr!("第 {} 行：{} 不能为空", n, k)); } else { set.agent = v.into(); },
             _ => match (KEYS.iter().find(|x| x.name == k), v.parse::<f32>()) {
                 (None, _) => wrong.push(tr!("第 {} 行：没有 {} 这一项", n, k)),

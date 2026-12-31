@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use super::settings_view::{IN, Line, Parts, s};
 use super::*;
-use crate::settings::{Ask, At, Can, FEW, GIT, Gone, LITE, List, OWN, Of, Own, Press, Provider, Settings, Sub, TIERS, TONGUE, Topic, Val, has, place, said, told};
+use crate::settings::{Ask, At, Can, FEW, GIT, Gone, LITE, List, OWN, Of, Own, Press, Provider, SEEK, Settings, Sub, TIERS, TONGUE, Topic, Val, has, place, said, told};
 use crate::signs::Sign;
 use crate::words::{tr, tr_as, zh};
 
@@ -54,9 +54,11 @@ impl App {
         // Somebody has set LiteMiyu's own to another one.
         if o.name == "language" { let its = set.value(TONGUE).map_or(String::new(), said); if !its.is_empty() && its != "auto" && now != "system" && now != *its { help = tr("LiteMiyu 说的是另一种语言，再选一次就会一起改"); } }
         if o.name == "browser" && crate::web::find("auto").is_none() { help = tr("没有找到 Chrome 或 Chromium"); }
-        let what = match o.can { Can::Switch => self.set_switch(&at, label, now == true), Can::One(_) | Can::Browser => self.set_choice(&at, w), Can::Count(u) => self.set_field(set, &at, "", None, tr(u)).w(COUNT) };
+        let what = match o.can { Can::Switch => self.set_switch(&at, label, now == true), Can::One(_) | Can::Browser | Can::Search => self.set_choice(&at, w), Can::Count(u) => self.set_field(set, &at, "", None, tr(u)).w(COUNT) };
         let usual = (!self.own_usual(o.name)).then(String::new);
-        Line { group: tr(o.group).into(), words: [label, tr(o.help), o.name].join("\n"), el: self.set_row(set, (label, help, ""), Some(&at), usual, what, w) }
+        let mut el = self.set_row(set, (label, help, ""), Some(&at), usual, what, w);
+        if matches!(o.can, Can::Search) && now == "own" { el = col().w_full().child(el).child(self.set_form(set, tr("搜索网址"), &At::Own(SEEK), None, self.set_field(set, &At::Own(SEEK), "https://example.com/?q=%s", None, "")).pb(6.0)); }
+        Line { group: tr(o.group).into(), words: [label, tr(o.help), o.name].join("\n"), el }
     }
     /// One of LiteMiyu's, by what it says of it.
     fn set_item(&self, set: &Settings, i: &Value, w: f32) -> Line {

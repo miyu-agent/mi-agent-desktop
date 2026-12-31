@@ -867,10 +867,13 @@ impl App {
     fn key(&mut self, k: Key, m: Mods, p: &mut Painter, w: &mut Window) {
         self.hint.enough();
         if let Some(n) = &mut self.menu {
+            // Only one line is lit: where the pointer rests isn't it any more.
+            if matches!(k, Key::Up | Key::Down | Key::Left | Key::Right) && !self.hot.is_empty() { self.hot.clear(); w.redraw_popups(); }
             match (&k, m.ctrl) {
                 (Key::Escape | Key::Left, _) if n.sub.as_ref().is_some_and(|s| k == Key::Escape || s.at_row.is_some()) => { n.shut(); w.redraw_popups(); return; }
                 (Key::Escape, _) => { self.menu = None; return; }
                 (Key::Up | Key::Down, _) if n.sub.as_ref().is_some_and(|s| s.at_row.is_some()) => { n.sub.as_mut().unwrap().step(if k == Key::Down { 1 } else { -1 }); w.redraw_popups(); return; }
+                (Key::Home | Key::End, _) if n.sub.as_ref().is_some_and(|s| s.at_row.is_some()) => { n.sub.as_mut().unwrap().end(k == Key::End); w.redraw_popups(); return; }
                 (Key::Enter | Key::Tab, false) if let Some(i) = n.sub.as_ref().and_then(|s| s.at_row) => return self.act(Do::Under(i), w),
                 (Key::Right, _) if n.foot.is_some() && (n.at_row == n.foot_at() || n.find.as_ref().is_none_or(|f| f.text.is_empty())) => return self.sub_menu(true, w),
                 (Key::Up | Key::Down, _) => { n.sub = None; n.step(if k == Key::Down { 1 } else { -1 }); w.redraw_popups(); return; }

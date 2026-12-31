@@ -218,6 +218,8 @@ impl Menu {
         let s = self.sub.get_or_insert_with(|| { let mut m = Menu::new(self.id + UNDER, From::Place, [0.0; 4], Side::Beside, beside(f)); (m.under, m.most) = (true, most); Box::new(m) });
         if keys { s.at_row = None; s.step(1); if let Some(i) = f.1.iter().position(|v| v.1) { s.at_row = Some(i); } self.at_row = Some(self.rows.len()); }
     }
+    /// To its first line, or its last.
+    pub fn end(&mut self, last: bool) { self.at_row = None; if last { self.at_row = Some(self.rows.len()); self.step(-1); } else { self.at_row = Some(self.rows.len().saturating_sub(1)); self.step(1); } }
     /// Closes it. The keys are where it was opened from.
     pub fn shut(&mut self) -> bool { let was = self.sub.take().is_some_and(|s| s.at_row.is_some()); if was { self.at_row = self.foot_at(); } was }
     /// What a line of it is known by.
@@ -270,7 +272,7 @@ impl Menu {
         let (head, tail) = (self.head(l), self.tail(l));
         let h = h - tail;
         self.scroll.fit(h - head, all);
-        if std::mem::take(&mut self.wanted) && let Some(i) = self.at_row.or(self.rows.iter().position(|r| matches!(r, Row::Do(e) if e.tick == Some(true)))) { let y: f32 = self.rows[..i].iter().map(|r| row_high(r, l)).sum::<f32>() + EDGE; let was = self.scroll.at; self.scroll.show(y, l.h32, 30.0);
+        if std::mem::take(&mut self.wanted) && let Some(i) = self.at_row.filter(|i| *i < self.rows.len()).or(self.rows.iter().position(|r| matches!(r, Row::Do(e) if e.tick == Some(true)))) { let y: f32 = self.rows[..i].iter().map(|r| row_high(r, l)).sum::<f32>() + EDGE; let was = self.scroll.at; self.scroll.show(y, l.h32, 30.0);
             let by = self.scroll.at - was;
             if std::mem::take(&mut self.rolls) && qingqi::design::motion() && by.abs() > 0.5 { self.scroll.to(was); self.scroll.wheel(by / 6.0, true, false); self.goes = true; } }
         let pic = |s: Sign, size: f32, c: Color| qingqi::el::picture(Some(signs.get(s, (size * k).round() as u32)), size, c);
