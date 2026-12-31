@@ -432,7 +432,8 @@ impl Settings {
     }
     /// It stands for a tier that has no model any more, or is that tier, and nobody can talk until that's mended.
     pub fn is_lost(&self, at: &At) -> bool {
-        let Some(t) = &self.tiers else { return false };
+        // What just went wrong with it says that already.
+        let Some(t) = self.tiers.as_ref().filter(|_| self.came(&Ask::Put(at.clone())).is_none_or(|c| c.0)) else { return false };
         let bare = |of: &str| TIERS.iter().zip(t).any(|(n, m)| n.0 == of && m.is_empty());
         match at { At::Chat => bare(&self.now(at)), At::Sight => bare(&self.now(at)), At::Tier(i) => self.now(at).is_empty() && t[*i].is_empty() && [&self.chat, &self.sight].iter().any(|c| **c == TIERS[*i].0), _ => false }
     }
