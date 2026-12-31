@@ -156,7 +156,10 @@ impl App {
                 let mut name = row().pl(8.0).grow(1.0).gap(8.0).center_y();
                 if x.deep > most { name = name.child(self.small(format!("{}›", x.deep), t.faint)); }
                 name = name.child(text(title.clone(), l.t3, if j.goes == Goes::Done { t.dim } else { t.ink }).cut(Cut::End));
-                if !doing.is_empty() && room - about(&title, l.t3) - 8.0 >= about(&doing, l.t4).min(64.0) { let d = text(doing, l.t4, t.dim).cut(Cut::End); name = name.child(if !j.agent && runs { d.mono() } else { d }); }
+                // All of it, or else its first part, without a point that leads nowhere.
+                let left = room - about(&title, l.t3) - 8.0;
+                let doing = match doing.split_once(crate::say::SEP) { Some((a, b)) if left < about(&doing, l.t4) && left < about(a, l.t4) + about(crate::say::SEP, l.t4) + 40.0 && !b.is_empty() => a.to_owned(), _ => doing };
+                if !doing.is_empty() && left >= about(&doing, l.t4).min(64.0) { let d = text(doing, l.t4, t.dim).cut(Cut::End); name = name.child(if !j.agent && runs { d.mono() } else { d }); }
                 e = e.child(name).children((*more > 0).then(|| row().pl(6.0).child(self.small(tr!("{} 个", more), t.dim)))).child(el::el().w(8.0));
                 let cell = |w: f32, s: String| row().w(w).h(HIGH).center_y().child(el::el().grow(1.0)).child(self.small(s, t.dim));
                 if tokens { e = e.child(cell(TOKENS, crate::say::count(j.tokens))); }
