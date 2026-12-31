@@ -151,12 +151,12 @@ fn letter(f: &File) -> &'static str { if f.fresh { "U" } else if f.how == How::T
 
 impl App {
     /// Something near the top of a page, with a button if there's something to be done about it.
-    pub fn nothing(&self, s: &str, b: Option<El>) -> El { col().w_full().px(18.0).py(28.0).gap(12.0).center_x().child(text(s, self.look.t3, self.tone.faint).cut(Cut::Wrap(6)).text_center().line(self.look.t3 * 1.5)).children(b) }
+    pub fn nothing(&self, s: &str, b: Option<El>) -> El { col().w_full().grow(1.0).px(18.0).py(28.0).gap(12.0).center().child(text(s, self.look.t4, self.tone.faint).cut(Cut::Wrap(6)).text_center().line(self.look.t4 * 1.5)).children(b) }
     /// The repository, or what's there instead of it.
     fn repo_or(&self) -> Result<&Repo, El> {
         match &self.git.found {
             Some(Found::Repo(r)) => Ok(r),
-            Some(Found::None) => Err(self.nothing(tr("这个目录还没有用 Git 管理\n建立仓库以后可以提交和看历史"), Some(self.plain(tr("建立 Git 仓库"), None, "git-init", Do::Init)))),
+            Some(Found::None) => Err(self.nothing(tr("不是 Git 仓库"), Some(self.plain(tr("建立 Git 仓库"), None, "git-init", Do::Init)))),
             Some(Found::Bad(e)) => Err(self.nothing(e, None)),
             None => Err(self.nothing(tr("正在读取"), None)),
         }

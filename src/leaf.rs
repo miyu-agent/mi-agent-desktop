@@ -101,7 +101,7 @@ pub fn get(go: Go, with: &str) -> Came {
             let m = turns::sum(&v.iter().map(|p| &p.made).collect::<Vec<_>>(), &turns::stores()).made;
             let s = if m.is_empty() && !v.is_empty() { tr("改过的文件都变回了原来的样子。\n").into() } else { turns::told(&m, None, &turns::stores()) };
             let (n, about) = (tr!("{} 个文件的改动", m.items.len()), join([tr("整个会话").into(), if v.len() > 1 { tr!("{} 轮合在一起", v.len()) } else { tr!("{} 轮", v.len()) }]));
-            with_lines(here(go, n, about, None, Some(if lost.is_empty() { s } else { format!("> {lost}\n\n{s}") })), m.lines())
+            with_lines(here(go, n, about, None, Some(if lost.is_empty() { s } else { format!("{s}\n\n> {lost}\n") })), m.lines())
         }
         Go::Git { root, file: Some(f), of, from } => {
             let s = crate::git::told(root, std::slice::from_ref(f), of, false);
@@ -192,7 +192,7 @@ fn matched(told: Vec<Told>, mut kept: std::collections::HashMap<i64, (f64, Made)
     }
     let all = lost.len();
     if all > 6 { lost.truncate(5); }
-    let lost = if all == 0 { String::new() } else { { let v = lost.join(tr("、")); tr!("第 {} 轮没有记录，这些轮里的改动不在这里。它们不是在桌面版里运行的，或者开始时来不及记录。", if all > 6 { tr!("{} 等 {}", v, all) } else { v }) } };
+    let lost = if all == 0 { String::new() } else { { let v = lost.join(tr("、")); tr!("第 {} 轮没有记录，可能改过文件", if all > 6 { tr!("{} 等 {}", v, all) } else { v }) } };
     (out, lost)
 }
 
@@ -383,12 +383,13 @@ impl App {
     }
     /// The files that turns have changed.
     fn list(&self, e: El, w: f32, h: f32) -> El {
-        let t = &self.tone;
         let Some((_, v, lost)) = &self.panel.past else { return e };
-        let lost = || (!lost.is_empty()).then(|| col().w_full().px(8.0).pt(12.0).child(text(lost.as_str(), self.look.t4, t.faint).cut(Cut::Wrap(8)).line(self.look.t4 * 1.5)));
-        let Some((of, p)) = self.listed() else { return e.child(self.nothing(tr("还没有改动文件\n改动的文件和打开的文件会显示在这里"), None)).child(col().w_full().px(8.0).children(lost())) };
+        let Some((of, p)) = self.listed() else { 
+            // Of turns that nothing is known about it can't be said that they changed nothing.
+            return e.child(if lost.is_empty() { self.nothing(tr("还没有改动"), None) } else { col().w_full().grow(1.0).center().child(row().key("past-lost").hint(lost.as_str()).px(10.0).py(6.0).child(self.small(tr("没有改动记录"), self.tone.faint))) })
+        };
         let head = 46.0;
-        let e = e.child(self.about_all(of, p, v[TURNS].made.is_empty(), w).h(head));
+        let e = e.child(self.about_all(of, p, v[TURNS].made.is_empty(), if of == ALL { lost } else { "" }, w).h(head));
         let v = lines(p, &self.panel.flip, across(w));
         let c = self.cols(p);
         let (at, room) = (self.panel.scroll.at, h - head);
@@ -401,10 +402,10 @@ impl App {
         let mut s = col().w_full().grow(1.0).key("shelf").px(8.0).scroll(at);
         if p.made.is_empty() { s = s.child(self.nothing(tr("改过的文件都变回了原来的样子"), None)); }
         s = s.child(el::el().w_full().h(above)).children(rows).child(el::el().w_full().h(below));
-        e.child(s.children((of == ALL).then(lost).flatten()).child(el::el().h(14.0)))
+        e.child(s.child(el::el().h(14.0)))
     }
     /// Above the list: which of the two it is, what that comes to, and the way to all of it at once.
-    fn about_all(&self, of: usize, p: &Past, none: bool, w: f32) -> El {
+    fn about_all(&self, of: usize, p: &Past, none: bool, lost: &str, w: f32) -> El {
         let (l, t) = (&self.look, &self.tone);
         let (one, all, whole) = (tr("最近一轮"), tr("整个会话"), tr("看全部 Diff"));
         let either = self.either([("past-last", one, of == TURNS, if none { Do::Nothing } else { Do::Span(TURNS) }), ("past-all", all, of == ALL, Do::Span(ALL))]);
@@ -412,14 +413,15 @@ impl App {
         // What there's room for: how many lines come before how many files.
         let see = tr("看 Diff");
         let about = |s: &str| s.chars().map(|c| if c.is_ascii() { l.t4 * 0.52 } else { l.t4 }).sum::<f32>();
-        let mut room = w - 32.0 - (about(one) + about(all) + 44.0) - (about(see) + 16.0) - 10.0;
+        let mark = (!lost.is_empty()).then(|| row().key("past-lost").hint(lost).h(28.0).px(2.0).center_y().child(self.sign(Sign::Info, 14.0, t.faint)));
+        let mut room = w - 32.0 - if mark.is_some() { 24.0 } else { 0.0 } - (about(one) + about(all) + 44.0) - (about(see) + 16.0) - 10.0;
         let mut fits = |s: f32| { let on = room >= s; if on { room -= s; } on };
         let lines = lines.filter(|n| *n != (0, 0) && fits(wide(*n, l.t4) + 6.0)).map(|n| self.counted(Some(n), 0.0));
         let n = fits(about(&n) + 10.0).then(|| self.small(n, t.dim));
         let act = if of == ALL { Do::Every } else { Do::Past(of, None) };
         let see = row().key("see-all").label(whole).hint(whole).h(28.0).px(8.0).radius(l.r6).center_y().hover(t.over).on_press(act).child(self.small(see, t.dim));
         // The numbers end where those below do.
-        row().w_full().pl(16.0).pr(if lines.is_some() { 16.0 } else { 8.0 }).gap(6.0).center_y().child(either).child(el::el().grow(1.0)).children(n).children((!p.made.is_empty()).then_some(see)).children(lines)
+        row().w_full().pl(16.0).pr(if lines.is_some() { 16.0 } else { 8.0 }).gap(6.0).center_y().child(either).children(mark).child(el::el().grow(1.0)).children(n).children((!p.made.is_empty()).then_some(see)).children(lines)
     }
     /// How much room numbers need in all rows.
     fn cols(&self, p: &Past) -> f32 {

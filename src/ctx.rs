@@ -401,7 +401,7 @@ impl App {
         let Some(s) = self.desk.current() else { return col() };
         let u = &s.usage;
         let mut e = col().w_full().grow(1.0).key("shelf").px(OUT).pb(18.0).scroll(self.panel.scroll.at);
-        let Some(c) = self.ctx.as_ref().filter(|c| c.of == s.id) else { return e.child(self.nothing(if u.used == 0 { tr("说过一句话以后，这里会列出上下文里有什么") } else { tr("正在读取") }, None)); };
+        let Some(c) = self.ctx.as_ref().filter(|c| c.of == s.id) else { return e.child(self.nothing(if u.used == 0 { tr("上下文为空") } else { tr("正在读取") }, None)); };
         let near = u.size > 0 && u.used * 800 >= u.size * u.line.unwrap_or(80) * 7;
         let used = if u.used > 0 { u.used } else { c.all };
         let idle = s.agent.is_none() && s.busy.is_none();

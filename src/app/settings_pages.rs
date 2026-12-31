@@ -134,7 +134,7 @@ impl App {
         let tiers = set.tab == 2;
         let mut v = self.set_groups(self.set_models(set, w).into_iter().enumerate().filter(|(i, _)| (*i > 1) == tiers).map(|l| l.1).collect(), true);
         // Until LiteMiyu lets it be done here, it's said where that is.
-        if set.tiers.is_none() { v.push(self.set_hint(tr("模型分级（旗舰、普通、轻量）还不能在这里设置：在 LiteMiyu 里输入 /config，在“供应商和模型”的“模型分级”里选择。")).pt(10.0)); }
+        if set.tiers.is_none() { v.push(self.set_hint(tr("模型分级目前在 LiteMiyu 的 /config 里设置")).pt(10.0)); }
         v
     }
     fn set_plain(&self, set: &Settings, page: Topic, w: f32) -> Vec<El> {

@@ -76,13 +76,15 @@ impl App {
             e = e.child(row().w_full().h(34.0).pl(14.0).pr(8.0).gap(8.0).center_y().fill(t.soft)
                 .child(self.sign(Sign::No, 14.0, t.dim)).child(self.small(tr("已停下，AI 不能再操作浏览器"), t.ink).grow(1.0)).child(self.web_halt(tr("让它继续"), "web-go-on", false)));
         }
-        let mut page = col().key("web").w_full().grow(1.0).center().px(24.0).gap(12.0).fill(if b.frame.is_some() && tab.is_some_and(|t| t.url != "about:blank") { t.view } else { t.soft }).on_press(Do::Web(Act::Page));
+        let mut page = col().key("web").w_full().grow(1.0).center().px(24.0).gap(12.0).on_press(Do::Web(Act::Page));
+        // Where there's no page it looks as the other pages do when they're empty.
+        if b.runs() && tab.is_some_and(|t| t.url != "about:blank") { page = page.fill(if b.frame.is_some() { t.view } else { t.soft }); }
         // The frame lies over this once there's one.
         if let Some(f) = &b.failed {
             let why = match f.as_str() { "busy" => tr("另一个 LiteMiyu 窗口正在使用浏览器页，关掉那边的以后再打开").to_owned(), "libturbojpeg" => tr("缺少 libjpeg-turbo，无法显示画面").into(), "" => tr("浏览器退出了").into(), f => tr!("浏览器退出了：{}", f.trim_start_matches("ended").trim()) };
             page = page.child(text(why, l.t3, t.dim).cut(Cut::Wrap(6)).text_center().w_full()).child(self.plain(tr("重新打开"), Some(Sign::Again), "web-retry", Do::Web(Act::Again)));
         } else if !b.runs() || tab.is_none_or(|t| t.url == "about:blank") {
-            page = page.child(self.sign(Sign::Web, 28.0, t.faint)).child(text(tr("输入网址，或者让 AI 打开一个。你和 AI 看到的是同一个页面"), l.t3, t.dim).cut(Cut::Wrap(3)).text_center().w_full());
+            page = page.child(self.small(tr("还没有打开网页"), t.faint));
         } else if tab.is_some_and(|t| t.crashed) {
             page = page.child(self.t(tr("这个网页崩溃了"), t.dim)).child(self.plain(tr("重新加载"), Some(Sign::Again), "web-reload", Do::Web(Act::Step("reload"))));
         } else if b.frame.is_none() { page = page.child(self.spin(20.0)); }

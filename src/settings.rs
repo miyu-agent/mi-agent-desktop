@@ -79,7 +79,7 @@ pub const OWN: [Own; 15] = [
     own(Topic::Look, LINE, "output-lines", zh!("输出预览行数"), zh!("命令的输出最多显示最后几行，0 为不显示"), Can::Count(zh!("行"))),
     own(Topic::Desk, zh!("浏览器"), "browser", zh!("使用的浏览器"), zh!("右栏的浏览器页用它显示网页"), Can::Browser),
     own(Topic::Desk, zh!("浏览器"), "browser-ai", zh!("允许 AI 操作"), zh!("AI 可以在浏览器页里打开网页、点击和填写，从新会话开始生效"), Can::Switch),
-    own(Topic::Desk, zh!("浏览器"), "search", zh!("搜索引擎"), zh!("地址栏里写的不是网址时用它搜索。自动：时区是上海时用必应，其他用谷歌"), Can::Search),
+    own(Topic::Desk, zh!("浏览器"), "search", zh!("搜索引擎"), zh!("自动：时区是上海时用必应，其他用谷歌"), Can::Search),
 ];
 /// Those about git, which the page for it goes by.
 pub const GIT: [Own; 1] = [own(Topic::Desk, "Git", "unstaged", zh!("没有暂存时提交"), zh!("一个文件都没有暂存就按下提交时，先问你还是全部暂存再提交"), Can::One(&[("ask", zh!("先问")), ("all", zh!("全部暂存"))]))];

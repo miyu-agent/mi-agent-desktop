@@ -93,7 +93,7 @@ impl App {
     pub fn tasks(&self, w: f32) -> El {
         let (l, t) = (&self.look, &self.tone);
         let Some(s) = self.desk.root() else { return col() };
-        if s.tasks.is_empty() { return self.nothing(tr("没有后台任务\n后台命令和子代理会显示在这里"), None); }
+        if s.tasks.is_empty() { return self.nothing(tr("没有后台任务"), None); }
         let v = lines(&s.tasks, &self.panel.flip);
         let most = if w < 340.0 { DEEP - 1 } else { DEEP };
         let go = rails(&v.iter().map(|l| l.deep.min(most)).collect::<Vec<_>>());
