@@ -194,7 +194,7 @@ const MODELS: f32 = 316.0;
 pub const EDGE: f32 = 6.0;
 /// The number of a menu beside another is as much more than that one's.
 const UNDER: u64 = 1 << 32;
-/// What's between it and the one it's beside. That's a part of it, on whichever side it is, so that the pointer gets there.
+/// What's between it and the one it's beside, or the end of the screen. That's a part of it, on whichever side it is, so that the pointer gets there.
 pub const APART: f32 = 4.0;
 fn beside(f: &Foot) -> Vec<Row> { f.1.iter().map(|(s, on, c)| tick(s, *on, c.clone())).collect() }
 impl Menu {

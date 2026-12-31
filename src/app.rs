@@ -1887,7 +1887,7 @@ impl Program for App {
         let mut v: Vec<Popup> = self.menu.as_ref().and_then(|m| Some(Popup { id: m.id, at: m.at, side: m.side, size: m.size? })).into_iter().collect();
         // The one beside it has its first line level with the one it belongs to. That's known once the first has been drawn.
         if let (Some(m), Some(of), Some((id, _, e))) = (&self.menu, v.first().copied(), &self.shown) && *id == m.id && let Some(s) = &m.sub && let (Some((w, h)), Some(r)) = (s.size, m.foot_at().and_then(|i| e.find(&|e| e.key == m.key(i))).map(|e| e.rect)) {
-            v.push(Popup { id: s.id, at: [0.0, r[1] - AROUND - menu::EDGE, of.size.0, r[3] + menu::EDGE * 2.0], side: Side::Beside, size: (w + menu::APART * 2.0, h) });
+            v.push(Popup { id: s.id, at: [0.0, r[1] - AROUND - menu::EDGE - menu::APART, of.size.0, r[3] + (menu::EDGE + menu::APART) * 2.0], side: Side::Beside, size: (w + menu::APART * 2.0, h + menu::APART * 2.0) });
         }
         self.popped = v.first().map(|p| (p.id, v.len() > 1));
         if v.is_empty() { self.shown = None; }
@@ -1896,8 +1896,8 @@ impl Program for App {
     }
     fn draw_popup(&mut self, id: u64, p: &mut Painter, w: &mut Window, place: [f32; 4], k: f32) {
         if let Some(s) = self.menu.as_mut().and_then(|m| m.sub.as_mut()).filter(|s| s.id == id) {
-            let mut e = s.view(k, &self.look, &self.tone, &self.signs, place[3]);
-            e.layout(p, k, [AROUND + menu::APART, AROUND, place[2] - menu::APART * 2.0, place[3]]);
+            let mut e = s.view(k, &self.look, &self.tone, &self.signs, place[3] - menu::APART * 2.0);
+            e.layout(p, k, [AROUND + menu::APART, AROUND + menu::APART, place[2] - menu::APART * 2.0, place[3] - menu::APART * 2.0]);
             if self.shown_by.as_ref().is_none_or(|s| s.0 != id) { self.marks.3 = Marks::default(); }
             let dt = std::mem::replace(&mut self.menu_at, Instant::now()).elapsed().as_secs_f32().clamp(0.003, STEP);
             if self.marks.3.place(&mut e, dt, 0.16 * self.set.nums.motion) { w.redraw_popups(); }
