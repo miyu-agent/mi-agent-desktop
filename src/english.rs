@@ -394,7 +394,7 @@ english! {
     "{}，先完成或者放弃它" => "{}. Finish or abort it first",
     "这里还有 {} 个没推送的提交。远程也有新提交时，它们会接在远程的提交后面。" => "{0} {0|commit here isn't|commits here aren't} pushed yet. If the remote has new ones too, yours go after them.",
     "这里还有 {} 个没推送的提交。远程也有新提交时，两边会合并成一个新的提交。" => "{0} {0|commit here isn't|commits here aren't} pushed yet. If the remote has new ones too, both sides are merged in a new commit.",
-    "{} 自己的提交会重做一遍，接在 {} 的后面。有冲突时什么都不会变。" => "The commits of {} are made again after those of {}. If there are conflicts, nothing changes.",
+    "{} 自己的提交会重做一遍，接在 {} 后面。\n有冲突时什么都不会变。" => "The commits of {} are made again after those of {}.\nIf there are conflicts, nothing changes.",
     "已经推送过的提交重做以后，要强制推送才能更新远程，这里不做强制推送。" => "Commits that were pushed before can only be updated on the remote with a force push, which isn't done here.",
     "把 {} 变基到 {}？" => "Rebase {} onto {}?",
     "“{}”里的更改会丢掉，不能恢复。" => "The changes in “{}” are lost for good.",

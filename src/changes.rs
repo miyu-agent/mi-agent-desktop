@@ -754,7 +754,7 @@ impl App {
             Go::Onto => { self.pop_more("git-onto"); if let Some(m) = &mut self.menu { (m.find, m.least, m.most) = (Some(qingqi::edit::TextEdit::default()), 280.0, self.look.h32 * 9.5); } }
             Go::Rebase(b) => if let Some(r) = self.git.repo() {
                 let (on, sent) = (r.branch.clone(), r.upstream.as_ref().is_some_and(|u| *u != b));
-                let about = [Some(tr!("{} 自己的提交会重做一遍，接在 {} 的后面。有冲突时什么都不会变。", on, b)), sent.then(|| tr("已经推送过的提交重做以后，要强制推送才能更新远程，这里不做强制推送。").to_owned()), self.at_work()].into_iter().flatten().collect::<Vec<_>>().join("\n");
+                let about = [Some(tr!("{} 自己的提交会重做一遍，接在 {} 后面。\n有冲突时什么都不会变。", on, b)), sent.then(|| tr("已经推送过的提交重做以后，要强制推送才能更新远程，这里不做强制推送。").to_owned()), self.at_work()].into_iter().flatten().collect::<Vec<_>>().join("\n");
                 self.ask(tr!("把 {} 变基到 {}？", on, b), about, tr("变基"), false, false, Op::Rebase(b));
             },
             Go::Stash => { self.name = qingqi::edit::TextEdit::default(); let n = self.git.repo().map_or(0, |r| r.staged.iter().chain(&r.files).filter(|f| !f.is_nested()).map(|f| &f.path).collect::<HashSet<_>>().len()); if let Some(at) = self.site() { self.dialog = Some(Dialog::Stash(n, self.loses(&at), at)); } }

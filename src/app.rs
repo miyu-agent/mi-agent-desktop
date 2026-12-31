@@ -1463,6 +1463,9 @@ impl App {
         self.look_git();
         self.head_of.clone_from(&self.desk.now);
         if self.head.0 != d { self.head = (d.clone(), None); }
+        self.read_head(d);
+    }
+    fn read_head(&mut self, d: String) {
         // One at a time: what it says would be old, so it's read once more after that.
         if self.heeds.is_some() { self.heeds = Some(true); return; }
         self.heeds = Some(false);
@@ -1736,7 +1739,12 @@ impl App {
         }
         any |= self.hunt_take();
         let (looked, did) = self.git.take();
-        if looked { any = true; self.files_came(); self.renew_menu(); }
+        if looked {
+            any = true; self.files_came(); self.renew_menu();
+            // It was found on another branch than what's said below the field, which was read before.
+            let old = |r: &crate::git::Repo, h: &Head| r.midst.is_none() && (!h.loose && !r.branch.is_empty() && h.name != r.branch || h.dirty == (r.staged.is_empty() && r.files.is_empty()));
+            if self.saves && self.git.repo().zip(self.head.1.as_ref()).is_some_and(|(r, h)| old(r, h)) { self.read_head(self.head.0.clone()); }
+        }
         for (of, d) in did { self.git_did(&of.to_string_lossy(), d); }
         self.survey();
         self.heads(false);
