@@ -44,6 +44,7 @@ use crate::words::{self, tr, zh};
 mod hunt;
 pub use hunt::names;
 mod settings;
+mod settings_pages;
 mod settings_view;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -168,8 +169,8 @@ impl App {
         let (s, wrong) = settings();
         if s == self.set || !self.saves { return; }
         self.web.set(s.web.clone());
-        self.desk.servers = self.web.server().into_iter().collect();
         self.set = s;
+        self.lend();
         self.measured(self.k);
         self.tone = look::tone(&self.theme, self.keep.shade.unwrap_or(self.set.shade));
         self.motion_set();
@@ -188,12 +189,14 @@ impl App {
     }
     /// Has the desktop say that an answer is there, if nobody looks.
     fn announce(&self, id: &str) { if self.set.notify && !self.focused && let Some(s) = self.desk.get(id).filter(|s| s.agent.is_none()) { crate::notify::send(&s.title, if s.mark { tr("出错，没有完成") } else { tr("回答完成") }); } }
+    /// The AI of the next session may use the browser page, or not.
+    fn lend(&mut self) { self.desk.servers = self.web.server().filter(|_| self.set.lends).into_iter().collect(); }
     /// Starts LiteMiyu.
     fn launch(&mut self) {
         let (t, w) = (self.to.clone(), self.waker.clone());
         let d = qingqi::cache_dir().join("litemiyu-desktop");
         std::fs::create_dir_all(&d).ok();
-        self.desk.servers = self.web.server().into_iter().collect();
+        self.lend();
         self.desk.start(&self.set.agent.clone(), log(&d.join("litemiyu.log")), self.set.nums.turns as u32, move || { t.send(Msg::Agent).ok(); w.wake(); });
         (self.since, self.begun) = (Instant::now(), Instant::now());
     }
@@ -1560,6 +1563,7 @@ fn log(p: &std::path::Path) -> Option<std::fs::File> {
 fn settings() -> (Set, Vec<String>) {
     let (mut s, w) = std::fs::read_to_string(keep::settings()).map(|s| look::read(&s)).unwrap_or_default();
     s.own = std::fs::read_to_string(keep::litemiyu().join("config/config.toml")).map(|s| look::Own::read(&s)).unwrap_or_default();
+    s.own.whole = s.whole.unwrap_or(s.own.whole);
     (s, w)
 }
 
