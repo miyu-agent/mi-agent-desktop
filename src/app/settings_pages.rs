@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use super::settings_view::{IN, Line, Parts, s};
 use super::*;
-use crate::settings::{Ask, At, Can, FEW, GIT, Gone, LITE, List, OWN, Of, Own, Press, Provider, Settings, Sub, TIERS, TONGUE, Topic, Val, has, place, said};
+use crate::settings::{Ask, At, Can, FEW, GIT, Gone, LITE, List, OWN, Of, Own, Press, Provider, Settings, Sub, TIERS, TONGUE, Topic, Val, has, place, said, told};
 use crate::signs::Sign;
 use crate::words::{tr, tr_as, zh};
 
@@ -86,7 +86,7 @@ impl App {
         // The language is one for both.
         let items = |p: Topic| set.items().filter(move |i| place(s(&i["key"])) == p && i["key"] != TONGUE).map(|i| self.set_item(set, i, w));
         let of = |v: &Option<Value>, k: &str| v.as_ref().and_then(|v| v[k].as_array().cloned()).unwrap_or_default();
-        let one = |group: &str, i: &Value, at: At| { let on = set.hope(&at).map_or(i["on"] == true, |h| *h == true); Line { group: group.into(), words: [s(&i["shown"]), s(&i["name"]), s(&i["summary"])].join("\n"), el: self.set_row(set, (s(&i["shown"]), s(&i["summary"]), ""), Some(&at), None, self.set_switch(&at, s(&i["shown"]), on), w) } };
+        let one = |group: &str, i: &Value, at: At| { let on = set.hope(&at).map_or(i["on"] == true, |h| *h == true); Line { group: group.into(), words: [s(&i["shown"]), s(&i["name"]), s(&i["summary"]), told(i).unwrap_or("")].join("\n"), el: self.set_row(set, (s(&i["shown"]), told(i).unwrap_or(s(&i["summary"])), ""), Some(&at), None, self.set_switch(&at, s(&i["shown"]), on), w) } };
         match page {
             Topic::Common => {
                 let mut v: Vec<Line> = OWN.iter().filter(|o| o.page == page).map(|o| self.set_own(set, At::Own(o.name), o, w)).chain(items(page)).collect();
@@ -137,6 +137,8 @@ impl App {
         // A page that's named like its only group doesn't say that twice.
         if page != Topic::Prompt && v.windows(2).all(|v| v[0].group == v[1].group) { for l in &mut v { l.group.clear(); } }
         let mut out = self.set_groups(v, page != Topic::Prompt);
+        // What a switch does is the same for all of them.
+        if page == Topic::Skills && set.skills.is_some() { out.insert(0, self.set_hint(tr("技能关闭以后，AI 不再知道有它，文件仍然保留")).pb(6.0)); }
         if page == Topic::Prompt { out = self.set_prompt(set).into_iter().chain(out).collect(); }
         if page == Topic::Common && !set.knows(Topic::Prompt) { out.push(el::el().h(14.0)); out.extend(self.set_unknown()); }
         if matches!(page, Topic::Common | Topic::Prompt) {
@@ -254,7 +256,7 @@ impl App {
         out.extend([line(Of::Window, tr("上下文窗口"), &m.window, "").hint(tr("多少 token，可以写成 64k")), line(Of::Output, tr("最大输出"), &m.output, "").hint(tr("多少 token，可以写成 64k")), self.set_form(set, tr("输入类型"), &at(Of::Inputs), usual(&m.inputs).map(|_| String::new()), self.set_pick(&at(Of::Inputs)))]);
         if m.heats { out.push(line(Of::Heat, tr("温度"), &m.heat, if m.heat.other.is_empty() { tr("默认") } else { "" }).hint(tr("0 到 2"))); }
         let (a, gone) = (Ask::Test(id.into(), Some(m.id.to_string())), Gone::Model(id.into(), m.id.to_string()));
-        let mut b = vec![self.set_button(tr("测试模型"), "set-test", Press::Test(id.into(), Some(m.id.to_string()))), self.small(tr("发送一句话，产生很少的费用"), self.tone.dim).grow(1.0)];
+        let mut b = vec![self.set_button(tr("测试模型"), "set-test", Press::Test(id.into(), Some(m.id.to_string()))), self.small(tr("发送一句话，产生很少的费用"), self.tone.faint).grow(1.0)];
         if m.custom { b.push(self.set_drop(gone.clone())); }
         out.push(self.set_buttons(b));
         out.extend(self.set_came(set, &a));

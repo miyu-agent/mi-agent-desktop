@@ -23,8 +23,8 @@ const TOP: f32 = 56.0;
 /// The room around a page, and of a row within that: what's lit is wider than what's written there.
 pub(super) const OUT: f32 = 14.0;
 pub(super) const IN: f32 = 10.0;
-/// How wide a list is that has what's chosen beside it.
-const LIST: f32 = 204.0;
+/// How wide a list is that has what's chosen beside it. What's written there begins where everything else does.
+const LIST: f32 = 212.0;
 /// How wide what something is called is in front of its field.
 const NAME: f32 = 92.0;
 
@@ -87,20 +87,21 @@ impl App {
     /// The files that all of it is written in.
     pub(super) fn set_files(&self) -> [El; 2] {
         let (l, t) = (&self.look, &self.tone);
-        [(tr("打开配置文件"), "file-lite", false), (tr("打开桌面版设置文件"), "file-own", true)].map(|(label, key, own)| row().key(key).label(label).w_full().h(28.0).px(IN).radius(l.r6 + 2.0).center_y().hover(t.over).on_press(Do::Set(Press::File(own))).child(self.small(label, t.faint)))
+        let at = |p: std::path::PathBuf| tr!("打开 {}", keep::short(&p.to_string_lossy()));
+        [(tr("LiteMiyu 配置文件"), "file-lite", false, at(keep::litemiyu().join("config/config.toml"))), (tr("桌面版配置文件"), "file-own", true, at(keep::settings()))].map(|(label, key, own, hint)| row().hint(hint).key(key).label(label).w_full().h(28.0).px(IN).radius(l.r6 + 2.0).center_y().hover(t.over).on_press(Do::Set(Press::File(own))).child(self.small(label, t.faint)))
     }
     /// A page that's one piece, and scrolls.
     pub(super) fn set_whole(&self, set: &Settings, v: Vec<El>) -> El { col().key("set-page").w_full().px(OUT).pt(2.0).pb(20.0).scroll(set.scroll.at).children(v) }
     /// One that has a list, and beside it what's chosen there.
     pub(super) fn set_both(&self, set: &Settings, list: Vec<El>, v: Vec<El>) -> El {
-        row().w_full().child(col().key("set-list").w(LIST).h_full().pl(8.0).pr(8.0).pt(2.0).pb(12.0).gap(1.0).scroll(set.side.at).children(list)).child(el::el().w(1.0).h_full().fill(self.tone.line)).child(self.set_whole(set, v).w_full().h_full().grow(1.0))
+        row().w_full().child(col().key("set-list").w(LIST).h_full().pl(OUT).pr(8.0).pt(2.0).pb(12.0).gap(1.0).scroll(set.side.at).children(list)).child(el::el().w(1.0).h_full().fill(self.tone.line)).child(self.set_whole(set, v).w_full().h_full().grow(1.0))
     }
     /// One in such a list, and what's wrong with it. Where there's no room beside it, it leads to a page of its own.
     pub(super) fn set_one(&self, set: &Settings, key: String, name: &str, more: Option<(&str, bool)>, sub: Sub) -> El {
         let (l, t) = (&self.look, &self.tone);
         let on = set.split && !matches!(set.sub(), Some(Sub::Vendors | Sub::Vendor(_) | Sub::AddPreset)) && set.looked().is_some_and(|p| key == format!("one-{p}"));
         let mut e = row().key(key).label(name).w_full().h(l.h32).px(IN).gap(8.0).radius(l.r10).center_y().child(text(name, l.t3, t.ink).cut(Cut::End).grow(1.0));
-        if about(name, l.t3) > LIST - 36.0 { e = e.hint(name); }
+        if about(name, l.t3) > LIST - OUT - 8.0 - IN * 2.0 { e = e.hint(name); }
         e = if on { e.fill(t.pick) } else { e.hover(t.over) };
         e = e.children(more.map(|(s, warn)| self.small(s, if warn { t.warn } else { t.dim })));
         if set.split { e.on_press(Do::Set(Press::Show(sub))) } else { e.on_press(Do::Set(Press::Open(sub))).child(self.sign(Sign::Right, 12.0, t.faint)) }
@@ -125,7 +126,7 @@ impl App {
     /// The same as a line of the page.
     pub(super) fn set_wrong(&self, s: impl Into<String>, warn: bool) -> El { row().w_full().px(IN).py(4.0).child(self.set_bad(s, warn).grow(1.0)) }
     /// Something small below what it's about.
-    pub(super) fn set_hint(&self, s: impl Into<String>) -> El { text(s, self.look.t4, self.tone.dim).cut(Cut::Wrap(4)).line(self.look.t4 * 1.45).w_full().px(IN).pt(4.0) }
+    pub(super) fn set_hint(&self, s: impl Into<String>) -> El { text(s, self.look.t4, self.tone.faint).cut(Cut::Wrap(4)).line(self.look.t4 * 1.45).w_full().px(IN).pt(4.0) }
     pub(super) fn set_head(&self, s: impl Into<String>, first: bool) -> El { row().w_full().px(IN).pt(if first { 4.0 } else { 22.0 }).pb(4.0).center_y().child(self.small(s, self.tone.faint).grow(1.0)) }
     /// Groups of lines, each with its name above, and something thin between one line and the next. They may be the first on their page.
     pub(super) fn set_groups(&self, v: Vec<Line>, first: bool) -> Vec<El> {
@@ -228,7 +229,7 @@ impl App {
     /// What can be taken back about a long text: that's at the end of what's said about it.
     pub(super) fn set_after(&self, set: &Settings, at: &At, about: &str, usual: Option<String>) -> El {
         let mut o = col().grow(1.0);
-        if !about.is_empty() { o = o.child(text(about, self.look.t4, self.tone.dim).cut(Cut::Wrap(2)).line(self.look.t4 * 1.45).w_full()); }
+        if !about.is_empty() { o = o.child(text(about, self.look.t4, self.tone.faint).cut(Cut::Wrap(2)).line(self.look.t4 * 1.45).w_full()); }
         if let Some((_, b)) = set.came(&Ask::Put(at.clone())) { o = o.child(self.set_bad(b, false)); }
         row().w_full().px(IN).pt(4.0).gap(8.0).center_y().key(format!("row-{}", at.key())).on_press(Do::Nothing).child(o).children(self.set_undo(set, at, usual))
     }
@@ -256,7 +257,7 @@ impl App {
     pub(super) fn set_buttons(&self, v: impl IntoIterator<Item = El>) -> El { row().w_full().px(IN).pt(8.0).gap(8.0).center_y().children(v) }
     /// A button of a page. Those of dialogs are higher.
     pub(super) fn set_button(&self, label: &str, key: &str, act: Press) -> El { let (l, t) = (&self.look, &self.tone); row().h(l.h32).px(12.0).radius(l.r10).center_y().key(key).label(label).fill(t.soft).hover(t.over).press(t.press).on_press(Do::Set(act)).child(self.t(label, t.ink)) }
-    pub(super) fn set_drop(&self, g: Gone) -> El { let (l, t, label) = (&self.look, &self.tone, tr("删除…")); row().h(l.h32).px(12.0).radius(l.r10).center_y().key("set-drop").label(label).hover(t.over).press(t.press).on_press(Do::Set(Press::Remove(g))).child(self.t(label, t.bad)) }
+    pub(super) fn set_drop(&self, g: Gone) -> El { let (l, t, label) = (&self.look, &self.tone, tr("删除…")); row().h(l.h32).px(12.0).radius(l.r10).center_y().key("set-drop").label(label).fill(t.soft).hover(t.over).press(t.press).on_press(Do::Set(Press::Remove(g))).child(self.t(label, t.bad)) }
     /// A line that leads somewhere.
     pub(super) fn set_way(&self, key: String, label: &str, more: &str, act: Press) -> El {
         let (l, t) = (&self.look, &self.tone);
