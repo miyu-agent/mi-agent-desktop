@@ -60,10 +60,10 @@ pub struct Repo { pub root: PathBuf, /** Empty when none is checked out. */ pub 
     /** Where the branch is pushed to, and so many commits would be. */ pub goal: Option<Goal>, pub sends: u32, /** The branch it follows, if that's called something else: it's only pushed there if someone says so. */ pub other: Option<Goal>, /** Files that are repositories of their own, as this one has them. */ pub subs: Vec<String> }
 /// Where a branch is pushed to. What the user says yes to is exactly this.
 #[derive(Clone, PartialEq, Debug, Default)]
-pub struct Goal { pub branch: String, /** The commit it was at. */ pub head: String, pub remote: String, /** What it's called there. */ pub name: String, /** What's known of it here. None if it's new there. */ at: Option<String>, /** The branch follows it from then on. */ follow: bool, /** It isn't where the branch belongs. */ pub astray: bool }
+pub struct Goal { pub branch: String, /** The commit it was at. */ pub head: String, pub remote: String, /** What it's called there. */ pub name: String, /** Where the remote is. */ url: String, /** What's known of it here. None if it's new there. */ at: Option<String>, /** The branch follows it from then on. */ follow: bool, /** It isn't where the branch belongs. */ pub astray: bool }
 impl Goal { pub fn said(&self) -> String { format!("{}/{}", self.remote, self.name) } pub fn is_new(&self) -> bool { self.at.is_none() }
     /// It's the same place, whatever was committed since.
-    fn is(&self, o: &Goal) -> bool { (&self.branch, &self.remote, &self.name) == (&o.branch, &o.remote, &o.name) } }
+    fn is(&self, o: &Goal) -> bool { (&self.branch, &self.remote, &self.name, &self.url) == (&o.branch, &o.remote, &o.name, &o.url) } }
 #[cfg(test)]
 pub fn goal(branch: &str, remote: &str, name: &str, new: bool) -> Goal { Goal { branch: branch.into(), remote: remote.into(), name: name.into(), at: (!new).then(|| "@{upstream}".into()), ..Goal::default() } }
 impl Repo {
@@ -90,7 +90,7 @@ pub enum Then { Nothing, Push(Goal), Sync(Goal) }
 #[derive(Clone, PartialEq, Debug)]
 pub enum Op {
     /** Prepares files as they are now. One that's torn counts as settled then. */ Stage(Vec<File>), /** Takes back what was prepared. The files stay as they are. */ Unstage(Vec<File>),
-    /** Commits what's prepared. */ Commit { /** Empty to keep the message there is, of the last commit or for the merge. */ text: String, /** Nothing was prepared: these are before, and it's undone if no commit comes of it. */ all: Option<Vec<File>>, /** This one, which is the last, is replaced. */ amend: Option<String>, /** The branch it's for. */ on: String, then: Then },
+    /** Commits what's prepared. */ Commit { /** Empty to keep the message there is, of the last commit or for the merge. */ text: String, /** Nothing was prepared: these are before, and it's undone if no commit comes of it. */ all: Option<Vec<File>>, /** What was seen to be prepared. */ seen: Vec<File>, /** This one, which is the last, is replaced. */ amend: Option<String>, /** The branch it's for. */ on: String, then: Then },
     /** From `Repo::files`: new ones go to the bin, others become what's prepared. */ Drop(Vec<File>),
     Push(Goal), Pull, Fetch, /** Pulls, and pushes there if that went well. */ Sync(Option<Goal>), /** Takes back the last commit, which is this one. What was in it is prepared again. */ Undo(String), /** All that this commit says. */ Message(String),
     Switch(String), Branch(String), /** A new branch that begins at a commit. */ BranchAt(String, String), Init, /** Has a message written for what's prepared, or for everything if nothing is: the program that asks the AI, and which model. */ Words { agent: String, model: String },
@@ -450,7 +450,7 @@ fn basis(root: &Path) -> Result<Repo, String> {
     let follows = v.first().zip(v.get(1)).filter(|(m, _)| r.remotes.contains(m)).and_then(|(m, n)| Some((m.clone(), n.strip_prefix("refs/heads/")?.to_owned())));
     if follows.is_none() { (r.upstream, r.ahead, r.behind) = (None, 0, 0); }
     if !r.branch.is_empty() && !r.unborn {
-        let goal = |remote: &str, name: &str, at, follow, astray| Goal { branch: r.branch.clone(), head: r.head.clone(), remote: remote.into(), name: name.into(), at, follow, astray };
+        let goal = |remote: &str, name: &str, at, follow, astray| Goal { branch: r.branch.clone(), head: r.head.clone(), remote: remote.into(), name: name.into(), url: say(&look(&["remote", "get-url", "--push", "--all", remote]).unwrap_or_default()), at, follow, astray };
         let own = |m: &str| { let at = format!("refs/remotes/{m}/{}", r.branch); look(&["rev-parse", "--verify", "--quiet", &at]).is_ok().then_some(at) };
         let up = || Some("@{upstream}".to_owned());
         (r.goal, r.other) = match &follows {
@@ -471,9 +471,7 @@ fn repo(root: &Path, wide: bool, most: usize, known: &Known) -> Result<Repo, Str
     let mut r = basis(root)?;
     let lines = |v: &mut Vec<File>, side: &[&str]| {
         if v.iter().all(|f| f.fresh) { return; }
-        let mut a = vec!["diff", "--no-ext-diff", "--no-textconv", "-M", "--numstat", "-z"];
-        a.extend(side);
-        let n: HashMap<_, _> = numbers(&names(&look(&a).unwrap_or_default())).into_iter().map(|c| (c.0, c.1)).collect();
+        let n = counts(root, side);
         for f in v { f.lines = n.get(&f.path).copied().flatten(); }
     };
     lines(&mut r.staged, &["--cached"]);
@@ -505,6 +503,12 @@ fn repo(root: &Path, wide: bool, most: usize, known: &Known) -> Result<Repo, Str
     r.log.truncate(most);
     r.log = order(r.log);
     Ok(r)
+}
+/// The lines that are new and gone in every file on this side.
+fn counts(root: &Path, side: &[&str]) -> HashMap<String, Option<(u32, u32)>> {
+    let mut a = vec!["diff", "--no-ext-diff", "--no-textconv", "-M", "--numstat", "-z"];
+    a.extend(side);
+    numbers(&names(&git(root, true, &a, None).unwrap_or_default())).into_iter().map(|c| (c.0, c.1)).collect()
 }
 /// So many commits there are, up to 1000.
 fn many(root: &Path, of: &[&str]) -> u32 { let mut a = vec!["rev-list", "--count", COUNT]; a.extend(of); git(root, true, &a, None).ok().and_then(|o| say(&o).parse().ok()).unwrap_or(0) }
@@ -683,10 +687,12 @@ pub fn parse(s: &str) -> Diff {
         let at = if sign == '-' { a } else { b };
         if sign != '+' { a += 1; left = left.saturating_sub(1); }
         if sign != '-' { b += 1; right = right.saturating_sub(1); }
-        h.lines.push((sign, at, text.strip_suffix('\r').unwrap_or(text).chars().take(2000).collect::<String>().replace('\t', "    ").chars().filter(|c| !c.is_control()).collect()));
+        h.lines.push((sign, at, line(text)));
     }
     d
 }
+/// A line as it's shown.
+fn line(s: &str) -> String { s.strip_suffix('\r').unwrap_or(s).chars().take(2000).collect::<String>().replace('\t', "    ").chars().filter(|c| !c.is_control()).collect() }
 
 fn paths(v: &[File]) -> Vec<u8> { listing(v.iter().flat_map(|f| f.was.iter().chain([&f.path]))) }
 /// Names one after the other, as git reads them. Another repository in here ends with a line that isn't in its name.
@@ -786,6 +792,11 @@ fn toss(root: &Path, v: &[File]) -> Result<String, String> {
         // What's there now was written since, and git has it nowhere.
         return Err(if f.how == How::Gone && there(&f.at(root)) { if is(&f.at(root), true) { tr!("没有恢复：{} 现在是一个目录", shown(&f.path)) } else { tr!("没有恢复：{} 又有了，没有动它", shown(&f.path)) } } else { tr!("没有放弃：{} 刚刚有变化，请再看一次", shown(&f.path)) });
     }
+    // What was written into it since would be gone for good.
+    if v.iter().any(|f| f.how == How::Changed && f.lines.is_some()) {
+        let n = counts(root, &[]);
+        if let Some(f) = v.iter().find(|f| f.how == How::Changed && f.lines.is_some() && n.get(&f.path).copied().flatten() != f.lines) { return Err(tr!("没有放弃：{} 刚刚有变化，请再看一次", shown(&f.path))); }
+    }
     let new = || v.iter().filter(|f| matches!(f.how, How::New | How::Moved));
     let told: Vec<&str> = new().filter(|f| !f.fresh).map(|f| &*f.path).collect();
     let bins: Vec<PathBuf> = new().map(|f| f.at(root)).filter(|p| there(p)).collect();
@@ -814,7 +825,7 @@ fn toss(root: &Path, v: &[File]) -> Result<String, String> {
     if !back.is_empty() { git(root, false, &["restore", "--worktree", "--no-recurse-submodules", LIST[0], LIST[1]], Some(&listing(&back))).map_err(part)?; }
     Ok(if gone.is_empty() && back.is_empty() { tr("已移到回收站") } else if bins.is_empty() { tr("已放弃改动") } else { tr("已放弃改动，新文件移到了回收站") }.into())
 }
-fn commit(root: &Path, text: &str, all: Option<&[File]>, amend: Option<&str>, on: &str) -> Result<String, String> {
+fn commit(root: &Path, text: &str, all: Option<&[File]>, seen: &[File], amend: Option<&str>, on: &str) -> Result<String, String> {
     let r = &basis(root)?;
     if !r.torn.is_empty() { return Err(tr!("没有提交：先解决 {} 的冲突", some(&r.torn.iter().map(|f| &*f.path).collect::<Vec<_>>()))); }
     if text.is_empty() && amend.is_none() && r.midst.is_none() { return Err(tr("先写提交说明").into()); }
@@ -823,6 +834,8 @@ fn commit(root: &Path, text: &str, all: Option<&[File]>, amend: Option<&str>, on
     let since = |v: &[&str]| tr!("没有提交：{} 刚刚由别的程序暂存了，请再看一次要提交什么", some(v));
     // Whoever saw nothing prepared has said yes only to what they saw.
     if all.is_some() && !r.staged.is_empty() { return Err(since(&r.staged.iter().map(|f| &*f.path).collect::<Vec<_>>())); }
+    let these = |v: &[File]| v.iter().map(|f| (f.path.clone(), f.how)).collect::<HashSet<_>>();
+    if all.is_none() && these(&r.staged) != these(seen) { return Err(tr("没有提交：暂存的文件刚刚变了，请再看一次要提交什么").into()); }
     let all = all.unwrap_or_default();
     let was = kept(root, all)?;
     stage(root, all)?;
@@ -924,12 +937,16 @@ fn tell(root: &Path, r: &Repo, op: &Op, stop: &Stop) -> Result<Vec<Did>, String>
     match op {
         Op::Stage(v) => stage(root, v).map(|_| vec![]),
         Op::Unstage(v) => take_back(root, v).map(|_| vec![]),
-        Op::Commit { text, all, amend, on, then } => {
+        Op::Commit { text, all, seen, amend, on, then } => {
             // It's no use to commit first and find out then.
             if let Then::Push(g) | Then::Sync(g) = then { still_so(root, g, true).map_err(|e| tr!("没有提交：{}", e))?; }
             let text = text.trim();
-            let did = commit(root, text, all.as_deref(), amend.as_deref(), on)?;
+            // What it comes after, if nobody else commits something.
+            let base = |id: &str| git(root, true, &["rev-parse", "--verify", "--quiet", &format!("{id}^")], None).map(|o| say(&o)).unwrap_or_default();
+            let before = match (then, amend) { (Then::Nothing, _) => String::new(), (_, Some(id)) => base(id), _ => head(root) };
+            let did = commit(root, text, all.as_deref(), seen, amend.as_deref(), on)?;
             let done = Did::Committed(text.into());
+            if *then != Then::Nothing && base("HEAD") != before { return Ok(vec![done, Did::Bad(tr!("{}。没有推送：{}", did, tr("刚刚有了新的提交，请再看一次要推送什么")))]); }
             let after = match then {
                 Then::Nothing => Ok(did),
                 Then::Push(g) => push(root, g, false, stop).map(|t| t.map_or(did.clone(), |t| tr!("{}，推送到 {}", did, t))).map_err(|e| tr!("{}。{}", did, e)),
@@ -974,12 +991,16 @@ fn tell(root: &Path, r: &Repo, op: &Op, stop: &Stop) -> Result<Vec<Did>, String>
             let (staged, files) = if r.staged.is_empty() { (false, &r.files) } else { (true, &r.staged) };
             if files.is_empty() { return Err(tr("没有要写说明的改动").into()); }
             let mut d = String::new();
+            // One may have been given another name, or copied, without git telling so.
+            let shut = hidden(root, files, staged);
             let last: Vec<&str> = r.log.iter().take(8).map(|c| c.title.as_str()).collect();
             // What may be a secret isn't told to anybody.
             for f in files {
                 d += &format!("\n### {} {}\n", f.how.letter(), shown(&f.path));
                 if hushed(f) { continue; }
-                for h in diff(root, f, &Of { commit: None, staged, path: f.path.clone() }).hunks { d += &format!("@@ {} {}\n", h.at, h.about); for (c, _, l) in h.lines { d.push(c); d += &l; d.push('\n'); } if d.len() > ENOUGH { break; } }
+                let hunks = diff(root, f, &Of { commit: None, staged, path: f.path.clone() }).hunks;
+                if !shut.is_empty() && hunks.iter().flat_map(|h| &h.lines).any(|l| shut.contains(l.2.trim())) { continue; }
+                for h in hunks { d += &format!("@@ {} {}\n", h.at, h.about); for (c, _, l) in h.lines { d.push(c); d += &l; d.push('\n'); } if d.len() > ENOUGH { break; } }
                 if d.len() > ENOUGH { let mut n = ENOUGH; while !d.is_char_boundary(n) { n -= 1; } d.truncate(n); d += "\n（后面省略）\n"; break; }
             }
             let ask = format!("为下面的改动写一条 git 提交说明。只输出说明本身，不要引号、代码块和解释。第一行不超过 60 个字；改动多时空一行再列出要点。语言和格式照最近的提交。\n\n最近的提交：\n{}\n\n改动：\n{d}", if last.is_empty() { "（还没有，用中文）".into() } else { last.join("\n") });
@@ -992,6 +1013,17 @@ fn tell(root: &Path, r: &Repo, op: &Op, stop: &Stop) -> Result<Vec<Did>, String>
             if t.is_empty() { Err(tr("没有写出提交说明").into()) } else { Ok(vec![Did::Words(t.into())]) }
         }
     }
+}
+/// The lines in those of the files that nobody is told of, as they were and as they are. Short ones are in many files.
+fn hidden(root: &Path, files: &[File], staged: bool) -> HashSet<String> {
+    let mut out = HashSet::new();
+    for f in files.iter().filter(|f| hushed(f)) {
+        let kept = |side: &str, p: &str| git(root, true, &["cat-file", "blob", &format!("{side}{p}")], None).unwrap_or_default();
+        let was = if f.how == How::New { vec![] } else { kept(if staged { "HEAD:" } else { ":" }, f.was.as_ref().unwrap_or(&f.path)) };
+        let is = if f.how == How::Gone { vec![] } else if staged { kept(":", &f.path) } else { std::fs::symlink_metadata(f.at(root)).ok().filter(|m| m.is_file() && m.len() <= MOST as u64).and_then(|_| std::fs::read(f.at(root)).ok()).unwrap_or_default() };
+        for d in [was, is] { out.extend(String::from_utf8_lossy(&d).lines().map(|l| line(l).trim().to_owned()).filter(|l| l.len() >= 6)); }
+    }
+    out
 }
 /// All that a commit says.
 fn message(root: &Path, id: &str) -> Result<String, String> { Ok(clean(&say(&git(root, true, &["log", "-1", "--no-show-signature", "--encoding=UTF-8", "--format=%B", id], None)?)).trim().into()) }
@@ -1045,8 +1077,8 @@ mod tests {
     fn push(d: &Path) -> Op { Op::Push(at(d).goal.unwrap()) }
     fn sync(d: &Path) -> Op { Op::Sync(at(d).pushes().map(|p| p.1.clone())) }
     fn undo(d: &Path) -> Op { Op::Undo(at(d).head) }
-    fn commits(d: &Path, text: &str, all: Option<Vec<File>>) -> Op { Op::Commit { text: text.into(), all, amend: None, on: at(d).branch, then: Then::Nothing } }
-    fn amends(d: &Path, text: &str, all: Option<Vec<File>>) -> Op { Op::Commit { text: text.into(), all, amend: Some(at(d).head), on: at(d).branch, then: Then::Nothing } }
+    fn commits(d: &Path, text: &str, all: Option<Vec<File>>) -> Op { Op::Commit { text: text.into(), all, seen: at(d).staged, amend: None, on: at(d).branch, then: Then::Nothing } }
+    fn amends(d: &Path, text: &str, all: Option<Vec<File>>) -> Op { Op::Commit { text: text.into(), all, seen: at(d).staged, amend: Some(at(d).head), on: at(d).branch, then: Then::Nothing } }
     fn one(v: &[File], n: &str) -> File { v.iter().find(|f| f.path == n).unwrap_or_else(|| panic!("{n} in {v:?}")).clone() }
     fn names(v: &[File]) -> String { v.iter().map(|f| format!("{}{}", f.how.letter(), f.path)).collect::<Vec<_>>().join(" ") }
     fn short(d: &Path) -> String { sh(d, "git -c core.quotepath=off status --porcelain") }
@@ -1303,12 +1335,12 @@ mod tests {
         assert_eq!(bad(d, push(d)), "没有推送：远程仓库里有这里没有的提交，先拉取");
         // The commit is there even if it couldn't be pushed.
         sh(d, "echo l > l");
-        let v = go(d, Op::Commit { text: "l".into(), all: Some(at(d).files), amend: None, on: "main".into(), then: Then::Push(at(d).goal.unwrap()) }).unwrap();
+        let v = go(d, Op::Commit { text: "l".into(), all: Some(at(d).files), seen: vec![], amend: None, on: "main".into(), then: Then::Push(at(d).goal.unwrap()) }).unwrap();
         assert_eq!(v, [Did::Committed("l".into()), Did::Bad("已提交 1 个文件。没有推送：远程仓库里有这里没有的提交，先拉取".into())]);
         sh(d, "printf '#!/bin/sh\\necho 只许看 >&2; exit 1\\n' > far.git/hooks/pre-receive; chmod +x far.git/hooks/pre-receive; git switch -qc x; git config push.default nothing; git config remote.pushDefault nowhere");
         assert_eq!(bad(d, push(d)), "没有推送：远程仓库拒绝了：只许看");
         sh(d, "rm far.git/hooks/pre-receive; echo k > k; git add k");
-        assert_eq!(ok(d, Op::Commit { text: "k".into(), all: None, amend: None, on: "x".into(), then: Then::Push(at(d).goal.unwrap()) }), "已提交 1 个文件，推送到 origin/x");
+        assert_eq!(ok(d, Op::Commit { text: "k".into(), all: None, seen: at(d).staged, amend: None, on: "x".into(), then: Then::Push(at(d).goal.unwrap()) }), "已提交 1 个文件，推送到 origin/x");
         // It goes where the branch follows if the user has set it up like that, whatever else is set.
         sh(d, "git fetch -q; git branch -q -u origin/main; git reset -q --hard origin/main; echo 9 > nine; git add nine; git commit -qm nine; git config push.default upstream");
         assert_eq!((ok(d, push(d)), sh(d, "git log -1 --format=%s origin/main")), ("已推送到 origin/main".into(), "nine".into()));
@@ -1503,6 +1535,10 @@ mod tests {
             eprintln!("{name}: {:?}, {} commits, {} files, {} staged", v[2].0, r.log.len(), r.files.len(), r.staged.len());
             *r
         };
+        sh(d, "mkdir many; cd many; for i in $(seq 1 40000); do echo $i > f$i; done");
+        let known = Known::default();
+        for _ in 0..3 { let t = Instant::now(); let Found::Repo(r) = super::find(d, false, 200, &known) else { panic!() }; eprintln!("40000 new files: {:?}, {} of them", t.elapsed(), r.files.len()); }
+        sh(d, "rm -rf many");
         eprintln!("{} commits", sh(d, "git rev-list --all --count"));
         look("this branch", false, 200);
         let r = look("everything", true, 200);
@@ -1547,14 +1583,14 @@ mod tests {
         shared(d);
         sh(d, "cd other; echo o > o; git add o; git commit -qm '别人的'; git push -q");
         sh(d, "echo i > i; git add i");
-        let v = go(d, Op::Commit { text: "这里的".into(), all: None, amend: None, on: "main".into(), then: Then::Sync(at(d).goal.unwrap()) }).unwrap();
+        let v = go(d, Op::Commit { text: "这里的".into(), all: None, seen: at(d).staged, amend: None, on: "main".into(), then: Then::Sync(at(d).goal.unwrap()) }).unwrap();
         assert_eq!(v[0], Did::Committed("这里的".into()));
         assert!(matches!(v.last(), Some(Did::Said(s)) if s.starts_with("已提交 1 个文件。已拉取 1 个提交") && s.ends_with("推送到 origin/main")), "{v:?}");
         let r = at(d);
         assert_eq!((r.ahead, r.behind, r.log.len()), (0, 0, 4));
         // The commit stays, whatever becomes of the rest.
         sh(d, "rm -rf far.git; echo j > j; git add j");
-        let v = go(d, Op::Commit { text: "又一个".into(), all: None, amend: None, on: "main".into(), then: Then::Sync(at(d).goal.unwrap()) }).unwrap();
+        let v = go(d, Op::Commit { text: "又一个".into(), all: None, seen: at(d).staged, amend: None, on: "main".into(), then: Then::Sync(at(d).goal.unwrap()) }).unwrap();
         assert!(v[0] == Did::Committed("又一个".into()) && matches!(v.last(), Some(Did::Bad(s)) if s.starts_with("已提交 1 个文件。")), "{v:?}");
     }
     #[test]
@@ -1579,7 +1615,9 @@ mod tests {
         assert_eq!(sh(d, "git log --format=%s"), "two, by the AI\none\n开始");
         // A message is for the branch that it was written on.
         let op = commits(d, "x", None);
-        sh(d, "echo 3 > 3; git add 3; git switch -q -c other");
+        sh(d, "echo 3 > 3; git add 3");
+        assert_eq!(bad(d, op.clone()), "没有提交：暂存的文件刚刚变了，请再看一次要提交什么");
+        sh(d, "git switch -q -c other");
         assert_eq!(bad(d, op), "没有提交：现在在分支 other 上，不是 main");
         assert_eq!((sh(d, "git log -1 --format=%s"), short(d)), ("two, by the AI".into(), "A  3".into()));
         // It has a title in two lines, and is told as it is.
@@ -1609,11 +1647,22 @@ mod tests {
 
         // What was said yes to doesn't hold any more.
         sh(d, "git switch -q -c two; git push -q -u origin two; echo h > f; git commit -qam mine");
-        let (p1, s1, c1) = (push(d), sync(d), Op::Commit { text: "c".into(), all: None, amend: None, on: "two".into(), then: Then::Push(at(d).goal.unwrap()) });
+        let (p1, s1, c1) = (push(d), sync(d), Op::Commit { text: "c".into(), all: None, seen: at(d).staged, amend: None, on: "two".into(), then: Then::Push(at(d).goal.unwrap()) });
         sh(d, "echo i > f; git commit -qam 'by the AI'; echo j > f; git add f");
         let why = "刚刚有了新的提交，请再看一次要推送什么";
         assert_eq!((bad(d, p1), bad(d, s1), bad(d, c1)), (format!("没有推送：{why}"), format!("没有同步：{why}"), format!("没有提交：{why}")));
         assert_eq!((far("two"), short(d)), ("wip2".into(), "M  f".into()));
+        // The remote is somewhere else by now.
+        let p1 = push(d);
+        sh(d, "git init -q --bare ../$(basename $PWD)-x; git remote set-url --push origin \"$PWD-x\"");
+        assert_eq!(bad(d, p1), "没有推送：two 现在不推送到 origin/two，请再看一次");
+        sh(d, "rm -rf \"$PWD-x\"; git config --unset remote.origin.pushurl");
+        // Someone commits right after we have, and that isn't pushed along.
+        let c1 = Op::Commit { text: "c".into(), all: None, seen: at(d).staged, amend: None, on: "two".into(), then: Then::Push(at(d).goal.unwrap()) };
+        sh(d, "printf '#!/bin/sh\\n[ -e .git/once ] && exit; touch .git/once; git commit -q --allow-empty -m theirs\\n' > .git/hooks/post-commit; chmod +x .git/hooks/post-commit");
+        assert_eq!(bad(d, c1), "已提交 1 个文件。没有推送：刚刚有了新的提交，请再看一次要推送什么");
+        assert_eq!((far("two"), sh(d, "git log -2 --format=%s")), ("wip2".into(), "theirs\nc".into()));
+        sh(d, "rm .git/hooks/post-commit; echo j2 > f; git add f");
         let (p1, s1) = (push(d), sync(d));
         sh(d, "git branch -q -u origin/feature; git config push.default upstream");
         let why = "two 现在不推送到 origin/two，请再看一次";
@@ -1655,6 +1704,12 @@ mod tests {
         sh(d, "rm .git/info/exclude; mkdir -p keep/a/b");
         let r = at(d);
         assert_eq!((run(d, &r, &Op::Drop(r.files.clone())).unwrap().pop(), short(d), sh(d, "cat keep")), (Some(Did::Said("已放弃改动，新文件移到了回收站".into())), "".into(), "k".into()));
+        // More was written into it.
+        sh(d, "echo 9 >> a/x");
+        let r = at(d);
+        sh(d, "echo 10 >> a/x");
+        assert_eq!((run(d, &r, &Op::Drop(r.files.clone())), sh(d, "tail -n 1 a/x")), (Err("没有放弃：a/x 刚刚有变化，请再看一次".into()), "10".into()));
+        sh(d, "git restore a/x");
         // One that git has been told of since isn't what was seen.
         sh(d, "echo n > new; echo 9 >> a/x");
         let r = at(d);
@@ -1711,7 +1766,7 @@ mod tests {
         let stop = Stop::default();
         stop.ask();
         sh(d, "echo 2 > 2; git add 2");
-        let v = super::run(d, &at(d), &Op::Commit { text: "two".into(), all: None, amend: None, on: "main".into(), then: Then::Push(at(d).goal.unwrap()) }, &stop).unwrap();
+        let v = super::run(d, &at(d), &Op::Commit { text: "two".into(), all: None, seen: at(d).staged, amend: None, on: "main".into(), then: Then::Push(at(d).goal.unwrap()) }, &stop).unwrap();
         assert!(v[0] == Did::Committed("two".into()) && matches!(&v[1], Did::Bad(s) if s.starts_with("已提交 1 个文件。已取消推送")), "{v:?}");
     }
     #[test]
@@ -1731,6 +1786,14 @@ mod tests {
             assert_eq!(go(d, ask()).unwrap(), [Did::Words("msg".into())]);
             let s = sh(d, "cat .git/asked");
             assert!(!s.contains("KEY=") && s.contains("+seen") && s.contains("### M .env"), "{s}");
+        }
+        // With another name it's still the same.
+        sh(d, "git reset -q --hard; printf 'TOKEN=abcdef\nother words\n' > .env; git commit -qam t; cp .env copy.txt; mv .env conf.txt; echo seen >> keep");
+        for staged in [false, true] {
+            if staged { sh(d, "git add -A"); }
+            go(d, ask()).unwrap();
+            let s = sh(d, "cat .git/asked");
+            assert!(!s.contains("TOKEN") && s.contains("+seen") && s.contains("conf.txt") && s.contains("copy.txt"), "{s}");
         }
     }
     #[test]

@@ -1059,6 +1059,8 @@ english! {
     "没有全部恢复：{}" => "Not everything was restored: {}",
     "没有提交：刚刚离开了原来的分支，请再看一次" => "Not committed: the branch isn't checked out any more. Have another look",
     "没有提交：{}" => "Not committed: {}",
+    "没有提交：暂存的文件刚刚变了，请再看一次要提交什么" => "Not committed: what's staged has just changed. Check again what to commit",
+    "{}。没有推送：{}" => "{}. Not pushed: {}",
     "没有提交：{} 刚刚由别的程序暂存了，请再看一次要提交什么" => "Not committed: another program has just staged {}. Check again what to commit",
     "现在在分支 {} 上" => "{} is checked out now",
     "现在在分支 {} 上，不是 {}" => "{} is checked out now, not {}",

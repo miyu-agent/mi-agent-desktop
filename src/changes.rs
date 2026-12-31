@@ -647,7 +647,7 @@ impl App {
             Then::Sync(g) => about.push(tr!("提交以后先拉取远程的提交，再推送到 {}，其他人可以看到。", g.said())),
         }
         let (title, yes) = match &then { Then::Nothing if asks => (tr("暂存全部更改？"), tr("暂存并提交")), Then::Nothing => (tr("提交像密钥的文件？"), tr("提交")), Then::Push(_) => (tr("提交并推送？"), tr("提交并推送")), Then::Sync(_) => (tr("提交并同步？"), tr("提交并同步")) };
-        let op = Op::Commit { text, all, amend: id, on: r.branch.clone(), then };
+        let op = Op::Commit { text, all, seen: r.staged.clone(), amend: id, on: r.branch.clone(), then };
         if about.is_empty() { self.git_do(op); } else { self.ask(title, about.join("\n"), yes, false, asks, op); }
     }
     pub fn commit_now(&mut self) { self.commit_by(Way::Commit); }
