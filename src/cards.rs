@@ -44,6 +44,7 @@ struct Icon { at: Option<PathBuf>, tried: u8 }
 #[derive(Default)]
 struct All { off: bool, known: HashMap<String, Is>, queue: VecDeque<String>, busy: usize, /** Something was written since it was last looked how much there is. */ wrote: bool, icons: HashMap<String, Icon> }
 struct Inner { dir: PathBuf, way: Way, wake: Option<Waker>, epoch: AtomicU64, all: Mutex<All> }
+#[derive(Clone)]
 pub struct Cards(Arc<Inner>);
 
 impl Cards {

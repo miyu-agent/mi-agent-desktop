@@ -91,7 +91,7 @@ pub fn branches(g: &Git, find: &str) -> Vec<Row> {
     if !far.is_empty() { v.push(Row::Head(tr("只在远程仓库里").into())); v.extend(far); }
     if !f.is_empty() && !r.branches.iter().any(|b| b == f) { if !v.is_empty() { v.push(Row::Line); } v.push(entry(tr!("新建分支 {}", f), Sign::Plus, Cmd::NewBranch(f.into()))); }
     let n = r.staged.len() + r.torn.len() + r.files.len();
-    if f.is_empty() && n > 0 { if !v.is_empty() { v.push(Row::Line); } v.push(with(entry(tr("看没提交的改动"), Sign::Diff, Cmd::Changes), |e| e.key = tr!("{} 个文件", n))); }
+    if f.is_empty() && n > 0 { if !v.is_empty() { v.push(Row::Line); } v.push(with(entry(tr("没提交的改动"), Sign::Diff, Cmd::Changes), |e| e.key = tr!("{} 个文件", n))); }
     v
 }
 pub fn usage(s: &Session) -> Vec<Row> {
@@ -182,7 +182,8 @@ pub fn status(s: &Session) -> Vec<Row> {
 pub fn words(sel: bool, field: bool) -> Vec<Row> { let mut v = vec![with(entry(tr("复制"), Sign::Copy, Cmd::Copy), |e| { e.off = !sel; e.key = "Ctrl+C".into(); })]; if field { v.push(with(entry(tr("粘贴"), Sign::File, Cmd::Paste), |e| e.key = "Ctrl+V".into())); } v.push(with(entry(tr("全选"), Sign::All, Cmd::All(field)), |e| e.key = "Ctrl+A".into())); v }
 
 /// How much of something is left that's so near to an end.
-fn near(d: f32, k: f32) -> f32 { ((d / k - 5.0) / LONG).clamp(0.0, 1.0) }
+/// A row that's there as a whole is as clear as the others.
+fn near(d: f32, k: f32) -> f32 { ((d / k - 3.0) / 9.0).clamp(0.0, 1.0) }
 const LONG: f32 = 26.0;
 /// What's cut off at an end of the list fades away towards it. `r` is where the list is, in pixels, and `more` whether there's more above and below.
 pub fn fade(v: &mut [qingqi::paint::Quad], r: [f32; 4], more: (bool, bool), k: f32) {

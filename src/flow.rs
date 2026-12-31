@@ -18,7 +18,8 @@ use crate::page::{self, Act, Chunk, Fold, Put, Way};
 use crate::figs::Figs;
 use crate::paths::{self, Paths};
 use crate::pics::{Pics, Seen as Shows, Shot};
-use crate::rich::Rich;
+use crate::cards::Cards;
+use crate::rich::{Chip, Rich, What};
 use crate::signs::{Sign, Signs, TURN, TURNS};
 use crate::say;
 use crate::talk::{From, Part, Turn};
@@ -32,7 +33,7 @@ type Spot = (u32, u64, usize);
 /// A part that's in sight, where, and what's to be seen of it. In pixels.
 struct Seen { turn: u32, chunk: Rc<Chunk>, x: f32, y: f32, clip: [f32; 4], shown: f32, /** How much of what's behind it. */ back: f32 }
 /// What the pointer has hold of.
-enum Held { Bar(f32), Pane(u64, f32), /** Text, from here on, and what a press alone does. */ Text(Option<(u32, Act)>), Press(u32, Act) }
+enum Held { Bar(f32), Pane(u64, f32), /** Text, from here on, what a press alone does, and whether that waits for another press. */ Text(Option<(u32, Act)>, bool), Press(u32, Act) }
 
 /// Steps that open together, or one other thing: which ones, how high they are, how high as far as they're open, and how far that is.
 struct Run { from: usize, len: usize, all: f32, high: f32, open: f32 }
@@ -58,7 +59,17 @@ struct Of { w: f32, k: f32, look: Look, tone: Tone, set: Set }
 
 pub struct View<'a> { pub plain: bool, pub p: &'a mut Painter, pub k: f32, /** In points. */ pub rect: [f32; 4], pub look: &'a Look, pub tone: &'a Tone, pub set: &'a Set, pub signs: &'a Signs, pub pics: &'a Pics, pub figs: &'a Figs, /** Where the session is. */ pub dir: &'a std::path::Path, /** The last turn is still going on. */ pub busy: bool, /** It waits before it tries again. */ pub waits: bool, pub pointer: Option<(f32, f32)>, /** Something covers it from here on down, in points. */ pub floor: f32 }
 
+/// The message that what's read belongs to, named above it: whose turn, how far into that it is, what it says, and where it stands, in pixels.
+struct Pin { turn: u32, into: f32, said: String, at: [f32; 4] }
+/// How much room that takes, and how far below the top something is put that's gone to, in points.
+const PIN: f32 = 34.0;
+const ROOM: f32 = PIN + 10.0;
+/// So long after a press on text it isn't the first of two any more.
+const ONCE: Duration = Duration::from_millis(280);
+
 pub struct Flow {
+    pin: Option<Pin>, /** It's under the pointer. */ pin_lit: bool, /** Where the link under the pointer is. */ on_link: Option<[f32; 4]>, /** It stays where the answer begins. */ halts: bool, cards: Option<Cards>,
+    /** What was just opened, which is to be seen as far as there's room, and in how many frames it has to be laid out. */ shows: Option<(u32, Act, u32)>, /** What a press does unless another one follows. */ soon: Option<(Instant, u32, Act)>,
     /** Files that are named in what's seen, where they're looked for, and the one under the pointer. */ paths: Option<Rc<Paths>>, dir: PathBuf, named: Option<(u32, u64, usize)>,
     sheets: HashMap<u32, Sheet>, of: Option<Of>, epoch: u32, pub scroll: Scroll,
     /** It stays with the newest. */ stick: bool, /** It begins so far from its beginning, in points, and not with its end. */ first: Option<f32>, /** It's to go to this place once that's laid out, and there was no such one. */ aim: Option<paths::Spot>, pub lost: bool, /** But not past the beginning of the answer. */ hold: bool, /** There's something new below. */ pub fresh: bool,
@@ -66,7 +77,7 @@ pub struct Flow {
     /** What's open how far: the turn, the part of it, and which of that one's. Then whether its end stays where it is, and not its beginning. */ folds: HashMap<(u32, u32, u32), (Bend, bool)>, /** What has only just come, by turn, part and what of that. */ born: HashMap<(u32, u32, u32), Instant>, /** How long it takes to. */ comes: f32, rolls: HashMap<u64, Roll>, panes: HashMap<u64, Scroll>, seen: Vec<Seen>, rect: [f32; 4], k: f32,
     sel: Option<(Spot, Spot)>, held: Option<Held>, at: (f32, f32), since: Instant, moving: bool, /** What's lit: which part, and which of what can be pressed in it. */ lit: Option<(usize, Option<usize>)>,
 }
-impl Default for Flow { fn default() -> Self { Flow { paths: None, dir: PathBuf::new(), named: None, sheets: HashMap::new(), of: None, epoch: 0, scroll: Scroll::default(), stick: true, first: None, aim: None, lost: false, hold: false, fresh: false, anchor: None, goal: None, trip: None, flight: None, newest: None, found: None, most: f32::MAX, kept: vec![], up: false, last: None, speed: 0.0, folds: HashMap::new(), born: HashMap::new(), comes: COMES, rolls: HashMap::new(), panes: HashMap::new(), seen: vec![], rect: [0.0; 4], k: 1.0, sel: None, held: None, at: (0.0, 0.0), since: Instant::now(), moving: false, lit: None } } }
+impl Default for Flow { fn default() -> Self { Flow { pin: None, pin_lit: false, on_link: None, halts: false, cards: None, shows: None, soon: None, paths: None, dir: PathBuf::new(), named: None, sheets: HashMap::new(), of: None, epoch: 0, scroll: Scroll::default(), stick: true, first: None, aim: None, lost: false, hold: false, fresh: false, anchor: None, goal: None, trip: None, flight: None, newest: None, found: None, most: f32::MAX, kept: vec![], up: false, last: None, speed: 0.0, folds: HashMap::new(), born: HashMap::new(), comes: COMES, rolls: HashMap::new(), panes: HashMap::new(), seen: vec![], rect: [0.0; 4], k: 1.0, sel: None, held: None, at: (0.0, 0.0), since: Instant::now(), moving: false, lit: None } } }
 
 /// The newest lines of something: how many there were, how far they still have to move up, and how fast they do.
 struct Roll { rows: usize, off: f32, speed: f32, last: Instant }
@@ -162,6 +173,28 @@ impl Flow {
     }
     /// What was pressed stays where it is.
     pub fn stay(&mut self) { (self.stick, self.hold) = (false, false); }
+    /// Goes to the message that's named above the text.
+    pub fn to_asked(&mut self) { if let Some(p) = &self.pin { (self.goal, self.trip) = (Some((p.turn, p.into)), None); self.stay(); } }
+    /// How far into its turn something begins that a press does this to.
+    fn top_of(&self, turn: u32, act: &Act) -> Option<f32> {
+        let mut y = 0.0;
+        for r in self.sheets.contains_key(&turn).then(|| self.runs(turn))? {
+            let mut at = y;
+            for c in &self.sheets[&turn].chunks[r.from..r.from + r.len] { if let Some(h) = c.hits.iter().find(|h| h.act == *act) { return Some(at + h.at[1]); } at += self.own(turn, c); }
+            y += r.high;
+        }
+        None
+    }
+    /// Something was just opened or closed there. `on` says that it still goes on, and then the end stays in sight if it was.
+    pub fn opened(&mut self, turn: u32, act: Act, open: bool, on: bool) {
+        if on && self.stick && self.away() < 2.0 { return; }
+        self.stay();
+        self.shows = open.then_some((turn, act.clone(), 3));
+        // What it's called stays in sight when it's closed from further down.
+        if !open && let Some(a) = self.anchor.filter(|a| a.0 == turn) && let Some(y) = self.top_of(turn, &act) && y - a.1 < ROOM * self.k { (self.goal, self.trip) = (Some((turn, y + (TOP - ROOM) * self.k)), None); }
+    }
+    /// What a press does that no other one has followed.
+    pub fn late(&mut self) -> Option<(u32, Act)> { self.soon.take_if(|s| s.0 <= Instant::now()).map(|s| (s.1, s.2)) }
     /// A message comes from there, in points, where its text began.
     pub fn fly(&mut self, key: u32, from: [f32; 2]) { if qingqi::design::motion() { self.flight = Some(Flight { key, from, t: 0.0 }); } }
     /// How far that one has come.
@@ -228,7 +261,8 @@ impl Flow {
             let (new, old) = (want.iter().find(|w| w.0 == key).map(|w| w.1), folds.get(&key).map(|f| &f.0));
             new.or(old.map(|f| f.end())).is_some_and(|f| f > 0.0) || qingqi::design::motion() && old.is_some_and(|f| f.now() > 0.0)
         };
-        s.chunks = page::turn(&mut Way { plain: v.plain, p: v.p, k: v.k, w: self.of.as_ref().unwrap().w, look: v.look, tone: v.tone, set: v.set, pics: v.pics, figs: v.figs, dir: v.dir, temp: &temp }, t, last, live, v.waits && last, shown, &old);
+        let calm = page::calm(v.look, v.tone);
+        s.chunks = page::turn(&mut Way { plain: v.plain, p: v.p, k: v.k, w: self.of.as_ref().unwrap().w, look: v.look, tone: v.tone, set: v.set, pics: v.pics, figs: v.figs, dir: v.dir, temp: &temp, calm: &calm }, t, last, live, v.waits && last, shown, &old);
         s.of = of;
         for (key, to, long, new) in want { let f = self.folds.entry(key).or_insert_with(|| (Bend::new(if new { to } else { 0.0 }, long), false)); if f.0.end() != to { f.0.lasts(long); f.0.go(to); f.1 = self.stick; } }
         // What comes while someone looks on comes gently.
@@ -282,6 +316,8 @@ impl Flow {
         let w = self.of.as_ref().unwrap().w;
         (self.rect, self.k) = (r, k);
         self.paths = Some(v.pics.paths.clone());
+        self.cards.get_or_insert_with(|| v.pics.cards.clone());
+        if let Some(s) = &self.soon { sooner(&mut next, s.0.saturating_duration_since(now)); }
         if self.dir != v.dir { self.dir = v.dir.to_path_buf(); }
         let left = ((r[0] + (r[2] - w / k) / 2.0) * k).round();
         let n = turns.len();
@@ -348,12 +384,22 @@ impl Flow {
             if !self.stick && self.anchor.is_some_and(|a| turns.iter().position(|t| t.key == a.0).is_some_and(|j| i < j)) { at += h - hs[i]; }
             hs[i] = h;
         }
+        // What has been opened is to be seen to its end, or as far down as there's room below what it's called.
+        if let Some((t, a, left)) = self.shows.take() && let Some(i) = turns.iter().position(|q| q.key == t) && let Some(y) = self.top_of(t, &a) {
+            let (mut far, mut to) = (0.0, y);
+            for r in self.runs(t) { let mut q = far; for c in &self.sheets[&t].chunks[r.from..r.from + r.len] { if c.hits.iter().any(|h| h.act == a) { to = q + c.h; } q += self.own(t, c); } far += r.high; }
+            let from = place(&hs, i) - self.scroll.at * k;
+            let by = (from + to + 14.0 * k - view).min(from + y - ROOM * k);
+            if by <= 1.0 && left > 0 { self.shows = Some((t, a, left - 1)); sooner(&mut next, Duration::ZERO); }
+            if by > 1.0 { let into = self.scroll.at * k + by - (place(&hs, i) - top); if qingqi::design::motion() { self.trip = Some(Trip { key: t, into, off: -by / k, t: 0.0 }); } else { self.goal = Some((t, into)); } sooner(&mut next, Duration::ZERO); }
+        }
         let total = (place(&hs, n) + end) / k;
         let was = self.scroll.at;
         self.scroll.view = r[3];
         self.scroll.total = total;
         let most = self.scroll.most();
         if let Some(s) = self.aim.take() { match self.find(turns, &s) { Some(y) => at = y + top - 10.0 * k, None => self.lost = true } }
+        self.halts = false;
         if self.stick {
             let mut to = most;
             if self.hold && v.set.stops() && let Some(t) = turns.last() {
@@ -361,7 +407,7 @@ impl Flow {
                 let mut y = place(&hs, n - 1);
                 let mut start = None;
                 for q in self.runs(t.key) { if self.sheets[&t.key].chunks[q.from].answer { start = Some(y); } y += q.high; }
-                if let Some(s) = start { to = to.min((s / k - 36.0).max(0.0)); }
+                if let Some(s) = start { to = to.min((s / k - ROOM - 2.0).max(0.0)); self.halts = to < most - 1.0; }
             }
             // What it was past the end of isn't there any more, and only the last of a long way is gone through.
             let was = was.min(most).clamp(to - r[3] * FAR, to + r[3] * FAR);
@@ -384,6 +430,9 @@ impl Flow {
         let at = (self.scroll.at * k).round();
         let y0 = (r[1] * k).round();
         let clip = [(r[0] * k).round(), y0, ((r[0] + r[2]) * k).round(), ((r[1] + r[3]).min(v.floor) * k).round()];
+        // The message that it's about is named above it, once nothing of that is in sight.
+        self.pin = self.pinned(turns, &hs, y0 + top - at, y0, k).map(|(turn, into, said, shown)| Pin { turn, into, said, at: [left - 10.0 * k, y0 - (PIN - shown) * k, w + 20.0 * k, PIN * k] });
+        let clip = [clip[0], self.pin.as_ref().map_or(clip[1], |p| p.at[1] + p.at[3]), clip[2], clip[3]];
         self.seen.clear();
         self.anchor = None;
         let mut y = y0 + top - at;
@@ -422,6 +471,36 @@ impl Flow {
         next
     }
 
+    /// Which message that is, how far into its turn, what it says, and how many points of the place for it are in sight: the next one pushes it out. `y` is where the first turn is, and `y0` the top.
+    fn pinned(&self, turns: &[Turn], hs: &[f32], mut y: f32, y0: f32, k: f32) -> Option<(u32, f32, String, f32)> {
+        if self.rect[3] < 110.0 || self.stick && !self.halts || self.away() <= 1.0 { return None; }
+        let (mut last, mut next, mut above) = (None, None, 0);
+        'all: for (i, t) in turns.iter().enumerate() {
+            if y > y0 + (PIN + TOP) * k { break; }
+            above = i;
+            if y + hs[i] > y0 {
+                let mut at = y;
+                for r in self.runs(t.key) {
+                    let c = &self.sheets[&t.key].chunks[r.from];
+                    if let Some(q) = c.asks { if at + q[1] <= y0 { last = Some((i, c.part, at + q[0] - y)); } else { next = Some((at + q[0] - y0) / k); break 'all; } }
+                    at += r.high;
+                }
+            } else { last = None; }
+            y += hs[i];
+        }
+        // By the time it's where one goes to it, nothing is left of the one before.
+        let shown = next.map_or(PIN, |d| d - TOP).min(PIN);
+        if shown < 1.0 { return None; }
+        let (i, part, into) = last.or_else(|| turns[..=above].iter().enumerate().rev().filter(|(i, t)| *i < above || y0 >= y && !self.sheets.get(&t.key).is_some_and(|s| s.chunks.iter().any(|c| c.asks.is_some()))).find_map(|(i, t)| {
+            let part = t.parts.iter().rposition(|p| matches!(p, Part::User(..))).map(|i| i as u32 + 1).or(matches!(t.from, From::User { .. }).then_some(0))?;
+            Some((i, part, 0.0))
+        }))?;
+        let (text, files) = match (&turns[i].from, part) { (From::User { text, files }, 0) => (text, files), (_, n) => match turns[i].parts.get((n as usize).checked_sub(1)?)? { Part::User(s, f) => (s, f), _ => return None } };
+        let said = text.lines().map(str::trim).find(|l| !l.is_empty()).map(Into::into).or_else(|| files.first().map(|f| f.said().to_owned()))?;
+        Some((turns[i].key, into, said, shown))
+    }
+    fn on_pin(&self, x: f32, y: f32) -> bool { let (x, y, r) = (x * self.k, y * self.k, self.rect); self.pin.as_ref().is_some_and(|p| y >= r[1] * self.k && x >= p.at[0] && x < p.at[0] + p.at[2] && y >= p.at[1] && y < p.at[1] + p.at[3]) }
+
     fn paint(&mut self, v: &mut View, turns: &[Turn], w: f32, next: &mut Option<Duration>) {
         let (k, r) = (v.k, v.rect);
         let old = v.p.clip;
@@ -429,6 +508,15 @@ impl Flow {
         // Which of what's selected is where: by the order of the turns.
         let order = |s: Spot| turns.iter().position(|t| t.key == s.0).map(|i| (i, s.1, s.2));
         let sel = self.sel.and_then(|(a, b)| Some((order(a)?, order(b)?))).map(|(a, b)| (a.min(b), a.max(b))).filter(|(a, b)| a != b);
+        // What's open is on one ground, from what it's called to its end.
+        for s in &self.seen {
+            let Fold::Body(j) = s.chunk.fold else { continue };
+            let title = self.seen.iter().find(|o| o.turn == s.turn && o.chunk.part == s.chunk.part && o.chunk.sub == j * 3 + 1);
+            let (y0, y1) = (title.map_or(s.y - 20.0 * k, |o| o.y), if s.shown < 0.999 { (s.y + s.chunk.h).min(s.clip[3]) } else { s.y + s.chunk.h });
+            v.p.clip = [old[0].max(s.clip[0]), old[1].max(title.map_or(s.clip[1], |o| o.clip[1].min(s.clip[1]))), old[2].min(s.clip[2]), old[3].min(s.clip[3])];
+            let q = [(s.x - 7.0 * k).round(), y0.round(), (w + 14.0 * k).round(), (y1 - y0 - 2.0 * k).round()];
+            if q[3] > 0.0 { v.p.rect(q, v.look.r10 * k, a(v.tone.ink, 0.045 * s.shown)); }
+        }
         for s in &self.seen {
             v.p.clip = [old[0].max(s.clip[0]), old[1].max(s.clip[1]), old[2].min(s.clip[2]), old[3].min(s.clip[3])];
             let quads = v.p.quads.len();
@@ -443,15 +531,17 @@ impl Flow {
             // The pointer has to be on it, down to what's below it by itself.
             let over = hot.filter(|(x, y)| *y >= s.clip[1] && *y < s.clip[3] && *x >= s.x - 4.0 * k && *x < s.x + w + 4.0 * k && *y >= s.y && *y < s.y + s.chunk.h);
             let lit = over.and_then(|(x, y)| s.chunk.hits.iter().rposition(|h| inside(s.on(h.at), s.clip, x, y)));
-            let up = lit.is_some_and(|i| matches!(s.chunk.hits[i].act, Act::Step(..) | Act::Group(_)));
+            let up = lit.is_some_and(|i| { let h = &s.chunk.hits[i]; match h.act { Act::Step(..) => true, Act::Group(_) => h.sign.is_some(), Act::Turn(_) => h.body, _ => false } });
             let bright = |c: crate::look::Tone, soft: bool, own: qingqi::el::Color| if soft && up { a(c.ink, 0.9) } else { own };
             for (j, h) in s.chunk.hits.iter().enumerate() { if lit == Some(j) && h.over[3] > 0 && h.sign.is_some() { v.p.rect(on(h.at), h.round, h.over); } }
+            // The line beside it says that all of it can be pressed.
+            let wake = lit.is_some_and(|i| s.chunk.hits[i].body && matches!(s.chunk.hits[i].act, Act::Step(..)));
             for q in &s.chunk.puts { match q {
                 Put::Text { at, ord, rich, soft, .. } => {
                     let from = v.p.quads.len();
                     rich.paint(v.p, s.x + at[0], s.y + at[1], of(*ord, rich.text.len()), v.tone.select);
                     names(v, &self.named, s.turn, *ord, rich, [s.x + at[0], s.y + at[1]]);
-                    for (i, q) in rich.put.borrow().iter() { figure(v, &rich.things()[*i].fig.shot, *q, next); }
+                    for (i, q) in rich.put.borrow().iter() { match &rich.things()[*i].what { What::Fig(f) => figure(v, &f.shot, *q, next), What::Chip(c) => chip(v, c, *q, over.is_some_and(|(x, y)| inside(*q, s.clip, x, y)), next) } }
                     if *soft && up { let c = a(v.tone.ink, 0.9); for g in v.p.quads[from..].iter_mut().filter(|g| g.color[..3] == c[..3]) { g.color[3] = g.color[3].max(c[3]); } }
                 }
                 Put::Label { at, line, style, color, soft } => v.p.text(line, *style, s.x + at[0], s.y + at[1], bright(*v.tone, *soft, *color)),
@@ -473,11 +563,12 @@ impl Flow {
                     o.rows = rows;
                     let dt = now.duration_since(std::mem::replace(&mut o.last, now)).as_secs_f32().clamp(0.003, 0.04);
                     if qingqi::design::motion() && (o.off > 0.3 || o.speed.abs() > 8.0) && o.off < q[3] * 2.0 { spring(&mut o.off, &mut o.speed, dt); sooner(next, Duration::ZERO); } else { (o.off, o.speed) = (0.0, 0.0); }
-                    let (from, c) = (v.p.quads.len(), v.p.clip);
+                    let c = v.p.clip;
                     v.p.clip = [c[0].max(q[0]), c[1].max(q[1]), c[2], c[3].min(q[1] + q[3])];
                     rich.paint(v.p, q[0], q[1] + q[3] - rich.high() + o.off, 0..0, v.tone.select);
                     v.p.clip = c;
-                    if rich.high() > q[3] + 0.5 { for g in &mut v.p.quads[from..] { let t = ((g.rect[1] + g.rect[3] - q[1]) / (line * 1.6)).clamp(0.0, 1.0); g.color[3] = (g.color[3] as f32 * t) as u8; } }
+                    // While they move, what goes out at the top is only softened there: no line is darker than the others.
+                    if o.off > 0.3 { let n = (6.0 * k).round() as usize; for i in 0..n { v.p.rect([q[0], q[1].round() + i as f32, q[2], 1.0], 0.0, a(v.tone.view, (1.0 - (i as f32 + 0.5) / n as f32) * (o.off / line * 3.0).min(1.0))); } }
                 }
                 Put::Fill { at, round, color } => { let q = on(*at); v.p.rect([q[0].round(), q[1].round(), q[2].round().max(1.0), q[3].round().max(1.0)], *round, a(*color, color[3] as f32 / 255.0 * s.back)); }
                 Put::Sign { at, sign, color } => { let i = v.signs.get(*sign, at[2].round() as u32); v.p.picture(&i, on(*at), *color); }
@@ -529,6 +620,7 @@ impl Flow {
                     v.p.clip = c;
                 }
             } }
+            if wake { v.p.rect([s.x + (7.5 * k).floor(), s.y.round(), k.round().max(1.0), s.chunk.h.round()], 0.0, a(v.tone.ink, 0.4)); }
             for (j, h) in s.chunk.hits.iter().enumerate() {
                 let lit = lit == Some(j);
                 if lit && h.over[3] > 0 && h.sign.is_none() { v.p.rect(on(h.at), h.round, h.over); }
@@ -547,6 +639,21 @@ impl Flow {
             let n = h as usize;
             let y = (r[1] + r[3]) * k - h;
             for i in 0..n { let (a0, a1) = ((y + h * i as f32 / n as f32).round(), (y + h * (i + 1) as f32 / n as f32).round()); v.p.rect([r[0] * k, a0, r[2] * k, a1 - a0], 0.0, a(v.tone.view, (i as f32 + 0.5) / n as f32)); }
+        }
+        if let Some(p) = &self.pin {
+            let y = (r[1] * k).round();
+            v.p.clip = [old[0].max(r[0] * k), old[1].max(y), old[2].min((r[0] + r[2]) * k), old[3]];
+            let n = (12.0 * k).round() as usize;
+            for i in 0..n { v.p.rect([r[0] * k, (p.at[1] + p.at[3]).round() + i as f32, r[2] * k, 1.0], 0.0, a(v.tone.view, 1.0 - (i as f32 + 0.5) / n as f32)); }
+            let q = [p.at[0].round(), (p.at[1] + 4.0 * k).round(), p.at[2].round(), (PIN - 8.0) * k];
+            v.p.rect(q, v.look.r6 * k, if self.pin_lit { v.tone.used } else { v.tone.soft });
+            v.p.rect([q[0] + (8.0 * k).round(), (q[1] + 6.0 * k).round(), (2.0 * k).round(), (q[3] - 12.0 * k).round()], k, v.tone.faint);
+            let st = qingqi::font::Style { size: (crate::look::whole(v.look.t4, k) * k * 64.0) as i32, bold: false, mono: false };
+            let said = qingqi::el::fit(v.p, &crate::rich::plain(&p.said), st, q[2] - 30.0 * k, qingqi::el::Cut::End).pop().unwrap_or_default();
+            let line = v.p.line(&said, st);
+            let (up, tall) = v.p.fonts.line(st);
+            v.p.text(&line, st, q[0] + 18.0 * k, q[1] + (q[3] - tall) / 2.0 + up, if self.pin_lit { v.tone.ink } else { v.tone.dim });
+            v.p.clip = old;
         }
         let held = matches!(self.held, Some(Held::Bar(_))) || v.pointer.is_some_and(|(x, y)| self.on_bar(x, y));
         self.scroll.bar.update(self.scroll.at, held);
@@ -613,7 +720,8 @@ impl Flow {
     }
     /// What there is to say about what's there: a name for it, the words, and where it is in points.
     pub fn hint(&self, x: f32, y: f32) -> Option<(String, String, [f32; 4])> {
-        if let Some((u, q)) = self.link(x, y) { return Some((format!("flow-link-{u}"), if is_net(u) { shown(u) } else { near(u, &self.dir) }, q.map(|v| v / self.k))); }
+        if let Some(p) = self.pin.as_ref().filter(|_| self.on_pin(x, y)) { return Some((format!("flow-pin-{}", p.turn), brief(&p.said, 300), p.at.map(|v| v / self.k))); }
+        if let Some((u, q)) = self.link(x, y) { return Some((format!("flow-link-{u}"), if is_net(u) { self.cards.as_ref().and_then(|c| c.get(u)).map_or_else(|| shown(u), |c| about(&c, u)) } else { near(u, &self.dir) }, q.map(|v| v / self.k))); }
         if let Some((p, id, q)) = self.file(x, y) { return Some((format!("flow-file-{id:?}"), crate::keep::short(&p.to_string_lossy()), q.map(|v| v / self.k))); }
         if let Some((s, h)) = self.hit(x * self.k, y * self.k).filter(|h| !h.1.hint.is_empty()) { let r = s.on(h.at); return Some((format!("flow-{}-{}-{:?}", s.turn, s.chunk.part, h.act), h.hint.into(), r.map(|v| v / self.k))); }
         None
@@ -636,14 +744,17 @@ impl Flow {
         let named = self.file(x, y).map(|f| f.1);
         let other = named != self.named;
         self.named = named;
+        let (pin, link) = (self.on_pin(x, y), self.link(x, y).map(|l| l.1));
+        let other = other | (pin != std::mem::replace(&mut self.pin_lit, pin)) | (link != std::mem::replace(&mut self.on_link, link));
         changed || other
     }
     pub fn cursor(&self, x: f32, y: f32) -> Cursor {
         if self.on_bar(x, y) || matches!(self.held, Some(Held::Bar(_) | Held::Pane(..))) { return Cursor::Default; }
         let (px, py) = (x * self.k, y * self.k);
+        if self.on_pin(x, y) { return Cursor::Pointer; }
         // Right on what can be pressed, and not only on a step or its text.
         let Some((s, h)) = self.over(x, y).map(|(i, h)| (&self.seen[i], h)) else { return Cursor::Default };
-        if h.is_some_and(|h| !matches!(s.chunk.hits[h].act, Act::Step(..))) || self.file(x, y).is_some() { return Cursor::Pointer; }
+        if h.is_some_and(|h| !s.chunk.hits[h].body && !matches!(s.chunk.hits[h].act, Act::Step(..))) || self.file(x, y).is_some() { return Cursor::Pointer; }
         for q in &s.chunk.puts {
             if let Put::Text { soft: true, .. } = q { continue; }
             let (rich, at) = match q { Put::Text { rich, at, .. } => (rich, [s.x + at[0], s.y + at[1]]), Put::Pane { rich, at, id, .. } if inside(s.on(*at), s.clip, px, py) => (rich, [s.x + at[0], s.y + at[1] - self.panes.get(id).map_or(0.0, |o| o.at * self.k)]), _ => continue };
@@ -657,17 +768,24 @@ impl Flow {
         if self.on_bar(x, y) { let g = self.scroll.grab(y - self.rect[1]); self.held = Some(Held::Bar(g)); self.drag_bar(y, g); return; }
         let pane = self.seen.iter().find_map(|s| s.chunk.puts.iter().find_map(|q| if let Put::Pane { at, id, .. } = q { let q = s.on(*at); (px >= q[0] + q[2] && px < q[0] + q[2] + 11.0 * self.k && py >= q[1] && py < q[1] + q[3]).then_some((*id, q)) } else { None }));
         if let Some((id, q)) = pane && let Some(o) = self.panes.get_mut(&id) && o.handle().is_some() { let y = (py - q[1]) / self.k; let g = o.grab(y); o.drag(y, g); self.held = Some(Held::Pane(id, g + q[1] / self.k)); return; }
-        let act = self.hit(px, py).map(|(s, h)| (s.turn, h.act.clone()));
+        self.soon = None;
+        if let Some(p) = self.pin.as_ref().filter(|_| self.on_pin(x, y)) { self.held = Some(Held::Press(p.turn, Act::Asked)); return; }
+        let (act, body) = self.hit(px, py).map(|(s, h)| ((s.turn, h.act.clone()), h.body)).unzip();
+        let mut body = body == Some(true);
         let Some((spot, on, link)) = self.text_at(p, px, py) else { self.held = act.map(|a| Held::Press(a.0, a.1)); return };
-        let act = link.map(|l| (spot.0, if l.starts_with(NOTE) || l.starts_with(BACK) { Act::Jump((spot.1 >> 40) as u32, l) } else { Act::Link(l) })).or_else(|| self.file(x, y).map(|f| (spot.0, Act::File(f.0)))).or(act);
-        if !on && let Some(a) = act { self.held = Some(Held::Press(a.0, a.1)); return; }
-        let old = self.sel;
+        let named = link.map(|l| (spot.0, if l.starts_with(NOTE) || l.starts_with(BACK) { Act::Jump((spot.1 >> 40) as u32, l) } else { Act::Link(l) })).or_else(|| self.file(x, y).map(|f| (spot.0, Act::File(f.0))));
+        body &= named.is_none();
+        let act = named.or(act);
+        // Text can be selected from beside it as well, where a press does the same everywhere.
+        if !on && !body && let Some(a) = act { self.held = Some(Held::Press(a.0, a.1)); return; }
+        let (old, had) = (self.sel, self.has_selection());
         self.sel = Some(match (clicks, extend, old) {
             (1, true, Some((a, _))) => (a, spot),
             (1, ..) => (spot, spot),
             (n, ..) => { let r = self.whole(spot, n > 2); ((spot.0, spot.1, r.start), (spot.0, spot.1, r.end)) }
         });
-        self.held = Some(Held::Text(act.filter(|_| clicks == 1 && !extend)));
+        // The first press only lets go of what was selected.
+        self.held = Some(Held::Text(act.filter(|_| clicks == 1 && !extend && !(had && body)), body && on));
     }
     /// The word there, or all of it.
     fn whole(&self, s: Spot, all: bool) -> Range<usize> {
@@ -680,7 +798,7 @@ impl Flow {
         match self.held {
             Some(Held::Bar(g)) => { self.drag_bar(y, g); true }
             Some(Held::Pane(id, g)) => { if let Some(o) = self.panes.get_mut(&id) { o.drag(y, g); } true }
-            Some(Held::Text(_)) => {
+            Some(Held::Text(..)) => {
                 // Past the edges it goes on.
                 let r = self.rect;
                 let over = (y - r[1] - r[3] + 8.0).max(0.0) + (y - r[1] - 8.0).min(0.0);
@@ -692,11 +810,12 @@ impl Flow {
         }
     }
     /// It keeps going while text is held past the edges.
-    pub fn is_pulling(&self) -> bool { matches!(self.held, Some(Held::Text(_))) && (self.at.1 < self.rect[1] + 8.0 || self.at.1 > self.rect[1] + self.rect[3] - 8.0) && self.sel.is_some_and(|s| s.0 != s.1) }
+    pub fn is_pulling(&self) -> bool { matches!(self.held, Some(Held::Text(..))) && (self.at.1 < self.rect[1] + 8.0 || self.at.1 > self.rect[1] + self.rect[3] - 8.0) && self.sel.is_some_and(|s| s.0 != s.1) }
     /// The button is up again. What that does, and in which turn.
     pub fn up(&mut self, x: f32, y: f32) -> Option<(u32, Act)> {
         match self.held.take()? {
-            Held::Text(act) => if self.sel.is_some_and(|s| s.0 == s.1) { self.sel = None; act } else { None },
+            Held::Text(act, waits) => if self.sel.is_some_and(|s| s.0 == s.1) { self.sel = None; if waits { self.soon = act.map(|a| (Instant::now() + ONCE, a.0, a.1)); None } else { act } } else { None },
+            Held::Press(t, Act::Asked) => self.on_pin(x, y).then_some((t, Act::Asked)),
             Held::Press(t, a) => self.hit(x * self.k, y * self.k).is_some_and(|(s, h)| s.turn == t && h.act == a).then_some((t, a)),
             _ => None,
         }
@@ -766,6 +885,25 @@ fn names(v: &mut View, on: &Option<(u32, u64, usize)>, turn: u32, ord: u64, rich
         if *on == Some((turn, ord, i)) { for q in rich.below(i) { v.p.rect([(at[0] + q[0]).round(), (at[1] + q[1]).round(), q[2].round(), q[3]], 0.0, v.tone.link); } }
     }
 }
+/// The sign for a link: the icon of its site on something light, as many are dark, and its name.
+fn chip(v: &mut View, c: &Chip, q: [f32; 4], lit: bool, next: &mut Option<Duration>) {
+    if q[1] >= v.p.clip[3] || q[1] + q[3] <= v.p.clip[1] { return; }
+    v.p.rect(q, c.round, if lit { c.over } else { c.back });
+    let at = [(q[0] + 7.0 * v.k).round(), (q[1] + (q[3] - c.side) / 2.0).round(), c.side, c.side];
+    let n = (c.side * 0.8).round();
+    let i = c.icon.as_ref().and_then(|s| match v.pics.see(s, n, n, 0.0) { Shows::Here(i, f, _) => { if f < 1.0 { sooner(next, Duration::ZERO); } Some((i, f)) } Shows::Waits(Some(i)) => Some((i, 1.0)), _ => None });
+    if let Some((i, f)) = i {
+        v.p.rect([at[0] - v.k, at[1] - v.k, at[2] + 2.0 * v.k, at[3] + 2.0 * v.k], c.side, [255, 255, 255, (f * 235.0) as u8]);
+        v.p.picture(&i, [(at[0] + (c.side - n) / 2.0).round(), (at[1] + (c.side - n) / 2.0).round(), n, n], [255, 255, 255, (f * 255.0) as u8]);
+    } else { let i = v.signs.get(Sign::Web, c.side as u32); v.p.picture(&i, at, c.sign); }
+    v.p.text(&c.name, c.style, q[0] + c.at[0], q[1] + c.at[1], c.color);
+}
+fn brief(s: &str, n: usize) -> String { match s.char_indices().nth(n) { Some((i, _)) => format!("{}…", s[..i].trim_end()), None => s.into() } }
+/// What's known of a page, and where it is.
+fn about(c: &crate::cards::Card, u: &str) -> String {
+    let place = if c.site == c.host || c.site.is_empty() { shown(u) } else { format!("{} · {}", c.site, c.host) };
+    [brief(&c.title, 120), brief(&c.about, 160), place].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n")
+}
 /// Only a browser or a mail program is for that.
 pub fn is_net(u: &str) -> bool { ["https://", "http://", "mailto:"].iter().any(|p| u.starts_with(p)) }
 /// Which file a link opens, seen from a folder, and where in it.
@@ -834,6 +972,70 @@ mod tests {
         assert!(p.flow.stick);
     }
     #[test]
+    fn names_the_message_above() {
+        let mut p = Place::new();
+        let long = |n: usize| "很长\n\n".repeat(n);
+        let mut t = vec![turn(0, &long(30)), turn(1, &long(30)), turn(2, &long(30))];
+        t[1].from = From::Woke(vec!["回报".into()]);
+        t[1].parts.push(Part::User("中间说的\n第二行".into(), vec![]));
+        t[1].parts.push(Part::Say(long(30)));
+        p.calm(&t);
+        let said = |p: &Place| p.flow.pin.as_ref().map(|q| (q.said.clone(), (q.at[1] + PIN - p.flow.rect[1]).round() as i32));
+        // Not while it's at the end.
+        assert_eq!(said(&p), None);
+        let own = |t: &Turn| if let From::User { text, .. } = &t.from { text.clone() } else { String::new() };
+        p.flow.go(t[0].key);
+        p.calm(&t);
+        assert_eq!(said(&p), None);
+        // Through all of it: each is named from when it's gone, and pushed out by the next.
+        let (mut seen, most) = (vec![], p.flow.scroll.most() as i32);
+        for y in (0..most).step_by(3) { p.flow.stay(); p.flow.scroll.to(y as f32); p.draw(&t); let s = said(&p); if let Some((_, h)) = &s { assert!(*h > 0 && *h <= PIN as i32); } if seen.last() != Some(&s) { seen.push(s); } }
+        let names: Vec<String> = seen.iter().flatten().map(|s| s.0.clone()).fold(vec![], |mut v, s| { if v.last() != Some(&s) { v.push(s); } v });
+        assert_eq!(names, [own(&t[0]), "中间说的".into(), own(&t[2])]);
+        assert!(seen.iter().flatten().any(|s| s.1 < PIN as i32 / 2));
+        // A press on it goes there.
+        p.flow.scroll.to(most as f32 - 200.0);
+        p.draw(&t);
+        let mut q = Painter::new("sans-serif");
+        let at = p.flow.pin.as_ref().unwrap().at;
+        let (x, y) = (at[0] + 40.0, at[1] + PIN / 2.0);
+        p.flow.down(&mut q, (x, y), 1, false);
+        assert_eq!(p.flow.up(x, y), Some((t[2].key, Act::Asked)));
+        p.flow.to_asked();
+        p.calm(&t);
+        let y = p.flow.seen.iter().find(|s| s.turn == t[2].key && s.chunk.part == 0).unwrap().y;
+        assert!((y - TOP).abs() < 1.5 && said(&p).is_none(), "{y}");
+    }
+    #[test]
+    fn what_is_closed_stays_in_sight() {
+        let mut p = Place::new();
+        let mut t = vec![turn(0, "说"), turn(1, "说")];
+        if let Part::Steps { v, open, .. } = &mut t[0].parts[0] { *open = Some(true); v[0].open = true; v[0].text = "一行\n\n".repeat(200); }
+        p.calm(&t);
+        let key = t[0].key;
+        let step = |p: &Place, n: u32| p.flow.seen.iter().find(|s| s.turn == key && s.chunk.part == 1 && s.chunk.sub == n * 3 + 1).map(|s| s.y);
+        p.flow.stay();
+        p.flow.scroll.to(1500.0);
+        p.draw(&t);
+        assert_eq!(step(&p, 0), None);
+        let mut o = t.clone();
+        if let Part::Steps { v, .. } = &mut o[0].parts[0] { v[0].open = false; }
+        o[0].touch();
+        p.flow.opened(t[0].key, Act::Step(0, 0), false, false);
+        p.calm(&o);
+        let y = step(&p, 0).unwrap();
+        assert!((y - ROOM).abs() < 2.0 || p.flow.away() < 1.0 || p.flow.scroll.at < 1.0, "{y}");
+        // Opened near the lower edge, it moves up as far as there's something below.
+        p.flow.scroll.to((p.flow.scroll.at + y - 250.0).max(0.0));
+        p.draw(&o);
+        t[0].touch();
+        t[0].touch();
+        p.flow.opened(t[0].key, Act::Step(0, 0), true, false);
+        p.calm(&t);
+        let y = step(&p, 0).unwrap();
+        assert!((y - ROOM).abs() < 2.0, "{y}");
+    }
+    #[test]
     fn stops_where_the_answer_begins() {
         let mut p = Place::new();
         let mut t = vec![turn(0, SAID), turn(1, "短")];
@@ -845,7 +1047,7 @@ mod tests {
         t[1].touch();
         p.calm(&t);
         let first = p.flow.seen.iter().find(|s| s.chunk.answer).unwrap().y;
-        assert!(p.flow.away() > 500.0 && (first - 36.0).abs() < 1.5, "{first}");
+        assert!(p.flow.away() > 500.0 && (first - ROOM - 2.0).abs() < 1.5, "{first}");
         // It stays when it's over, and goes on when that's wanted: as far as it's scrolled, or to the end.
         p.busy = false;
         t[1].touch();
@@ -885,9 +1087,31 @@ mod tests {
         assert!(p.flow.scroll.total > before + 80.0);
         // What there is to it is only text. The command is text too, but a press on it alone is one on its step.
         let y = p.flow.seen.iter().find(|s| s.chunk.fold == Fold::Body(0)).unwrap().y + 16.0;
-        assert_eq!(click(&mut p, 80.0, y), None);
+        let wait = || std::thread::sleep(ONCE + Duration::from_millis(5));
+        let step = |n| Some((t[0].key, Act::Step(0, n)));
+        assert_eq!((click(&mut p, 80.0, y), p.flow.late()), (None, None));
+        wait();
+        assert_eq!((p.flow.late(), p.flow.late()), (step(0), None));
+        // A second press takes a word, and then the next one only lets go of it.
+        click(&mut p, 80.0, y);
+        let mut q = Painter::new("sans-serif");
+        p.flow.down(&mut q, (80.0, y), 2, false);
+        p.flow.up(80.0, y);
+        wait();
+        assert!(p.flow.late().is_none() && p.flow.has_selection());
+        click(&mut p, 80.0, y);
+        wait();
+        assert!(p.flow.late().is_none() && !p.flow.has_selection());
+        // Text that's pulled over is only taken.
+        p.flow.down(&mut q, (80.0, y), 1, false);
+        p.flow.motion(&mut q, 200.0, y);
+        assert_eq!(p.flow.up(200.0, y), None);
+        wait();
+        assert!(p.flow.late().is_none() && p.flow.clear());
         let y = s_y(&p, 1) + 40.0;
-        assert_eq!(click(&mut p, 62.0, y), Some((t[0].key, Act::Step(0, 1))));
+        click(&mut p, 62.0, y);
+        wait();
+        assert_eq!(p.flow.late(), step(1));
         let (x, y) = { let s = p.flow.seen.iter().find(|s| s.chunk.answer).unwrap(); (s.x + 2.0, s.y + 8.0) };
         let mut q = Painter::new("sans-serif");
         p.flow.down(&mut q, (x, y), 3, false);

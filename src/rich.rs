@@ -6,9 +6,10 @@ use std::rc::Rc;
 use qingqi::area::{across, lines};
 use qingqi::el::Color;
 use qingqi::font::Style;
-use qingqi::paint::Painter;
+use qingqi::paint::{Line, Painter};
 
 use crate::figs::Fig;
+use crate::pics::Shot;
 
 /// How a part of it looks. It goes on up to a byte of the text, from where the one before it ended.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -19,8 +20,12 @@ impl Span { pub fn new(to: usize, style: Style, color: Color) -> Self { Span { t
 pub struct Set { pub high: f32, pub pad: f32, pub round: f32 }
 
 /// Something in a line that isn't text, as a formula: how wide it is, and how far it reaches above and below what letters stand on. The text has `THING` in its place, and `said` is what's copied.
-#[derive(Clone, Debug)]
-pub struct Thing { pub fig: Rc<Fig>, pub w: f32, pub up: f32, pub down: f32, pub said: Box<str> }
+#[derive(Clone)]
+pub enum What { Fig(Rc<Fig>), /** A link, as a sign with the name of its page. */ Chip(Rc<Chip>) }
+/// Its name, and where that begins and stands, from the corner of it. The icon is in the middle of a place that's `side` wide.
+pub struct Chip { pub name: Rc<Line>, pub style: Style, pub color: Color, pub back: Color, pub over: Color, pub round: f32, pub at: [f32; 2], pub side: f32, pub icon: Option<Rc<Shot>>, pub sign: Color }
+#[derive(Clone)]
+pub struct Thing { pub what: What, pub w: f32, pub up: f32, pub down: f32, pub said: Box<str> }
 pub const THING: char = '\u{fffc}';
 
 pub struct Rich { /** Where files are named in it, and where on a line one of them was painted. */ files: Vec<Range<usize>>, spots: std::cell::RefCell<Vec<(usize, f32, f32, usize)>>, pub text: Box<str>, spans: Vec<Span>, /** The first byte of each line, and the one after its last. */ rows: Vec<(u32, u32)>, set: Set, things: Vec<Thing>, /** Where each line begins, how high it is and where its letters stand, if there's one that's higher than the others. */ tall: Vec<(f32, f32, f32)>, /** Where things were painted. */ pub put: std::cell::RefCell<Vec<(usize, [f32; 4])>>, /** Of the widest line. */ pub wide: f32, /** Where links were painted, from its corner: a line, from where to where, and which. */ links: std::cell::RefCell<Vec<(usize, f32, f32, u16)>> }
@@ -135,6 +140,7 @@ impl Rich {
             for (r, s) in parts(&self.spans, from..to) {
                 if let Some(t) = self.thing(&s) {
                     if sel.start < r.end && sel.end > r.start { lit = Some((lit.map_or(at, |l| l.0), at + t.w)); }
+                    if s.link > 0 { self.links.borrow_mut().push((n, at - x, at - x + t.w, s.link)); }
                     self.put.borrow_mut().push((s.thing as usize - 1, [at.round(), (base - t.up).round(), t.w.round(), (t.up + t.down).round()]));
                     at += t.w;
                     continue;
@@ -210,7 +216,7 @@ impl Rich {
         let inside = y >= 0.0 && y < self.high();
         let (mut at, mut best, mut link) = (0.0, (f32::MAX, from), 0);
         for (r, s) in parts(&self.spans, from..to) {
-            if let Some(t) = self.thing(&s) { for (b, gx) in [(r.start, at), (r.end, at + t.w)] { let d = (gx - x).abs(); if d < best.0 { best = (d, b); } } at += t.w; continue; }
+            if let Some(t) = self.thing(&s) { for (b, gx) in [(r.start, at), (r.end, at + t.w)] { let d = (gx - x).abs(); if d < best.0 { best = (d, b); } } if inside && x >= at && x < at + t.w { link = s.link; } at += t.w; continue; }
             let l = p.line(&self.text[r.clone()], s.style);
             let pad = if s.back[3] > 0 { self.set.pad } else { 0.0 };
             if inside && x >= at && x < at + l.width + pad * 2.0 { link = s.link; }
@@ -259,7 +265,7 @@ mod tests {
         let mut p = painter();
         let s = format!("一二{THING}三四五六七八九");
         let shot = Rc::new(crate::pics::Shot { id: 1, file: "/f.svg".into(), w: 1, h: 1, any: true });
-        let thing = Thing { fig: Rc::new(Fig { shot, w: 1.0, h: 1.0, down: 0.0 }), w: 40.0, up: 30.0, down: 12.0, said: "$x$".into() };
+        let thing = Thing { what: What::Fig(Rc::new(Fig { shot, w: 1.0, h: 1.0, down: 0.0 })), w: 40.0, up: 30.0, down: 12.0, said: "$x$".into() };
         let v = vec![Span::new(6, PLAIN, INK), Span { thing: 1, ..Span::new(9, PLAIN, INK) }, Span::new(s.len(), PLAIN, INK)];
         let r = Rich::with(&mut p, s.clone(), v, vec![thing], 100.0, Set { high: 22.0, pad: 0.0, round: 0.0 });
         // Only its own line is higher.

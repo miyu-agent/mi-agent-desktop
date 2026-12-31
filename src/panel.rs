@@ -119,7 +119,7 @@ impl App {
         let mut e = col().w(w.max(60.0)).px(4.0).py(8.0).radius(l.r10).fill(t.code).child(top);
         if !lines.is_empty() {
             let b = |s: &str, sign: Sign, key: &str, act: Do| row().key(format!("{key}-{}", j.id)).label(s).h(24.0).px(6.0).gap(5.0).radius(l.r6).center_y().hover(t.over).on_press(act).child(self.sign(sign, 13.0, t.dim)).child(self.small(s, t.dim));
-            e = e.child(row().w_full().pt(4.0).gap(2.0).children(more.then(|| b(tr("看全部输出"), Sign::File, "whole", Do::Whole(j.id.clone())))).child(b(tr("复制输出"), Sign::Copy, "take", Do::Take(j.id.clone()))));
+            e = e.child(row().w_full().pt(4.0).gap(2.0).children(more.then(|| b(tr("全部输出"), Sign::File, "whole", Do::Whole(j.id.clone())))).child(b(tr("复制输出"), Sign::Copy, "take", Do::Take(j.id.clone()))));
         }
         e
     }

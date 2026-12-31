@@ -321,7 +321,7 @@ impl App {
         let mut e = e;
         if self.desk.presets.len() > 1 && !s.preset.1.is_empty() { e = e.child(b("preset", tr("预设"), Do::Preset).child(self.sign(Sign::Set, 13.0, t.dim)).child(self.small(s.preset.1.as_str(), t.dim))); }
         let mut end: Vec<El> = vec![];
-        if s.jobs > 0 && !(self.has_out() && self.panel.tab == crate::panel::Tab::Tasks) { end.push(b("jobs", tr("看后台命令和子代理"), Do::Tasks).child(self.spin(14.0)).child(self.small(tr!("{} 个后台任务", s.at_work()), t.dim))); }
+        if s.jobs > 0 && !(self.has_out() && self.panel.tab == crate::panel::Tab::Tasks) { end.push(b("jobs", tr("后台命令和子代理"), Do::Tasks).child(self.spin(14.0)).child(self.small(tr!("{} 个后台任务", s.at_work()), t.dim))); }
         let u = &s.usage;
         if u.used > 0 {
             let near = u.size > 0 && u.used * 800 >= u.size * u.line.unwrap_or(80) * 7;

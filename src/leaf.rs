@@ -381,8 +381,8 @@ impl App {
     /// Above the list: what the session's turns come to, and the way to all of it at once.
     fn about_all(&self, p: &Past, lost: &str, w: f32) -> El {
         let (l, t) = (&self.look, &self.tone);
-        let whole = tr("看全部 Diff");
-        let see = row().key("see-all").label(whole).hint(whole).h(28.0).px(8.0).radius(l.r6).center_y().hover(t.over).on_press(Do::Every).child(self.small(tr("看 Diff"), t.dim));
+        let whole = tr("查看全部改动");
+        let see = row().key("see-all").label(whole).hint(whole).h(28.0).px(8.0).radius(l.r6).center_y().hover(t.over).on_press(Do::Every).child(self.small("Diff", t.dim));
         let mark = (!lost.is_empty()).then(|| row().key("past-lost").on_press(Do::Nothing).hint(lost).h(28.0).px(2.0).center_y().child(self.sign(Sign::Info, 14.0, t.faint)));
         // The numbers end where those below do.
         let lines = p.made.lines().filter(|n| *n != (0, 0) && !p.vague && w > 240.0).map(|n| self.counted(Some(n), 0.0));

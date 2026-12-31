@@ -104,7 +104,7 @@ pub enum Net { /** Nobody has asked for it. */ Off, Comes, Here(PathBuf), Bad }
 type Key = (u64, u32, u32);
 #[derive(Default)]
 struct News { got: Vec<Got>, net: Vec<(String, Option<PathBuf>)> }
-pub struct Pics { /** Files that are named in texts. */ pub paths: Rc<crate::paths::Paths>, kept: RefCell<HashMap<Key, Kept>>, asked: RefCell<HashMap<u32, (Key, f32)>>, shots: RefCell<HashMap<PathBuf, (u64, Option<Rc<Shot>>)>>, nets: RefCell<HashMap<String, Net>>, frame: Cell<u64>, next: Cell<u32>, helper: RefCell<Option<Pictures>>, news: Arc<Mutex<News>>, waker: Option<Waker> }
+pub struct Pics { /** What's known of the pages that answers lead to. */ pub cards: crate::cards::Cards, cards_at: Cell<u64>, /** Files that are named in texts. */ pub paths: Rc<crate::paths::Paths>, kept: RefCell<HashMap<Key, Kept>>, asked: RefCell<HashMap<u32, (Key, f32)>>, shots: RefCell<HashMap<PathBuf, (u64, Option<Rc<Shot>>)>>, nets: RefCell<HashMap<String, Net>>, frame: Cell<u64>, next: Cell<u32>, helper: RefCell<Option<Pictures>>, news: Arc<Mutex<News>>, waker: Option<Waker> }
 
 /// Where what's fetched or pasted is, until it's no longer needed.
 pub fn folder() -> PathBuf { qingqi::cache_dir().join("litemiyu-desktop/pictures") }
@@ -195,7 +195,7 @@ fn fetch(url: &str) -> Option<PathBuf> {
 }
 
 impl Pics {
-    pub fn new(waker: Option<Waker>) -> Self { Pics { kept: Default::default(), asked: Default::default(), shots: Default::default(), nets: Default::default(), frame: Cell::new(1), next: Cell::new(FIRST), helper: RefCell::new(None), news: Default::default(), paths: Rc::new(crate::paths::Paths::new(waker.clone())), waker } }
+    pub fn new(waker: Option<Waker>) -> Self { Pics { cards: crate::cards::Cards::new(qingqi::cache_dir().join("litemiyu-desktop/cards"), waker.clone()), cards_at: Cell::new(0), kept: Default::default(), asked: Default::default(), shots: Default::default(), nets: Default::default(), frame: Cell::new(1), next: Cell::new(FIRST), helper: RefCell::new(None), news: Default::default(), paths: Rc::new(crate::paths::Paths::new(waker.clone())), waker } }
     /// The picture in a file, if it's one.
     pub fn of(&self, p: &Path) -> Option<Rc<Shot>> {
         let id = stamp(p);
@@ -257,7 +257,7 @@ impl Pics {
             if clear.is_none() { corners(&mut d, g.w as usize, g.h as usize, round); }
             k.is = Is::Here { p: Rc::new(Pixels::apart(g.id, g.w, g.h, d)), since: Instant::now(), clear };
         }
-        let net = !n.net.is_empty();
+        let net = !n.net.is_empty() | (self.cards_at.replace(self.cards.epoch()) != self.cards.epoch());
         for (u, p) in n.net { self.nets.borrow_mut().insert(u, p.map_or(Net::Bad, Net::Here)); }
         (any, net)
     }

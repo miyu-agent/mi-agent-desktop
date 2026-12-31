@@ -1107,7 +1107,7 @@ impl App {
             Act::Turn(id) => { self.figs.turn(id); self.panel.flow.stay(); self.panel.flow.again(); }
             Act::Fetch(u) => { self.pics.fetch(&u); self.panel.flow.stay(); self.panel.flow.renew(); }
             Act::Link(u) => self.follow_link(&u, true, w),
-            Act::Jump(..) => (),
+            Act::Jump(..) | Act::Asked => (),
             _ => {}
         }
     }
@@ -1195,9 +1195,10 @@ impl App {
         let t = &mut s.turns[i];
         let made = if matches!(a, Act::File(_) | Act::Diff(_)) { t.made.clone().map(|m| (Arc::new(m), Whence { session: id.clone(), name: crate::view::named(&title), turn: t.id, begun: t.work().2 })) } else { None };
         let copied = match a {
-            Act::Group(p) => { let now = crate::page::is_open(t, p as usize, live, &set); if let Some(Part::Steps { open, .. }) = t.parts.get_mut(p as usize) { *open = Some(!now); } t.touch(); self.flow.stay(); None }
-            Act::Step(p, j) => { if let Some(Part::Steps { v, .. }) = t.parts.get_mut(p as usize) && let Some(s) = v.get_mut(j as usize) { s.open ^= true; } t.touch(); self.flow.stay(); None }
-            Act::Note(p, sub) => { t.widen(p, sub); self.flow.stay(); None }
+            Act::Asked => { self.flow.to_asked(); None }
+            Act::Group(p) => { let now = crate::page::is_open(t, p as usize, live, &set); if let Some(Part::Steps { open, .. }) = t.parts.get_mut(p as usize) { *open = Some(!now); } t.touch(); if now { self.flow.opened(turn, Act::Group(p), false, false); } else { self.flow.stay(); } None }
+            Act::Step(p, j) => { if let Some(Part::Steps { v, .. }) = t.parts.get_mut(p as usize) && let Some(s) = v.get_mut(j as usize) { s.open ^= true; let (open, on) = (crate::page::is_wide(s, &set), s.is_on()); self.flow.opened(turn, Act::Step(p, j), open, on); } t.touch(); None }
+            Act::Note(p, sub) => { t.widen(p, sub); self.flow.opened(turn, Act::Note(p, sub), t.is_wide(p, sub), false); None }
             Act::Copy(s) => Some(s.to_string()),
             Act::CopyAsk => if let From::User { text, .. } = &t.from { Some(text.clone()) } else { None },
             Act::CopyTurn => Some(t.said()),
@@ -1206,7 +1207,7 @@ impl App {
             Act::Again => { self.desk.again(&id, turn); self.flow.follow(false); None }
             Act::Model => { self.models(); None }
             Act::Show(p) => { self.dialog = Some(Dialog::Picture(p)); None }
-            Act::Turn(id) => { self.figs.turn(id); self.flow.stay(); self.flow.again(); None }
+            Act::Turn(id) => { self.figs.turn(id); self.flow.opened(turn, Act::Turn(id), self.figs.is_open(id), false); self.flow.again(); None }
             Act::File(p) => { let of = made.and_then(|(m, w)| Some((m.item(&p)?, m, w))).map(|(n, m, w)| (m, n, w)); self.visit(Go::File { path: p, spot: None, of }, Step::New(Some(Tab::File))); None }
             Act::Diff(n) => { if let Some((made, whence)) = made { if let Some(n) = n { self.show_file(made, n as usize, whence); } else { let made = self.without_passing(&id, turn, made); self.visit(Go::Turn { made, one: None, whence }, Step::New(Some(Tab::File))); } } None }
             Act::Place(p) => { if let Some(d) = p.parent() { self.outside(d.into()); } None }
@@ -1560,6 +1561,8 @@ impl App {
         if self.desk.next.is_some() { return; }
         while !self.queue.is_empty() && again < 8 {
             again += 1;
+        if let Some((t, a)) = self.flow.late() { self.pressed(t, a, w); }
+        if let Some((_, a)) = self.panel.flow.late() { self.pressed_leaf(a, w); }
             for i in std::mem::take(&mut self.queue) { match i {
                 In::Key(k, m) => self.key(k, m, p, w),
                 In::Write(t) => self.write(&t, true),
