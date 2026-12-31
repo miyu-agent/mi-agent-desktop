@@ -27,8 +27,11 @@ use crate::words::{known, tr};
 /// What a press on something in the conversation does.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Act { /** To the message that's named above the text. */ Asked, /** To what a sign for a note says, or back, in this part. */ Jump(u32, Box<str>), /** The steps of a part are shown or not. */ Group(u32), /** So is everything about one of them. */ Step(u32, u32), Link(Box<str>), Copy(Rc<str>), /** A picture, as large as there's room for. */ Show(std::path::PathBuf), /** One from the net. */ Fetch(Box<str>), /** Something that's folded, or the source of a diagram. */ Turn(u64), /** A file that's opened with the program for it. */ File(std::path::PathBuf), /** The folder one is in. */ Place(std::path::PathBuf), /** How the files of a turn have changed: that one, or all. */ Diff(Option<u32>), /** All of what came in from elsewhere: the part, and which of that. */ Note(u32, u32), CopyAsk, CopyTurn, Undo, /** Has the message answered once more. */ Redo, Edit, Again, Model }
+/// Whether something pressed is all there is to one that's open, or what's seen of it while it isn't.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Body { No, Shut, Open }
 /// Something that can be pressed.
-pub struct Hit { pub at: [f32; 4], pub act: Act, pub hint: &'static str, /** Which sign it has, how large, where, and its colour otherwise and under the pointer. Without the first it's only there under the pointer. */ pub sign: Option<(Sign, [f32; 4], Option<Color>, Color)>, /** Behind it under the pointer. */ pub over: Color, pub round: f32, /** Only there while the pointer is on the part it's in. */ pub shy: bool, /** All that belongs to something that's open, or what's seen of it while it isn't. There's text on it that can be selected as well. */ pub body: bool }
+pub struct Hit { pub at: [f32; 4], pub act: Act, pub hint: &'static str, /** Which sign it has, how large, where, and its colour otherwise and under the pointer. Without the first it's only there under the pointer. */ pub sign: Option<(Sign, [f32; 4], Option<Color>, Color)>, /** Behind it under the pointer. */ pub over: Color, pub round: f32, /** Only there while the pointer is on the part it's in. */ pub shy: bool, /** All that belongs to something that's open, or what's seen of it while it isn't. There's text on it that can be selected as well. */ pub body: Body }
 pub enum Put {
     /// Text that can be selected. `lead` is what's before it when it's copied from its start, and `next` what's between it and what follows.
     Text { at: [f32; 2], ord: u64, rich: Rich, lead: String, next: &'static str, /** It says what a press beside it does as well, and is brighter while the pointer is there. */ soft: bool },
@@ -290,7 +293,7 @@ impl Pen<'_, '_> {
     /// A small button that's only a sign.
     fn button(&mut self, sign: Sign, x: f32, y: f32, act: Act, hint: &'static str, shy: bool) {
         let (s, t, i) = (self.px(28.0), self.w.tone, self.px(14.0));
-        self.c.hits.push(Hit { at: [x, y, s, s], act, hint, sign: Some((sign, [x + (s - i) / 2.0, y + (s - i) / 2.0, i, i], Some(t.faint), t.ink)), over: t.over, round: self.px(self.w.look.r6), shy, body: false });
+        self.c.hits.push(Hit { at: [x, y, s, s], act, hint, sign: Some((sign, [x + (s - i) / 2.0, y + (s - i) / 2.0, i, i], Some(t.faint), t.ink)), over: t.over, round: self.px(self.w.look.r6), shy, body: Body::No });
     }
 
     /// Pictures beside each other, each no larger than that, and in as many rows as it takes. Says how high all of it is.
@@ -313,7 +316,7 @@ impl Pen<'_, '_> {
             let mut x = if end { x + w - r.iter().map(|s| s.1.0 + gap).sum::<f32>() + gap } else { x };
             for (s, d) in r {
                 let q = [x.round(), (y + at).round(), d.0, d.1];
-                self.c.hits.push(Hit { at: q, act: Act::Show(s.file.clone()), hint: tr("查看大图"), sign: None, over: [0; 4], round, shy: false, body: false });
+                self.c.hits.push(Hit { at: q, act: Act::Show(s.file.clone()), hint: tr("查看大图"), sign: None, over: [0; 4], round, shy: false, body: Body::No });
                 self.c.puts.push(Put::Shot { at: q, shot: s, round });
                 x += d.0 + gap;
             }
@@ -353,7 +356,7 @@ impl Pen<'_, '_> {
                     if f.picture { self.sign(Sign::Pic, 14.0, x + pad, y, high, t.dim); } else { self.logo(std::path::Path::new(&f.name), 14.0, x + pad, y, high, false); }
                     let st = self.base();
                     self.label(&name, st, t.ink, x + pad + i + gap, y, high, f32::MAX);
-                    if let Some(p) = f.src.as_ref().filter(|_| !f.picture) { self.c.hits.push(Hit { at: [x, y, wide, high], act: Act::File(p.as_path().into()), hint: "", sign: None, over: t.press, round: self.px(l.r10), shy: false, body: false }); }
+                    if let Some(p) = f.src.as_ref().filter(|_| !f.picture) { self.c.hits.push(Hit { at: [x, y, wide, high], act: Act::File(p.as_path().into()), hint: "", sign: None, over: t.press, round: self.px(l.r10), shy: false, body: Body::No }); }
                     x += wide + gap;
                 }
                 y += high + gap;
@@ -370,7 +373,7 @@ impl Pen<'_, '_> {
             let (bw, bh) = (r.wide.max(if long { self.wide(&word, small) } else { 0.0 }).ceil() + px * 2.0, r.high() + more + py * 2.0);
             self.c.puts.push(Put::Fill { at: [w - bw, y, bw, bh], round: self.px(l.r14), color: t.soft });
             if long {
-                self.c.hits.push(Hit { at: [w - bw, y, bw, bh], act: Act::Turn(id), hint: "", sign: None, over: [0; 4], round: self.px(l.r14), shy: false, body: true });
+                self.c.hits.push(Hit { at: [w - bw, y, bw, bh], act: Act::Turn(id), hint: "", sign: None, over: [0; 4], round: self.px(l.r14), shy: false, body: if open { Body::Open } else { Body::Shut } });
                 self.label(&word, small, t.faint, w - bw + px, y + py + r.high() + self.px(2.0), more, f32::MAX);
                 self.soft();
             }
@@ -414,7 +417,7 @@ impl Pen<'_, '_> {
         let (who, _) = split(s);
         let shown = if open && more { who.to_owned() } else { self.cut(&one, st, w - x - self.px(if more { 20.0 } else { 0.0 }), Cut::End) };
         let end = x + self.parts(&[(shown, st, t.dim)], x, high, more, "\n");
-        if more { let i = self.px(12.0); self.c.hits.push(Hit { at: [0.0, 0.0, end + i + self.px(8.0), high], act: Act::Note(part, sub), hint: "", sign: Some((if open { Sign::Below } else { Sign::Right }, [end + self.px(6.0), (high - i) / 2.0, i, i], Some(t.faint), t.ink)), over: [0; 4], round: 0.0, shy: false, body: false }); }
+        if more { let i = self.px(12.0); self.c.hits.push(Hit { at: [0.0, 0.0, end + i + self.px(8.0), high], act: Act::Note(part, sub), hint: "", sign: Some((if open { Sign::Below } else { Sign::Right }, [end + self.px(6.0), (high - i) / 2.0, i, i], Some(t.faint), t.ink)), over: [0; 4], round: 0.0, shy: false, body: Body::No }); }
         self.c.h = high + if open { 0.0 } else { self.px(4.0) };
     }
     /// All of it.
@@ -424,11 +427,11 @@ impl Pen<'_, '_> {
         let h = r.high();
         self.text([x, 0.0], r, String::new(), "\n");
         self.c.h = (h + self.px(10.0)).ceil();
-        self.body_of(Act::Note(part, sub), self.w.w);
+        self.body_of(Act::Note(part, sub), self.w.w, Body::Open);
     }
 
     /// A press on any of it does that, as far across as that.
-    fn body_of(&mut self, act: Act, w: f32) { let h = self.c.h; self.c.hits.insert(0, Hit { at: [0.0, 0.0, w, h], act, hint: "", sign: None, over: [0; 4], round: 0.0, shy: false, body: true }); }
+    fn body_of(&mut self, act: Act, w: f32, body: Body) { let h = self.c.h; self.c.hits.insert(0, Hit { at: [0.0, 0.0, w, h], act, hint: "", sign: None, over: [0; 4], round: 0.0, shy: false, body }); }
     /// The steps in one line. It has no sign of its own, and an arrow only under the pointer.
     fn sum(&mut self, part: u32, line: &[(String, bool)], open: bool) {
         let (t, l) = (self.w.tone, *self.w.look);
@@ -450,8 +453,8 @@ impl Pen<'_, '_> {
             v.push((s, st, if *bad { mix(t.bad, t.dim, 0.25) } else { quiet[(n > 0) as usize] }));
         }
         let x = self.parts(&v, 0.0, high, true, if open { "\n" } else { "\n\n" });
-        if open { self.c.hits.push(Hit { at: [0.0, 0.0, self.w.w, high], act: Act::Group(part), hint: "", sign: None, over: [0; 4], round: 0.0, shy: false, body: false }); }
-        self.c.hits.push(Hit { at: [0.0, 0.0, x + i + self.px(8.0), high], act: Act::Group(part), hint: "", sign: Some((if open { Sign::Below } else { Sign::Right }, [x + self.px(6.0), (high - i) / 2.0, i, i], None, t.ink)), over: [0; 4], round: 0.0, shy: false, body: false });
+        if open { self.c.hits.push(Hit { at: [0.0, 0.0, self.w.w, high], act: Act::Group(part), hint: "", sign: None, over: [0; 4], round: 0.0, shy: false, body: Body::No }); }
+        self.c.hits.push(Hit { at: [0.0, 0.0, x + i + self.px(8.0), high], act: Act::Group(part), hint: "", sign: Some((if open { Sign::Below } else { Sign::Right }, [x + self.px(6.0), (high - i) / 2.0, i, i], None, t.ink)), over: [0; 4], round: 0.0, shy: false, body: Body::No });
         self.c.h = high;
     }
 
@@ -528,9 +531,9 @@ impl Pen<'_, '_> {
         if can {
             let i = self.px(12.0);
             // What's open is all of one piece. Beside the others, a press folds up all of them, once they can be.
-            if !wide && !now { self.c.hits.push(Hit { at: [0.0, 0.0, w, y], act: Act::Group(part), hint: "", sign: None, over: [0; 4], round: 0.0, shy: false, body: false }); }
-            if !wide && y > row { self.c.hits.push(Hit { at: [0.0, row, far, y - row], act: Act::Step(part, n), hint: "", sign: None, over: [0; 4], round: 0.0, shy: false, body: true }); }
-            self.c.hits.push(Hit { at: [0.0, 0.0, if wide { w } else { x + arrow }, if wide { y } else { row }], act: Act::Step(part, n), hint: "", sign: (!on || think).then_some((if wide { Sign::Below } else { Sign::Right }, [x + self.px(6.0), (row - i) / 2.0, i, i], wide.then_some(t.faint), t.ink)), over: [0; 4], round: 0.0, shy: false, body: false });
+            if !wide && !now { self.c.hits.push(Hit { at: [0.0, 0.0, w, y], act: Act::Group(part), hint: "", sign: None, over: [0; 4], round: 0.0, shy: false, body: Body::No }); }
+            if !wide && y > row { self.c.hits.push(Hit { at: [0.0, row, far, y - row], act: Act::Step(part, n), hint: "", sign: None, over: [0; 4], round: 0.0, shy: false, body: Body::Shut }); }
+            self.c.hits.push(Hit { at: [0.0, 0.0, if wide { w } else { x + arrow }, if wide { y } else { row }], act: Act::Step(part, n), hint: "", sign: (!on || think).then_some((if wide { Sign::Below } else { Sign::Right }, [x + self.px(6.0), (row - i) / 2.0, i, i], wide.then_some(t.faint), t.ink)), over: [0; 4], round: 0.0, shy: false, body: Body::No });
         }
         self.c.h = y;
     }
@@ -616,8 +619,8 @@ impl Pen<'_, '_> {
         // Beyond both ends while it moves.
         if self.c.tail.is_some() { self.rail(-y, 2.0 * y) } else { self.rail(0.0, y) }
         self.c.h = y;
-        self.body_of(Act::Step(part, n), far);
-        if !now { self.c.hits.insert(0, Hit { at: [0.0, 0.0, w, y], act: Act::Group(part), hint: "", sign: None, over: [0; 4], round: 0.0, shy: false, body: false }); }
+        self.body_of(Act::Step(part, n), far, Body::Shut);
+        if !now { self.c.hits.insert(0, Hit { at: [0.0, 0.0, w, y], act: Act::Group(part), hint: "", sign: None, over: [0; 4], round: 0.0, shy: false, body: Body::No }); }
     }
 
     /// All there is to a step: the whole thought, or what came out, after the rest of the command.
@@ -647,7 +650,7 @@ impl Pen<'_, '_> {
             let body = if !s.job.is_empty() { String::new() } else if s.kind == Kind::Agent && !s.command.is_empty() { format!("{}\n\n{}", s.command, s.text) } else { s.text.clone() };
             let (body, rest) = clip(body.trim_end());
             // A picture is all that came of it.
-            if body.is_empty() && !shots.is_empty() { let y = y.ceil(); self.rail(0.0, y); self.c.h = y; return self.body_of(Act::Step(part, n), w); }
+            if body.is_empty() && !shots.is_empty() { let y = y.ceil(); self.rail(0.0, y); self.c.h = y; return self.body_of(Act::Step(part, n), w, Body::Open); }
             y += self.px(2.0);
             let back = self.c.puts.len();
             let h = if body.is_empty() {
@@ -670,7 +673,7 @@ impl Pen<'_, '_> {
         let y = y.ceil();
         self.rail(0.0, y);
         self.c.h = y;
-        self.body_of(Act::Step(part, n), w);
+        self.body_of(Act::Step(part, n), w, Body::Open);
     }
     /// What's laid out in there looks like a thought.
     fn quiet<R>(&mut self, id: u64, f: impl FnOnce(&mut Self) -> R) -> R {
@@ -712,7 +715,7 @@ impl Pen<'_, '_> {
             let r = [at, y, w, high];
             self.c.puts.push(Put::Fill { at: r, round: self.px(l.r10), color: t.soft });
             self.label(s, st, t.ink, at + self.px(14.0), y, high, f32::MAX);
-            self.c.hits.push(Hit { at: r, act, hint: "", sign: None, over: t.over, round: self.px(l.r10), shy: false, body: false });
+            self.c.hits.push(Hit { at: r, act, hint: "", sign: None, over: t.over, round: self.px(l.r10), shy: false, body: Body::No });
             at += w + self.px(8.0);
         }
         self.c.h = y + high + self.px(6.0);
@@ -746,7 +749,7 @@ impl Pen<'_, '_> {
                 let bw = self.wide(s, small) + self.px(16.0);
                 let x = if n > 0.0 { end - n - self.px(6.0) - bw } else { end + cols[1] + self.px(8.0) - bw };
                 self.label(s, small, t.dim, x + self.px(8.0), y, row, f32::MAX);
-                self.c.hits.push(Hit { at: [x, y + (row - b) / 2.0, bw, b], act: Act::Diff(None), hint: tr("查看全部改动"), sign: None, over: t.over, round: self.px(l.r6), shy: false, body: false });
+                self.c.hits.push(Hit { at: [x, y + (row - b) / 2.0, bw, b], act: Act::Diff(None), hint: tr("查看全部改动"), sign: None, over: t.over, round: self.px(l.r6), shy: false, body: Body::No });
             }
             y += row;
             later.push(Put::Fill { at: [pad, y, w - pad * 2.0, self.px(1.0).round().max(1.0)], round: 0.0, color: t.line });
@@ -757,7 +760,7 @@ impl Pen<'_, '_> {
             let said = if open { tr("收起").into() } else { tr!("另外 {} 个文件", all.len() - CARDS) };
             self.label(&said, small, t.dim, pad + self.px(26.0), y, row, f32::MAX);
             let s = self.px(12.0);
-            self.c.hits.push(Hit { at: [0.0, y, w, row], act: Act::Turn(rest_of(turn)), hint: "", sign: Some((if open { Sign::Below } else { Sign::Right }, [pad + self.px(2.0), y + (row - s) / 2.0, s, s], Some(t.faint), t.ink)), over: t.over, round: self.px(l.r12), shy: false, body: false });
+            self.c.hits.push(Hit { at: [0.0, y, w, row], act: Act::Turn(rest_of(turn)), hint: "", sign: Some((if open { Sign::Below } else { Sign::Right }, [pad + self.px(2.0), y + (row - s) / 2.0, s, s], Some(t.faint), t.ink)), over: t.over, round: self.px(l.r12), shy: false, body: Body::No });
             y += row;
         }
         if !temp.is_empty() { self.label(&tr!("已清理的临时文件 {} 个", temp.len()), small, t.dim, if all.is_empty() { pad } else { pad + self.px(26.0) }, y, row, w - pad * 2.0); y += row; }
@@ -792,7 +795,7 @@ impl Pen<'_, '_> {
         let diff = crate::leaf::differs(f);
         let act = Act::Diff(Some(n as u32));
         let hint = if diff { "Diff" } else { tr("打开") };
-        self.c.hits.push(Hit { at: [0.0, y, w, high], act: act.clone(), hint, sign: None, over: t.over, round: self.px(l.r12), shy: false, body: false });
+        self.c.hits.push(Hit { at: [0.0, y, w, high], act: act.clone(), hint, sign: None, over: t.over, round: self.px(l.r12), shy: false, body: Body::No });
         let i = self.px(16.0);
         self.logo(&f.path, 16.0, pad, y, high, gone);
         let (b, end) = (self.px(28.0), w - pad);
@@ -802,7 +805,7 @@ impl Pen<'_, '_> {
             let sw = self.wide(s, st);
             self.label(s, st, ink_of(h, &t), end - (c + sw) / 2.0, y, high, f32::MAX);
             // The letter stands for a word.
-            self.c.hits.push(Hit { at: [end - c - self.px(4.0), y + (high - b) / 2.0, c + self.px(8.0), b], act, hint: h.word(), sign: None, over: [0; 4], round: 0.0, shy: false, body: false });
+            self.c.hits.push(Hit { at: [end - c - self.px(4.0), y + (high - b) / 2.0, c + self.px(8.0), b], act, hint: h.word(), sign: None, over: [0; 4], round: 0.0, shy: false, body: Body::No });
         }
         let end = end - cols[1];
         self.ends(&tail(f, t), end, y, high);
@@ -1029,14 +1032,14 @@ impl Pen<'_, '_> {
                 let (high, i) = (self.px(l.h32), self.px(22.0));
                 let r = self.words(title, l.t3, true, t.ink, l.t3 * 1.6, w - i - self.px(12.0));
                 let h = r.high().max(high);
-                self.c.hits.push(Hit { at: [x - self.px(6.0), y, w + self.px(6.0), h], act: Act::Turn(id), hint: "", sign: None, over: t.over, round: self.px(l.r10), shy: false, body: false });
+                self.c.hits.push(Hit { at: [x - self.px(6.0), y, w + self.px(6.0), h], act: Act::Turn(id), hint: "", sign: None, over: t.over, round: self.px(l.r10), shy: false, body: Body::No });
                 self.sign(if open { Sign::Down } else { Sign::Right }, 14.0, x, y, h, t.dim);
                 let up = (h - r.high()) / 2.0;
                 self.say(x + i, y + up, r, &title.links, String::new(), "\n\n");
                 if !open || v.is_empty() { return h; }
                 let (g, n) = (h + self.px(6.0), self.c.hits.len());
                 let all = g + self.blocks(v, x + i, y + g, w - i);
-                self.c.hits.insert(n, Hit { at: [x - self.px(6.0), y + h, w + self.px(6.0), all - h], act: Act::Turn(id), hint: "", sign: None, over: [0; 4], round: 0.0, shy: false, body: true });
+                self.c.hits.insert(n, Hit { at: [x - self.px(6.0), y + h, w + self.px(6.0), all - h], act: Act::Turn(id), hint: "", sign: None, over: [0; 4], round: 0.0, shy: false, body: Body::Open });
                 all
             }
             Block::Notes(v) => {
@@ -1066,7 +1069,7 @@ impl Pen<'_, '_> {
                 self.c.puts.push(Put::Fill { at: [x, y, w, h], round: self.px(l.r14), color: t.code });
                 self.top("mermaid", text, x, y, w, Some((hash(b), false)));
                 let q = [(x + (w - fw) / 2.0).round(), (y + head).round(), fw, fh];
-                self.c.hits.push(Hit { at: q, act: Act::Show(f.shot.file.clone()), hint: tr("查看大图"), sign: None, over: [0; 4], round: self.px(l.r6), shy: false, body: false });
+                self.c.hits.push(Hit { at: q, act: Act::Show(f.shot.file.clone()), hint: tr("查看大图"), sign: None, over: [0; 4], round: self.px(l.r6), shy: false, body: Body::No });
                 self.c.puts.push(Put::Shot { at: q, shot: f.shot.clone(), round: 0.0 });
                 h
             }
@@ -1167,7 +1170,7 @@ impl Pen<'_, '_> {
         // It's known by its logo, and can be opened from here.
         let i = if lang.contains('\u{1f}') && !name.is_empty() { self.logo(std::path::Path::new(name.rsplit(" → ").next().unwrap_or(&name)), 15.0, x + px, y, self.px(38.0), false); self.px(22.0) } else { 0.0 };
         let name = self.cut(&name, small, (end - x - px - i - room).max(self.px(40.0)), Cut::Path);
-        if let Some(p) = file.filter(|_| i > 0.0) { let (b, wide) = (self.px(28.0), self.wide(&name, small)); self.c.hits.push(Hit { at: [x + px - self.px(6.0), y + self.px(5.0), i + wide + self.px(12.0), b], act: Act::File(p.to_path_buf()), hint: tr("打开这个文件"), sign: None, over: t.over, round: self.px(l.r6), shy: false, body: false }); }
+        if let Some(p) = file.filter(|_| i > 0.0) { let (b, wide) = (self.px(28.0), self.wide(&name, small)); self.c.hits.push(Hit { at: [x + px - self.px(6.0), y + self.px(5.0), i + wide + self.px(12.0), b], act: Act::File(p.to_path_buf()), hint: tr("打开这个文件"), sign: None, over: t.over, round: self.px(l.r6), shy: false, body: Body::No }); }
         let x = x + i;
         let mut at = x + px + self.label(&name, small, if lang.contains('\u{1f}') { t.ink } else { t.faint }, x + px, y, self.px(38.0), f32::MAX);
         if !name.is_empty() { at += self.px(8.0); }
@@ -1183,7 +1186,7 @@ impl Pen<'_, '_> {
         let Some(s) = s else { self.sign(Sign::Pic, 18.0, at[0] + (at[2] - self.px(18.0)) / 2.0, at[1], at[3], t.faint); return };
         let d = s.fit(at[2] - pad * 2.0, at[3] - pad * 2.0);
         let q = [(at[0] + (at[2] - d.0) / 2.0).round(), (at[1] + (at[3] - d.1) / 2.0).round(), d.0, d.1];
-        self.c.hits.push(Hit { at, act: Act::Show(s.file.clone()), hint: tr("查看大图"), sign: None, over: [0; 4], round, shy: false, body: false });
+        self.c.hits.push(Hit { at, act: Act::Show(s.file.clone()), hint: tr("查看大图"), sign: None, over: [0; 4], round, shy: false, body: Body::No });
         self.c.puts.push(Put::Shot { at: q, shot: s.clone(), round: self.px(l.r6) });
     }
     /// Pictures that differ. Those that are only on one side stand beside each other, and one that was there before has a row of its own, with how it was at the left.
@@ -1246,7 +1249,7 @@ impl Pen<'_, '_> {
             let gone = r.is.is_none() && r.was.is_some();
             let p = std::path::Path::new(r.name.rsplit(" → ").next().unwrap_or(&r.name));
             self.logo(p, 16.0, x + pad, y, high, gone);
-            if let Some(p) = &r.at { self.c.hits.push(Hit { at: [x + edge, y, w - edge * 2.0, high], act: Act::File(p.clone()), hint: tr("打开"), sign: None, over: t.over, round: self.px(l.r10), shy: false, body: false }); }
+            if let Some(p) = &r.at { self.c.hits.push(Hit { at: [x + edge, y, w - edge * 2.0, high], act: Act::File(p.clone()), hint: tr("打开"), sign: None, over: t.over, round: self.px(l.r10), shy: false, body: Body::No }); }
             let size = match (&r.was, &r.is) { (Some(a), Some(b)) if a.size != b.size => format!("{} → {}", crate::paths::size(a.size), crate::paths::size(b.size)), (_, Some(s)) | (Some(s), _) => crate::paths::size(s.size), _ => String::new() };
             let sw = self.wide(&size, small);
             let c = self.px(LETTER);
@@ -1270,7 +1273,7 @@ impl Pen<'_, '_> {
             let bw = self.wide(name, small) + i + self.px(23.0);
             let b = [end - bw, y + self.px(5.0), bw, bh];
             self.label(name, small, t.faint, b[0] + i + self.px(14.0), b[1], bh, f32::MAX);
-            self.c.hits.push(Hit { at: b, act, hint: "", sign: Some((sign, [b[0] + self.px(9.0), b[1] + (bh - i) / 2.0, i, i], Some(t.faint), t.ink)), over: t.over, round: self.px((l.r14 - 5.0).max(0.0)), shy: false, body: false });
+            self.c.hits.push(Hit { at: b, act, hint: "", sign: Some((sign, [b[0] + self.px(9.0), b[1] + (bh - i) / 2.0, i, i], Some(t.faint), t.ink)), over: t.over, round: self.px((l.r14 - 5.0).max(0.0)), shy: false, body: Body::No });
             end -= bw + self.px(2.0);
         };
         put(tr("复制"), Sign::Copy, Act::Copy(text.into()));
@@ -1304,7 +1307,7 @@ impl Pen<'_, '_> {
         at += self.label(name, st, t.ink, at, y, high, ((stop - at) * 0.6).max(0.0)) + self.px(9.0);
         self.label(from, small, t.faint, at, y, high, (stop - at).max(0.0));
         self.label(what, small, color, x + wide - pad - end, y, high, f32::MAX);
-        if far && self.w.pics.net(src) != Net::Comes { self.c.hits.push(Hit { at: [x, y, wide, high], act: Act::Fetch(src.into()), hint: "", sign: None, over: t.over, round: self.px(l.r12), shy: false, body: false }); }
+        if far && self.w.pics.net(src) != Net::Comes { self.c.hits.push(Hit { at: [x, y, wide, high], act: Act::Fetch(src.into()), hint: "", sign: None, over: t.over, round: self.px(l.r12), shy: false, body: Body::No }); }
         high
     }
     fn blocks(&mut self, v: &[Block], x: f32, y: f32, w: f32) -> f32 {

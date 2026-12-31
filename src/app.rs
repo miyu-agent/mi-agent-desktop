@@ -1573,7 +1573,7 @@ impl App {
         self.arrive();
         self.stay();
         // Nothing else has to come for these, so they don't wait for the queue.
-        let late = (self.flow.back(), self.panel.flow.back());
+        let late = (self.flow.late(), self.panel.flow.late());
         // What's typed meanwhile is for the one that's to be there in a moment.
         if self.desk.next.is_some() { return; }
         if let Some((t, a)) = late.0 { self.pressed(t, a, w); }
@@ -1705,6 +1705,7 @@ impl Program for App {
             }
             Event::Motion(x, y) => {
                 self.mouse = Some((x, y));
+                if self.flow.leaves(x, y) | self.panel.flow.leaves(x, y) { w.redraw(); }
                 match self.held {
                     Some(Held::Flow | Held::Field | Held::Leaf | Held::Words | Held::SetArea) => { self.queue.push(In::Drag(x, y)); return w.redraw(); }
                     Some(Held::Raw) => { self.raw.page.drag(x, y); return w.redraw(); }
