@@ -33,10 +33,13 @@ impl Words {
     pub fn back(&mut self, n: u32) { self.links.push(format!("{BACK}{n}")); let link = self.links.len().min(u16::MAX as usize) as u16; self.push("\u{a0}", Mark::default()); self.push("↩", Mark { link, ..Mark::default() }); }
     pub fn is_back(&self, m: &Mark) -> bool { m.link > 0 && self.links[m.link as usize - 1].starts_with(BACK) }
     /// The links at its end are told apart from those that are read as part of a sentence.
-    fn ends(mut self) -> Self {
+    /// Where there's nothing else, they stay what they are, except in a table, where that's how sources are named.
+    fn ends(mut self, alone: bool) -> Self {
+        let mut other = alone;
         for (r, m) in self.marks.iter_mut().rev() {
-            if m.link > 0 && is_far(&self.links[m.link as usize - 1]) { m.chip = true; } else if !self.text[r.clone()].trim().is_empty() { break; }
+            if m.link > 0 && is_far(&self.links[m.link as usize - 1]) { m.chip = true; } else if !self.text[r.clone()].trim().is_empty() { other = true; break; }
         }
+        if !other { for (_, m) in &mut self.marks { m.chip = false; } }
         self
     }
 }
@@ -62,7 +65,8 @@ pub fn mend(s: &str) -> std::borrow::Cow<'_, str> {
         // One that opens with nothing in it isn't there yet.
         b'`' if !code && i + 1 == last.len() => return mend(&s[..s.len() - 1]).into_owned().into(),
         b'`' => code = !code,
-        b'*' if !code && b.next_if(|n| n.1 == b'*').is_some() => bold = !bold,
+        // What multiplies, or stands in the name of files, opens nothing.
+        b'*' if !code && b.next_if(|n| n.1 == b'*').is_some() => bold = !bold && b.peek().is_some_and(|n| !n.1.is_ascii_whitespace() && !b"/.*)".contains(&n.1)),
         _ => {}
     } }
     if !code && !bold { return s.into(); }
@@ -257,7 +261,7 @@ fn blocks(v: &[&str], deep: u8, d: &Defs) -> Vec<Block> {
         if is_table(&v[i..]) {
             let end: Vec<Lie> = cells(v[i + 1]).iter().map(|c| match (c.starts_with(':'), c.ends_with(':')) { (true, true) => Lie::Middle, (false, true) => Lie::Right, _ => Lie::Left }).collect();
             let n = v[i + 2..].iter().take_while(|l| l.contains('|') && (l.trim_start().starts_with('|') || item(l).is_none() && title(l).is_none() && fence(l).is_none() && !l.trim_start().starts_with('>'))).count();
-            out.push(Block::Table { head: cells(l).iter().map(|c| words(c)).collect(), rows: v[i + 2..i + 2 + n].iter().map(|l| cells(l).iter().map(|c| words(c).ends()).collect()).collect(), end });
+            out.push(Block::Table { head: cells(l).iter().map(|c| words(c)).collect(), rows: v[i + 2..i + 2 + n].iter().map(|l| cells(l).iter().map(|c| words(c).ends(true)).collect()).collect(), end });
             i += 2 + n;
             continue;
         }
@@ -287,7 +291,7 @@ fn blocks(v: &[&str], deep: u8, d: &Defs) -> Vec<Block> {
         while let Some(l) = v.get(i + n) { if l.trim().is_empty() || fence(l).is_some() || title(l).is_some() || is_line(l) || l.trim_start().starts_with('>') && deep < DEEP || item(l).is_some() && deep < DEEP || math(&v[i + n..]).is_some() || foot(l).is_some() || refer(l).is_some() || is_table(&v[i + n..]) || l.trim_start().starts_with("<details") || l.trim() == "</details>" { break; } n += 1; }
         // People who write Chinese and English alike break lines where they want them.
         let t = v[i..i + n].iter().map(|l| l.trim()).collect::<Vec<_>>().join("\n");
-        out.push(pics(&t).map_or_else(|| Block::Text(words(&t).ends()), Block::Pics));
+        out.push(pics(&t).map_or_else(|| Block::Text(words(&t).ends(false)), Block::Pics));
         i += n;
     }
     out
@@ -421,7 +425,8 @@ fn inline(s: &str, m: Mark, w: &mut Words, deep: u8, d: &Defs) {
             b'h' if m.link == 0 && is_far(rest) && !s[..i].chars().next_back().is_some_and(char::is_alphanumeric) => {
                 let n = rest.find(|c: char| c.is_whitespace() || !c.is_ascii() || matches!(c, '<' | '>' | '"' | '`' | '|')).unwrap_or(rest.len());
                 let mut u = rest[..n].trim_end_matches(['.', ',', ';', ':', '!', '?', '\'', '*', '_']);
-                while u.ends_with(')') && u.matches(')').count() > u.matches('(').count() { u = &u[..u.len() - 1]; }
+                let mut much = u.matches(')').count().saturating_sub(u.matches('(').count());
+                while much > 0 && u.ends_with(')') { (u, much) = (&u[..u.len() - 1], much - 1); }
                 flush!();
                 address(u, m, w);
                 i += u.len();
@@ -685,6 +690,17 @@ mod tests {
             fn check(v: &[Block]) { for b in v { match b { Block::Text(w) | Block::Title(_, w) => { let mut at = 0; for (r, _) in &w.marks { assert_eq!(r.start, at); at = r.end; } assert_eq!(at, w.text.len()); } Block::List(l) => l.iter().for_each(|i| check(&i.1)), Block::Quote(q) | Block::Call(_, _, q) | Block::Fold(_, q) => check(q), Block::Code { lang, text, .. } => { let mut at = 0; for (r, _) in tint(lang, text) { assert_eq!(r.start, at); at = r.end; } assert_eq!(at, text.len()); } _ => {} } } }
             check(&read(&s[..i]));
         }
+    }
+    #[test]
+    fn links_are_signs_only_after_something() {
+        let n = |s: &str| read(s).iter().map(Block::chips).sum::<usize>();
+        assert_eq!([n("见 [甲](https://a.org) https://b.org"), n("[甲](https://a.org)"), n("- [甲](https://a.org)\n- 看 [乙](https://b.org)"), n("|a|\n|-|\n|https://a.org|"), n("看 [甲](https://a.org) 再说")], [2, 0, 1, 1, 0]);
+        let m = |s: &str| mend(s).into_owned();
+        assert_eq!([m("2 ** 3 是"), m("src/**/*.rs 里"), m("这是 **重点"), m("**好** 和 **不")], ["2 ** 3 是", "src/**/*.rs 里", "这是 **重点**", "**好** 和 **不**"]);
+        // As many as this are gone through once.
+        let t = std::time::Instant::now();
+        read(&format!("https://a.org/{}", ")".repeat(40_000)));
+        assert!(t.elapsed().as_secs() < 5);
     }
     #[test]
     fn code_has_colours() {

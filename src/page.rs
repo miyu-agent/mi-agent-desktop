@@ -75,7 +75,7 @@ fn has_out(s: &Step, n: &Nums) -> bool { n.outs >= 1.0 && s.kind == Kind::Comman
 fn shows(s: &Step) -> bool { !s.pics.is_empty() && s.state == State::Done }
 /// Others may still follow these steps.
 pub fn goes_on(t: &Turn, part: usize, live: bool) -> bool { live && part + 1 == t.parts.len() || matches!(&t.parts[part], Part::Steps { v, .. } if v.iter().any(Step::is_on)) }
-pub struct Chunk { of: u64, /** Which part of the turn it's of. */ pub part: u32, /** Which of that part's. */ pub sub: u32, pub h: f32, pub puts: Vec<Put>, pub hits: Vec<Hit>, pub fold: Fold, /** Where the links of its texts lead to, with the text's number. */ pub links: Vec<(u64, Box<str>)>, /** An answer begins with it. */ pub answer: bool, /** It's a title, and an address calls it that. */ pub title: Option<Box<str>>, /** It's what the user said: from where to where that is, in pixels. */ pub asks: Option<[f32; 2]> }
+pub struct Chunk { of: u64, /** Which part of the turn it's of. */ pub part: u32, /** Which of that part's. */ pub sub: u32, pub h: f32, pub puts: Vec<Put>, pub hits: Vec<Hit>, pub fold: Fold, /** Where the links of its texts lead to, with the text's number. */ pub links: Vec<(u64, Box<str>)>, /** The pages that signs in it stand for, as far as somebody is to be asked what they're called. */ pub pages: Vec<Box<str>>, /** An answer begins with it. */ pub answer: bool, /** It's a title, and an address calls it that. */ pub title: Option<Box<str>>, /** It's what the user said: from where to where that is, in pixels. */ pub asks: Option<[f32; 2]> }
 
 /// Everything that how things are laid out depends on.
 pub struct Way<'a> { /** They're only to be read: nothing can be taken back or asked again. */ pub plain: bool, pub p: &'a mut Painter, /** Pixels per point. */ pub k: f32, /** In pixels. */ pub w: f32, pub look: &'a Look, pub tone: &'a Tone, pub set: &'a Set, pub pics: &'a Pics, pub figs: &'a Figs, /** Where the session is. */ pub dir: &'a std::path::Path, /** Which files of the turn are only gone because earlier ones had made them. */ pub temp: &'a [usize], /** How thoughts look: all of it as small and as dark. */ pub calm: &'a (Look, Tone) }
@@ -142,7 +142,7 @@ pub fn turn(w: &mut Way, t: &Turn, last: bool, live: bool, waits: bool, shown: i
         let same = |c: &Rc<Chunk>| c.of == of && c.part == part;
         let i = if old.get(next).is_some_and(same) { Some(next) } else { old.iter().position(same) };
         if let Some(i) = i && old[i].sub == sub { next = i + 1; out.push(old[i].clone()); return; }
-        let mut pen = Pen { w, c: Chunk { of, part, sub, h: 0.0, puts: vec![], hits: vec![], fold, links: vec![], answer: false, title: None, asks: None }, ord: (part as u64) << 40 | (sub as u64) << 20, chips: false, asked: 0, calm: None };
+        let mut pen = Pen { w, c: Chunk { of, part, sub, h: 0.0, puts: vec![], hits: vec![], fold, links: vec![], pages: vec![], answer: false, title: None, asks: None }, ord: (part as u64) << 40 | (sub as u64) << 20, chips: false, asked: 0, calm: None };
         f(&mut pen);
         out.push(Rc::new(pen.c));
     };
@@ -174,19 +174,20 @@ pub fn turn(w: &mut Way, t: &Turn, last: bool, live: bool, waits: bool, shown: i
             Part::Note { how, text, .. } => put(w, n, 0, hash(&(how, text)), Fold::No, &mut |p| p.note(*how, known(text))),
             Part::Steps { v, span: s, .. } => {
                 let (now, open) = (goes_on(t, i, live), is_open(t, i, live, w.set));
-                if !now {
+                // One step that's always there needs nothing that stands for it.
+                if !now && !(open && v.len() == 1 && !w.set.tucks()) {
                     let line = say::steps(v, span(v, *s));
                     put(w, n, 0, hash(&(3, open, &line)), Fold::Grows, &mut |p| p.sum(i as u32, &line, open));
                 }
                 if shown(i, Fold::Steps) { for (j, s) in v.iter().enumerate() {
                     let (j, first, end) = (j as u32, j == 0, j + 1 == v.len());
-                    let of = hash(&(4, s.kind, &s.title, &s.about, &s.command, s.state, s.took.map(f32::to_bits), is_wide(s, w.set), first, end, now));
+                    let of = hash(&(4, s.kind, &s.title, &s.about, &s.command, (s.state, s.back), s.took.map(f32::to_bits), is_wide(s, w.set), first, end, now));
                     // Only a thought says something about itself before it's opened.
                     let of = if s.kind == Kind::Think { hash(&(of, &s.text)) } else { of } ^ hash(&s.since.map(|t| format!("{t:?}")));
                     put(w, n, j * 3 + 1, of, Fold::Steps, &mut |p| p.step(i as u32, j, s, first, end, now));
                     // What isn't to be there any more stays as it was until it's folded up.
                     if shown(i, Fold::Shut(j)) { put(w, n, j * 3 + 2, hash(&(7, now, s.is_on(), &s.command, if s.kind == Kind::Think || has_out(s, &w.look.n) { &s.text } else { "" }, w.ids(s))), Fold::Shut(j), &mut |p| p.shut(t.key, i as u32, j, s, now)); }
-                    if shown(i, Fold::Body(j)) { put(w, n, j * 3 + 3, hash(&(5, s.kind, &s.command, &s.text, s.state, w.ids(s))), Fold::Body(j), &mut |p| p.body(t.key, i as u32, j, s)); }
+                    if shown(i, Fold::Body(j)) { let drawn = if s.kind == Kind::Think && ["<details", "```mermaid", "$", "\\(", "\\["].iter().any(|m| s.text.contains(m)) { w.figs.stamp() } else { 0 }; put(w, n, j * 3 + 3, hash(&(5, s.kind, &s.command, &s.text, s.state, w.ids(s), drawn)), Fold::Body(j), &mut |p| p.body(t.key, i as u32, j, s)); }
                 } }
                 put(w, n, 1 << 19, 5, Fold::No, &mut |p| p.c.h = p.px(10.0));
             }
@@ -198,7 +199,7 @@ pub fn turn(w: &mut Way, t: &Turn, last: bool, live: bool, waits: bool, shown: i
     if let Some(f) = &t.fail { 
         // Only the last one: sending an earlier one again would take what came after it away.
         let again = last && !w.plain && matches!(t.from, From::User { .. });
-        put(w, n, 1, hash(&(&f.class, &f.title, &f.about, again)), Fold::No, &mut |p| p.fail(&f.title, &f.about, again));
+        put(w, n, 1, hash(&(&f.class, &f.title, &f.about, again)), Fold::No, &mut |p| p.fail(&f.title, &f.about, &f.class, again));
     }
     if let Some(m) = t.made.as_ref().filter(|m| !m.is_empty()) { let open = w.figs.is_open(rest_of(t.key)); put(w, n, 3, hash(&(m, open, w.temp)), Fold::No, &mut |p| p.made(m, t.key, open)); }
     if let Some(e) = t.end.as_ref().filter(|e| e.cut || !e.line.is_empty()) { let said = t.parts.iter().any(|p| matches!(p, Part::Say(_))); let again = mine && matches!(t.from, From::User { .. }); put(w, n, 2, hash(&(e.cut, &e.line, said, again)), Fold::No, &mut |p| p.end(&e.line, said, again)); }
@@ -343,6 +344,7 @@ impl Pen<'_, '_> {
                     if f.picture { self.sign(Sign::Pic, 14.0, x + pad, y, high, t.dim); } else { self.logo(std::path::Path::new(&f.name), 14.0, x + pad, y, high, false); }
                     let st = self.base();
                     self.label(&name, st, t.ink, x + pad + i + gap, y, high, f32::MAX);
+                    if let Some(p) = f.src.as_ref().filter(|_| !f.picture) { self.c.hits.push(Hit { at: [x, y, wide, high], act: Act::File(p.as_path().into()), hint: "", sign: None, over: t.press, round: self.px(l.r10), shy: false, body: false }); }
                     x += wide + gap;
                 }
                 y += high + gap;
@@ -439,6 +441,7 @@ impl Pen<'_, '_> {
             v.push((s, st, if *bad { mix(t.bad, t.dim, 0.25) } else { quiet[(n > 0) as usize] }));
         }
         let x = self.parts(&v, 0.0, high, true, if open { "\n" } else { "\n\n" });
+        if open { self.c.hits.push(Hit { at: [0.0, 0.0, self.w.w, high], act: Act::Group(part), hint: "", sign: None, over: [0; 4], round: 0.0, shy: false, body: false }); }
         self.c.hits.push(Hit { at: [0.0, 0.0, x + i + self.px(8.0), high], act: Act::Group(part), hint: "", sign: Some((if open { Sign::Below } else { Sign::Right }, [x + self.px(6.0), (high - i) / 2.0, i, i], None, t.ink)), over: [0; 4], round: 0.0, shy: false, body: false });
         self.c.h = high;
     }
@@ -455,14 +458,18 @@ impl Pen<'_, '_> {
         let can = s.state != State::Prepares && !(think && s.text.trim().is_empty());
         let i = self.px(14.0);
         let at = [self.px(1.0), (row - i) / 2.0, i, i];
-        if on && !think { self.c.puts.push(Put::Spin { at, color: t.dim }); }
+        if on && !think || s.back { self.c.puts.push(Put::Spin { at, color: t.dim }); }
         else {
             let (at, line, style) = self.glyph(say::sign(s.kind, bad), 0.0, row);
             self.c.puts.push(if on { Put::Breath { at, line, style, color: t.ink } } else { Put::Label { at, line, style, color: if bad { t.bad } else { t.dim }, soft: !bad } });
         }
         // What it's called, what it's about, how long it took and how much it was, with a point between them.
-        let title = if think { if on { tr("思考中") } else { tr("已思考") } } else { s.name() };
-        let long = if s.state == State::Cut { tr("已中断").into() } else { s.took.filter(|t| !on && (think || *t >= 0.05)).map(say::took).unwrap_or_default() };
+        // A command that nobody has said anything about is called what it is, unless it's there below.
+        let line = s.command.trim_start().lines().next().unwrap_or("").trim_end();
+        let bare = s.kind == Kind::Command && !s.told && s.state != State::Prepares && !line.is_empty() && l.n.lines < 1.0 && !is_wide(s, self.w.set);
+        let line = if bare { plain(line) } else { String::new() };
+        let title = if think { if on { tr("思考中") } else { tr("已思考") } } else if bare { &line } else { s.name() };
+        let long = if s.back { tr("后台运行中").into() } else if !s.job.is_empty() { String::new() } else if s.state == State::Cut { tr("已中断").into() } else { s.took.filter(|t| !on && (think || *t >= 0.05)).map(say::took).unwrap_or_default() };
         let many = if think { say::tokens(&s.text) } else { String::new() };
         let after = [&long, &many].iter().filter(|s| !s.is_empty()).map(|s| format!("{SEP}{s}")).collect::<String>();
         let arrow = self.px(20.0);
@@ -526,7 +533,7 @@ impl Pen<'_, '_> {
         // Only the title is there, and all of it once it's open.
         if most == 0 { return (Rich::one(self.w.p, String::new(), st, self.w.tone.dim, self.px(100.0), 0.0), all); }
         // It's darker than what the steps are called, as thoughts are.
-        let (w, high, dim) = (self.w.w - self.px(LEFT), self.px(l.t4 * 1.6), if is_wide(s, self.w.set) { self.w.tone.dim } else { self.w.tone.faint });
+        let (w, high, dim) = (self.w.w - self.px(LEFT), self.px(l.t4 * 1.6), if !is_wide(s, self.w.set) { self.w.tone.faint } else if s.state == State::Failed { self.w.tone.bad } else { self.w.tone.dim });
         let r = Rich::one(self.w.p, plain(all), st, dim, w, high);
         if r.rows() <= most { return (r, ""); }
         let (a, b) = all.split_at(r.begins(most));
@@ -542,8 +549,10 @@ impl Pen<'_, '_> {
             let one = 3000.max(l.n.think as usize * 300);
             let from = (s.text.len() / one).saturating_sub(1) * one;
             let from = (from..s.text.len()).find(|i| s.text.is_char_boundary(*i)).unwrap_or(0);
-            let from = if from > 0 { s.text[from..].find('\n').map_or(from, |i| from + i + 1) } else { 0 };
-            let said = plain(s.text[from..].trim_end());
+            let from = if from > 0 { s.text[from..].find('\n').map(|i| from + i + 1).filter(|i| !s.text[*i..].trim().is_empty()).unwrap_or(from) } else { 0 };
+            // It may begin in the middle of some code.
+            let code = from > 0 && s.text[..from].lines().filter(|l| l.trim_start().starts_with("```")).count() % 2 == 1;
+            let said = format!("{}{}", if code { "```\n" } else { "" }, plain(s.text[from..].trim_end()));
             let v = md::flat(&md::read(&if s.is_on() { md::mend(&said) } else { said.as_str().into() }));
             let r = self.quiet(0, |p| p.words(&v, l.t4, false, t.faint, l.t4 * 1.7, w - left - p.px(10.0)));
             let high = r.high().min(r.line() * l.n.think.floor());
@@ -601,7 +610,7 @@ impl Pen<'_, '_> {
             if s.kind != Kind::Agent && !s.command.is_empty() {
                 let rest = self.command(s).1.to_owned();
                 if !rest.is_empty() {
-                    let r = Rich::one(self.w.p, plain(&rest), self.style(l.t4, false, true), t.dim, w - left, self.px(l.t4 * 1.6));
+                    let r = Rich::one(self.w.p, plain(&rest), self.style(l.t4, false, true), if bad { t.bad } else { t.dim }, w - left, self.px(l.t4 * 1.6));
                     let h = r.high();
                     self.text([left, y], r, String::new(), "\n");
                     y += h;
@@ -611,7 +620,7 @@ impl Pen<'_, '_> {
             let shots = self.of(s);
             if !shots.is_empty() { y += self.shots(&shots, left, y, w - left, (w - left, self.px(l.n.picture)), false) + self.px(8.0); }
             let (px, py) = (self.px(12.0), self.px(9.0));
-            let body = if s.kind == Kind::Agent && !s.command.is_empty() { format!("{}\n\n{}", s.command, s.text) } else { s.text.clone() };
+            let body = if !s.job.is_empty() { String::new() } else if s.kind == Kind::Agent && !s.command.is_empty() { format!("{}\n\n{}", s.command, s.text) } else { s.text.clone() };
             let (body, rest) = clip(body.trim_end());
             // A picture is all that came of it.
             if body.is_empty() && !shots.is_empty() { let y = y.ceil(); self.rail(0.0, y); self.c.h = y; return self.body_of(Act::Step(part, n), w); }
@@ -619,7 +628,7 @@ impl Pen<'_, '_> {
             let back = self.c.puts.len();
             let h = if body.is_empty() {
                 let line = self.px(l.t4 * 1.6);
-                self.label(if s.is_on() { tr("运行中") } else { tr("没有输出") }, st, t.dim, left + px, y + py, line, f32::MAX);
+                self.label(if !s.job.is_empty() { tr("输出在右栏的“后台”里") } else if s.is_on() { tr("运行中") } else { tr("没有输出") }, st, t.dim, left + px, y + py, line, f32::MAX);
                 line
             } else {
                 let r = Rich::one(self.w.p, plain(body), mono, if bad { t.bad } else { t.ink }, w - left - px * 2.0, self.px(l.t4 * 1.6));
@@ -649,7 +658,7 @@ impl Pen<'_, '_> {
     }
     fn first(&mut self) { let (i, h) = (self.px(14.0), self.px(row(self.w.look))); self.c.puts.push(Put::Spin { at: [self.px(1.0), (h - i) / 2.0, i, i], color: self.w.tone.dim }); self.c.h = h; }
 
-    fn fail(&mut self, title: &str, about: &str, again: bool) {
+    fn fail(&mut self, title: &str, about: &str, class: &str, again: bool) {
         let (t, l, x) = (self.w.tone, *self.w.look, self.px(26.0));
         let (st, mono) = (self.base(), self.style(l.t4, false, true));
         let mut y = self.px(2.0);
@@ -661,6 +670,13 @@ impl Pen<'_, '_> {
         if !about.is_empty() {
             let r = Rich::one(self.w.p, plain(clip(about).0), mono, t.dim, self.w.w - x, self.px(l.t4 * 1.5));
             y += self.px(2.0);
+            let h = r.high();
+            self.text([x, y], r, String::new(), "\n");
+            y += h;
+        }
+        if class == "context_too_long" {
+            let r = Rich::one(self.w.p, tr("可以压缩或清空上下文，或者换用窗口更大的模型").into(), self.style(l.t4, false, false), t.dim, self.w.w - x, self.px(l.t4 * 1.6));
+            y += self.px(4.0);
             let h = r.high();
             self.text([x, y], r, String::new(), "\n");
             y += h;
@@ -820,7 +836,7 @@ impl Pen<'_, '_> {
             let mut was = 0;
             for (_, m) in w.marks.iter().filter(|m| m.1.chip && std::mem::replace(&mut was, m.1.link) != m.1.link) {
                 let u = &w.links[m.link as usize - 1];
-                if self.asked < CHIPS { self.w.pics.cards.ask(u); }
+                if self.asked < CHIPS { self.c.pages.push(u.as_str().into()); }
                 self.asked += 1;
                 known |= self.w.pics.cards.get(u).is_some();
             }
@@ -868,7 +884,12 @@ impl Pen<'_, '_> {
     fn chip(&mut self, url: &str, said: String, size: f32, line: f32, room: f32, most: Option<f32>) -> Thing {
         let (t, k) = (self.w.tone, self.w.k);
         let card = self.w.pics.cards.get(url);
-        let name = card.as_ref().filter(|_| most.is_some()).map_or_else(|| crate::cards::name_of(url), |c| c.name.clone());
+        // One that leads on to somewhere else isn't called what it's called there.
+        let card = card.filter(|c| !c.is_elsewhere(url));
+        let known = card.as_ref().filter(|c| most.is_some() && !c.title.is_empty()).map(|c| c.name.clone());
+        // What it's called in the text is better than only whose it is.
+        let own = Some(said.trim()).filter(|s| !s.is_empty() && !s.contains("://") && !(s.contains('.') && url.contains(*s)));
+        let name = known.or_else(|| own.map(str::to_owned)).or_else(|| card.as_ref().filter(|_| most.is_some()).map(|c| c.name.clone())).unwrap_or_else(|| crate::cards::name_of(url));
         let (st, side, pad, gap) = (self.style(self.w.look.t4, false, false), self.px(14.0).round(), self.px(7.0), self.px(5.0));
         let around = pad * 2.0 + side + gap;
         let name = self.cut(&name, st, (most.unwrap_or(18.0) * size * k).min(room - around).max(self.px(24.0)), Cut::End);

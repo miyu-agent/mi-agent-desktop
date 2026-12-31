@@ -75,9 +75,9 @@ pub struct Flow {
     /** It stays with the newest. */ stick: bool, /** It begins so far from its beginning, in points, and not with its end. */ first: Option<f32>, /** It's to go to this place once that's laid out, and there was no such one. */ aim: Option<paths::Spot>, pub lost: bool, /** But not past the beginning of the answer. */ hold: bool, /** There's something new below. */ pub fresh: bool,
     /** The turn at the top, how far it's scrolled out, in pixels, and where everything was then, in points. */ anchor: Option<(u32, f32, f32)>, /** Where to go next. */ goal: Option<(u32, f32)>, /** What was just gone to within a turn: that, its part and which of it, from where to where in there, and since when. */ found: Option<(u32, (u32, u32), [f32; 2], Instant)>, trip: Option<Trip>, flight: Option<Flight>, /** The last turn when this was first looked at. What's older than that has been there all along. */ newest: Option<u32>, /** What's higher than this isn't all seen to open, in pixels. */ most: f32, /** Steps that would have been folded up while they were read: the turn and the part of it. */ pub kept: Vec<(u32, usize)>, up: bool, last: Option<Instant>, /** How fast it follows. */ speed: f32,
     /** What's open how far: the turn, the part of it, and which of that one's. Then whether its end stays where it is, and not its beginning. */ folds: HashMap<(u32, u32, u32), (Bend, bool)>, /** What has only just come, by turn, part and what of that. */ born: HashMap<(u32, u32, u32), Instant>, /** How long it takes to. */ comes: f32, rolls: HashMap<u64, Roll>, panes: HashMap<u64, Scroll>, seen: Vec<Seen>, rect: [f32; 4], k: f32,
-    sel: Option<(Spot, Spot)>, held: Option<Held>, /** Where the button went down, until the pointer has left that. */ from: Option<(f32, f32)>, at: (f32, f32), since: Instant, moving: bool, /** What's lit: which part, and which of what can be pressed in it. */ lit: Option<(usize, Option<usize>)>,
+    sel: Option<(Spot, Spot)>, held: Option<Held>, /** Where the button went down, until the pointer has left that. */ from: Option<(f32, f32)>, /** When a press did something late. */ turned: Option<Instant>, /** The newest turn, and how it was when it was last looked at. */ news: Option<(u32, u32)>, at: (f32, f32), since: Instant, moving: bool, /** What's lit: which part, and which of what can be pressed in it. */ lit: Option<(usize, Option<usize>)>,
 }
-impl Default for Flow { fn default() -> Self { Flow { from: None, pin: None, pin_lit: false, on_link: None, halts: false, cards: None, shows: None, soon: None, paths: None, dir: PathBuf::new(), named: None, sheets: HashMap::new(), of: None, epoch: 0, scroll: Scroll::default(), stick: true, first: None, aim: None, lost: false, hold: false, fresh: false, anchor: None, goal: None, trip: None, flight: None, newest: None, found: None, most: f32::MAX, kept: vec![], up: false, last: None, speed: 0.0, folds: HashMap::new(), born: HashMap::new(), comes: COMES, rolls: HashMap::new(), panes: HashMap::new(), seen: vec![], rect: [0.0; 4], k: 1.0, sel: None, held: None, at: (0.0, 0.0), since: Instant::now(), moving: false, lit: None } } }
+impl Default for Flow { fn default() -> Self { Flow { turned: None, news: None, from: None, pin: None, pin_lit: false, on_link: None, halts: false, cards: None, shows: None, soon: None, paths: None, dir: PathBuf::new(), named: None, sheets: HashMap::new(), of: None, epoch: 0, scroll: Scroll::default(), stick: true, first: None, aim: None, lost: false, hold: false, fresh: false, anchor: None, goal: None, trip: None, flight: None, newest: None, found: None, most: f32::MAX, kept: vec![], up: false, last: None, speed: 0.0, folds: HashMap::new(), born: HashMap::new(), comes: COMES, rolls: HashMap::new(), panes: HashMap::new(), seen: vec![], rect: [0.0; 4], k: 1.0, sel: None, held: None, at: (0.0, 0.0), since: Instant::now(), moving: false, lit: None } } }
 
 /// The newest lines of something: how many there were, how far they still have to move up, and how fast they do.
 struct Roll { rows: usize, off: f32, speed: f32, last: Instant }
@@ -151,6 +151,8 @@ impl Flow {
     pub fn renew(&mut self) { self.epoch += 1; }
     /// Looks at everything again, though what's the same stays as it is.
     pub fn again(&mut self) { for o in self.sheets.values_mut().filter_map(|s| s.of.as_mut()) { o.0 = u32::MAX; } }
+    /// The same, but only for what can be seen. The rest is laid out anew anyway once it's there.
+    pub fn again_seen(&mut self) { for s in &self.seen { if let Some(o) = self.sheets.get_mut(&s.turn).and_then(|s| s.of.as_mut()) { o.0 = u32::MAX; } } }
     /// Follows the newest from now on: up to where the answer begins, or all the way.
     pub fn follow(&mut self, all: bool) { (self.stick, self.hold, self.fresh, self.up, self.trip) = (true, !all, false, false, None); }
     /// Goes to a turn.
@@ -194,7 +196,10 @@ impl Flow {
         if !open && let Some(a) = self.anchor.filter(|a| a.0 == turn) && let Some(y) = self.top_of(turn, &act) && y - a.1 < ROOM * self.k { (self.goal, self.trip) = (Some((turn, y + (TOP - ROOM) * self.k)), None); }
     }
     /// What a press does that no other one has followed.
-    pub fn late(&mut self) -> Option<(u32, Act)> { self.soon.take_if(|s| s.0 <= Instant::now()).map(|s| (s.1, s.2)) }
+    pub fn late(&mut self) -> Option<(u32, Act)> { let l = self.soon.take_if(|s| s.0 <= Instant::now()).map(|s| (s.1, s.2)); if l.is_some() { self.turned = Some(Instant::now()); } l }
+    /// What's at the right has only one turn.
+    pub fn jump_leaf(&mut self, part: u32, to: &str) { if let Some(t) = self.seen.first().map(|s| s.turn) { self.jump(t, part, to); } }
+    pub fn opened_leaf(&mut self, act: Act, open: bool) { if let Some(t) = self.seen.first().map(|s| s.turn) { self.opened(t, act, open, false); } else { self.stay(); } }
     /// A message comes from there, in points, where its text began.
     pub fn fly(&mut self, key: u32, from: [f32; 2]) { if qingqi::design::motion() { self.flight = Some(Flight { key, from, t: 0.0 }); } }
     /// How far that one has come.
@@ -421,6 +426,9 @@ impl Flow {
             if self.trip.is_some() || (to - was).abs() > 0.5 { self.scroll.to(to); }
         }
         if self.up { self.up = false; if self.away() < 24.0 { self.stick = true; } else if next.is_some() { self.up = true; } }
+        // There's more now, further down than what's looked at.
+        let news = turns.last().map(|t| (t.key, t.age));
+        if self.news != news { if self.news.is_some() && (!self.stick || self.halts) { self.fresh = true; } self.news = news; }
         if self.away() < 40.0 { self.fresh = false; }
         self.born.retain(|_, b| b.elapsed().as_secs_f32() < self.comes);
         if let Some(f) = &mut self.flight { f.t += step / (FLIGHT * v.look.n.motion).max(0.001); if f.t >= 1.0 || !turns.iter().any(|t| t.key == f.key) { self.flight = None; } sooner(&mut next, Duration::ZERO); }
@@ -457,6 +465,7 @@ impl Flow {
                         } else if f * g > 0.0 && dy + high + BELOW * k >= part[1] && dy <= part[3] {
                             let own = if g < 1.0 { [part[0], part[1].max(dy), part[2], part[3].min(dy + high)] } else { part };
                             let off = if age < 1.0 && c.fold != Fold::Grows { BELOW_IT * k * (1.0 - age) } else if g < 1.0 && c.fold != Fold::Grows && self.ends(t.key, c.part.wrapping_sub(1), c.fold.key()) { high - c.h } else { 0.0 };
+                            if let Some(k) = &self.cards { for u in &c.pages { k.ask(u); } }
                             self.seen.push(Seen { turn: t.key, chunk: c.clone(), x: left, y: if age < 1.0 || self.moving { dy + off } else { (dy + off).round() }, clip: own, shown: f * g.max(if c.fold == Fold::Grows { 0.0 } else { g }) * age, back: 1.0 });
                         }
                         dy += high;
@@ -769,6 +778,8 @@ impl Flow {
         let pane = self.seen.iter().find_map(|s| s.chunk.puts.iter().find_map(|q| if let Put::Pane { at, id, .. } = q { let q = s.on(*at); (px >= q[0] + q[2] && px < q[0] + q[2] + 11.0 * self.k && py >= q[1] && py < q[1] + q[3]).then_some((*id, q)) } else { None }));
         if let Some((id, q)) = pane && let Some(o) = self.panes.get_mut(&id) && o.handle().is_some() { let y = (py - q[1]) / self.k; let g = o.grab(y); o.drag(y, g); self.held = Some(Held::Pane(id, g + q[1] / self.k)); return; }
         self.soon = None;
+        // It took so long that the first press has done something already, and now something else is there.
+        if self.turned.take().is_some_and(|t| clicks > 1 && t.elapsed() < Duration::from_millis(300)) { return; }
         if let Some(p) = self.pin.as_ref().filter(|_| self.on_pin(x, y)) { self.held = Some(Held::Press(p.turn, Act::Asked)); return; }
         let (act, body) = self.hit(px, py).map(|(s, h)| ((s.turn, h.act.clone()), h.body)).unzip();
         let mut body = body == Some(true);
@@ -904,7 +915,8 @@ fn chip(v: &mut View, c: &Chip, q: [f32; 4], lit: bool, next: &mut Option<Durati
 fn brief(s: &str, n: usize) -> String { match s.char_indices().nth(n) { Some((i, _)) => format!("{}…", s[..i].trim_end()), None => s.into() } }
 /// What's known of a page, and where it is.
 fn about(c: &crate::cards::Card, u: &str) -> String {
-    let place = if c.site == c.host || c.site.is_empty() { shown(u) } else { format!("{} · {}", c.site, c.host) };
+    // Where it's pressed for always stands there, also when it leads on to somewhere else.
+    let place = if c.is_elsewhere(u) { format!("{} → {}", shown(u), c.host) } else if c.site == c.host || c.site.is_empty() { shown(u) } else { format!("{} · {}", c.site, shown(u)) };
     [brief(&c.title, 120), brief(&c.about, 160), place].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n")
 }
 /// Only a browser or a mail program is for that.
@@ -941,7 +953,7 @@ mod tests {
         fn calm(&mut self, t: &[Turn]) { for _ in 0..200 { if self.draw(t).is_none_or(|d| d > Duration::ZERO) { return; } } panic!("never calm") }
         fn copy(&mut self, t: &[Turn]) -> String { let (mut v, f) = self.view(); f.copy(&mut v, t) }
     }
-    fn step(kind: Kind, title: &str, state: State) -> Step { Step { id: title.into(), kind, title: title.into(), told: true, about: "a.rs".into(), command: "ls -l\nls".into(), text: "one\ntwo".into(), pics: vec![], state, since: None, took: Some(1.2), open: false } }
+    fn step(kind: Kind, title: &str, state: State) -> Step { Step { id: title.into(), kind, title: title.into(), told: true, about: "a.rs".into(), command: "ls -l\nls".into(), text: "one\ntwo".into(), pics: vec![], state, since: None, took: Some(1.2), open: false, job: String::new(), back: false } }
     fn turn(n: usize, said: &str) -> Turn { let mut t = Turn::user(&format!("问题 {n}"), vec![]); t.id = Some(n as i64); t.parts = vec![Part::Steps { v: vec![step(Kind::Command, "看看", State::Done), step(Kind::View, "读", State::Failed)], open: None, span: (0.0, 0.0) }, Part::Say(said.into())]; t.end = Some(End { cut: false, line: "12:00".into(), took: None }); t }
     const SAID: &str = "# 一\n\n第一段，**很** `重` 要。\n\n- 甲\n- 乙\n\n```rust\nfn a() {}\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n";
 
@@ -1117,6 +1129,10 @@ mod tests {
         assert_eq!(p.flow.late(), step(1));
         let (x, y) = { let s = p.flow.seen.iter().find(|s| s.chunk.answer).unwrap(); (s.x + 2.0, s.y + 8.0) };
         let mut q = Painter::new("sans-serif");
+        // What a slow second press would hit isn't what was there at the first.
+        p.flow.down(&mut q, (x, y), 2, false);
+        assert_eq!(p.flow.up(x, y), None);
+        assert!(!p.flow.has_selection());
         p.flow.down(&mut q, (x, y), 3, false);
         p.flow.up(x, y);
         assert_eq!(p.copy(&t), "只有一段话");

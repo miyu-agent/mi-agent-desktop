@@ -41,7 +41,7 @@ type News = Arc<Mutex<Vec<(u64, Result<[f32; 3], String>)>>>;
 #[derive(Clone, Copy, PartialEq, Hash)]
 pub struct Ink { pub ink: Color, pub view: Color, pub accent: Color }
 
-pub struct Figs { kept: RefCell<HashMap<u64, Now>>, to: RefCell<Option<Sender<Ask>>>, news: News, waker: Option<Waker>, /** What the user has unfolded, or wants to see the source of. */ open: RefCell<HashSet<u64>> }
+pub struct Figs { kept: RefCell<HashMap<u64, Now>>, to: RefCell<Option<Sender<Ask>>>, news: News, waker: Option<Waker>, /** What the user has unfolded, or wants to see the source of. */ open: RefCell<HashSet<u64>>, /** Another one each time that anything of it has changed. */ stamp: std::cell::Cell<u64> }
 fn file(id: u64) -> PathBuf { folder().join(format!("fig-{id:016x}.svg")) }
 pub fn is_one(p: &Path) -> bool { p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("fig-")) && p.parent() == Some(&folder()) }
 /// How large one that's in a file already is.
@@ -54,7 +54,8 @@ fn read(p: &Path) -> Option<[f32; 3]> {
     <[f32; 3]>::try_from(v).ok()
 }
 impl Figs {
-    pub fn new(waker: Option<Waker>) -> Self { Figs { kept: Default::default(), to: RefCell::new(None), news: Default::default(), waker, open: Default::default() } }
+    pub fn new(waker: Option<Waker>) -> Self { Figs { kept: Default::default(), to: RefCell::new(None), news: Default::default(), waker, open: Default::default(), stamp: Default::default() } }
+    pub fn stamp(&self) -> u64 { self.stamp.get() }
     /// What there is of one by now. It's asked for if there's nothing.
     pub fn get(&self, kind: Kind, text: &str, c: Ink) -> Now {
         let id = { let mut h = DefaultHasher::new(); (HOW, kind, text, c).hash(&mut h); h.finish() };
@@ -76,10 +77,11 @@ impl Figs {
         let v = std::mem::take(&mut *self.news.lock().unwrap());
         let mut kept = self.kept.borrow_mut();
         for (id, r) in &v { kept.insert(*id, match r { Ok(v) => here(*id, *v), Err(e) => Now::Bad(e.as_str().into()) }); }
+        if !v.is_empty() { self.stamp.set(self.stamp.get() + 1); }
         !v.is_empty()
     }
     pub fn is_open(&self, id: u64) -> bool { self.open.borrow().contains(&id) }
-    pub fn turn(&self, id: u64) { let mut o = self.open.borrow_mut(); if !o.remove(&id) { o.insert(id); } }
+    pub fn turn(&self, id: u64) { self.stamp.set(self.stamp.get() + 1); let mut o = self.open.borrow_mut(); if !o.remove(&id) { o.insert(id); } }
     /// Forgets those of other sessions: they're in their files.
     pub fn rest(&self) { self.kept.borrow_mut().retain(|_, n| !matches!(n, Now::Here(_))); }
 }

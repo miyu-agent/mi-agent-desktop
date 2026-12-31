@@ -117,7 +117,7 @@ mod tests {
         for s in ["", "0", "0k", "-1", "k", ".5m", "1.m", "1.5", "200 k", "200kb", "二十万😀", "99999999999999999999", "off", "１００k", "1e6", "+9000"] { assert_eq!(meant(s), None, "{s}"); }
     }
     use crate::words::{Tongue, set};
-    fn step(kind: Kind, state: State) -> Step { Step { id: String::new(), kind, title: "看看".into(), told: false, about: String::new(), command: String::new(), text: String::new(), pics: vec![], state, since: None, took: Some(1.0), open: false } }
+    fn step(kind: Kind, state: State) -> Step { Step { id: String::new(), kind, title: "看看".into(), told: false, about: String::new(), command: String::new(), text: String::new(), pics: vec![], state, since: None, took: Some(1.0), open: false, job: String::new(), back: false } }
     fn line(v: &[Step], s: f32, zh: bool) -> String { set(if zh { Tongue::Zh } else { Tongue::En }); steps(v, s).into_iter().map(|p| p.0).collect::<Vec<_>>().join(SEP) }
 
     #[test]

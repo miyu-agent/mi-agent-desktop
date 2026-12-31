@@ -32,7 +32,9 @@ pub struct Rich { /** Where files are named in it, and where on a line one of th
 
 /// Text without what can't be seen: colours of a terminal, and other such signs. What a carriage return wrote over isn't there any more. Tabs are spaces.
 pub fn plain(s: &str) -> String {
-    if !s.contains(|c: char| c.is_control() && c != '\n') { return s.into(); }
+    // Those that turn the order of letters around could make a command look like another one.
+    let turns = |c: char| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    if !s.contains(|c: char| c.is_control() && c != '\n' || turns(c)) { return s.into(); }
     let mut out = String::with_capacity(s.len());
     let mut from = 0;
     let mut it = s.chars().peekable();
@@ -46,7 +48,7 @@ pub fn plain(s: &str) -> String {
                 Some(']') => { while let Some(c) = it.next() { if c == '\u{7}' { break; } if c == '\u{1b}' { it.next(); break; } } }
                 _ => {}
             },
-            c if c.is_control() => {}
+            c if c.is_control() || turns(c) => {}
             c => out.push(c),
         }
     }

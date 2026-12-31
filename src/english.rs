@@ -1153,4 +1153,13 @@ english! {
     "Git {}，现在退出可能会停在一半，最好等它完成。" => "Git is still busy ({}). It may be left half done if you quit now, so it's better to wait.",
     "Git 已经完成了，可以退出。" => "Git is done. You can quit now.",
     "{}。没有推送" => "{}. Nothing was pushed",
+    "子代理完成 · {} · {}" => "Subagent done · {} · {}",
+    "子代理出错 · {}" => "Subagent stopped on an error · {}",
+    "子代理已停止 · {}" => "Subagent stopped · {}",
+    "后台命令完成 · {} · {}" => "Background command done · {} · {}",
+    "后台命令失败 · {}" => "Background command failed · {}",
+    "后台命令已停止 · {}" => "Background command stopped · {}",
+    "后台运行中" => "running in the background",
+    "输出在右栏的“后台”里" => "Its output is at the right, under Tasks",
+    "可以压缩或清空上下文，或者换用窗口更大的模型" => "You can compact or clear the context, or use a model with a larger window",
 }

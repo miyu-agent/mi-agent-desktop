@@ -506,7 +506,8 @@ impl App {
                 News::Ended(id) => if !(now(self, &id) && self.page == Page::Talk && self.focused) && !self.keep.unread.contains(&id) && !now(self, &id) { self.keep.unread.push(id); self.save(); },
                 News::Opened(id) => if now(self, &id) { self.flow = Flow::default(); if self.edit.as_ref().is_some_and(|e| e.id == id) { self.unedit(); } } else if self.desk.fresh.as_ref() == Some(&id) && self.first.is_some() { self.begin(); },
                 News::Gone(id, shown) => { if self.saves { turns::forget(&id); } if self.desk.next.as_ref() == Some(&id) { self.desk.next = None; } if shown { self.desk.now = None; self.flow = Flow::default(); self.fetch(); let (d, p) = self.at_home(); self.desk.begin(&d, &p); } self.picked.retain(|p| *p != id); self.keep.known(|k| k != id); self.save(); }
-                News::Spoken(id, v) => if now(self, &id) && self.page == Page::Talk && self.dialog.is_none() {
+                // Whoever writes already has something else in mind.
+                News::Spoken(id, v) => if now(self, &id) && self.page == Page::Talk && self.dialog.is_none() && self.area.text().is_empty() {
                     let mut v: Vec<Said> = v.into_iter().map(|(turn, at, text)| Said { at, text, turn: Some(turn) }).collect();
                     v.sort_by_key(|s| std::cmp::Reverse(s.turn));
                     if v.is_empty() { self.tell(tr("没有可跳转的消息")); } else { self.menu = None; self.picker = Some(Picker::new(true, v)); }
@@ -1105,10 +1106,11 @@ impl App {
             Act::Show(p) => self.dialog = Some(Dialog::Picture(p)),
             Act::File(p) => self.visit(Go::File { path: p, spot: None, of: None }, Step::New(None)),
             Act::Place(p) => if let Some(d) = p.parent() { self.outside(d.into()); },
-            Act::Turn(id) => { self.figs.turn(id); self.panel.flow.stay(); self.panel.flow.again(); }
+            Act::Turn(id) => { self.figs.turn(id); let open = self.figs.is_open(id); self.panel.flow.opened_leaf(Act::Turn(id), open); self.panel.flow.again(); }
             Act::Fetch(u) => { self.pics.fetch(&u); self.panel.flow.stay(); self.panel.flow.renew(); }
             Act::Link(u) => self.follow_link(&u, true, w),
-            Act::Jump(..) | Act::Asked => (),
+            Act::Jump(p, u) => self.panel.flow.jump_leaf(p, &u),
+            Act::Asked => (),
             _ => {}
         }
     }
@@ -1198,7 +1200,10 @@ impl App {
         let copied = match a {
             Act::Asked => { self.flow.to_asked(); None }
             Act::Group(p) => { let now = crate::page::is_open(t, p as usize, live, &set); if let Some(Part::Steps { open, .. }) = t.parts.get_mut(p as usize) { *open = Some(!now); } t.touch(); if now { self.flow.opened(turn, Act::Group(p), false, false); } else { self.flow.stay(); } None }
-            Act::Step(p, j) => { if let Some(Part::Steps { v, .. }) = t.parts.get_mut(p as usize) && let Some(s) = v.get_mut(j as usize) { s.open ^= true; let (open, on) = (crate::page::is_wide(s, &set), s.is_on()); self.flow.opened(turn, Act::Step(p, j), open, on); } t.touch(); None }
+            Act::Step(p, j) => { let mut opens = false; if let Some(Part::Steps { v, .. }) = t.parts.get_mut(p as usize) && let Some(s) = v.get_mut(j as usize) { s.open ^= true; if s.open { opens = true; } let (open, on) = (crate::page::is_wide(s, &set), s.is_on()); self.flow.opened(turn, Act::Step(p, j), open, on); }
+                // Those among which one was opened aren't folded up by themselves any more.
+                if opens && let Some(Part::Steps { open, .. }) = t.parts.get_mut(p as usize) && open.is_none() { *open = Some(true); }
+                t.touch(); None }
             Act::Note(p, sub) => { t.widen(p, sub); self.flow.opened(turn, Act::Note(p, sub), t.is_wide(p, sub), false); None }
             Act::Copy(s) => Some(s.to_string()),
             Act::CopyAsk => if let From::User { text, .. } = &t.from { Some(text.clone()) } else { None },
@@ -1558,12 +1563,14 @@ impl App {
         let mut again = 0;
         self.arrive();
         self.stay();
+        // Nothing else has to come for these, so they don't wait for the queue.
+        let late = (self.flow.late(), self.panel.flow.late());
         // What's typed meanwhile is for the one that's to be there in a moment.
         if self.desk.next.is_some() { return; }
+        if let Some((t, a)) = late.0 { self.pressed(t, a, w); }
+        if let Some((_, a)) = late.1 { self.pressed_leaf(a, w); }
         while !self.queue.is_empty() && again < 8 {
             again += 1;
-        if let Some((t, a)) = self.flow.late() { self.pressed(t, a, w); }
-        if let Some((_, a)) = self.panel.flow.late() { self.pressed_leaf(a, w); }
             for i in std::mem::take(&mut self.queue) { match i {
                 In::Key(k, m) => self.key(k, m, p, w),
                 In::Write(t) => self.write(&t, true),
@@ -1639,11 +1646,13 @@ impl App {
         self.survey();
         self.heads(false);
         let there = self.pics.paths.take();
-        let (come, net) = self.pics.take();
+        let (come, net, cards) = self.pics.take();
         let drawn = self.figs.take();
         if net { self.flow.renew(); self.panel.flow.renew(); }
+        // Only what's in sight shows what a page is called.
+        if cards { self.flow.again_seen(); self.panel.flow.again_seen(); }
         if drawn { self.flow.again(); self.panel.flow.again(); }
-        any || come || net || drawn || there
+        any || come || net || cards || drawn || there
     }
     /// Draws again, though not more often than that's any use while an answer is written.
     fn soon(&mut self, w: &mut Window) {

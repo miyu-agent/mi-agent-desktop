@@ -243,7 +243,7 @@ impl Pics {
         Seen::Waits(o.and_then(|(_, v)| { v.seen = self.frame.get(); if let Is::Here { p, .. } = &v.is { Some(p.clone()) } else { None } }))
     }
     /// Takes in what has come. True if there was something, and the addresses that something has come of.
-    pub fn take(&self) -> (bool, bool) {
+    pub fn take(&self) -> (bool, bool, bool) {
         let n = std::mem::take(&mut *self.news.lock().unwrap());
         let any = !n.got.is_empty();
         for g in n.got {
@@ -257,9 +257,9 @@ impl Pics {
             if clear.is_none() { corners(&mut d, g.w as usize, g.h as usize, round); }
             k.is = Is::Here { p: Rc::new(Pixels::apart(g.id, g.w, g.h, d)), since: Instant::now(), clear };
         }
-        let net = !n.net.is_empty() | (self.cards_at.replace(self.cards.epoch()) != self.cards.epoch());
+        let (net, cards) = (!n.net.is_empty(), self.cards_at.replace(self.cards.epoch()) != self.cards.epoch());
         for (u, p) in n.net { self.nets.borrow_mut().insert(u, p.map_or(Net::Bad, Net::Here)); }
-        (any, net)
+        (any, net, cards)
     }
     /// A frame has been drawn: what wasn't in it is only kept for a while.
     pub fn drawn(&self) {

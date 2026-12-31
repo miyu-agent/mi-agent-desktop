@@ -60,12 +60,21 @@ pub struct Session {
     pub model: Choice, pub effort: Choice, pub preset: (String, String), pub usage: Use, /** Name and what it does. */ pub commands: Vec<(String, String)>,
     pub jobs: u64, pub timer: Option<Timer>, /** What LiteMiyu passes on as soon as it can, and what's said once the turn is over. */ pub handed: Vec<Handed>, pub queue: Vec<Note>, pub draft: Note, /** Its last turn failed, and nobody has looked at it. */ pub mark: bool,
     /** It was begun here, and nothing has been said in it. */ pub fresh: bool,
-    /** What goes on in the background, or did, and how much more of that there was. */ pub tasks: Vec<Job>, pub lost_tasks: u64, pub outs: HashMap<String, Out>, /** It's a subagent: whose, and which one. */ pub agent: Option<(String, String)>,
+    /** What goes on in the background, or did, and how much more of that there was. */ pub tasks: Vec<Job>, pub lost_tasks: u64, pub outs: HashMap<String, Out>, /** What ended and hasn't found its place in the text yet. */ reports: Vec<(String, String)>, /** It's a subagent: whose, and which one. */ pub agent: Option<(String, String)>,
 }
 impl Session {
     /// Nothing would be lost by closing it.
     /// How many commands and subagents run, those that a subagent has begun too.
     pub fn at_work(&self) -> u64 { (self.tasks.iter().filter(|j| j.goes == Goes::Runs).count() as u64).max(self.jobs) }
+    fn backs(&mut self) { let v: Vec<&str> = self.tasks.iter().filter(|t| t.goes == Goes::Runs && !t.agent).map(|t| t.id.as_str()).collect(); for t in &mut self.turns { t.backs(&v); } }
+    /// Puts what ended meanwhile where the model is now, once that's between two things or all is over.
+    fn report(&mut self, of: Option<u32>, said: bool, over: bool) {
+        if self.reports.is_empty() { return; }
+        let key = of.or(self.woke).or(self.asked.as_ref().map(|a| a.0));
+        let Some(t) = self.turns.iter_mut().rev().find(|t| Some(t.key) == key).filter(|t| over || t.is_between(said)) else { return };
+        for (id, text) in self.reports.drain(..) { t.parts.push(Part::Note { how: talk::Tell::Woke, text, id: format!("job:{id}") }); }
+        t.touch();
+    }
     fn is_idle(&self) -> bool { self.busy.is_none() && self.jobs == 0 && self.timer.is_none() && self.queue.is_empty() && self.handed.is_empty() }
     /// Something runs that has to be over before anything can be said.
     pub fn runs(&self) -> bool { self.live().is_some_and(|t| matches!(t.parts.last(), Some(Part::Steps { v, .. }) if v.iter().any(|s| s.is_run()))) }
@@ -403,6 +412,7 @@ impl Desk {
                     what => {
                         if what == "usage_update" { usage(s, u); }
                         let live = s.stage == Stage::Open;
+                        if live && matches!(what, "agent_thought_chunk" | "tool_call" | "compaction_update") { s.report(None, true, false); }
                         // What a turn took is said once it's over, when another may have begun.
                         let n = own(u)["turn"].as_i64();
                         let key = if what == "usage_update" && n.is_none() { s.ended } else { s.woke.or(s.asked.as_ref().map(|a| a.0)) };
@@ -423,6 +433,7 @@ impl Desk {
                         if began.or(its).is_some() && let Some(o) = other.get_or_insert_with(|| u.clone())["_meta"]["litemiyu"].as_object_mut() { o.remove("turn"); }
                         let any = talk::take(&mut s.turns, other.as_ref().unwrap_or(u), live);
                         s.turns.extend(rest);
+                        if u["status"] == "completed" { s.backs(); }
                         if any && live && s.retry.is_some() && what != "usage_update" { s.retry = None; }
                         if live && what == "tool_call_update" && matches!(str(&u["status"]), "completed" | "failed") { self.news.push(News::Did(id)); }
                     }
@@ -446,6 +457,8 @@ impl Desk {
                 (s.at, s.retry) = (unix(), None);
             }
             "_litemiyu/session/woke" => if v["state"] == "started" {
+                // It wasn't passed on after all, so this turn is about it.
+                for j in v["causes"].as_array().into_iter().flatten().map(|c| format!("job:{}", str(&c["job"]))) { if let Some(t) = s.turns.last_mut() { let n = t.parts.len(); t.parts.retain(|p| !matches!(p, Part::Note { id, .. } if *id == j)); if t.parts.len() < n { t.touch(); } } }
                 let mut t = Turn::new(match causes(&v["causes"]) { c if c.is_empty() => From::Nobody, c => From::Woke(c) });
                 t.id = v["turn"].as_i64();
                 (s.busy, s.woke, s.at) = (Some(Instant::now()), Some(t.key), unix());
@@ -483,7 +496,16 @@ impl Desk {
         for n in &new { if s.tasks.iter().any(|o| o.id == n.id && (o.goes != n.goes || o.agent && o.said != n.said)) && let Some(o) = s.outs.get_mut(&n.id) { o.at = o.at.checked_sub(Duration::from_secs(9)).unwrap_or(o.at); o.asked = false; if n.goes != Goes::Runs { s.outs.remove(&n.id); } } }
         // One of them is over, or a subagent goes on with something else.
         let did = new.iter().any(|n| s.tasks.iter().any(|o| o.id == n.id && o.goes == Goes::Runs && (n.goes != Goes::Runs || n.agent && o.said != n.said)));
+        // What ends while the model is at work is passed on to it in between, and nothing says when. It's told here as LiteMiyu tells it later.
+        if s.busy.is_some() { for n in new.iter().filter(|n| n.goes != Goes::Runs && n.parent.is_none() && s.tasks.iter().any(|o| o.id == n.id && o.goes == Goes::Runs)) {
+            // As LiteMiyu writes it, in whole seconds.
+            let took = || if n.took < 60_000 { format!("{}s", n.took / 1000) } else { crate::say::took(n.took as f32 / 1e3) };
+            let line = match (n.agent, n.goes) { (true, Goes::Done) => tr!("子代理完成 · {} · {}", n.title, took()), (true, Goes::Failed) => tr!("子代理出错 · {}", n.title), (true, _) => tr!("子代理已停止 · {}", n.title), (_, Goes::Done) => tr!("后台命令完成 · {} · {}", n.title, took()), (_, Goes::Failed) => tr!("后台命令失败 · {}", n.title), _ => tr!("后台命令已停止 · {}", n.title) };
+            s.reports.push((n.id.clone(), line));
+        } }
         s.tasks = new;
+        s.backs();
+        s.report(None, false, false);
         let all: Vec<(String, bool)> = s.tasks.iter().filter(|j| j.agent).map(|j| (j.session.clone(), j.goes == Goes::Runs && j.works)).collect();
         for (of, works) in all { if let Some(a) = self.get_mut(&of).filter(|a| a.agent.is_some()) {
             if works { a.busy.get_or_insert_with(Instant::now); } else if a.busy.take().is_some() && let Some(t) = a.turns.last_mut() { t.settle(); }
@@ -717,6 +739,7 @@ impl Desk {
 /// This turn is over, and something else may go on.
 fn over(s: &mut Session, key: u32, cut: bool) {
     s.stops = false;
+    s.report(Some(key), true, true);
     (s.busy, s.retry, s.ended) = ((s.woke.is_some() || s.asked.is_some()).then(Instant::now), None, Some(key));
     if let Some(t) = s.turns.iter_mut().find(|t| t.key == key) { t.settle(); if cut && t.end.is_none() && t.fail.is_none() { t.end = Some(End { cut: true, line: String::new(), took: None }); } }
 }
@@ -801,7 +824,7 @@ mod tests {
         d.say("n", note("二"));
         // Nothing runs that it would have to wait for.
         assert!(!d.hurry("n", note("三")));
-        d.get_mut("n").unwrap().turns[0].parts.push(Part::Steps { v: vec![crate::talk::Step { id: "x".into(), kind: crate::talk::Kind::Command, title: "x".into(), told: true, about: "a.rs".into(), command: "ls -l\nls".into(), text: "one\ntwo".into(), pics: vec![], state: crate::talk::State::Runs, since: None, took: Some(1.2), open: false }], open: None, span: (1.0, 0.0) });
+        d.get_mut("n").unwrap().turns[0].parts.push(Part::Steps { v: vec![crate::talk::Step { id: "x".into(), kind: crate::talk::Kind::Command, title: "x".into(), told: true, about: "a.rs".into(), command: "ls -l\nls".into(), text: "one\ntwo".into(), pics: vec![], state: crate::talk::State::Runs, since: None, took: Some(1.2), open: false, job: String::new(), back: false }], open: None, span: (1.0, 0.0) });
         assert!(d.hurry("n", note("三")));
         d.answer(About::Say("n".into(), key), Ok(json!({"stopReason": "cancelled"})));
         let s = d.get("n").unwrap();
@@ -1074,6 +1097,26 @@ mod tests {
             {"job": "j1", "kind": "command", "title": "编译", "command": "make", "state": "running", "startedAt": 5, "label": "（运行中 0s）", "parent": null},
             {"job": "j2", "kind": "agent", "title": "数文件", "command": null, "state": state, "startedAt": 6, "label": "（完成 5s）", "parent": null, "session": "sub", "talkable": true, "status": "思考中", "activity": {"working": works, "tokens": 12}},
             {"job": "j2.1", "kind": "command", "title": "看", "command": "ls", "state": "failed", "startedAt": 7, "label": "（失败 退出码 1）", "parent": "j2"}], "omitted": 2}));
+    }
+    #[test]
+    fn what_ends_while_the_model_works_is_told_in_between() {
+        let mut d = begun();
+        d.say("n", note("派一个"));
+        update(&mut d, "n", json!({"sessionUpdate": "tool_call", "toolCallId": "1/a", "title": "执行命令 make", "name": "shell", "kind": "execute", "status": "in_progress", "rawInput": {"command": "make", "run_in_background": true}}));
+        update(&mut d, "n", json!({"sessionUpdate": "tool_call_update", "toolCallId": "1/a", "status": "completed", "content": [{"type": "content", "content": {"type": "text", "text": "Started j1 in the background. When it ends …"}}]}));
+        jobs(&mut d, true, "running");
+        let step = |d: &Desk| { let Part::Steps { v, .. } = &d.get("n").unwrap().turns[0].parts[0] else { panic!() }; (v[0].job.clone(), v[0].back) };
+        assert_eq!(step(&d), ("j1".into(), true));
+        says(&mut d, "n", "正在写");
+        d.told("_litemiyu/session/jobs", json!({"sessionId": "n", "running": {}, "jobs": [{"job": "j1", "kind": "command", "title": "编译", "state": "done", "tookMs": 12000, "label": "（完成 12s）", "parent": null}], "omitted": 0}));
+        says(&mut d, "n", "一半");
+        let kinds = |d: &Desk| d.get("n").unwrap().turns[0].parts.iter().map(|p| match p { Part::Say(s) | Part::Note { text: s, .. } => s.clone(), _ => "-".into() }).collect::<Vec<_>>();
+        assert_eq!((step(&d).1, kinds(&d)), (false, vec!["-".into(), "正在写一半".to_owned()]));
+        update(&mut d, "n", json!({"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "想"}}));
+        assert_eq!(kinds(&d), ["-", "正在写一半", "后台命令完成 · 编译 · 12s", "-"]);
+        // It comes with a turn of its own after all.
+        d.told("_litemiyu/session/woke", json!({"sessionId": "n", "state": "started", "turn": 7, "causes": [{"kind": "command", "job": "j1", "title": "编译", "line": "后台命令完成 · 编译 · 12s"}]}));
+        assert_eq!(kinds(&d), ["-", "正在写一半", "-"]);
     }
     #[test]
     fn what_goes_on_in_the_background() {

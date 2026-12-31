@@ -35,7 +35,7 @@ const AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Fi
 
 /// What's known of a page. All of it is one line each, without anything that could turn the text around it.
 #[derive(Clone, PartialEq, Debug, Default)]
-pub struct Card { /** What to call it where there's little room. */ pub name: String, /** Empty if it wouldn't say. */ pub title: String, pub about: String, /** Whose it is. The host, if it doesn't say. */ pub site: String, /** Where the link ends up, without `www.`. */ pub host: String, /** A PNG, JPEG, GIF, WebP or SVG. It may come after the rest. */ pub icon: Option<PathBuf>, /** Whose icon it has. */ home: String }
+pub struct Card { /** What to call it where there's little room. */ pub name: String, /** Empty if it wouldn't say. */ pub title: String, pub about: String, /** Whose it is. The host, if it doesn't say. */ pub site: String, /** Where the link ends up, without `www.`. */ pub host: String, /** A PNG, JPEG, GIF or WebP. It may come after the rest. */ pub icon: Option<PathBuf>, /** Whose icon it has. */ home: String }
 
 enum Is { Waits, Here(Arc<Card>), /** Not asked again until the program is started anew. */ Bad }
 /// A site's icon. `tried` is 1 if only the usual place was looked at, and 2 if the places that a page named were too.
@@ -56,7 +56,7 @@ impl Cards {
         let url = bare(url);
         let mut a = self.0.all.lock().unwrap();
         if a.off || a.known.contains_key(url) { return; }
-        if !Url::read(url).is_some_and(|u| self.0.way.may(&u)) { a.known.insert(url.into(), Is::Bad); return; }
+        if !Url::read(url).is_some_and(|u| self.0.way.may(&u) && is_quiet(&u.rest)) { a.known.insert(url.into(), Is::Bad); return; }
         a.known.insert(url.into(), Is::Waits);
         a.queue.push_back(url.into());
         if a.queue.len() > QUEUE && let Some(u) = a.queue.pop_front() { a.known.remove(&u); }
@@ -82,6 +82,18 @@ impl Cards {
 }
 /// The page itself is the same wherever in it the link points.
 fn bare(url: &str) -> &str { url.split('#').next().unwrap_or(url) }
+
+/// Those that only lead on, so that nobody takes them for the place itself.
+const SHORT: [&str; 14] = ["doi.org", "dx.doi.org", "t.co", "youtu.be", "bit.ly", "goo.gl", "g.co", "aka.ms", "b23.tv", "redd.it", "amzn.to", "git.io", "tinyurl.com", "t.cn"];
+impl Card {
+    /// It ends up at somebody else's, whose name and icon would be taken for those of the link.
+    pub fn is_elsewhere(&self, url: &str) -> bool {
+        let Some(u) = Url::read(url) else { return false };
+        let (a, b) = (u.shown(), self.host.as_str());
+        let below = |a: &str, b: &str| a.strip_suffix(b).is_some_and(|r| r.is_empty() || r.ends_with('.'));
+        !below(&a, b) && !below(b, &a) && !SHORT.contains(&a.as_str())
+    }
+}
 
 impl Inner {
     /// Threads end with the queue, so that nothing is left running.
@@ -148,7 +160,7 @@ impl Inner {
         drop(a);
         self.came();
     }
-    fn stored(&self, home: &str) -> Option<PathBuf> { let n = self.dir.join("icons").join(hash(home)); ["png", "svg", "jpeg", "gif", "webp"].iter().map(|e| n.with_extension(e)).find(|p| p.is_file()) }
+    fn stored(&self, home: &str) -> Option<PathBuf> { let n = self.dir.join("icons").join(hash(home)); ["png", "jpeg", "gif", "webp"].iter().map(|e| n.with_extension(e)).find(|p| p.is_file()) }
     /// One line each. What they mean is worked out anew when they're read, so that it can be done better one day.
     fn store(&self, url: &str, c: &Card, site: &str) {
         if self.is_off() { return; }
@@ -204,7 +216,7 @@ const PROXIES: [&str; 8] = ["http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PR
 impl Way {
     fn is_near(&self, _ip: IpAddr, _port: u16) -> bool { #[cfg(test)] { _ip == Ipv4Addr::LOCALHOST && _port == self.near } #[cfg(not(test))] { false } }
     /// What can be told from the address alone.
-    fn may(&self, u: &Url) -> bool { match u.ip() { Some(ip) => is_open(ip) || self.is_near(ip, u.port), None => is_public(&u.host) } }
+    fn may(&self, u: &Url) -> bool { match u.ip() { Some(ip) => self.takes(ip, u.port), None => is_public(&u.host) } }
     /// The proxy for it, if the user has one. As curl has it, `HTTP_PROXY` isn't one, since a web server may set that for others.
     fn proxy(&self, u: &Url) -> Option<String> {
         let of = |k: &str| (self.env)(k).filter(|v| !v.trim().is_empty());
@@ -215,15 +227,14 @@ impl Way {
         Some(if let Some(r) = p.strip_prefix("socks5://") { format!("socks5h://{r}") } else if let Some(r) = p.strip_prefix("socks4://") { format!("socks4a://{r}") } else { p })
     }
     /// The addresses of a name, only those that may be asked. A name that has others too keeps these, as some proxies answer with one of each kind.
-    fn find(&self, u: &Url, end: Instant) -> Vec<IpAddr> {
+    fn find(&self, u: &Url, end: Instant) -> Vec<IpAddr> { let mut v = self.found(u, end); v.retain(|ip| self.takes(*ip, u.port)); v.dedup(); v }
+    fn takes(&self, ip: IpAddr, port: u16) -> bool { is_open(ip) && !is_beside(ip, &std::fs::read_to_string("/proc/net/if_inet6").unwrap_or_default()) || self.is_near(ip, port) }
+    fn found(&self, u: &Url, end: Instant) -> Vec<IpAddr> {
         let (tx, rx) = mpsc::channel();
         let (names, host) = (self.names, u.host.clone());
         // It can take much longer than there's time, and can't be told to stop.
         std::thread::spawn(move || { tx.send(names(&host)).ok(); });
-        let mut v = rx.recv_timeout(end.saturating_duration_since(Instant::now())).unwrap_or_default();
-        v.retain(|ip| is_open(*ip) || self.is_near(*ip, u.port));
-        v.dedup();
-        v
+        rx.recv_timeout(end.saturating_duration_since(Instant::now())).unwrap_or_default()
     }
     /// Asks for one thing, without following it anywhere. What's no use is given up on as soon as that's known.
     fn get(&self, u: &Url, page: bool, end: Instant) -> Option<Reply> {
@@ -233,7 +244,11 @@ impl Way {
         c.args(["-q", "-g", "-s", "-i", "--suppress-connect-headers", "--compressed", "--proto", "=http,https", "-A", AGENT, "-H", if page { "Accept: text/html,application/xhtml+xml;q=0.9,*/*;q=0.1" } else { "Accept: image/*,*/*;q=0.1" }]);
         for k in PROXIES { c.env_remove(k); }
         // By its environment, as others can see what a program is started with, and there may be a password in it.
-        if let Some(p) = self.proxy(u) { c.env("all_proxy", p); }
+        if let Some(p) = self.proxy(u) {
+            // It finds the name itself. Where that leads nowhere but into the user's own network, it isn't told to.
+            if u.ip().is_none() { let v = self.found(u, end); if !v.is_empty() && !v.iter().any(|ip| self.takes(*ip, u.port)) { return None; } }
+            c.env("all_proxy", p);
+        }
         else if u.ip().is_none() {
             let v = self.find(u, end);
             if v.is_empty() { return None; }
@@ -365,6 +380,20 @@ fn is_public(h: &str) -> bool {
     h.rsplit_once('.').is_some_and(|(_, end)| !OWN.contains(&end))
 }
 /// Whether an address is out on the net. 198.18.0.0/15 is for tests of networks, but proxies on this computer answer with it for every name.
+fn is_beside(ip: IpAddr, own: &str) -> bool {
+    // With IPv6 what's in the same house has addresses of the whole net, and they begin alike.
+    let IpAddr::V6(ip) = ip else { return false };
+    let half = format!("{:032x}", u128::from(ip));
+    own.lines().filter(|l| l.split_whitespace().nth(3) == Some("00")).any(|l| l.get(..16) == Some(&half[..16]))
+}
+/// Whether an address may be asked without anybody having pressed it. One that's good for something only once isn't used up, and one that carries what isn't an address doesn't get anywhere.
+fn is_quiet(rest: &str) -> bool {
+    const DO: [&str; 26] = ["confirm", "confirmation", "verify", "verification", "unsubscribe", "token", "reset", "invite", "invitation", "magic", "login", "signin", "logout", "signout", "auth", "oauth", "oauth2", "activate", "delete", "approve", "accept", "callback", "secret", "password", "signature", "apikey"];
+    let low = rest.to_ascii_lowercase();
+    let query = rest.split_once('?').map_or("", |r| r.1);
+    let long = |w: &str| w.len() >= 24 && w.bytes().any(|b| b.is_ascii_digit()) && w.bytes().any(|b| b.is_ascii_alphabetic());
+    rest.len() <= 300 && query.len() <= 64 && !low.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| DO.contains(&w) || long(w))
+}
 fn is_open(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => { let [a, b, c, _] = ip.octets(); !matches!((a, b, c), (0 | 10 | 127 | 224.., ..) | (100, 64..=127, _) | (169, 254, _) | (172, 16..=31, _) | (192, 168, _) | (192, 0, 0 | 2) | (192, 88, 99) | (198, 51, 100) | (203, 0, 113)) }
@@ -593,8 +622,8 @@ fn convert(b: &[u8], set: &str) -> Option<String> {
 fn drawable(b: &[u8]) -> Option<(&'static str, Vec<u8>)> {
     if b.starts_with(&[0, 0, 1, 0]) { return ico(b).map(|b| ("png", b)); }
     if let Some((k, w, h)) = crate::files::picture(b) { return ((8..=1024).contains(&w) && (8..=1024).contains(&h)).then(|| (&k["image/".len()..], b.to_vec())); }
-    let s = String::from_utf8_lossy(&b[..b.len().min(4096)]).to_ascii_lowercase();
-    (s.trim_start_matches('\u{feff}').trim_start().starts_with('<') && s.contains("<svg") && !s.contains("<html")).then(|| ("svg", b.to_vec()))
+    // An SVG is more of a program than a picture, and not worth that.
+    None
 }
 fn le(b: &[u8], i: usize, n: usize) -> Option<u32> { Some(b.get(i..i.checked_add(n)?)?.iter().rev().fold(0, |a, b| a << 8 | *b as u32)) }
 /// The best of the pictures in an ICO, as a PNG.
@@ -891,7 +920,7 @@ mod tests {
         assert_eq!(drawable(&f), Some(("png", b.clone())));
         assert_eq!(drawable(&f[..38 + a.len()]).map(|p| crate::files::picture(&p.1).unwrap()), Some(("image/png", 16, 16)));
         for n in 0..38 + 50 { drawable(&f[..n]); }
-        assert_eq!((drawable(b"<?xml version='1.0'?><svg/>").map(|d| d.0), drawable(b"<html><svg>").is_none(), drawable(b"nothing").is_none(), drawable(&png(1, 1, &[0; 4])).is_none()), (Some("svg"), true, true, true));
+        assert_eq!((drawable(b"<?xml version='1.0'?><svg/>").map(|d| d.0), drawable(b"<html><svg>").is_none(), drawable(b"nothing").is_none(), drawable(&png(1, 1, &[0; 4])).is_none()), (None, true, true, true));
         // Larger than one part of it may be.
         let p = png(200, 200, &[5; 160_000]);
         let f = folder("png"); write(&f.join("a.png"), &p).unwrap();
@@ -910,6 +939,15 @@ mod tests {
         std::fs::remove_dir_all(d).ok();
     }
     /// Real pages, to look at by hand: `cargo test real_pages -- --ignored --nocapture`
+    #[test]
+    fn some_addresses_are_only_for_who_presses_them() {
+        assert!(["/a/b", "/watch?v=dQw4w9WgXcQ", "/rust-lang/rust/issues/123", "/search?q=how+to+sort", "/wiki/%E4%B8%AD%E6%96%87"].iter().all(|u| is_quiet(u)));
+        assert!(!["/confirm/12", "/list?unsubscribe=1", "/x?token=ab", "/a/0123456789abcdef0123456789abcdef", &format!("/?d={}", "a b".repeat(30)), &format!("/{}", "a/".repeat(200))].iter().any(|u| is_quiet(u)));
+        let own = "20010db8000100020000000000000001 02 40 00 80 eth0\nfe800000000000000000000000000001 02 40 20 80 eth0\n";
+        assert_eq!(["2001:db8:1:2::9", "2001:db8:1:3::9", "1.1.1.1"].map(|a| is_beside(a.parse().unwrap(), own)), [true, false, false]);
+        let c = |h: &str| Card { host: h.into(), ..Card::default() };
+        assert_eq!([("a.org", "https://www.a.org/x"), ("docs.a.org", "https://a.org"), ("a.org", "https://evil.net/x"), ("nature.com", "https://doi.org/10.1/x")].map(|(h, u)| c(h).is_elsewhere(u)), [false, false, true, false]);
+    }
     #[test]
     #[ignore]
     fn real_pages() {

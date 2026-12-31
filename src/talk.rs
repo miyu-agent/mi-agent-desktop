@@ -23,7 +23,7 @@ pub enum Kind { Think, Command, View, Agent, Wait, Other }
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum State { /** What it's to do is still being written. */ Prepares, Runs, Done, Failed, /** It was stopped. */ Cut }
 #[derive(Clone, Debug)]
-pub struct Step { pub id: String, pub kind: Kind, pub title: String, /** That's what the model wrote about it, and not only what kind of thing it does. */ pub told: bool, /** What it's about, such as a file. */ pub about: String, pub command: String, /** What was thought, or what came out. */ pub text: String, /** The pictures it was about, or that came of it, as they were written. */ pub pics: Vec<String>, pub state: State, pub since: Option<Instant>, /** In seconds. */ pub took: Option<f32>, /** The user wants to see all of it. */ pub open: bool }
+pub struct Step { pub id: String, pub kind: Kind, pub title: String, /** That's what the model wrote about it, and not only what kind of thing it does. */ pub told: bool, /** What it's about, such as a file. */ pub about: String, pub command: String, /** What was thought, or what came out. */ pub text: String, /** The pictures it was about, or that came of it, as they were written. */ pub pics: Vec<String>, pub state: State, pub since: Option<Instant>, /** In seconds. */ pub took: Option<f32>, /** The user wants to see all of it. */ pub open: bool, /** What it goes on as in the background, and whether it still does. */ pub job: String, pub back: bool }
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Tell { /** Something goes on. */ Busy, Packed, Info, Warn, Woke }
 #[derive(Clone, Debug)]
@@ -95,6 +95,10 @@ impl Turn {
         let Some(Part::Steps { v, .. }) = self.parts.last_mut() else { unreachable!() };
         v
     }
+    /// Those of its commands that go on in the background as one of these.
+    pub fn backs(&mut self, runs: &[&str]) { let mut any = false; for s in self.parts.iter_mut().filter_map(|p| if let Part::Steps { v, .. } = p { Some(v) } else { None }).flatten().filter(|s| !s.job.is_empty()) { let b = runs.contains(&s.job.as_str()); any |= s.back != b; s.back = b; } if any { self.touch(); } }
+    /// Something can be put at its end without tearing apart what's being written or done.
+    pub fn is_between(&self, said: bool) -> bool { match self.parts.last() { Some(Part::Say(_)) => said, Some(Part::Steps { v, .. }) => !v.iter().any(Step::is_on), _ => true } }
     fn step(&mut self, id: &str) -> Option<&mut Step> { self.parts.iter_mut().rev().filter_map(|p| if let Part::Steps { v, .. } = p { Some(v) } else { None }).flat_map(|v| v.iter_mut().rev()).find(|s| s.id == id) }
     /// Something went on in the last steps at this time.
     fn spans(&mut self, at: f64) { if let Some(Part::Steps { span, .. }) = self.parts.last_mut() { if span.0 <= 0.0 || at < span.0 { span.0 = at; } span.1 = span.1.max(at); } }
@@ -151,7 +155,7 @@ fn end(t: &Value) -> End { End { cut: false, line: t["parts"].as_array().into_it
 /// Milliseconds since 1970.
 pub fn now() -> f64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64() * 1e3) }
 /// The lines about what started a turn.
-pub fn causes(v: &Value) -> Vec<String> { v.as_array().into_iter().flatten().map(|c| { let l = str(&c["line"]); if l.is_empty() { str(&c["title"]) } else { l }.to_owned() }).filter(|s| !s.is_empty()).collect() }
+pub fn causes(v: &Value) -> Vec<String> { v.as_array().into_iter().flatten().map(|c| { let (l, t) = (str(&c["line"]), str(&c["title"]).trim()); if l.is_empty() { t.to_owned() } else if c["kind"] == "timer" && !t.is_empty() && !l.contains(t) { format!("{l}\n{t}") } else { l.to_owned() } }).filter(|s| !s.is_empty()).collect() }
 /// What went wrong, in short, and the rest of what's known. LiteMiyu has a colon between them.
 pub fn fail(text: &str, class: &str) -> Fail { let (a, b) = text.split_once('：').or_else(|| text.split_once(": ").filter(|_| words::now() == words::Tongue::En)).unwrap_or((text, "")); Fail { class: class.into(), title: a.trim().into(), about: b.trim().into() } }
 
@@ -209,7 +213,7 @@ pub fn take(turns: &mut Vec<Turn>, u: &Value, live: bool) -> bool {
             let s = text();
             let v = t.steps();
             if let Some(l) = v.last_mut().filter(|l| l.kind == Kind::Think && l.state == State::Runs) { l.text += &s; }
-            else if !s.trim().is_empty() { v.push(Step { id: String::new(), kind: Kind::Think, title: String::new(), told: false, about: String::new(), command: String::new(), text: s.trim_start().into(), pics: vec![], state: State::Runs, since: live.then(Instant::now), took: None, open: false }); }
+            else if !s.trim().is_empty() { v.push(Step { id: String::new(), kind: Kind::Think, title: String::new(), told: false, about: String::new(), command: String::new(), text: s.trim_start().into(), pics: vec![], state: State::Runs, since: live.then(Instant::now), took: None, open: false, job: String::new(), back: false }); }
             if !live && let Some(m) = ours["tookMs"].as_f64() && let Some(l) = v.last_mut() { l.took = Some(m as f32 / 1e3); }
         }
         "agent_message_chunk" => {
@@ -236,7 +240,7 @@ pub fn take(turns: &mut Vec<Turn>, u: &Value, live: bool) -> bool {
                 // One that's over without ever having been there is nothing to show.
                 if what == "tool_call_update" && u["title"].is_null() { return false; }
                 let k = kind(u);
-                t.steps().push(Step { id: id.into(), kind: k, title: String::new(), told: false, about: String::new(), command: String::new(), text: String::new(), pics: vec![], state: State::Runs, since: None, took: None, open: false });
+                t.steps().push(Step { id: id.into(), kind: k, title: String::new(), told: false, about: String::new(), command: String::new(), text: String::new(), pics: vec![], state: State::Runs, since: None, took: None, open: false, job: String::new(), back: false });
             }
             let s = t.step(id).unwrap();
             if u["title"].is_string() { named(s, u); }
@@ -247,7 +251,7 @@ pub fn take(turns: &mut Vec<Turn>, u: &Value, live: bool) -> bool {
             match str(&u["status"]) {
                 "pending" => s.state = State::Prepares,
                 "in_progress" => { s.state = State::Runs; if live && s.since.is_none() { s.since = Some(Instant::now()); } }
-                "completed" => { s.took = ran.or(s.took); s.end(State::Done); }
+                "completed" => { s.took = ran.or(s.took); s.end(State::Done); if s.kind == Kind::Command && let Some((j, _)) = s.text.strip_prefix("Started ").and_then(|r| r.split_once(" in the background")) && j.len() < 12 && j.starts_with('j') { s.job = j.into(); } }
                 // It says no more about one that was stopped than what the model is told. That's no error.
                 "failed" => { let cut = u["stopped"] == true || !live && s.text.starts_with("The user interrupted the turn "); if cut { s.text.clear(); } s.took = ran.or(s.took); s.end(if cut { State::Cut } else { State::Failed }); }
                 _ => {}
