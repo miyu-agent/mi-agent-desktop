@@ -80,7 +80,10 @@ package() {
   install -Dm644 data/settings.conf -t "$pkgdir/usr/share/doc/$pkgname"
   install -Dm644 data/litemiyu-desktop.svg -t "$pkgdir/usr/share/icons/hicolor/scalable/apps"
   local size
-  for size in 16 24 32 48 64 128 256; do
+  for size in 16 24 32 48; do
+    install -Dm644 data/icons/$size.png "$pkgdir/usr/share/icons/hicolor/${size}x$size/apps/litemiyu-desktop.png"
+  done
+  for size in 64 128 256; do
     install -d "$pkgdir/usr/share/icons/hicolor/${size}x$size/apps"
     rsvg-convert -w $size -h $size data/litemiyu-desktop.svg -o "$pkgdir/usr/share/icons/hicolor/${size}x$size/apps/litemiyu-desktop.png"
   done
