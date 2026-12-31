@@ -1,7 +1,7 @@
 //! What a turn changed. LiteMiyu only runs commands and doesn't say what became of files, so what's in the folder is written down before a turn and after it, and the two are compared.
 //! That's kept by git in a store of its own: the user's repository, its index and its objects are only read.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use crate::git::{Diff, File, How, done, listed, parse, say};
 use crate::paths::{is_shown, made};
 use crate::sides::One;
+use crate::talk::{Kind, Part, Turn};
 use crate::words::{tr, zh};
 
 /// Larger files aren't kept, nor is anything where more has changed or there's more in a folder without a repository.
@@ -141,13 +142,17 @@ pub fn unknown(root: &Path, p: &Path) -> bool {
 /// A file that a turn has written, or what became of one.
 #[derive(Clone, PartialEq, Debug, Hash)]
 pub struct Item { pub path: PathBuf, /** None if it isn't there any more. */ pub size: Option<u64>, /** How it changed, if that's known. */ pub change: Option<File> }
-/// What came of a turn: the files, those to look at first, and what was there before and after it.
+/// Between which two states of a folder a file is compared.
+#[derive(Clone, PartialEq, Debug, Hash)]
+pub struct Span { pub root: PathBuf, pub a: String, pub b: String }
+/// What came of a turn: the files, those to look at first, and what was there before and after it. Where several turns are put together each file has states of its own, as far as they're still known.
 #[derive(Clone, PartialEq, Debug, Default, Hash)]
-pub struct Made { pub items: Vec<Item>, pub trees: Option<(Shot, String)> }
+pub struct Made { pub items: Vec<Item>, pub trees: Option<(Shot, String)>, pub each: Vec<Option<Span>> }
 impl Made {
     pub fn is_empty(&self) -> bool { self.items.is_empty() }
     /// All the lines that are new and gone.
     pub fn lines(&self) -> Option<(u32, u32)> { self.items.iter().filter_map(|i| i.change.as_ref()?.lines).reduce(|a, b| (a.0 + b.0, a.1 + b.1)) }
+    fn span(&self, i: usize) -> Option<Span> { match &self.trees { Some((a, b)) => Some(Span { root: a.root.clone(), a: a.tree.clone(), b: b.clone() }), None => self.each.get(i)?.clone() } }
     pub fn item(&self, p: &Path) -> Option<usize> { self.items.iter().position(|i| i.path == p) }
 }
 /// What's written down as a turn begins, by a thread of its own, and when that was done.
@@ -156,12 +161,16 @@ pub struct Start(Arc<(Mutex<Option<Option<(Shot, f64)>>>, Condvar)>);
 impl Start {
     pub fn set(&self, s: Option<Shot>) { *self.0.0.lock().unwrap() = Some(s.map(|s| (s, crate::talk::now()))); self.0.1.notify_all(); }
     /// It's of no use if something was done before it was finished.
-    fn get(&self, begun: f64) -> Option<Shot> { let mut g = self.0.0.lock().unwrap(); while g.is_none() { g = self.0.1.wait(g).unwrap(); } g.take()?.filter(|s| s.1 <= begun).map(|s| s.0) }
+    fn get(&self, acts: f64) -> Option<Shot> { let mut g = self.0.0.lock().unwrap(); while g.is_none() { g = self.0.1.wait(g).unwrap(); } g.take()?.filter(|s| s.1 <= acts).map(|s| s.0) }
+}
+/// When something was first done in a turn that could have changed files. What was only thought before that hasn't.
+pub fn acts(t: &Turn) -> f64 {
+    t.parts.iter().find_map(|p| if let Part::Steps { v, span, .. } = p { let n = v.iter().position(|s| s.kind != Kind::Think)?; Some(span.0 + v[..n].iter().filter_map(|s| s.took).sum::<f32>() as f64 * 1000.0) } else { None }).unwrap_or(f64::MAX)
 }
 /// Finds out what came of a turn: from what was there as it began, or else from the files that it names.
-pub fn came(start: Option<&Start>, said: &str, done: &[String], dir: &Path, begun: f64, stores: &Path) -> Made {
+pub fn came(start: Option<(&Start, f64)>, said: &str, done: &[String], dir: &Path, begun: f64, stores: &Path) -> Made {
     if begun <= 0.0 { return Made::default(); }
-    let known = start.and_then(|s| s.get(begun)).and_then(|a| since(&a, stores).map(|(b, v)| (a, b.tree, v)));
+    let known = start.and_then(|(s, acts)| s.get(acts)).and_then(|a| since(&a, stores).map(|(b, v)| (a, b.tree, v)));
     let n = made(said, done, dir, begun);
     let mut m = Made::default();
     let root = known.map(|(a, b, v)| {
@@ -178,53 +187,151 @@ pub fn came(start: Option<&Start>, said: &str, done: &[String], dir: &Path, begu
     m.items.sort_by_key(|i| (i.size.is_none(), !is_shown(&i.path)));
     m
 }
-/// How files changed in a turn, as a text for the right: all of them, or that one.
+/// How files changed, as a text for the right: all of them, or that one.
 pub fn told(m: &Made, one: Option<usize>, stores: &Path) -> String {
-    let Some((a, b)) = &m.trees else { return tr("差异没有保存。\n").into() };
-    let gone = tr("差异已经清理，只剩下行数。\n");
-    let Some(s) = Store::of(&a.root, stores).filter(|s| s.root == a.root && s.at.is_dir()) else { return gone.into() };
-    if s.git(None, &["cat-file", "-e", b], None).is_err() || s.git(None, &["cat-file", "-e", &a.tree], None).is_err() { return gone.into(); }
-    let items = || m.items.iter().enumerate().filter(|(n, _)| one.is_none_or(|o| o == *n)).map(|i| i.1);
-    let v: Vec<One> = items().filter_map(|i| Some(One::of(i.change.as_ref()?, &format!("{}:", a.tree), Some(&format!("{b}:"))))).collect();
-    let loose: Vec<(PathBuf, Option<u64>)> = items().filter(|i| i.change.is_none()).map(|i| (i.path.clone(), i.size)).collect();
-    let t = crate::sides::told(&v, &loose, &a.root, &|a, i| s.git(None, a, i), &|o| s.diff(&a.tree, b, &o.file), one.is_none());
-    if t.is_empty() { tr("没有可以显示的差异。\n").into() } else { t }
+    if m.trees.is_none() && m.each.is_empty() { return tr("差异没有保存。\n").into(); }
+    let items: Vec<(usize, &Item)> = m.items.iter().enumerate().filter(|(n, _)| one.is_none_or(|o| o == *n)).collect();
+    let mut roots: Vec<PathBuf> = vec![];
+    let (mut known, mut lost) = (vec![], false);
+    for (n, i) in &items {
+        let Some(f) = &i.change else { continue };
+        let Some(s) = m.span(*n) else { lost = true; continue };
+        if !roots.contains(&s.root) { roots.push(s.root.clone()); }
+        known.push((f, s));
+    }
+    let mut loose: Vec<(PathBuf, Option<u64>)> = items.iter().filter(|i| i.1.change.is_none()).map(|i| (i.1.path.clone(), i.1.size)).collect();
+    let mut t = String::new();
+    for root in &roots {
+        let Some(s) = Store::of(root, stores).filter(|s| s.root == *root && s.at.is_dir()) else { lost = true; continue };
+        let mut there: HashMap<&str, bool> = HashMap::new();
+        let mut is = |tree| *there.entry(tree).or_insert_with(|| s.git(None, &["cat-file", "-e", tree], None).is_ok());
+        let these: Vec<&(&File, Span)> = known.iter().filter(|k| k.1.root == *root).filter(|k| { let on = is(&k.1.a) && is(&k.1.b); lost |= !on; on }).collect();
+        let v: Vec<One> = these.iter().map(|(f, s)| One::of(f, &format!("{}:", s.a), Some(&format!("{}:", s.b)))).collect();
+        t += &crate::sides::told(&v, &std::mem::take(&mut loose), root, &|a, i| s.git(None, a, i), &|o| these.iter().find(|k| *k.0 == o.file).map_or_else(Diff::default, |k| s.diff(&k.1.a, &k.1.b, &o.file)), one.is_none());
+    }
+    if !loose.is_empty() { t += &crate::sides::told(&[], &loose, Path::new("/"), &|_, _| Err(String::new()), &|_| Diff::default(), one.is_none()); }
+    match (t.is_empty(), lost) { (true, true) => tr("差异已经清理，只剩下行数。\n").into(), (true, false) => tr("没有可以显示的差异。\n").into(), (false, true) => tr!("> 一部分差异已经清理，不在这里。\n\n{}", t), (false, false) => t }
 }
-/// All that several turns have changed, in their order: each file from how it was before the first of them that did, up to how it was after the last. That's what's left of it: a file that came and went isn't there, and neither is a line.
-pub fn sum(v: &[&Made], stores: &Path) -> (Made, String) {
-    let Some(root) = v.iter().rev().find_map(|m| Some(m.trees.as_ref()?.0.root.clone())) else { return (Made::default(), tr("差异没有保存。\n").into()) };
-    // Where each file is now, from which state on it's been changed, up to which, and what it was called then.
-    let mut all: Vec<(String, String, String, String)> = vec![];
-    let mut loose: Vec<(PathBuf, Option<u64>)> = vec![];
+
+/// A file that turns have changed: what it's called by now, what it was called before the first of them that did, what was there then, and whether it wasn't.
+struct Track { now: String, old: String, a: String, fresh: bool, times: u32, lines: Option<(u32, u32)> }
+/// Every file once, whatever became of it in between.
+fn tracks(v: &[&Made], root: &Path) -> Vec<Track> {
+    let mut all: Vec<Track> = vec![];
+    // Which of them has this name now.
+    let mut at: HashMap<String, usize> = HashMap::new();
     for m in v {
-        let trees = m.trees.as_ref().filter(|t| t.0.root == root);
-        for i in &m.items {
-            let (Some(f), Some((a, b))) = (&i.change, trees) else { if !loose.iter().any(|l| l.0 == i.path) { loose.push((i.path.clone(), i.size)); } continue };
+        let Some((a, _)) = m.trees.as_ref().filter(|t| t.0.root == root) else { continue };
+        for f in m.items.iter().filter_map(|i| i.change.as_ref()) {
             let old = f.was.as_ref().filter(|_| f.how == How::Moved).unwrap_or(&f.path);
-            match all.iter_mut().find(|x| x.0 == *old) { Some(x) => (x.0, x.2) = (f.path.clone(), b.clone()), None => all.push((f.path.clone(), a.tree.clone(), b.clone(), old.clone())) }
+            let i = *at.entry(old.clone()).or_insert_with(|| {
+                // If one that was called so is now called otherwise, this one takes its place.
+                let was = all.iter().find(|t| t.old == *old && !t.fresh).map(|t| t.a.clone());
+                all.push(Track { now: old.clone(), old: old.clone(), fresh: was.is_none() && f.how == How::New, a: was.unwrap_or_else(|| a.tree.clone()), times: 0, lines: None });
+                all.len() - 1
+            });
+            let t = &mut all[i];
+            t.times += 1;
+            t.lines = f.lines.filter(|_| t.times == 1);
+            // Where there was another one before, that has changed, and this one is gone.
+            if f.path != *old && !at.contains_key(&f.path) { at.remove(old); at.insert(f.path.clone(), i); all[i].now.clone_from(&f.path); }
         }
     }
-    let Some(s) = Store::of(&root, stores).filter(|s| s.root == root && s.at.is_dir()) else { return (Made::default(), tr("差异已经清理，只剩下行数。\n").into()) };
-    // Those between the same two states are compared at once.
-    let (mut ones, mut items, mut lost) = (vec![], vec![], false);
-    while let Some((_, a, b, _)) = all.first().cloned() {
-        let (these, rest): (Vec<_>, Vec<_>) = all.into_iter().partition(|x| x.1 == a && x.2 == b);
-        all = rest;
-        let mut c = vec!["diff-tree", "-r", "-M", "-z", "--raw", "--numstat", "--no-ext-diff", "--no-textconv", &a, &b, "--"];
+    all
+}
+impl Store {
+    /// How these files differ between two states.
+    fn between(&self, a: &str, b: &str, names: &[&str]) -> Option<Vec<File>> {
+        let mut c = vec!["diff-tree", "-r", "-M", "-z", "--raw", "--numstat", "--no-ext-diff", "--no-textconv", a, b, "--"];
         // So many names are too long for a command.
-        let few = these.len() <= MANY / 4;
-        if few { for x in &these { c.push(&x.0); if x.3 != x.0 { c.push(&x.3); } } }
-        let Ok(o) = s.git(None, &c, None) else { lost = true; continue };
-        for f in listed(&o).into_iter().filter(|f| few || these.iter().any(|x| x.0 == f.path || x.3 == f.path)) { let path = root.join(&f.path); items.push(Item { size: std::fs::metadata(&path).ok().map(|m| m.len()), path, change: Some(f.clone()) }); ones.push((a.clone(), b.clone(), One::of(&f, &format!("{a}:"), Some(&format!("{b}:"))))); }
+        if names.len() <= MANY / 2 { c.extend(names); }
+        Some(listed(&self.git(None, &c, None).ok()?))
     }
-    loose.retain(|l| !items.iter().any(|i| i.path == l.0));
-    let of: Vec<(String, String, File)> = ones.iter().map(|o| (o.0.clone(), o.1.clone(), o.2.file.clone())).collect();
-    let v: Vec<One> = ones.into_iter().map(|o| o.2).collect();
-    let mut t = crate::sides::told(&v, &loose, &root, &|a, i| s.git(None, a, i), &|o| of.iter().find(|x| x.2 == o.file).map_or_else(Diff::default, |x| s.diff(&x.0, &x.1, &o.file)), true);
-    if lost { t = tr!("> 一部分差异已经清理，不在这里。\n\n{}", t); }
-    if t.is_empty() { t = tr("改过的文件都变回了原来的样子。\n").into(); }
-    items.extend(loose.into_iter().map(|(path, size)| Item { path, size, change: None }));
-    (Made { items, trees: None }, t)
+    /// What's left of all of them by now, with the states between which that can be seen, and those that came and went.
+    fn left(&self, all: &[Track], last: &str) -> Option<(Vec<(File, Span)>, Vec<String>)> {
+        // Nothing at all is a state too, for those that somebody has taken away since.
+        let none = say(&self.git(None, &["hash-object", "-t", "tree", "--stdin"], Some(b"")).ok()?);
+        let nows: HashSet<&str> = all.iter().map(|t| &*t.now).collect();
+        let mut by: Vec<((&str, &str), Vec<&Track>)> = vec![];
+        for t in all {
+            let k = (&*t.a, if std::fs::symlink_metadata(self.root.join(&t.now)).is_ok() { last } else { &*none });
+            match by.iter_mut().find(|b| b.0 == k) { Some(b) => b.1.push(t), None => by.push((k, vec![t])) }
+        }
+        let mut out: Vec<(File, Span)> = vec![];
+        let mut seen: HashSet<String> = HashSet::new();
+        for ((a, b), these) in &by {
+            let own: HashSet<&str> = these.iter().map(|t| &*t.now).collect();
+            let old: HashSet<&str> = these.iter().map(|t| &*t.old).filter(|o| !nows.contains(o)).collect();
+            let names: Vec<&str> = own.iter().chain(&old).copied().collect();
+            for f in self.between(a, b, &names)? { if (own.contains(&*f.path) || old.contains(&*f.path)) && seen.insert(f.path.clone()) { out.push((f, Span { root: self.root.clone(), a: (*a).into(), b: (*b).into() })); } }
+        }
+        // One that went in a turn may have come back in a later one, by another name.
+        let starts: Vec<String> = out.iter().filter(|o| o.0.how == How::Gone).fold(vec![], |mut v, o| { if !v.contains(&o.1.a) { v.push(o.1.a.clone()); } v });
+        for a in starts {
+            let gone: Vec<String> = out.iter().filter(|o| o.0.how == How::Gone && o.1.a == a).map(|o| o.0.path.clone()).collect();
+            let new: Vec<String> = out.iter().filter(|o| o.0.how == How::New && o.1.a != a).map(|o| o.0.path.clone()).collect();
+            if new.is_empty() { break; }
+            let names: Vec<&str> = gone.iter().chain(&new).map(|s| &**s).collect();
+            for f in self.between(&a, last, &names)?.into_iter().filter(|f| f.how == How::Moved && new.contains(&f.path)) {
+                let Some(was) = f.was.clone().filter(|w| gone.contains(w)) else { continue };
+                out.retain(|o| o.0.path != was && o.0.path != f.path);
+                out.push((f, Span { root: self.root.clone(), a: a.clone(), b: last.into() }));
+            }
+        }
+        // What's as it was before is no change. One that got the name another has again was there only in between, too.
+        Some((out, all.iter().filter(|t| (t.fresh || t.now != t.old && nows.contains(&*t.old)) && !seen.contains(&t.now)).map(|t| t.now.clone()).collect()))
+    }
+}
+/// What's left of all that several turns have changed.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Left { pub made: Made, /** Files that came and went. */ pub gone: Vec<PathBuf>, /** What was there is no longer known, and so not how many lines have changed in all. */ pub vague: bool }
+/// Puts turns together, in their order: each file is there once, from how it was before the first of them that changed it, up to how it is after the last. One that came and went isn't, and neither is one that's as it was.
+pub fn sum(v: &[&Made], stores: &Path) -> Left {
+    let mut out = Left::default();
+    let mut roots: Vec<&Path> = vec![];
+    for (a, _) in v.iter().filter_map(|m| m.trees.as_ref()) { if !roots.contains(&&*a.root) { roots.push(&a.root); } }
+    let mut all: Vec<(Item, Option<Span>)> = vec![];
+    let size = |p: &Path| std::fs::symlink_metadata(p).ok().map(|m| m.len());
+    for root in roots {
+        let last = v.iter().rev().filter_map(|m| m.trees.as_ref()).find(|t| t.0.root == root).map_or("", |t| &t.1);
+        let these = tracks(v, root);
+        if let Some((files, gone)) = Store::of(root, stores).filter(|s| s.root == root && s.at.is_dir()).and_then(|s| s.left(&these, last)) {
+            all.extend(files.into_iter().map(|(f, s)| { let path = root.join(&f.path); (Item { size: size(&path), path, change: Some(f) }, Some(s)) }));
+            out.gone.extend(gone.iter().map(|g| root.join(g)));
+            continue;
+        }
+        // Then it's only known what was said of each turn.
+        out.vague = true;
+        for t in these {
+            let path = root.join(&t.now);
+            let there = size(&path);
+            let how = match (t.fresh, there.is_some()) { (true, false) => { out.gone.push(path); continue } (true, true) => How::New, (false, false) => How::Gone, (false, true) => if t.now == t.old { How::Changed } else { How::Moved } };
+            all.push((Item { path, size: there, change: Some(File { was: (how == How::Moved).then(|| t.old.clone()), path: t.now, how, fresh: false, lines: t.lines }) }, None));
+        }
+    }
+    let mut seen: HashSet<PathBuf> = all.iter().map(|i| i.0.path.clone()).chain(out.gone.iter().cloned()).collect();
+    // Of others it's only known that they were written.
+    for i in v.iter().flat_map(|m| m.items.iter().filter(|i| i.change.is_none() || m.trees.is_none())) {
+        if !seen.insert(i.path.clone()) { continue; }
+        match size(&i.path) { Some(n) => all.push((Item { path: i.path.clone(), size: Some(n), change: None }, None)), None => out.gone.push(i.path.clone()) }
+    }
+    all.sort_by(|a, b| in_order(&a.0.path, &b.0.path));
+    out.gone.sort_by(|a, b| in_order(a, b));
+    (out.made.items, out.made.each) = all.into_iter().unzip();
+    out
+}
+/// Folder by folder, and in each as people would sort: 2 comes before 10.
+fn in_order(a: &Path, b: &Path) -> std::cmp::Ordering {
+    let key = |p: &Path| {
+        let name = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let mut v: Vec<(String, Option<u64>)> = vec![(String::new(), None)];
+        for c in name.chars() {
+            let last = v.last_mut().unwrap();
+            if let Some(d) = c.to_digit(10) { last.1 = Some(last.1.unwrap_or(0).saturating_mul(10).saturating_add(d as u64)); } else if last.1.is_some() { v.push((c.into(), None)); } else { last.0.push(c); }
+        }
+        v
+    };
+    a.parent().cmp(&b.parent()).then_with(|| key(a).cmp(&key(b))).then_with(|| a.cmp(b))
 }
 /// One of them, as a block of code that says what it is, and where it is if it's still there.
 pub fn patch(f: &File, d: &Diff, named: bool, at: Option<&Path>) -> String {
@@ -255,7 +362,7 @@ pub fn keep(session: &str, turn: i64, begun: f64, m: &Made) {
     let mut all: Vec<Value> = std::fs::read(&p).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     all.retain(|v| v["turn"] != turn);
     all.push(json!({"turn": turn, "begun": begun, "root": m.trees.as_ref().map(|t| &t.0.root), "a": m.trees.as_ref().map(|t| &t.0.tree), "b": m.trees.as_ref().map(|t| &t.1),
-        "files": m.items.iter().take(500).map(|i| json!({"path": i.path, "is": i.change.as_ref().map(|f| f.how.letter()), "name": i.change.as_ref().map(|f| &f.path), "was": i.change.as_ref().and_then(|f| f.was.as_ref()), "lines": i.change.as_ref().and_then(|f| f.lines)})).collect::<Vec<_>>()}));
+        "files": m.items.iter().take(MANY).map(|i| json!({"path": i.path, "is": i.change.as_ref().map(|f| f.how.letter()), "name": i.change.as_ref().map(|f| &f.path), "was": i.change.as_ref().and_then(|f| f.was.as_ref()), "lines": i.change.as_ref().and_then(|f| f.lines)})).collect::<Vec<_>>()}));
     let from = all.len().saturating_sub(TURNS);
     let new = p.with_extension(format!("{}.new", std::process::id()));
     if p.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::write(&new, Value::from(all.split_off(from)).to_string()).is_ok() { std::fs::rename(&new, &p).ok(); }
@@ -271,7 +378,7 @@ pub fn kept(session: &str) -> HashMap<i64, (f64, Made)> {
             let change = how.and_then(|how| Some(File { path: s(&f["name"])?, was: s(&f["was"]), how, fresh: false, lines: f["lines"][0].as_u64().zip(f["lines"][1].as_u64()).map(|(a, b)| (a as u32, b as u32)) }));
             Some(Item { size: std::fs::metadata(&path).ok().map(|m| m.len()), path, change })
         }).collect();
-        Some((v["turn"].as_i64()?, (v["begun"].as_f64()?, Made { items, trees })))
+        Some((v["turn"].as_i64()?, (v["begun"].as_f64()?, Made { items, trees, each: vec![] })))
     }).collect()
 }
 /// Nothing is remembered of a session that's gone.
@@ -325,32 +432,88 @@ mod tests {
         assert!(s.get(crate::talk::now() + 5.0).is_some());
         // What was written down before says how it was.
         let i = |n: &str, how| Item { path: n.into(), size: Some(1), change: Some(File { path: n.into(), was: None, how, fresh: false, lines: Some((2, 3)) }) };
-        assert_eq!(Made { items: vec![i("a", How::New), i("b", How::Changed)], trees: None }.lines(), Some((4, 6)));
+        assert_eq!(Made { items: vec![i("a", How::New), i("b", How::Changed)], ..Made::default() }.lines(), Some((4, 6)));
     }
+    /// A folder that turns work in, and the state it's in.
+    struct Bench { all: PathBuf, dir: PathBuf, stores: PathBuf, now: Shot }
+    impl Bench {
+        fn new(name: &str, first: &str) -> Bench {
+            let all = std::env::temp_dir().join(format!("lmd-turns-{name}-{}", std::process::id()));
+            std::fs::create_dir_all(all.join("a")).unwrap();
+            let (dir, stores) = (all.join("a").canonicalize().unwrap(), all.join("stores"));
+            sh(&dir, &format!("git init -q -b main .; {first}; git add .; git commit -qm 1"));
+            Bench { now: shot(&dir, &stores).unwrap(), all, dir, stores }
+        }
+        fn turn(&mut self, c: &str) -> Made {
+            sh(&self.dir, c);
+            let (n, v) = since(&self.now, &self.stores).unwrap();
+            let items = v.into_iter().map(|f| Item { path: self.dir.join(&f.path), size: Some(1), change: Some(f) }).collect();
+            let was = std::mem::replace(&mut self.now, n);
+            Made { items, trees: Some((was, self.now.tree.clone())), ..Made::default() }
+        }
+        /// What's left of these turns, what came and went, and how that's told.
+        fn left(&self, v: &[&Made]) -> (String, String, String) {
+            let l = sum(v, &self.stores);
+            (said(&l.made.items.iter().filter_map(|i| i.change.clone()).collect::<Vec<_>>()), l.gone.iter().map(|g| g.strip_prefix(&self.dir).unwrap().to_string_lossy().into_owned()).collect::<Vec<_>>().join(", "), told(&l.made, None, &self.stores))
+        }
+    }
+    impl Drop for Bench { fn drop(&mut self) { std::fs::remove_dir_all(&self.all).ok(); } }
     #[test]
     fn turns_are_put_together() {
-        let d = std::env::temp_dir().join(format!("lmd-turns-sum-{}", std::process::id()));
-        let (a, stores) = (d.join("a"), d.join("stores"));
-        std::fs::create_dir_all(&a).unwrap();
-        let a = a.canonicalize().unwrap();
-        sh(&a, "git init -q -b main .; printf '1\\n2\\n3\\n' > old; seq 50 > b; echo x > same; git add .; git commit -qm 1");
-        let mut s = shot(&a, &stores).unwrap();
-        let mut turn = |c: &str| { sh(&a, c); let (n, v) = since(&s, &stores).unwrap(); let m = Made { items: v.into_iter().map(|f| Item { path: a.join(&f.path), size: Some(1), change: Some(f) }).collect(), trees: Some((s.clone(), n.tree.clone())) }; s = n; m };
-        let one = turn("echo 1 > new; echo 1 > temp; echo 4 >> old; echo y > same");
-        let two = turn("echo 2 >> new; git mv b c; echo 5 >> old");
-        let three = turn("rm temp; echo x > same; echo 3 >> new");
-        let (m, t) = sum(&[&one, &two, &three], &stores);
-        let mut v: Vec<File> = m.items.iter().filter_map(|i| i.change.clone()).collect();
-        v.sort_by(|a, b| a.path.cmp(&b.path));
+        let mut b = Bench::new("sum", "printf '1\\n2\\n3\\n' > old; seq 50 > b; echo x > same");
+        let one = b.turn("echo 1 > new; echo 1 > temp; echo 4 >> old; echo y > same");
+        assert_eq!(b.left(&[&one]).0, "Anew +1-0, Mold +1-0, Msame +1-1, Atemp +1-0");
+        let two = b.turn("echo 2 >> new; git mv b c; echo 5 >> old");
+        let three = b.turn("rm temp; echo x > same; echo 3 >> new");
+        let (left, gone, t) = b.left(&[&one, &two, &three]);
         // What came and went isn't there, and neither is what's as it was.
-        assert_eq!(said(&v), "Rc +0-0, Anew +3-0, Mold +2-0");
+        assert_eq!((&*left, &*gone), ("Rc +0-0, Anew +3-0, Mold +2-0", "temp"));
         assert!(t.contains("+4\n+5\n") && !t.contains("temp") && t.contains("b → c"), "{t}");
-        assert_eq!(said(&sum(&[&one], &stores).0.items.iter().filter_map(|i| i.change.clone()).collect::<Vec<_>>()), "Anew +1-0, Mold +1-0, Msame +1-1, Atemp +1-0");
-        // Once what was kept is gone, that's said.
-        std::fs::remove_dir_all(&stores).unwrap();
-        assert!(sum(&[&one], &stores).1.contains("已经清理") && told(&one, None, &stores).contains("已经清理"));
-        assert!(sum(&[], &stores).1.contains("没有保存"));
-        std::fs::remove_dir_all(d).unwrap();
+        // The last one alone: there it's the first that's gone, and the other is back.
+        assert_eq!(b.left(&[&three]).0, "Mnew +1-0, Msame +1-1, Dtemp +0-1");
+        // One of them is told alone, from the same two states.
+        let l = sum(&[&one, &two, &three], &b.stores);
+        let t = told(&l.made, l.made.item(&b.dir.join("old")), &b.stores);
+        assert!(t.contains("+4\n+5\n") && !t.contains("new"), "{t}");
+        // Once what was kept is gone, that's said, and only what's certain still counts.
+        std::fs::remove_dir_all(&b.stores).unwrap();
+        let l = sum(&[&one, &two, &three], &b.stores);
+        assert!(l.vague);
+        assert_eq!(said(&l.made.items.iter().filter_map(|i| i.change.clone()).collect::<Vec<_>>()), "Rc +0-0, Anew ?, Mold ?, Msame ?");
+        assert_eq!(l.gone, [b.dir.join("temp")]);
+        assert!(told(&l.made, None, &b.stores).contains("已经清理") && told(&one, None, &b.stores).contains("已经清理"));
+        assert!(told(&sum(&[], &b.stores).made, None, &b.stores).contains("没有保存"));
+    }
+    #[test]
+    fn what_goes_and_comes_back() {
+        let mut b = Bench::new("back", "seq 30 > a; seq 100 140 > b; seq 200 260 > c; seq 300 330 > d; seq 400 440 > e; mkdir sub; seq 9 > sub/x");
+        // Gone and there again: changed, or as it was. Gone and there by another name, in one turn or in two.
+        let one = b.turn("rm a b c; mv d sub/d; echo 1 > t1; mv e e1");
+        let two = b.turn("(seq 30; echo z) > a; seq 100 140 > b; seq 200 260 > c2; mv t1 t2; mv e1 e; rm -r sub/x");
+        assert_eq!(b.left(&[&one, &two]).0, "Ma +1-0, Rc2 +0-0, At2 +1-0, Rsub/d +0-0, Dsub/x +0-9");
+        assert_eq!(b.left(&[&one, &two]).1, "");
+        // A new one with a name that another had before has changed, as far as the name goes.
+        let three = b.turn("rm t2; seq 500 510 > d; mv sub/d d2; mv a a2; mv a2 a");
+        assert_eq!((b.left(&[&one, &two, &three]).0, b.left(&[&one, &two, &three]).1), ("Ma +1-0, Rc2 +0-0, Md +11-31, Ad2 +31-0, Dsub/x +0-9".into(), "t2".into()));
+        // One written over another: that has changed, and this one is gone.
+        let four = b.turn("mv b a");
+        assert_eq!(b.left(&[&one, &two, &three, &four]).0, "Ma +41-30, Db +0-41, Rc2 +0-0, Md +11-31, Ad2 +31-0, Dsub/x +0-9");
+        // What the user did between two turns to files that none of them touched is no concern of theirs.
+        b.turn("echo mine > mine; echo x >> e; rm c2");
+        let six = b.turn("echo 6 > six");
+        let (left, gone, t) = b.left(&[&one, &two, &three, &four, &six]);
+        assert!(!left.contains("mine") && left.contains("Asix +1-0") && left.contains("Dc +0-61"), "{left}");
+        assert!(gone.contains("t2") && t.contains("six"));
+        // One that somebody has taken away since isn't there either.
+        sh(&b.dir, "rm six d2");
+        let (left, gone, _) = b.left(&[&one, &two, &three, &four, &six]);
+        assert!(!left.contains("six") && !left.contains("d2") && gone.contains("six") && gone.contains("d2"), "{left} | {gone}");
+    }
+    #[test]
+    fn files_are_in_order() {
+        let mut v: Vec<PathBuf> = ["b/1", "图 10.png", "图 2.png", "a10b2", "a10b1", "a9", "B", "a/z", "图 1.png", "a/002", "a/000", "a/01"].map(Into::into).to_vec();
+        v.sort_by(|a, b| in_order(a, b));
+        assert_eq!(v, ["a9", "a10b1", "a10b2", "B", "图 1.png", "图 2.png", "图 10.png", "a/000", "a/01", "a/002", "a/z", "b/1"].map(PathBuf::from));
     }
     #[test]
     fn what_a_turn_changed() {

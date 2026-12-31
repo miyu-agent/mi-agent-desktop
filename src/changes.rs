@@ -145,7 +145,7 @@ impl App {
     fn repo_or(&self) -> Result<&Repo, El> {
         match &self.git.found {
             Some(Found::Repo(r)) => Ok(r),
-            Some(Found::None) => Err(self.nothing(tr("这个目录还没有用 git 管理\n建立仓库以后可以提交和看历史"), Some(self.plain(tr("建立 git 仓库"), None, "git-init", Do::Init)))),
+            Some(Found::None) => Err(self.nothing(tr("这个目录还没有用 Git 管理\n建立仓库以后可以提交和看历史"), Some(self.plain(tr("建立 Git 仓库"), None, "git-init", Do::Init)))),
             Some(Found::Bad(e)) => Err(self.nothing(e, None)),
             None => Err(self.nothing(tr("正在读取"), None)),
         }
@@ -251,7 +251,7 @@ impl App {
         let (key, add, take, drop) = (format!("g-{k}"), format!("ga-{k}"), format!("gt-{k}"), format!("gd-{k}"));
         let hot = self.git.busy.is_none() && [&key, &add, &take, &drop].iter().any(|k| **k == self.hot);
         let mut e = row().key(&*key).label(g.name()).w_full().h(FILE).pl(6.0).pr(8.0).gap(4.0).radius(l.r6 + 2.0).center_y().fill(if hot && self.hot != key { t.over } else { [0; 4] }).hover(t.over).on_press(Do::Git(Go::Fold(g)))
-            .child(self.sign(if self.panel.bench.shut.contains(&g) { Sign::Right } else { Sign::Below }, 12.0, t.faint)).child(self.small(g.name(), t.dim).bold().grow(1.0));
+            .child(self.sign(if self.panel.bench.shut.contains(&g) { Sign::Right } else { Sign::Below }, 12.0, t.faint)).child(self.small(g.name(), t.dim).grow(1.0));
         if hot {
             if g == Group::Files { e = e.child(self.go(Sign::Undo, &drop, tr("放弃全部更改…"), Go::All(g, Deed::Drop))); }
             e = e.child(if g == Group::Staged { self.go(Sign::Minus, &take, tr("全部取消暂存"), Go::All(g, Deed::Unstage)) } else { self.go(Sign::Plus, &add, tr("全部暂存"), Go::All(g, Deed::Stage)) });
@@ -635,7 +635,7 @@ impl App {
                 self.ask(if new { tr!("发布分支到 {}？", to) } else { tr!("推送到 {}？", to) }, about, if new { tr("发布") } else { tr("推送") }, false, false, Op::Push);
             } else { self.tell(tr("没有可以推送的提交")); },
             Go::Pull => if let Some((n, up)) = self.git.repo().map(|r| (r.ahead, r.upstream.clone())) {
-                match up { Some(u) if n > 0 => self.ask(tr!("从 {} 拉取？", u), tr!("这里还有 {} 个没推送的提交。远程也有新提交时，两边会合并成一个新的提交，或者照你的 git 设置变基。", n), tr("拉取"), false, false, Op::Pull), _ => self.git_do(Op::Pull) }
+                match up { Some(u) if n > 0 => self.ask(tr!("从 {} 拉取？", u), tr!("这里还有 {} 个没推送的提交。远程也有新提交时，两边会合并成一个新的提交，或者照你的 Git 设置变基。", n), tr("拉取"), false, false, Op::Pull), _ => self.git_do(Op::Pull) }
             },
             Go::Sync => if let Some(r) = self.git.repo() {
                 match r.pushes() { Some((n, to, _)) => { let about = if r.upstream.is_some() { tr!("先拉取远程的提交，两边都有新提交时会合并，再把这里的 {} 个提交推送到 {}，其他人可以看到。", n, to) } else { tr!("会把这里的 {} 个提交推送到 {}，其他人可以看到。", n, to) }; self.ask(tr("同步更改？"), about, tr("同步"), false, false, Op::Sync) } None => self.git_do(Op::Sync) }

@@ -180,6 +180,8 @@ pub fn turn(w: &mut Way, t: &Turn, last: bool, live: bool, waits: bool, shown: i
     out
 }
 
+/// How many lines are new and gone, where there are some.
+fn counts(n: (u32, u32)) -> [String; 2] { [(n.0, '+'), (n.1, '−')].map(|(n, c)| if n > 0 { format!("{c}{n}") } else { String::new() }) }
 /// By which the files that aren't shown at once are unfolded.
 fn rest_of(turn: u32) -> u64 { hash(&(turn, "made")) }
 /// So many cards are there at once.
@@ -225,7 +227,7 @@ impl Pen<'_, '_> {
     /// A sign that's a letter, in the middle of its column. Returns what it's drawn with.
     /// The second one is for when no font has the first.
     fn glyph(&mut self, c: [char; 2], y: f32, high: f32) -> ([f32; 2], Rc<Line>, Style) {
-        let st = self.style(self.w.look.t4 + 1.0, false, true);
+        let st = self.style(self.w.look.t3, false, true);
         let mut line = |c: char| self.w.p.line(c.encode_utf8(&mut [0; 4]), st);
         let there = |l: &Rc<Line>| l.glyphs.first().is_some_and(|g| g.id != 0);
         let line = Some(line(c[0])).filter(there).or_else(|| Some(line(c[1])).filter(there)).unwrap_or_else(|| line('•'));
@@ -388,7 +390,7 @@ impl Pen<'_, '_> {
     #[allow(clippy::too_many_arguments)]
     fn step(&mut self, part: u32, n: u32, s: &Step, first: bool, last: bool) {
         let (t, l, w) = (self.w.tone, *self.w.look, self.w.w);
-        let (left, row, st, name, mono) = (self.px(LEFT), self.px(row(&l)), self.style(l.t4, false, false), self.style(l.t4, true, false), self.style(l.t4, false, true));
+        let (left, row, st, mono) = (self.px(LEFT), self.px(row(&l)), self.style(l.t4, false, false), self.style(l.t4, false, true));
         let (think, on, bad) = (s.kind == Kind::Think, s.is_on(), s.state == State::Failed);
         let can = s.state != State::Prepares && !(think && s.text.trim().is_empty());
         let i = self.px(14.0);
@@ -408,13 +410,13 @@ impl Pen<'_, '_> {
         let mut x = left;
         // A time for something, unlike a file, is said in words.
         let (about_st, how) = if s.kind == Kind::Wait { (st, Cut::End) } else { (mono, Cut::Path) };
-        let title = self.cut(title, name, w - x - rest, Cut::End);
-        let wide = self.wide(&title, name);
+        let title = self.cut(title, st, w - x - rest, Cut::End);
+        let wide = self.wide(&title, st);
         let about = if s.about.is_empty() || w - x - wide - rest <= self.px(40.0) { String::new() } else { let room = w - x - wide - rest - self.wide(SEP, st); self.cut(&s.about, about_st, room, how) };
         let dim = if bad { t.bad } else { t.dim };
         if on {
             let g = self.c.puts.len();
-            x += self.label(&title, name, t.ink, x, 0.0, row, f32::MAX);
+            x += self.label(&title, st, t.ink, x, 0.0, row, f32::MAX);
             if let Some(Put::Label { at, line, style, .. }) = self.c.puts.pop() { self.c.puts.insert(g, Put::Glow { at, line, style }); }
             if !about.is_empty() { x += self.label(SEP, st, t.faint, x, 0.0, row, f32::MAX); x += self.label(&about, about_st, dim, x, 0.0, row, f32::MAX); if !bad { self.soft(); } }
             let tail = if many.is_empty() { many } else { format!("{SEP}{many}") };
@@ -427,7 +429,7 @@ impl Pen<'_, '_> {
                 x += wide;
             }
         } else {
-            let mut v = vec![(title, name, if bad { t.bad } else { t.ink })];
+            let mut v = vec![(title, st, if bad { t.bad } else { t.ink })];
             if !about.is_empty() { v.extend([(SEP.into(), st, t.faint), (about, about_st, dim)]); }
             if !after.is_empty() { v.push((after, st, t.faint)); }
             x += self.parts(&v, x, row, true, "\n");
@@ -475,7 +477,8 @@ impl Pen<'_, '_> {
             let one = 3000.max(l.n.think as usize * 300);
             let from = (s.text.len() / one).saturating_sub(1) * one;
             let from = (from..s.text.len()).find(|i| s.text.is_char_boundary(*i)).unwrap_or(0);
-            let r = Rich::one(self.w.p, plain(s.text[from..].trim_end()), st, t.dim, w - left - self.px(10.0), self.px(l.t4 * 1.7));
+            // It's darker than what the steps are called, which isn't bold.
+            let r = Rich::one(self.w.p, plain(s.text[from..].trim_end()), st, t.faint, w - left - self.px(10.0), self.px(l.t4 * 1.7));
             let high = r.high().min(r.line() * l.n.think.floor());
             self.c.puts.push(Put::Roll { at: [left, -self.px(3.0), w - left, high], id: hash(&(turn, part, n)), rich: r });
             y += high + self.px(5.0);
@@ -517,7 +520,7 @@ impl Pen<'_, '_> {
         let bad = s.state == State::Failed;
         let mut y = 0.0;
         if s.kind == Kind::Think {
-            let r = Rich::one(self.w.p, plain(clip(s.text.trim_end()).0), st, t.dim, w - left - self.px(10.0), self.px(l.t4 * 1.7));
+            let r = Rich::one(self.w.p, plain(clip(s.text.trim_end()).0), st, t.faint, w - left - self.px(10.0), self.px(l.t4 * 1.7));
             let h = r.high();
             self.text([left, y - self.px(3.0)], r, String::new(), "\n");
             y += h + self.px(5.0);
@@ -566,9 +569,9 @@ impl Pen<'_, '_> {
 
     fn fail(&mut self, title: &str, about: &str, again: bool) {
         let (t, l, x) = (self.w.tone, *self.w.look, self.px(26.0));
-        let (bold, mono) = (self.style(l.t3, true, false), self.style(l.t4, false, true));
+        let (st, mono) = (self.base(), self.style(l.t4, false, true));
         let mut y = self.px(2.0);
-        let r = Rich::one(self.w.p, plain(title), bold, t.bad, self.w.w - x, self.px(l.t3 * 1.5));
+        let r = Rich::one(self.w.p, plain(title), st, t.bad, self.w.w - x, self.px(l.t3 * 1.5));
         self.sign(Sign::Bad, 16.0, 0.0, y, r.line(), t.bad);
         let h = r.high();
         self.text([x, y], r, String::new(), "\n");
@@ -581,7 +584,7 @@ impl Pen<'_, '_> {
             y += h;
         }
         y += self.px(10.0);
-        let (mut at, high, st) = (x, self.px(l.h36), self.base());
+        let (mut at, high) = (x, self.px(l.h36));
         for (s, act) in [(tr("再发一次"), Act::Again), (tr("更换模型"), Act::Model)].into_iter().skip(!again as usize) {
             let w = self.w.p.line(s, st).width + self.px(28.0);
             let r = [at, y, w, high];
@@ -592,62 +595,57 @@ impl Pen<'_, '_> {
         }
         self.c.h = y + high + self.px(6.0);
     }
-    /// The files that were written: a card for each that's to be looked at, and a line for the others.
+    /// The files that were written: a card with a line for each, and one for all of them.
     fn made(&mut self, m: &Made, turn: u32, open: bool) {
         let (t, l) = (self.w.tone, *self.w.look);
-        let (st, small, bold) = (self.base(), self.style(l.t4, false, false), self.style(l.t3, true, false));
+        let (st, small) = (self.base(), self.style(l.t4, false, false));
         let w = self.w.w.min(self.px(640.0));
-        let (pad, row, line) = (self.px(12.0), self.px(l.t3 * 1.5 + 22.0), self.px(1.0).round().max(1.0));
+        let (pad, row, b) = (self.px(12.0), self.px(l.t3 * 1.5 + 15.0).round(), self.px(28.0));
         let y0 = self.px(4.0);
         let mut y = y0;
         let mut later = vec![];
         let many = m.items.len() > 1;
-        // All of them together.
-        if many {
-            let high = self.px(l.t3 * 1.5 + 16.0);
-            let word = if m.trees.is_some() { tr!("改动了 {} 个文件", m.items.len()) } else { tr!("写了 {} 个文件", m.items.len()) };
-            let mut x = pad + self.label(&word, bold, t.ink, pad, y, high, w / 2.0) + self.px(12.0);
-            if let Some(n) = m.lines() { x = self.plus(n, st, x, y, high); }
-            if m.trees.is_some() {
-                let said = tr("看差异");
-                let (b, i) = (self.px(28.0), self.px(13.0));
-                let bw = self.wide(said, small) + i + self.px(24.0);
-                let at = [w - pad + self.px(6.0) - bw, y + (high - b) / 2.0, bw, b];
-                if at[0] > x { self.label(said, small, t.dim, at[0] + i + self.px(15.0), at[1], b, f32::MAX);
-                self.c.hits.push(Hit { at, act: Act::Diff(None), hint: tr("在右栏看全部差异"), sign: Some((Sign::Diff, [at[0] + self.px(9.0), at[1] + (b - i) / 2.0, i, i], Some(t.dim), t.ink)), over: t.over, round: self.px(l.r6), shy: false }); }
-            }
-            y += high;
-        }
         // One more takes no more room than saying that there's one more.
         let shown = if m.items.len() > CARDS + 1 && !open { CARDS } else { m.items.len().min(200) };
-        for (n, f) in m.items.iter().take(shown).enumerate() {
-            if n > 0 || many { later.push(Put::Fill { at: [pad, y, w - pad * 2.0, line], round: 0.0, color: t.line }); }
-            self.file(f, n, w, y, row);
+        // New and gone lines have columns of their own, all the way down.
+        let all = m.lines().filter(|_| many);
+        let mut cols = [0f32; 2];
+        for n in m.items.iter().take(shown).filter_map(|i| i.change.as_ref()?.lines).chain(all) { for (i, s) in counts(n).into_iter().enumerate() { if !s.is_empty() { cols[i] = cols[i].max(self.wide(&s, small) + self.px(8.0)); } } }
+        if many {
+            let word = if m.trees.is_some() { tr!("改动了 {} 个文件", m.items.len()) } else { tr!("写了 {} 个文件", m.items.len()) };
+            if m.trees.is_some() {
+                self.c.hits.push(Hit { at: [0.0, y, w, row], act: Act::Diff(None), hint: tr("在右栏看全部差异"), sign: None, over: t.over, round: self.px(l.r12), shy: false });
+                self.sign(Sign::Diff, 14.0, w - pad + self.px(4.0) - (b + self.px(14.0)) / 2.0, y, row, t.dim);
+            }
+            self.label(&word, st, t.ink, pad, y, row, w * 0.6);
+            if let Some(n) = all { self.plus(n, cols, w - pad + self.px(4.0) - b, y, row); }
+            y += row;
+            later.push(Put::Fill { at: [pad, y, w - pad * 2.0, self.px(1.0).round().max(1.0)], round: 0.0, color: t.line });
+            y += self.px(4.0);
+        }
+        for (n, f) in m.items.iter().take(shown).enumerate() { self.file(f, n, cols, w, y, row); y += row; }
+        if m.items.len() > CARDS + 1 {
+            let said = if open { tr("收起").into() } else { tr!("另外 {} 个文件", m.items.len() - CARDS) };
+            self.label(&said, small, t.dim, pad + self.px(28.0), y, row, f32::MAX);
+            let s = self.px(12.0);
+            self.c.hits.push(Hit { at: [0.0, y, w, row], act: Act::Turn(rest_of(turn)), hint: "", sign: Some((if open { Sign::Below } else { Sign::Right }, [pad + self.px(3.0), y + (row - s) / 2.0, s, s], Some(t.faint), t.ink)), over: t.over, round: self.px(l.r12), shy: false });
             y += row;
         }
-        if m.items.len() > CARDS + 1 {
-            later.push(Put::Fill { at: [pad, y, w - pad * 2.0, line], round: 0.0, color: t.line });
-            let high = self.px(l.t4 * 1.5 + 14.0);
-            let said = if open { tr("收起").into() } else { tr!("另外 {} 个文件", m.items.len() - CARDS) };
-            let x = self.label(&said, small, t.dim, pad + self.px(28.0), y, high, f32::MAX);
-            let s = self.px(12.0);
-            self.c.hits.push(Hit { at: [0.0, y, w, high], act: Act::Turn(rest_of(turn)), hint: "", sign: Some((if open { Sign::Below } else { Sign::Right }, [pad + self.px(3.0), y + (high - s) / 2.0, s, s], Some(t.faint), t.ink)), over: t.over, round: self.px(l.r12), shy: false });
-            let _ = x;
-            y += high;
-        }
+        if many { y += self.px(4.0); }
         let ground = Put::Fill { at: [0.0, y0, w, y - y0], round: self.px(l.r14), color: t.code };
         self.c.puts.splice(0..0, std::iter::once(ground).chain(later));
         self.c.h = y + self.px(6.0);
     }
-    /// How many lines are new and gone. Says where that ends.
-    fn plus(&mut self, n: (u32, u32), st: Style, mut x: f32, y: f32, high: f32) -> f32 {
-        for (s, c, n) in [(format!("+{}", n.0), self.w.tone.ok, n.0), (format!("−{}", n.1), self.w.tone.bad, n.1)] { x += self.label(&s, st, if n > 0 { c } else { self.w.tone.faint }, x, y, high, f32::MAX) + self.px(6.0); }
-        x
+    /// How many lines are new and gone, each at the end of its column. The last one ends at `x`.
+    fn plus(&mut self, n: (u32, u32), cols: [f32; 2], x: f32, y: f32, high: f32) {
+        let (st, t) = (self.style(self.w.look.t4, false, false), self.w.tone);
+        let [a, b] = counts(n);
+        for (s, x, c) in [(a, x - cols[1], t.ok), (b, x, t.bad)] { if !s.is_empty() { let w = self.wide(&s, st); self.label(&s, st, c, x - w, y, high, f32::MAX); } }
     }
     /// A file that a turn has written: what it is, how it changed and where it is.
-    fn file(&mut self, f: &Item, n: usize, w: f32, y: f32, high: f32) {
+    fn file(&mut self, f: &Item, n: usize, cols: [f32; 2], w: f32, y: f32, high: f32) {
         let (t, l) = (self.w.tone, *self.w.look);
-        let (pad, st, small) = (self.px(12.0), self.style(l.t3, true, false), self.style(l.t4, false, false));
+        let (pad, st, small) = (self.px(12.0), self.base(), self.style(l.t4, false, false));
         let dir = self.w.dir.to_path_buf();
         let place = f.path.parent().filter(|d| *d != dir).map(|d| d.strip_prefix(&dir).map_or_else(|_| crate::keep::short(&d.to_string_lossy()), |d| d.to_string_lossy().into_owned()));
         let name = f.path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
@@ -658,29 +656,27 @@ impl Pen<'_, '_> {
         let act = if diff && (gone || how != Some(How::New) && !crate::leaf::is_other(&f.path)) { Act::Diff(Some(n as u32)) } else { Act::File(f.path.clone()) };
         let hint = match &act { Act::Diff(_) => tr("看差异"), _ => tr("打开") };
         if !gone || diff { self.c.hits.push(Hit { at: [0.0, y, w, high], act, hint, sign: None, over: t.over, round: self.px(l.r12), shy: false }); }
-        let i = self.px(18.0);
-        self.logo(&f.path, 18.0, pad, y, high, gone);
+        let i = self.px(16.0);
+        self.logo(&f.path, 16.0, pad, y, high, gone);
         let b = self.px(28.0);
-        let mut stop = w - pad + self.px(4.0);
-        if !gone { stop -= b; self.button(Sign::Dir, stop, y + (high - b) / 2.0, Act::Place(f.path.clone()), tr("打开所在目录"), false); }
-        if diff && let Some((a, d)) = f.change.as_ref().and_then(|c| c.lines) {
-            let (s, m) = (format!("+{a}"), format!("−{d}"));
-            let nw = self.wide(&s, small) + self.wide(&m, small) + self.px(6.0);
-            stop -= nw + self.px(12.0);
-            self.plus((a, d), small, stop + self.px(4.0), y, high);
-            self.c.hits.push(Hit { at: [stop - self.px(2.0), y + (high - b) / 2.0, nw + self.px(12.0), b], act: Act::Diff(Some(n as u32)), hint: tr("看差异"), sign: None, over: t.over, round: self.px(l.r6), shy: false });
+        let end = w - pad + self.px(4.0) - b;
+        if !gone { self.button(Sign::Dir, end, y + (high - b) / 2.0, Act::Place(f.path.clone()), tr("打开所在目录"), false); }
+        let mut stop = end;
+        if diff && let Some(lines) = f.change.as_ref().and_then(|c| c.lines) {
+            self.plus(lines, cols, end, y, high);
+            stop -= cols[0] + cols[1] + self.px(4.0);
+            self.c.hits.push(Hit { at: [stop, y + (high - b) / 2.0, end - stop + self.px(2.0), b], act: Act::Diff(Some(n as u32)), hint: tr("看差异"), sign: None, over: t.over, round: self.px(l.r6), shy: false });
         }
         let mut x = pad + i + self.px(10.0);
-        let word = how.map(How::word);
-        let word_w = word.map_or(0.0, |w| self.wide(w, small) + self.px(8.0));
+        // What became of it, how large it is and where are all said in the same way. Only what still has to be done about it stands out.
+        let word = how.map(How::word).unwrap_or_default();
         let about = [f.size.map(crate::paths::size), place].into_iter().flatten().collect::<Vec<_>>().join(SEP);
-        let about_w = self.wide(&about, small).min((stop - x) * 0.4);
-        let n = self.cut(&name, st, (stop - x - word_w - about_w - self.px(18.0)).max(self.px(56.0)), Cut::Middle);
-        x += self.label(&n, st, if gone { t.dim } else { t.ink }, x, y, high, f32::MAX) + self.px(8.0);
-        // Only what still has to be done about it stands out.
-        if let Some(word) = word && x + word_w < stop { x += self.label(word, small, if how == Some(How::Torn) { t.bad } else { t.dim }, x, y, high, f32::MAX) + self.px(10.0); }
-        let room = stop - x - self.px(6.0);
-        if room > self.px(36.0) { let s = self.cut(&about, small, room, Cut::End); self.label(&s, small, t.dim, x, y, high, f32::MAX); }
+        let about = [word, &about].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(SEP);
+        let about_w = self.wide(&about, small).min((stop - x) * 0.45);
+        let n = self.cut(&name, st, (stop - x - about_w - self.px(18.0)).max(self.px(56.0)), Cut::Middle);
+        x += self.label(&n, st, if gone { t.dim } else { t.ink }, x, y, high, f32::MAX) + self.px(10.0);
+        let room = stop - x - self.px(8.0);
+        if room > self.px(24.0) { let s = self.cut(&about, small, room, Cut::End); self.label(&s, small, if how == Some(How::Torn) { t.bad } else { t.dim }, x, y, high, f32::MAX); }
     }
     fn end(&mut self, line: &str, said: bool, again: bool) {
         let (t, st, high) = (self.w.tone, self.style(self.w.look.t4, false, false), self.px(28.0));
@@ -951,8 +947,9 @@ impl Pen<'_, '_> {
         if !numbers.is_empty() { self.c.puts.push(Put::Gutter { at: [x + px + gutter - self.px(12.0), top], high, rows, lines: numbers, file: file.clone(), style: st, color: t.faint }); }
         self.top("", &shown, x, y, w, None);
         let end = x + w - self.px(76.0);
-        let nums = [(format!("+{add}"), t.ok, &add), (format!("−{del}"), t.bad, &del)];
-        let room: f32 = nums.iter().filter(|n| !n.2.is_empty()).map(|n| self.wide(&n.0, small) + self.px(8.0)).sum();
+        // Of the only one there is, it's said above all of this.
+        let nums: Vec<(String, Color)> = [('+', t.ok, &add), ('−', t.bad, &del)].into_iter().filter(|n| !name.is_empty() && !matches!(&**n.2, "" | "0")).map(|n| (format!("{}{}", n.0, n.2), n.1)).collect();
+        let room: f32 = nums.iter().map(|n| self.wide(&n.0, small) + self.px(8.0)).sum();
         let name = if lang.contains('\u{1f}') { name } else { lang.into() };
         // It's known by its logo, and can be opened from here.
         let i = if lang.contains('\u{1f}') && !name.is_empty() { self.logo(std::path::Path::new(name.rsplit(" → ").next().unwrap_or(&name)), 15.0, x + px, y, self.px(38.0), false); self.px(22.0) } else { 0.0 };
@@ -961,7 +958,7 @@ impl Pen<'_, '_> {
         let x = x + i;
         let mut at = x + px + self.label(&name, small, if lang.contains('\u{1f}') { t.ink } else { t.faint }, x + px, y, self.px(38.0), f32::MAX);
         if !name.is_empty() { at += self.px(8.0); }
-        for (s, c, _) in nums.iter().filter(|n| !n.2.is_empty()) { at += self.label(s, small, *c, at, y, self.px(38.0), f32::MAX) + self.px(8.0); }
+        for (s, c) in &nums { at += self.label(s, small, *c, at, y, self.px(38.0), f32::MAX) + self.px(8.0); }
         self.text([x - i + px + gutter, top], r, String::new(), "\n\n");
         h
     }
