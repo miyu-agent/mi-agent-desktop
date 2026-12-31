@@ -894,7 +894,7 @@ english! {
     "使用的浏览器" => "Browser to use",
     "用于在右栏中显示网页" => "Shows web pages on the browser page at the right",
     "链接显示网页标题" => "Page titles for links",
-    "自动访问回答末尾的链接以获取标题和图标，关闭时仅显示网站名称" => "Opens links at the end of answers for their title and icon. When off, only the site is named",
+    "自动访问回答中的链接以获取标题、图标和配图，关闭时仅显示网站名称" => "Opens links in answers for their title, icon and picture. When off, only the site is named",
     "允许 AI 操作" => "Let the AI use it",
     "AI 可在浏览器页中打开网页、点击和填写，对新会话生效" => "It can open pages, click and fill in forms there. For new sessions",
     "搜索引擎" => "Search engine",
@@ -1056,7 +1056,7 @@ english! {
     "开始时" => "Start with",
     // look: the file with the settings
     "时间线里直接显示思考的全文：yes 显示，no 只显示最后几行，mi 跟随终端界面的 tui.timeline_expand_thought" => "Shows thoughts in full in the timeline: yes, no for only the last lines, mi to follow the terminal's tui.timeline_expand_thought",
-    "回答末尾的链接写出网页的标题和图标：yes 打开网页去取，不带登录信息，也不访问本机和内网的地址；no 只写网站的名称" => "Title and icon for links at the end of answers: yes to fetch the page, without cookies and never from this computer or the local network, no to name only the site",
+    "回答中的链接显示网页的标题、图标和配图：yes 打开网页获取，不带登录信息，也不访问本机和内网的地址；no 仅显示网站名称" => "Title, icon and picture for links in answers: yes to fetch the page, without cookies and never from this computer or the local network, no to name only the site",
     "AI 可以操作浏览器页：yes 可以，no 不可以。从新会话开始生效" => "Whether the AI can use the browser page: yes or no. For new sessions",
     "圆角。菜单和对话框直接使用，卡片、输入框和按钮据此计算" => "Corner radius of menus and dialogs. Those of cards, fields and buttons follow from it",
     "疏密，加到菜单、列表、按钮和输入框每一项的高度上" => "Density, added to the height of everything in menus, lists, buttons and fields",

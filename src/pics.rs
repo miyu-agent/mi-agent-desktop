@@ -104,7 +104,7 @@ pub enum Net { /** Nobody has asked for it. */ Off, Comes, Here(PathBuf), Bad }
 type Key = (u64, u32, u32);
 #[derive(Default)]
 struct News { got: Vec<Got>, net: Vec<(String, Option<PathBuf>)> }
-pub struct Pics { /** What's known of the pages that answers lead to. */ pub cards: crate::cards::Cards, cards_at: Cell<u64>, /** Files that are named in texts. */ pub paths: Rc<crate::paths::Paths>, kept: RefCell<HashMap<Key, Kept>>, asked: RefCell<HashMap<u32, (Key, f32)>>, shots: RefCell<HashMap<PathBuf, (u64, Option<Rc<Shot>>)>>, nets: RefCell<HashMap<String, Net>>, frame: Cell<u64>, next: Cell<u32>, helper: RefCell<Option<Pictures>>, news: Arc<Mutex<News>>, waker: Option<Waker> }
+pub struct Pics { /** What's known of the pages that answers lead to. */ pub cards: crate::cards::Cards, cards_at: Cell<u64>, /** Files that are named in texts. */ pub paths: Rc<crate::paths::Paths>, kept: RefCell<HashMap<Key, Kept>>, asked: RefCell<HashMap<u32, (Key, Form)>>, shots: RefCell<HashMap<PathBuf, (u64, Option<Rc<Shot>>)>>, nets: RefCell<HashMap<String, Net>>, frame: Cell<u64>, next: Cell<u32>, helper: RefCell<Option<Pictures>>, news: Arc<Mutex<News>>, waker: Option<Waker> }
 
 /// Where what's fetched or pasted is, until it's no longer needed.
 pub fn folder() -> PathBuf { crate::own::cache().join("pictures") }
@@ -220,12 +220,14 @@ impl Pics {
         std::thread::spawn(move || { let p = fetch(&u); n.lock().unwrap().net.push((u, p)); if let Some(w) = w { w.wake(); } });
     }
     /// What it looks like in so many pixels, with corners as round as that. It's asked for if it isn't there.
-    pub fn see(&self, s: &Shot, w: f32, h: f32, round: f32) -> Seen { self.ask(s, w, h, round) }
+    pub fn see(&self, s: &Shot, w: f32, h: f32, round: f32) -> Seen { self.ask(s, w, h, Form::Round(round)) }
     /// The same of a site's icon: as large as there's room for in a square of that size, without what's empty around it.
-    pub fn icon(&self, s: &Shot, n: f32) -> Seen { self.ask(s, n, n, ICON) }
-    fn ask(&self, s: &Shot, w: f32, h: f32, round: f32) -> Seen {
+    pub fn icon(&self, s: &Shot, n: f32) -> Seen { self.ask(s, n, n, Form::Icon) }
+    /// The same of one that fills its place, whatever its own form is. Its corners are round, or only those at the top.
+    pub fn cover(&self, s: &Shot, w: f32, h: f32, round: f32, top: bool) -> Seen { self.ask(s, w, h, Form::Cover(round, top)) }
+    fn ask(&self, s: &Shot, w: f32, h: f32, form: Form) -> Seen {
         let (w, h) = ((w.round() as u32).clamp(1, 8000), (h.round() as u32).clamp(1, 8000));
-        let key = (s.id, w, h);
+        let key = (if matches!(form, Form::Cover(..)) { !s.id } else { s.id }, w, h);
         let mut kept = self.kept.borrow_mut();
         if let Some(k) = kept.get_mut(&key) {
             k.seen = self.frame.get();
@@ -234,16 +236,16 @@ impl Pics {
             let stop = Arc::new(AtomicBool::new(false));
             kept.insert(key, Kept { is: Is::Waits(stop.clone()), seen: self.frame.get() });
             let id = self.next.replace(self.next.get() + 1);
-            self.asked.borrow_mut().insert(id, (key, round));
+            self.asked.borrow_mut().insert(id, (key, form));
             let mut o = self.helper.borrow_mut();
             let (n, wake) = (self.news.clone(), self.waker.clone());
             // Without a window nobody would look at it.
             if self.waker.is_none() { return Seen::Waits(None); }
             // One that has as much room across as down would be made square.
-            o.get_or_insert_with(|| Pictures::with(|| { let mut c = Command::new("/proc/self/exe"); c.arg("--pictures"); c }, |_| LIMIT, move |g| { n.lock().unwrap().got.push(g); if let Some(w) = &wake { w.wake(); } })).ask({ let (w, h) = if round == ICON { (w * 4, h * 4) } else { (w, h) }; Want { id, file: s.file.clone(), px: w, high: if h == w { h + 1 } else { h }, mask: false, stop: Some(stop) } });
+            o.get_or_insert_with(|| Pictures::with(|| { let mut c = Command::new("/proc/self/exe"); c.arg("--pictures"); c }, |_| LIMIT, move |g| { n.lock().unwrap().got.push(g); if let Some(w) = &wake { w.wake(); } })).ask({ let (w, h) = match form { Form::Icon => (w * 4, h * 4), Form::Cover(..) => over(s, w, h), Form::Round(_) => (w, h) }; Want { id, file: s.file.clone(), px: w, high: if h == w { h + 1 } else { h }, mask: false, stop: Some(stop) } });
         }
         // The nearest of those there are stands in for it.
-        let o = kept.iter_mut().filter(|(k, v)| k.0 == s.id && matches!(v.is, Is::Here { .. })).min_by_key(|(k, _)| k.1.abs_diff(w));
+        let o = kept.iter_mut().filter(|(k, v)| k.0 == key.0 && matches!(v.is, Is::Here { .. })).min_by_key(|(k, _)| k.1.abs_diff(w));
         Seen::Waits(o.and_then(|(_, v)| { v.seen = self.frame.get(); if let Is::Here { p, .. } = &v.is { Some(p.clone()) } else { None } }))
     }
     /// Takes in what has come. True if there was something, and the addresses that something has come of.
@@ -251,15 +253,24 @@ impl Pics {
         let n = std::mem::take(&mut *self.news.lock().unwrap());
         let any = !n.got.is_empty();
         for g in n.got {
-            let Some((key, round)) = self.asked.borrow_mut().remove(&g.id) else { continue };
+            let Some((key, form)) = self.asked.borrow_mut().remove(&g.id) else { continue };
             let mut kept = self.kept.borrow_mut();
             let Some(k) = kept.get_mut(&key) else { continue };
             // One that was given up on is asked for again if it's wanted after all.
             if g.data.is_empty() { if matches!(&k.is, Is::Waits(s) if s.load(Relaxed)) { kept.remove(&key); } else { k.is = Is::Bad; } continue; }
-            if round == ICON { k.is = Is::Here { p: Rc::new(Pixels::apart(g.id, key.1, key.1, trimmed(&g.data, g.w as usize, g.h as usize, key.1 as usize))), since: Instant::now(), clear: None }; continue; }
+            let (w, h) = (g.w as usize, g.h as usize);
+            let round = match form {
+                Form::Round(r) => r,
+                _ => {
+                    let (tw, th) = (key.1 as usize, key.2 as usize);
+                    let d = if let Form::Cover(r, top) = form { let mut d = middle(&g.data, w, h, tw, th); corners(&mut d, tw, th, r, top); d } else { trimmed(&g.data, w, h, tw) };
+                    k.is = Is::Here { p: Rc::new(Pixels::apart(g.id, key.1, key.2, d)), since: Instant::now(), clear: None };
+                    continue;
+                }
+            };
             let (mut d, clear) = (g.data, None);
             let clear = shine(&d).or(clear);
-            if clear.is_none() { corners(&mut d, g.w as usize, g.h as usize, round); }
+            if clear.is_none() { corners(&mut d, w, h, round, false); }
             k.is = Is::Here { p: Rc::new(Pixels::apart(g.id, g.w, g.h, d)), since: Instant::now(), clear };
         }
         let (net, cards) = (!n.net.is_empty(), self.cards_at.replace(self.cards.epoch()) != self.cards.epoch());
@@ -307,8 +318,37 @@ fn shine(d: &[u8]) -> Option<f32> {
     // The corners of a screenshot may be open too.
     (open * 20 > n).then(|| if ink > 0.0 { light / ink } else { 0.5 })
 }
-/// Instead of how round its corners are, that it's an icon.
-const ICON: f32 = -1.0;
+/// What's made of a picture: only its corners are round, it's an icon, or it fills its place, with all of its corners round or only those at the top.
+#[derive(Clone, Copy)]
+enum Form { Round(f32), Icon, Cover(f32, bool) }
+/// How large it has to be drawn to fill this.
+fn over(s: &Shot, w: u32, h: u32) -> (u32, u32) {
+    let (a, b) = (s.w.max(1) as f32, s.h.max(1) as f32);
+    let k = (w as f32 / a).max(h as f32 / b);
+    (((a * k).ceil() as u32).clamp(w, 8000), ((b * k).ceil() as u32).clamp(h, 8000))
+}
+/// The middle of a picture, which is made larger if it's too small to fill that: nobody else does.
+fn middle(d: &[u8], w: usize, h: usize, to_w: usize, to_h: usize) -> Vec<u8> {
+    let mut out = vec![0; to_w * to_h * 4];
+    if w == 0 || h == 0 { return out; }
+    if w < to_w || h < to_h {
+        let k = (to_w as f32 / w as f32).max(to_h as f32 / h as f32);
+        let from = |i: usize, to: usize, n: usize| { let p = ((i as f32 + 0.5 - to as f32 / 2.0) / k + n as f32 / 2.0 - 0.5).clamp(0.0, n as f32 - 1.0); (p as usize, (p as usize + 1).min(n - 1), p.fract()) };
+        let across: Vec<_> = (0..to_w).map(|x| from(x, to_w, w)).collect();
+        for y in 0..to_h {
+            let (a, b, v) = from(y, to_h, h);
+            for (x, (l, r, u)) in across.iter().enumerate() { for c in 0..4 {
+                let at = |x: usize, y: usize| d[(y * w + x) * 4 + c] as f32;
+                out[(y * to_w + x) * 4 + c] = ((at(*l, a) * (1.0 - u) + at(*r, a) * u) * (1.0 - v) + (at(*l, b) * (1.0 - u) + at(*r, b) * u) * v).round() as u8;
+            } }
+        }
+        return out;
+    }
+    let (cw, ch) = (to_w, to_h);
+    let (x, y) = ((w - cw) / 2, (h - ch) / 2);
+    for i in 0..ch { out[i * to_w * 4..][..cw * 4].copy_from_slice(&d[((y + i) * w + x) * 4..][..cw * 4]); }
+    out
+}
 /// What there is in a picture in the middle of a square with sides of `n`, without what's empty around it.
 fn trimmed(d: &[u8], w: usize, h: usize, n: usize) -> Vec<u8> {
     let ink = |x: usize, y: usize| d[(y * w + x) * 4 + 3] > 24;
@@ -333,7 +373,7 @@ fn trimmed(d: &[u8], w: usize, h: usize, n: usize) -> Vec<u8> {
     out
 }
 /// Takes away what's outside of round corners.
-fn corners(d: &mut [u8], w: usize, h: usize, round: f32) {
+fn corners(d: &mut [u8], w: usize, h: usize, round: f32, top: bool) {
     let r = round.min(w as f32 / 2.0).min(h as f32 / 2.0);
     if r < 1.0 { return; }
     let n = r.ceil() as usize;
@@ -341,7 +381,7 @@ fn corners(d: &mut [u8], w: usize, h: usize, round: f32) {
         let (a, b) = (r - x as f32 - 0.5, r - y as f32 - 0.5);
         let on = if a <= 0.0 || b <= 0.0 { 1.0 } else { (r - (a * a + b * b).sqrt() + 0.5).clamp(0.0, 1.0) };
         if on >= 1.0 { continue; }
-        for (x, y) in [(x, y), (w - 1 - x, y), (x, h - 1 - y), (w - 1 - x, h - 1 - y)] { for c in &mut d[(y * w + x) * 4..][..4] { *c = (*c as f32 * on).round() as u8; } }
+        for (x, y) in [(x, y), (w - 1 - x, y), (x, h - 1 - y), (w - 1 - x, h - 1 - y)].into_iter().take(if top { 2 } else { 4 }) { for c in &mut d[(y * w + x) * 4..][..4] { *c = (*c as f32 * on).round() as u8; } }
     } }
 }
 
@@ -353,6 +393,16 @@ mod tests {
         assert_eq!(drawn("<?xml?>\n<svg width=\"24px\" stroke-width='3' height='12'>"), Some((24, 12)));
         assert_eq!(drawn("<svg xmlns=\"x\" viewBox=\"0 0 24 12\" width=\"100%\">"), Some((200, 100)));
         assert_eq!((drawn("<svg stroke-width=\"3\">"), drawn("<html>")), (None, None));
+    }
+    #[test]
+    fn the_middle_of_a_picture_fills_its_place() {
+        let s = |w, h| Shot { id: 1, file: PathBuf::new(), w, h, any: false };
+        assert_eq!([over(&s(400, 100), 100, 50), over(&s(100, 400), 100, 50), over(&s(1200, 630), 520, 272)], [(200, 50), (100, 400), (520, 273)]);
+        let d: Vec<u8> = (0..4 * 2).flat_map(|i| [i as u8; 4]).collect();
+        assert_eq!(middle(&d, 4, 2, 2, 2).iter().step_by(4).copied().collect::<Vec<_>>(), [1, 2, 5, 6]);
+        assert_eq!(middle(&d, 4, 2, 4, 1).iter().step_by(4).copied().collect::<Vec<_>>(), [0, 1, 2, 3]);
+        let d = [0u8, 0, 0, 0, 100, 100, 100, 100];
+        assert_eq!(middle(&d, 2, 1, 4, 1).iter().step_by(4).copied().collect::<Vec<_>>(), [0, 25, 75, 100]);
     }
     #[test]
     fn nothing_empty_is_left_around_an_icon() {
@@ -399,7 +449,7 @@ mod tests {
     fn what_shines_through_and_what_does_not() {
         let mut d = [10u8, 20, 30, 255].repeat(400);
         assert_eq!(shine(&d), None);
-        corners(&mut d, 20, 20, 6.0);
+        corners(&mut d, 20, 20, 6.0, false);
         assert!(d[3] == 0 && d[(19 * 20 + 19) * 4 + 3] == 0 && d[(10 * 20 + 10) * 4 + 3] == 255 && d[10 * 4 + 3] == 255);
         assert_eq!(shine(&[0u8, 0, 0, 0].repeat(300).into_iter().chain([0, 0, 0, 255].repeat(100)).collect::<Vec<_>>()), Some(0.0));
     }

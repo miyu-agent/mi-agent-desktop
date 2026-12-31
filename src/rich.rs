@@ -21,9 +21,11 @@ pub struct Set { pub high: f32, pub pad: f32, pub round: f32 }
 
 /// Something in a line that isn't text, as a formula: how wide it is, and how far it reaches above and below what letters stand on. The text has `THING` in its place, and `said` is what's copied.
 #[derive(Clone)]
-pub enum What { Fig(Rc<Fig>), /** A link, as a sign with the name of its page. */ Chip(Rc<Chip>) }
+pub enum What { Fig(Rc<Fig>), /** A link, as a sign with the name of its page. */ Chip(Rc<Chip>), /** The same with all that's known of it, in a place of its own. */ Card(Rc<Card>) }
 /// Its name, and where that begins and stands, from the corner of it. The icon is in the middle of a place that's `side` wide.
 pub struct Chip { pub name: Rc<Line>, pub style: Style, pub color: Color, pub back: Color, pub over: Color, pub round: f32, pub at: [f32; 2], /** How wide the round ground of its icon is, and how far from its edges. */ pub side: f32, pub pad: f32, pub icon: Option<Rc<Shot>>, pub sign: Color }
+/// Its lines and where they stand, from the corner of it. The picture fills its place, and what's too much of it isn't seen.
+pub struct Card { pub lines: Vec<(Rc<Line>, Style, [f32; 2], Color)>, pub back: Color, pub over: Color, pub round: f32, pub icon: Option<Rc<Shot>>, /** Where that is, and how wide. */ pub at: [f32; 3], pub sign: Color, pub shot: Option<(Rc<Shot>, [f32; 4])>, /** It's something to watch: how wide the sign for that is, and how long it lasts. */ pub play: Option<(f32, Option<(Rc<Line>, Style, [f32; 4], [f32; 2])>)> }
 #[derive(Clone)]
 pub struct Thing { pub what: What, pub w: f32, pub up: f32, pub down: f32, pub said: Box<str> }
 pub const THING: char = '\u{fffc}';

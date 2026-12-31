@@ -3,7 +3,7 @@
 //! The addresses come from texts that anybody may have had a hand in. So nothing in the user's own network is ever asked, whatever a name or a redirect says,
 //! nothing of the user's goes along, and what comes back is only read as text or as a picture whose kind is known.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, ToSocketAddrs};
@@ -23,6 +23,12 @@ const PAGE_TIME: Duration = Duration::from_secs(8);
 const ICON_TIME: Duration = Duration::from_secs(5);
 const PAGE: usize = 512 << 10;
 const ICON: usize = 256 << 10;
+/// The same for the picture of a page.
+const SHOT_TIME: Duration = Duration::from_secs(10);
+const SHOT: usize = 3 << 20;
+/// No picture with more dots than this is drawn, and none with a side that's shorter.
+const DOTS: u64 = 30_000_000;
+const SMALL: u32 = 64;
 const HEAD: usize = 64 << 10;
 const HOPS: usize = 5;
 /// Longer addresses aren't asked.
@@ -30,19 +36,27 @@ const LONG: usize = 2048;
 /// How many are kept on the disk, pages and icons each, and how many bytes.
 const KEPT: usize = 2000;
 const ROOM: u64 = 32 << 20;
+/// The same of pictures.
+const SHOTS: usize = 200;
+const SHOTS_ROOM: u64 = 48 << 20;
 /// What most browsers on Linux say, the same for everybody.
 const AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
 
 /// What's known of a page. All of it is one line each, without anything that could turn the text around it.
 #[derive(Clone, PartialEq, Debug, Default)]
-pub struct Card { /** What to call it where there's little room. */ pub name: String, /** Empty if it wouldn't say. */ pub title: String, pub about: String, /** Whose it is. The host, if it doesn't say. */ pub site: String, /** Where the link ends up, without `www.`. */ pub host: String, /** A PNG, JPEG, GIF or WebP. It may come after the rest. */ pub icon: Option<PathBuf>, /** Whose icon it has. */ home: String }
+pub struct Card { /** What to call it where there's little room. */ pub name: String, /** Empty if it wouldn't say. */ pub title: String, pub about: String, /** Whose it is. The host, if it doesn't say. */ pub site: String, /** Where the link ends up, without `www.`. */ pub host: String, /** A PNG, JPEG, GIF or WebP. It may come after the rest. */ pub icon: Option<PathBuf>, /** Whose icon it has. */ home: String,
+    /** What it says of itself: something to watch, how many seconds of it, and whose it is. */ pub video: bool, pub long: u32, pub by: String,
+    /** Where its picture is on the net, and once somebody wanted that, here. */ shot: String, pub picture: Shot }
+/// The picture that a page has for uses like this one.
+#[derive(Clone, PartialEq, Debug, Default, Hash)]
+pub enum Shot { /** It has one, that nobody asked for yet, or that's on the way. */ Waits, Here(PathBuf), #[default] None }
 
 enum Is { Waits, Here(Arc<Card>), /** Not asked again until the program is started anew. */ Bad }
 /// A site's icon. `tried` is 1 if only the usual place was looked at, and 2 if the places that a page named were too.
 #[derive(Default)]
 struct Icon { at: Option<PathBuf>, tried: u8 }
 #[derive(Default)]
-struct All { off: bool, known: HashMap<String, Is>, queue: VecDeque<String>, busy: usize, /** Something was written since it was last looked how much there is. */ wrote: bool, icons: HashMap<String, Icon> }
+struct All { off: bool, known: HashMap<String, Is>, queue: VecDeque<(String, bool)>, /** Pages whose picture was asked for. */ shots: HashSet<String>, busy: usize, /** Something was written since it was last looked how much there is. */ wrote: bool, icons: HashMap<String, Icon> }
 struct Inner { dir: PathBuf, way: Way, wake: Option<Waker>, epoch: AtomicU64, all: Mutex<All> }
 #[derive(Clone)]
 pub struct Cards(Arc<Inner>);
@@ -58,9 +72,28 @@ impl Cards {
         if a.off || a.known.contains_key(url) { return; }
         if !Url::read(url).is_some_and(|u| self.0.way.may(&u) && is_quiet(&u.rest)) { a.known.insert(url.into(), Is::Bad); return; }
         a.known.insert(url.into(), Is::Waits);
-        a.queue.push_back(url.into());
-        if a.queue.len() > QUEUE && let Some(u) = a.queue.pop_front() { a.known.remove(&u); }
+        self.wait(a, url, false);
+    }
+    fn wait(&self, mut a: std::sync::MutexGuard<All>, url: &str, shot: bool) {
+        a.queue.push_back((url.into(), shot));
+        if a.queue.len() > QUEUE && let Some((u, shot)) = a.queue.pop_front() { if shot { a.shots.remove(&u); } else { a.known.remove(&u); } }
         if a.busy < AT_ONCE { a.busy += 1; let i = self.0.clone(); std::thread::spawn(move || i.work()); }
+    }
+    /// The same for one that's shown with its picture, which is only loaded for that.
+    pub fn show(&self, url: &str) {
+        self.ask(url);
+        let url = bare(url);
+        let mut a = self.0.all.lock().unwrap();
+        if a.off || !matches!(a.known.get(url), Some(Is::Here(c)) if c.picture == Shot::Waits) || !a.shots.insert(url.into()) { return; }
+        self.wait(a, url, true);
+    }
+    /// What was written down of a page on an earlier day is known at once, so that nothing comes late of it. That's only a small file.
+    pub fn recall(&self, url: &str) {
+        let url = bare(url);
+        if { let a = self.0.all.lock().unwrap(); a.off || a.known.contains_key(url) } { return; }
+        let Some(mut c) = self.0.load(url) else { return };
+        if let Some(p) = self.0.drawn(&c.shot).filter(|_| c.picture == Shot::Waits) { c.picture = Shot::Here(p); }
+        self.0.put(url, c);
     }
     /// What's known by now. Until then, and if nothing comes, there's `name_of`.
     pub fn get(&self, url: &str) -> Option<Arc<Card>> {
@@ -75,10 +108,17 @@ impl Cards {
         if a.off != on { return; }
         a.off = !on;
         a.queue.clear();
+        a.shots.clear();
         a.known.retain(|_, k| matches!(k, Is::Here(_)));
         a.icons.retain(|_, i| i.at.is_some());
         self.0.epoch.fetch_add(1, Relaxed);
     }
+}
+/// Writes down a page as if it had been asked.
+#[cfg(test)]
+pub fn keep(dir: &Path, url: &str, title: &str, about: &str) {
+    let u = Url::read(url).unwrap();
+    Cards::new(dir.into(), None).0.store(url, &card(url, &u.shown(), u.site(), title, about, "Site"), "Site");
 }
 /// The page itself is the same wherever in it the link points.
 fn bare(url: &str) -> &str { url.split('#').next().unwrap_or(url) }
@@ -101,29 +141,65 @@ impl Inner {
         loop {
             let mut a = self.all.lock().unwrap();
             // The last one asked for is the one most likely in sight.
-            let Some(u) = a.queue.pop_back() else {
+            let Some((u, shot)) = a.queue.pop_back() else {
                 a.busy -= 1;
                 let much = a.busy == 0 && std::mem::take(&mut a.wrote);
                 drop(a);
-                if much { for d in ["pages", "icons"] { tidy(&self.dir.join(d), KEPT, ROOM); } }
+                if much { for d in ["pages", "icons"] { tidy(&self.dir.join(d), KEPT, ROOM); } tidy(&self.dir.join("pictures"), SHOTS, SHOTS_ROOM); }
                 return;
             };
             drop(a);
-            self.one(&u);
+            if shot { self.shot(&u); } else { self.one(&u); }
         }
     }
+    /// Asks a site that says it better elsewhere than in its pages. True if it did.
+    fn told(&self, url: &str, at: &Url) -> bool {
+        let Some(from) = teller(at) else { return false };
+        let Some((_, r)) = self.visit(from, As::Told, Instant::now() + ICON_TIME) else { return false };
+        let Some([title, by, shot]) = (r.is_good() && r.whole).then(|| told(&r.body)).flatten() else { return false };
+        let home = at.site();
+        let c = card(url, &at.shown(), home.clone(), &title, "", "YouTube").with(Some(0), &by, &Head { shot, ..Head::default() }.shot(at));
+        self.store(url, &c, "YouTube");
+        self.put(url, c);
+        self.icon(&home, at, vec![], 1);
+        true
+    }
+    /// Gets the picture of a page that's known. What's no picture, or no good as one, is as if there were none.
+    fn shot(&self, url: &str) {
+        let Some(from) = (match self.all.lock().unwrap().known.get(url) { Some(Is::Here(c)) => Some(c.shot.clone()), _ => None }) else { return };
+        let name = self.dir.join("pictures").join(hash(&from));
+        let p = self.drawn(&from).or_else(|| {
+            let (_, r) = self.visit(Url::read(&from)?, As::Shot, Instant::now() + SHOT_TIME)?;
+            let (kind, w, h) = crate::files::picture(&r.body).filter(|_| r.is_good() && r.whole)?;
+            let end = kind.strip_prefix("image/").filter(|e| PICTURES.contains(e))?;
+            if w.min(h) < SMALL || w as u64 * h as u64 > DOTS || self.is_off() { return None; }
+            let p = name.with_extension(end);
+            write(&p, &r.body)?;
+            Some(p)
+        });
+        let mut a = self.all.lock().unwrap();
+        if a.off { return; }
+        a.wrote = true;
+        if let Some(Is::Here(c)) = a.known.get_mut(url) { Arc::make_mut(c).picture = p.map_or(Shot::None, Shot::Here); }
+        drop(a);
+        self.came();
+    }
+    /// The picture from there, if it was loaded before.
+    fn drawn(&self, from: &str) -> Option<PathBuf> { let n = self.dir.join("pictures").join(hash(from)); PICTURES.iter().map(|e| n.with_extension(e)).find(|p| p.is_file()) }
     fn is_off(&self) -> bool { self.all.lock().unwrap().off }
     fn one(&self, url: &str) {
         if let Some(c) = self.load(url) { return self.put(url, c); }
         let Some(u) = Url::read(url) else { return };
-        let Some((at, r)) = self.visit(u.clone(), true, Instant::now() + PAGE_TIME) else {
+        if self.told(url, &u) { return; }
+        let Some((at, r)) = self.visit(u.clone(), As::Page, Instant::now() + PAGE_TIME) else {
             if let Some(k) = self.all.lock().unwrap().known.get_mut(url) { *k = Is::Bad; }
             return;
         };
+        if at != u && self.told(url, &at) { return; }
         let page = (r.is_good() && r.is_page()).then(|| read(&text(&r.body, &r.kind))).filter(|p| !is_gate(&u, &at, &p.title));
         let (home, links) = match &page { Some(p) => (at.site(), p.icons(&at)), None => (u.site(), vec![]) };
         match &page {
-            Some(p) => { let c = card(url, &at.shown(), home.clone(), &p.title, &p.about, &p.site); self.store(url, &c, &p.site); self.put(url, c); }
+            Some(p) => { let c = card(url, &at.shown(), home.clone(), &p.title, &p.about, &p.site).with(p.film(&u, &at), &p.by, &p.shot(&at)); self.store(url, &c, &p.site); self.put(url, c); }
             // There is something, only nothing that may be read. Its site may still have an icon.
             None => self.put(url, card(url, &u.shown(), home.clone(), "", "", "")),
         }
@@ -146,7 +222,7 @@ impl Inner {
         { let mut a = self.all.lock().unwrap(); let i = a.icons.entry(home.into()).or_default(); if i.at.is_some() || i.tried >= how { return; } i.tried = how; }
         let end = Instant::now() + ICON_TIME;
         let got = links.into_iter().take(2).chain(join(at, "/favicon.ico")).find_map(|u| {
-            let (_, r) = self.visit(u, false, end)?;
+            let (_, r) = self.visit(u, As::Icon, end)?;
             // A page that says there's nothing is no picture either.
             if r.is_good() && r.whole { drawable(&r.body) } else { None }
         });
@@ -160,23 +236,23 @@ impl Inner {
         drop(a);
         self.came();
     }
-    fn stored(&self, home: &str) -> Option<PathBuf> { let n = self.dir.join("icons").join(hash(home)); ["png", "jpeg", "gif", "webp"].iter().map(|e| n.with_extension(e)).find(|p| p.is_file()) }
+    fn stored(&self, home: &str) -> Option<PathBuf> { let n = self.dir.join("icons").join(hash(home)); PICTURES.iter().map(|e| n.with_extension(e)).find(|p| p.is_file()) }
     /// One line each. What they mean is worked out anew when they're read, so that it can be done better one day.
     fn store(&self, url: &str, c: &Card, site: &str) {
         if self.is_off() { return; }
-        let s = format!("card 1\n{url}\n{}\n{}\n{}\n{}\n{}\n", c.host, c.home, c.title, c.about, clean(site, 80));
+        let s = format!("card 2\n{url}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n", c.host, c.home, c.title, c.about, clean(site, 80), if c.video { c.long.to_string() } else { String::new() }, c.by, c.shot);
         if write(&self.dir.join("pages").join(hash(url)), s.as_bytes()).is_some() { self.all.lock().unwrap().wrote = true; }
     }
     fn load(&self, url: &str) -> Option<Card> {
         let mut s = String::new();
         std::fs::File::open(self.dir.join("pages").join(hash(url))).ok()?.take(16 << 10).read_to_string(&mut s).ok()?;
         let v: Vec<&str> = s.strip_suffix('\n')?.split('\n').collect();
-        let ["card 1", u, host, home, title, about, site] = v[..] else { return None };
-        (u == url && !host.is_empty() && !home.is_empty()).then(|| card(url, host, home.into(), title, about, site))
+        let ["card 2", u, host, home, title, about, site, long, by, shot] = v[..] else { return None };
+        (u == url && !host.is_empty() && !home.is_empty()).then(|| card(url, host, home.into(), title, about, site).with(long.parse().ok(), by, shot))
     }
 
     /// Follows redirects by itself, as each of them may lead to where it mustn't.
-    fn visit(&self, mut u: Url, page: bool, end: Instant) -> Option<(Url, Reply)> {
+    fn visit(&self, mut u: Url, page: As, end: Instant) -> Option<(Url, Reply)> {
         for _ in 0..=HOPS {
             if self.is_off() { return None; }
             let r = self.way.get(&u, page, end)?;
@@ -187,6 +263,11 @@ impl Inner {
     }
 }
 
+/// The kinds of pictures that are kept, as their files end.
+const PICTURES: [&str; 4] = ["png", "jpeg", "gif", "webp"];
+/// What something is asked for as.
+#[derive(Clone, Copy, PartialEq)]
+enum As { Page, Icon, Shot, /** JSON. */ Told }
 /// How the net is reached. Tests have names and a server of their own.
 struct Way { names: fn(&str) -> Vec<IpAddr>, env: fn(&str) -> Option<String>, /** The one port of this computer that may be asked. */ #[cfg(test)] near: u16 }
 impl Default for Way {
@@ -237,11 +318,11 @@ impl Way {
         rx.recv_timeout(end.saturating_duration_since(Instant::now())).unwrap_or_default()
     }
     /// Asks for one thing, without following it anywhere. What's no use is given up on as soon as that's known.
-    fn get(&self, u: &Url, page: bool, end: Instant) -> Option<Reply> {
+    fn get(&self, u: &Url, page: As, end: Instant) -> Option<Reply> {
         if !self.may(u) { return None; }
         let mut c = Command::new("curl");
         // First of all none of the user's own settings. `-g` as brackets would make many addresses of one.
-        c.args(["-q", "-g", "-s", "-i", "--suppress-connect-headers", "--compressed", "--proto", "=http,https", "-A", AGENT, "-H", if page { "Accept: text/html,application/xhtml+xml;q=0.9,*/*;q=0.1" } else { "Accept: image/*,*/*;q=0.1" }]);
+        c.args(["-q", "-g", "-s", "-i", "--suppress-connect-headers", "--compressed", "--proto", "=http,https", "-A", AGENT, "-H", if page == As::Page { "Accept: text/html,application/xhtml+xml;q=0.9,*/*;q=0.1" } else { "Accept: image/*,*/*;q=0.1" }]);
         for k in PROXIES { c.env_remove(k); }
         // By its environment, as others can see what a program is started with, and there may be a password in it.
         if let Some(p) = self.proxy(u) {
@@ -268,8 +349,8 @@ impl Way {
     }
 }
 /// Reads an answer as far as it's of use. True if there may be more of it.
-fn hear(mut o: impl Read, page: bool) -> Option<(Reply, bool)> {
-    let (mut b, mut part, most) = (vec![], [0; 16 << 10], if page { PAGE } else { ICON });
+fn hear(mut o: impl Read, page: As) -> Option<(Reply, bool)> {
+    let (mut b, mut part, most, page) = (vec![], [0; 16 << 10], match page { As::Page => PAGE, As::Icon | As::Told => ICON, As::Shot => SHOT }, page == As::Page);
     let mut r: Option<(Reply, usize)> = None;
     loop {
         let n = o.read(&mut part).ok()?;
@@ -429,10 +510,22 @@ fn unescape(s: &str) -> String {
     String::from_utf8_lossy(&v).into_owned()
 }
 fn card(url: &str, host: &str, home: String, title: &str, about: &str, site: &str) -> Card {
-    let (title, about, site) = (clean(title, 200), clean(about, 300), clean(site, 80));
+    let (mut title, mut about, site) = (clean(title, 200), clean(about, 300), clean(site, 80));
+    // What this one adds to all of its pages.
+    if host == "bilibili.com" || host.ends_with(".bilibili.com") {
+        for t in ["_bilibili", "_哔哩哔哩"] { if let Some(r) = title.strip_suffix(t) { title.truncate(r.len()); } }
+        if let Some(n) = about.find("视频播放量 ") { about.truncate(n); }
+        about.truncate(about.trim_end_matches([' ', ',', '，', '-']).len());
+        if about.starts_with("{$") { about.clear(); }
+    }
     let (short, tail) = short(&title, &site, host);
     let site = if !site.is_empty() { site } else { tail.unwrap_or_else(|| host.into()) };
-    Card { name: github(url).unwrap_or_else(|| if says(&short) { short } else { site.clone() }), title, about, site, host: host.into(), icon: None, home }
+    Card { name: github(url).unwrap_or_else(|| if says(&short) { short } else { site.clone() }), title, about, site, host: host.into(), icon: None, home, ..Card::default() }
+}
+impl Card {
+    /// What it's called where whose it is stands below that.
+    pub fn title(&self) -> &str { if self.title.starts_with(&self.name) && !self.name.is_empty() { &self.name } else { &self.title } }
+    fn with(self, long: Option<u32>, by: &str, shot: &str) -> Self { Card { video: long.is_some(), long: long.unwrap_or(0), by: clean(by, 60), shot: shot.into(), picture: if shot.is_empty() { Shot::None } else { Shot::Waits }, ..self } }
 }
 /// Something more than that this is where it begins.
 fn says(s: &str) -> bool { !["home", "homepage", "home page", "index", "welcome", "untitled", "首页", "主页"].contains(&&*s.to_lowercase()) && s.chars().any(char::is_alphanumeric) }
@@ -481,8 +574,39 @@ fn is_gate(asked: &Url, at: &Url, title: &str) -> bool {
 
 /// What the head of a page says.
 #[derive(Default)]
-struct Head { title: String, about: String, site: String, base: String, links: Vec<(u32, String)> }
+struct Head { title: String, about: String, site: String, base: String, links: Vec<(u32, String)>, /** Where its picture is, whether it's something to watch, how long as it says that, and whose. */ shot: String, film: bool, long: String, by: String }
+/// Where YouTube says what something is that's to be watched there. Its pages are written by a script, so there's nothing in them.
+fn teller(u: &Url) -> Option<Url> {
+    let path = u.rest.split('?').next().unwrap_or("");
+    let first = |s: &str| s.split('/').next().unwrap_or("").to_owned();
+    let id = match u.shown().as_str() {
+        "youtu.be" => first(&path[1..]),
+        "youtube.com" | "m.youtube.com" => if path == "/watch" { u.rest.split(['?', '&']).find_map(|p| p.strip_prefix("v="))?.to_owned() } else { first(path.strip_prefix("/shorts/")?) },
+        _ => return None,
+    };
+    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') { return None; }
+    Url::read(&format!("https://www.youtube.com/oembed?format=json&url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D{id}"))
+}
+/// The title it says, whose it is and where its picture is.
+fn told(b: &[u8]) -> Option<[String; 3]> {
+    let v: serde_json::Value = serde_json::from_slice(b).ok()?;
+    let v = ["title", "author_name", "thumbnail_url"].map(|k| v[k].as_str().unwrap_or("").to_owned());
+    (!v[0].trim().is_empty()).then_some(v)
+}
 impl Head {
+    /// Where its picture is, as an address that may be asked.
+    fn shot(&self, at: &Url) -> String {
+        let base = join(at, &self.base).filter(|_| !self.base.is_empty());
+        let Some(mut u) = Some(self.shot.trim()).filter(|s| !s.is_empty()).and_then(|s| join(base.as_ref().unwrap_or(at), s)) else { return String::new() };
+        // This one only names a very small one, and what's asked for of it is behind the sign.
+        if u.host.ends_with(".hdslb.com") && let Some(n) = u.rest.find('@') { u.rest.truncate(n); }
+        u.text()
+    }
+    /// How many seconds there are to watch, 0 if it doesn't say, and nothing if it's something else.
+    fn film(&self, from: &Url, at: &Url) -> Option<u32> {
+        let is = |u: &Url| { let r = u.rest.as_str(); match u.shown().as_str() { "youtube.com" | "m.youtube.com" => r.starts_with("/watch") || r.starts_with("/shorts/"), "bilibili.com" | "m.bilibili.com" => r.starts_with("/video/") || r.starts_with("/bangumi/play/"), "vimeo.com" => r[1..].starts_with(|c: char| c.is_ascii_digit()), _ => false } };
+        (self.film || is(from) || is(at)).then(|| lasts(&self.long))
+    }
     /// Where its icons are, the one of the best size first.
     fn icons(&self, at: &Url) -> Vec<Url> {
         let base = join(at, &self.base).filter(|_| !self.base.is_empty());
@@ -493,12 +617,21 @@ impl Head {
 }
 /// How far a size is from what's wanted: it's shown in 16 to about 48 pixels.
 fn off_by(side: u32) -> u32 { match side { 32..=64 => 0, 65..=192 => 3, 24..=31 => 4, 193.. => 6, _ => 5 } }
+/// Seconds, as a number or as `PT1H2M3S`.
+fn lasts(s: &str) -> u32 {
+    let s = s.trim();
+    if let Ok(n) = s.parse::<f64>() { return n.clamp(0.0, 1e6) as u32; }
+    let Some(s) = s.strip_prefix("PT") else { return 0 };
+    let (mut all, mut n) = (0u32, 0u32);
+    for c in s.chars() { match c { '0'..='9' => n = n.saturating_mul(10).saturating_add(c as u32 - 48), 'H' | 'M' | 'S' => { all = all.saturating_add(n.saturating_mul(match c { 'H' => 3600, 'M' => 60, _ => 1 })); n = 0; } '.' => break, _ => return 0 } }
+    all.min(1_000_000)
+}
 fn read(s: &str) -> Head {
     let low = s.to_ascii_lowercase();
     let (mut h, mut i, mut title) = (Head::default(), 0, None);
     // Those who share it write one title, and those who read it see the other. The first is made for uses like this one.
-    let mut said: [String; 7] = Default::default();
-    const SAID: [&str; 7] = ["og:title", "twitter:title", "og:description", "description", "twitter:description", "og:site_name", "application-name"];
+    let mut said: [String; 17] = Default::default();
+    const SAID: [&str; 17] = ["og:title", "twitter:title", "og:description", "description", "twitter:description", "og:site_name", "application-name", "og:image:secure_url", "og:image", "og:image:url", "twitter:image", "twitter:image:src", "video:duration", "og:video:duration", "duration", "author", "og:type"];
     while let Some(n) = s[i..].find('<') {
         i += n + 1;
         if s[i..].starts_with("!--") { let Some(n) = s[i..].find("-->") else { break }; i += n + 3; continue; }
@@ -516,7 +649,7 @@ fn read(s: &str) -> Head {
                 if name == "title" && title.is_none() { title = Some(plain(&s[i..i + n])); }
                 i += n;
             }
-            "meta" => { let k = if of("property").is_empty() { of("name") } else { of("property") }; if let Some(j) = SAID.iter().position(|s| k.trim().eq_ignore_ascii_case(s)) && said[j].trim().is_empty() { said[j] = of("content").into(); } }
+            "meta" => { let k = ["property", "name", "itemprop"].map(of).into_iter().find(|k| !k.is_empty()).unwrap_or(""); if let Some(j) = SAID.iter().position(|s| k.trim().eq_ignore_ascii_case(s)) && said[j].trim().is_empty() { said[j] = of("content").into(); } }
             "base" if h.base.is_empty() => h.base = of("href").into(),
             "link" if h.links.len() < 32 && !of("href").is_empty() => {
                 let rel = of("rel").to_ascii_lowercase();
@@ -531,9 +664,10 @@ fn read(s: &str) -> Head {
             _ => {}
         }
     }
-    let [a, b, c, d, e, f, g] = said;
+    let [a, b, c, d, e, f, g, p1, p2, p3, p4, p5, l1, l2, l3, by, kind] = said;
     let first = |v: Vec<String>| v.into_iter().find(|s| !s.trim().is_empty()).unwrap_or_default();
     (h.title, h.about, h.site) = (first(vec![a, title.unwrap_or_default(), b]), first(vec![c, d, e]), first(vec![f, g]));
+    (h.shot, h.long, h.by, h.film) = (first(vec![p1, p2, p3, p4, p5]), first(vec![l1, l2, l3]), by, kind.trim().to_ascii_lowercase().starts_with("video"));
     h
 }
 /// What's written in a tag, and where it ends.
@@ -756,10 +890,60 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         for (p, m) in [(d.join("pages"), 0o700), (d.join("pages").join(hash(bare(&url))), 0o600), (k.icon.clone().unwrap(), 0o600)] { assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, m, "{p:?}"); }
         // What's broken is asked for anew.
-        std::fs::write(d.join("pages").join(hash(bare(&url))), "card 1\nhalf").unwrap();
+        std::fs::write(d.join("pages").join(hash(bare(&url))), "card 2\nhalf").unwrap();
         assert_eq!((one(&cards(&d, port), &url).map(|k| k.name.clone()), asked.lock().unwrap().len()), (Some("A & B — it's here".into()), 4));
         assert!(std::fs::read_dir(d.join("pages")).unwrap().flatten().all(|e| !e.path().to_string_lossy().ends_with(".new")));
         std::fs::remove_dir_all(d).ok();
+    }
+    #[test]
+    fn a_picture_comes_only_for_who_wants_it() {
+        let (port, asked) = serve(|p, port| match p {
+            "/a" => page("A</title><meta property=og:image content=p.png><meta property=og:type content=video.other><meta property=video:duration content=213><meta name=author content=' Some\none'><title>"),
+            "/p.png" => answer("image/png", &png(120, 80, &[9; 120 * 80 * 4])),
+            "/small" => page("B</title><meta name=twitter:image content=/s.png><title>"), "/s.png" => answer("image/png", &png(20, 80, &[9; 20 * 80 * 4])),
+            "/inside" => page("C</title><meta property=og:image content=/away><title>"), "/away" => moved("http://192.168.1.1/x.png"),
+            "/svg" => page("D</title><meta property=og:image content=/v><title>"), "/v" => answer("image/svg+xml", b"<svg/>"),
+            "/self" => page(&format!("E</title><meta property=og:image content='http://localhost:{port}/p.png'><title>")),
+            "/none" => page("F"),
+            _ => b"HTTP/1.1 404 No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
+        });
+        let d = folder("pictures");
+        let c = cards(&d, port);
+        let at = |p: &str| format!("http://page.net:{port}{p}");
+        let k = one(&c, &at("/a")).unwrap();
+        assert_eq!((&k.picture, k.video, k.long, &*k.by), (&Shot::Waits, true, 213, "Some one"));
+        assert!(!asked.lock().unwrap().iter().any(|r| r.contains("p.png")));
+        let shown = |c: &Cards, u: &str| { c.show(u); done(c); c.show(u); done(c); c.get(u).unwrap().picture.clone() };
+        let Shot::Here(p) = shown(&c, &at("/a")) else { panic!() };
+        assert_eq!(crate::files::picture(&std::fs::read(&p).unwrap()), Some(("image/png", 120, 80)));
+        for u in ["/small", "/inside", "/svg", "/self", "/none"] { assert_eq!(shown(&c, &at(u)), Shot::None, "{u}"); }
+        // In another run nothing is asked for again.
+        let n = asked.lock().unwrap().len();
+        let c = cards(&d, port);
+        assert_eq!((shown(&c, &at("/a")), asked.lock().unwrap().len()), (Shot::Here(p), n));
+        std::fs::remove_dir_all(d).ok();
+    }
+    #[test]
+    fn some_sites_are_asked_elsewhere() {
+        let t = |s: &str| teller(&Url::read(s).unwrap()).map(|t| t.text());
+        let y = Some("https://www.youtube.com/oembed?format=json&url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3Da_-1".to_owned());
+        for u in ["https://www.youtube.com/watch?v=a_-1", "https://m.youtube.com/watch?t=3&v=a_-1", "https://youtu.be/a_-1?si=x", "https://youtube.com/shorts/a_-1/"] { assert_eq!(t(u), y, "{u}"); }
+        for u in ["https://www.youtube.com/watch?v=", "https://www.youtube.com/@who", "https://www.youtube.com/watch?v=a%26b", "https://notyoutube.com/watch?v=a", "https://youtu.be/"] { assert_eq!(t(u), None, "{u}"); }
+        assert_eq!(told(br#"{"title":"T","author_name":"O","thumbnail_url":"https://i.ytimg.com/a.jpg"}"#), Some(["T".into(), "O".into(), "https://i.ytimg.com/a.jpg".into()]));
+        assert_eq!((told(b"{}"), told(b"Not Found")), (None, None));
+        let c = |t: &str, a: &str| card("https://www.bilibili.com/video/BV1/", "bilibili.com", "bilibili.com".into(), t, a, "哔哩哔哩");
+        let k = c("一个视频_哔哩哔哩_bilibili", "说明, 视频播放量 12、弹幕量 3");
+        assert_eq!((&*k.title, &*k.about, &*k.name), ("一个视频", "说明", "一个视频"));
+        assert_eq!(&*c("A_哔哩哔哩_bilibili", "{$0}, 视频播放量 undefined").about, "");
+    }
+    #[test]
+    fn it_is_known_what_is_to_be_watched() {
+        assert_eq!(["213", "12.7", "PT3M33S", "PT1H2M3S", "PT5M", "soon", "", "-4", "PT99999999999S"].map(lasts), [213, 12, 213, 3723, 300, 0, 0, 0, 1_000_000]);
+        let u = |s: &str| Url::read(s).unwrap();
+        let f = |s: &str| Head::default().film(&u(s), &u(s));
+        assert_eq!(["https://www.youtube.com/watch?v=a", "https://www.bilibili.com/video/BV1/", "https://vimeo.com/12", "https://vimeo.com/about", "https://www.youtube.com/@who", "https://a.org/video/1"].map(f), [Some(0), Some(0), Some(0), None, None, None]);
+        let h = Head { shot: "//i0.hdslb.com/bfs/a.jpg@100w_100h_1c.png".into(), ..Head::default() };
+        assert_eq!(h.shot(&u("https://www.bilibili.com/video/BV1/")), "https://i0.hdslb.com/bfs/a.jpg");
     }
     #[test]
     fn redirects_are_looked_at_each_time() {
@@ -808,11 +992,11 @@ mod tests {
         // What wasn't got isn't kept for the next run.
         assert_eq!(std::fs::read_dir(d.join("pages")).unwrap().count(), 2);
         let (t, w) = (Instant::now(), Way { names, env: |_| None, near: port });
-        assert!(w.get(&Url::read(&at("/slow")).unwrap(), true, t + Duration::from_millis(400)).is_none() && t.elapsed() < Duration::from_secs(3));
+        assert!(w.get(&Url::read(&at("/slow")).unwrap(), As::Page, t + Duration::from_millis(400)).is_none() && t.elapsed() < Duration::from_secs(3));
         // Finding the name counts too.
         let w = Way { names: |_| { std::thread::sleep(Duration::from_secs(20)); vec![] }, env: |_| None, near: port };
         let t = Instant::now();
-        assert!(w.get(&Url::read(&at("/x")).unwrap(), true, t + Duration::from_millis(200)).is_none() && t.elapsed() < Duration::from_secs(3));
+        assert!(w.get(&Url::read(&at("/x")).unwrap(), As::Page, t + Duration::from_millis(200)).is_none() && t.elapsed() < Duration::from_secs(3));
         std::fs::remove_dir_all(d).ok();
     }
     #[test]
@@ -852,7 +1036,7 @@ mod tests {
         static PORT: AtomicU32 = AtomicU32::new(0);
         PORT.store(port as u32, Relaxed);
         let w = Way { names: |_| panic!("asked"), env: |k| match k { "http_proxy" => Some(format!("http://127.0.0.1:{}", PORT.load(Relaxed))), "NO_PROXY" => Some("localhost, .own.net".into()), _ => None }, near: 0 };
-        let get = |u: &str| w.get(&Url::read(u)?, true, Instant::now() + Duration::from_secs(5));
+        let get = |u: &str| w.get(&Url::read(u)?, As::Page, Instant::now() + Duration::from_secs(5));
         assert_eq!(read(&text(&get("http://page.net/a").unwrap().body, "")).title, "By proxy");
         assert!(asked.lock().unwrap()[0].starts_with("GET http://page.net/a "));
         for u in ["http://10.0.0.1/", "http://localhost/", "http://a.lan/", "http://box/"] { assert!(get(u).is_none(), "{u}"); }
@@ -953,9 +1137,11 @@ mod tests {
     fn real_pages() {
         let d = folder("real");
         let c = Cards::new(d.clone(), None);
-        let all = ["https://github.com/rust-lang/rust/issues/44930", "https://zh.wikipedia.org/wiki/Rust", "https://sspai.com/", "https://docs.rs/serde/latest/serde/", "https://wiki.archlinux.org/title/Mpv", "https://www.zhihu.com/question/19550225"];
+        let all = ["https://github.com/rust-lang/rust/issues/44930", "https://zh.wikipedia.org/wiki/Rust", "https://sspai.com/", "https://docs.rs/serde/latest/serde/", "https://wiki.archlinux.org/title/Mpv", "https://www.zhihu.com/question/19550225", "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "https://www.bilibili.com/video/BV1GJ411x7h7/", "https://www.bilibili.com/video/BV1xx411c7mD", "https://github.com/rust-lang/rust", "https://sspai.com/post/60451", "https://en.wikipedia.org/wiki/Wayland_(protocol)"];
         let t = Instant::now();
         for u in all { c.ask(u); }
+        done(&c);
+        for u in all { c.show(u); }
         done(&c);
         println!("{:?}", t.elapsed());
         for u in all { println!("{u}\n  {:?}\n  {:?}", c.get(u), c.get(u).and_then(|k| crate::files::picture(&std::fs::read(k.icon.as_ref()?).ok()?))); }

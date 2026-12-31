@@ -81,7 +81,7 @@ const AGAIN: Duration = Duration::from_millis(700);
 
 pub struct Flow {
     pin: Option<Pin>, /** It's under the pointer. */ pin_lit: bool, /** Where the link under the pointer is. */ on_link: Option<[f32; 4]>, /** It stays where the answer begins. */ halts: bool, cards: Option<Cards>,
-    /** It followed the newest until something was opened: whether that was only to the beginning of the answer, and what's open since then. */ back: Option<(bool, Vec<(u32, Act)>)>, /** What was opened or closed last, while nobody has scrolled since. */ line: Option<(u32, Act)>, /** That was the case before anything was named above the text, and it's no reason to. */ quiet: bool, /** What keeps its place: the first one that's still there. */ marks: Vec<Mark>, /** The turns in sight, and how far below the top they begin. */ tops: Vec<(u32, f32)>, /** What's drawn is so far from where it's scrolled to, as it begins on a whole pixel. */ shift: f32, /** What's closed soon, unless another press follows. */ soon: Option<(Instant, u32, Act)>, /** What the last press did, and for how long another one means only that. */ did: Option<(u32, Act, Duration)>, /** How many of them belong together so far. */ count: u32, /** A second press on what's open takes a word if it comes this soon after the first. */ twice: Duration, /** When the button went down. */ since_down: Instant, /** When and where it did last, whatever was there. */ pressed: Option<(Instant, (f32, f32))>, /** When it was last scrolled. */ went: Option<Instant>,
+    /** It followed the newest until something was opened: whether that was only to the beginning of the answer, and what's open since then. */ back: Option<(bool, Vec<(u32, Act)>)>, /** What was opened or closed last, while nobody has scrolled since. */ line: Option<(u32, Act)>, /** That was the case before anything was named above the text, and it's no reason to. */ quiet: bool, /** What keeps its place: the first one that's still there. */ marks: Vec<Mark>, /** The turns in sight, and how far below the top they begin. */ tops: Vec<(u32, f32)>, /** Links in sight that what's known of them has come too late for: a card there would move what's read. */ still: Vec<(u32, Box<str>)>, /** What's drawn is so far from where it's scrolled to, as it begins on a whole pixel. */ shift: f32, /** What's closed soon, unless another press follows. */ soon: Option<(Instant, u32, Act)>, /** What the last press did, and for how long another one means only that. */ did: Option<(u32, Act, Duration)>, /** How many of them belong together so far. */ count: u32, /** A second press on what's open takes a word if it comes this soon after the first. */ twice: Duration, /** When the button went down. */ since_down: Instant, /** When and where it did last, whatever was there. */ pressed: Option<(Instant, (f32, f32))>, /** When it was last scrolled. */ went: Option<Instant>,
     /** Files that are named in what's seen, where they're looked for, and the one under the pointer. */ paths: Option<Rc<Paths>>, dir: PathBuf, named: Option<(u32, u64, usize)>,
     sheets: HashMap<u32, Sheet>, of: Option<Of>, epoch: u32, pub scroll: Scroll,
     /** It stays with the newest. */ stick: bool, /** It begins so far from its beginning, in points, and not with its end. */ first: Option<f32>, /** It's to go to this place once that's laid out, and there was no such one. */ aim: Option<paths::Spot>, pub lost: bool, /** But not past the beginning of the answer. */ hold: bool, /** There's something new below. */ pub fresh: bool,
@@ -91,7 +91,7 @@ pub struct Flow {
 }
 /// The word there, or the line.
 fn bounds(said: &str, i: usize, all: bool) -> Range<usize> { if all { said[..i].rfind('\n').map_or(0, |i| i + 1)..said[i..].find('\n').map_or(said.len(), |n| i + n) } else { word(said, i) } }
-impl Default for Flow { fn default() -> Self { Flow { news: None, from: None, pin: None, pin_lit: false, on_link: None, halts: false, cards: None, back: None, line: None, quiet: false, marks: vec![], tops: vec![], shift: 0.0, soon: None, did: None, count: 0, twice: Duration::from_millis(160), since_down: Instant::now(), pressed: None, went: None, paths: None, dir: PathBuf::new(), named: None, sheets: HashMap::new(), of: None, epoch: 0, scroll: Scroll::default(), stick: true, first: None, aim: None, lost: false, hold: false, fresh: false, anchor: None, goal: None, trip: None, flight: None, newest: None, found: None, most: f32::MAX, kept: vec![], up: false, last: None, speed: 0.0, folds: HashMap::new(), born: HashMap::new(), comes: COMES, rolls: HashMap::new(), panes: HashMap::new(), seen: vec![], rect: [0.0; 4], k: 1.0, sel: None, held: None, at: (0.0, 0.0), since: Instant::now(), moving: false, lit: None } } }
+impl Default for Flow { fn default() -> Self { Flow { news: None, from: None, pin: None, pin_lit: false, on_link: None, halts: false, cards: None, back: None, line: None, quiet: false, marks: vec![], tops: vec![], still: vec![], shift: 0.0, soon: None, did: None, count: 0, twice: Duration::from_millis(160), since_down: Instant::now(), pressed: None, went: None, paths: None, dir: PathBuf::new(), named: None, sheets: HashMap::new(), of: None, epoch: 0, scroll: Scroll::default(), stick: true, first: None, aim: None, lost: false, hold: false, fresh: false, anchor: None, goal: None, trip: None, flight: None, newest: None, found: None, most: f32::MAX, kept: vec![], up: false, last: None, speed: 0.0, folds: HashMap::new(), born: HashMap::new(), comes: COMES, rolls: HashMap::new(), panes: HashMap::new(), seen: vec![], rect: [0.0; 4], k: 1.0, sel: None, held: None, at: (0.0, 0.0), since: Instant::now(), moving: false, lit: None } } }
 
 /// The newest lines of something: how many there were, how far they still have to move up, and how fast they do.
 struct Roll { past: f32, off: f32, speed: f32, last: Instant }
@@ -280,6 +280,16 @@ impl Flow {
 
     // ---------- Laying it out ----------
 
+    /// Links in sight that stay as they are. One that an answer ends with may become a card all the same, as there's nothing below that it could move: if the end is followed, that's as if more was written.
+    fn stays(&self, turns: &[Turn]) -> Vec<(u32, Box<str>)> {
+        let ends = |s: &Seen| turns.last().is_some_and(|t| t.key == s.turn && t.parts.len() == s.chunk.part as usize) && self.sheets.get(&s.turn).is_some_and(|o| !o.chunks.iter().any(|c| c.part == s.chunk.part && c.sub > s.chunk.sub));
+        self.seen.iter().filter(|s| !s.chunk.full && !ends(s)).filter_map(|s| Some((s.turn, s.chunk.card.clone()?))).collect()
+    }
+    /// The turns with links that may become cards now. `new` leaves out those that are laid out again anyway, which some are only once they're near.
+    fn late_cards(&self, v: &View, new: bool) -> Vec<u32> {
+        let may = |t: u32, c: &Chunk| !c.full && c.card.as_ref().is_some_and(|u| !self.still.iter().any(|s| s.0 == t && s.1 == *u) && page::told_of(&v.pics.cards, u).is_some());
+        self.sheets.iter().filter(|(t, s)| !(new && s.of.is_some_and(|o| o.0 == u32::MAX)) && s.chunks.iter().any(|c| may(**t, c))).map(|(t, _)| *t).collect()
+    }
     fn lay(&mut self, v: &mut View, turns: &[Turn], i: usize) -> bool {
         let (t, last) = (&turns[i], i + 1 == turns.len());
         let of = Some((t.age, v.busy && last, v.waits && last, self.epoch, last));
@@ -319,7 +329,8 @@ impl Flow {
             new.or(old.map(|f| f.end())).is_some_and(|f| f > 0.0) || qingqi::design::motion() && old.is_some_and(|f| f.now() > 0.0)
         };
         let calm = page::calm(v.look, v.tone);
-        s.chunks = page::turn(&mut Way { plain: v.plain, p: v.p, k: v.k, w: self.of.as_ref().unwrap().w, look: v.look, tone: v.tone, set: v.set, pics: v.pics, figs: v.figs, dir: v.dir, temp: &temp, calm: &calm }, t, last, live, v.waits && last, shown, &old);
+        let still: Vec<Box<str>> = self.still.iter().filter(|s| s.0 == t.key).map(|s| s.1.clone()).collect();
+        s.chunks = page::turn(&mut Way { plain: v.plain, p: v.p, k: v.k, w: self.of.as_ref().unwrap().w, look: v.look, tone: v.tone, set: v.set, pics: v.pics, figs: v.figs, dir: v.dir, temp: &temp, calm: &calm, still: &still }, t, last, live, v.waits && last, shown, &old);
         s.of = of;
         for (key, to, long, new) in want { let f = self.folds.entry(key).or_insert_with(|| (Bend::new(if new { to } else { 0.0 }, long), false)); if f.0.end() != to { f.0.lasts(long); f.0.go(to); f.0.step(FIRST_STEP); f.1 = self.stick; } }
         // What comes while someone looks on comes gently.
@@ -417,6 +428,17 @@ impl Flow {
             (self.trip, self.goal) = (Some(Trip { key: turns[i].key, into, off: (self.scroll.at - to).clamp(-r[3] * FAR, r[3] * FAR), t: 0.0 }), None);
         }
         if let Some(t) = &mut self.trip { t.t += step / (TRIP * v.look.n.motion).max(0.001); if t.t >= 1.0 { self.goal = Some((t.key, t.into)); self.trip = None; } self.moving = true; sooner(&mut next, Duration::ZERO); }
+        // What's known of a page takes its place above what's read, or where nobody looks.
+        self.still = self.stays(turns);
+        // A page that was asked for while its link was in sight gets its picture as well, though that's further up by now.
+        for c in self.sheets.values().flat_map(|s| &s.chunks).filter(|c| !c.full) { if let Some(u) = &c.card && v.pics.cards.get(u).is_some() { v.pics.cards.show(u); } }
+        let cards = self.late_cards(v, false);
+        for t in &cards { if let Some(o) = self.sheets.get_mut(t).and_then(|s| s.of.as_mut()) { o.0 = u32::MAX; } }
+        // That isn't followed, as what's read is further down then, and not what's new.
+        let keeps = |f: &Flow, hs: &[f32]| (f.stick && !cards.is_empty()).then(|| f.kept_at(turns).map(|(i, g)| place(hs, i) + g)).flatten();
+        let stood = keeps(self, &hs);
+        // Nor is anything named above the text because of that.
+        if !cards.is_empty() && !self.stick && self.pin.is_none() && self.anchor.is_some() { self.quiet = true; }
         let first = self.first.take();
         for _ in 0..6 {
             let most = (place(&hs, n) + end - view).max(0.0);
@@ -456,7 +478,7 @@ impl Flow {
             hs[i] = h;
         }
         let total = (place(&hs, n) + end) / k;
-        let was = self.scroll.at;
+        let was = self.scroll.at + stood.and_then(|a| Some((keeps(self, &hs)? - a) / k)).unwrap_or(0.0);
         self.scroll.view = r[3];
         self.scroll.total = total;
         let most = self.scroll.most();
@@ -551,7 +573,7 @@ impl Flow {
                                 if qingqi::design::motion() && (o.off > 0.3 || o.speed.abs() > 8.0) && o.off < c.h * 2.0 { spring(&mut o.off, &mut o.speed, dt); sooner(&mut next, Duration::ZERO); } else { (o.off, o.speed) = (0.0, 0.0); }
                                 o.off.max(0.0)
                             });
-                            if let Some(k) = &self.cards { for u in &c.pages { k.ask(u); } }
+                            if let Some(k) = &self.cards { for u in &c.pages { k.ask(u); } if let Some(u) = &c.card { k.show(u); } }
                             self.seen.push(Seen { turn: t.key, chunk: c.clone(), x: left, y: if age < 1.0 || self.moving { dy + off } else { (dy + off + 0.01).round() }, clip: own, shown: f * clear * age, back: 1.0, lit: f * g * age, off: climbs });
                         }
                         dy += high;
@@ -566,6 +588,9 @@ impl Flow {
             if let Some((y, _)) = self.place_of(*turn, &on) { self.marks.insert(0, (*turn, on, t.1 + y)); }
         }
         if self.anchor.is_none() { self.anchor = turns.last().map(|t| (t.key, 0.0, self.scroll.at)); }
+        // One that has just gone out of sight is done with the next frame.
+        self.still = self.stays(turns);
+        if !self.late_cards(v, true).is_empty() { sooner(&mut next, Duration::ZERO); }
         self.paint(v, turns, w, &mut next);
         next
     }
@@ -647,7 +672,7 @@ impl Flow {
                     let from = v.p.quads.len();
                     rich.paint(v.p, s.x + at[0], s.y + at[1], of(*ord, rich.text.len()), v.tone.select);
                     names(v, &self.named, s.turn, *ord, rich, [s.x + at[0], s.y + at[1]]);
-                    for (i, q) in rich.put.borrow().iter() { match &rich.things()[*i].what { What::Fig(f) => figure(v, &f.shot, *q, next), What::Chip(c) => chip(v, c, *q, over.is_some_and(|(x, y)| inside(*q, s.clip, x, y)), next) } }
+                    for (i, q) in rich.put.borrow().iter() { match &rich.things()[*i].what { What::Fig(f) => figure(v, &f.shot, *q, next), What::Chip(c) => chip(v, c, *q, over.is_some_and(|(x, y)| inside(*q, s.clip, x, y)), next), What::Card(c) => card(v, c, *q, over.is_some_and(|(x, y)| inside(*q, s.clip, x, y)), next) } }
                     if *soft && up { let c = a(v.tone.ink, 0.9); for g in v.p.quads[from..].iter_mut().filter(|g| g.color[..3] == c[..3]) { g.color[3] = g.color[3].max(c[3]); } }
                 }
                 Put::Label { at, line, style, color, soft } => v.p.text(line, *style, s.x + at[0], s.y + at[1], bright(*v.tone, *soft, *color)),
@@ -1028,17 +1053,44 @@ fn chip(v: &mut View, c: &Chip, q: [f32; 4], lit: bool, next: &mut Option<Durati
     if q[1] >= v.p.clip[3] || q[1] + q[3] <= v.p.clip[1] { return; }
     let q = [q[0].round(), q[1].round(), q[2], q[3].round()];
     v.p.rect(q, c.round, if lit { c.over } else { c.back });
-    let at = [q[0] + c.pad, q[1] + c.pad, c.side, c.side];
-    // There's as much on either side of it.
-    let inner = |part: f32| { let n = (c.side * part).round(); if (c.side - n) % 2.0 == 0.0 { n } else { n - 1.0 } };
-    let mid = |n: f32| [at[0] + (c.side - n) / 2.0, at[1] + (c.side - n) / 2.0, n, n];
-    let n = inner(0.72);
-    let i = c.icon.as_ref().and_then(|s| match v.pics.icon(s, n) { Shows::Here(i, f, _) => { if f < 1.0 { sooner(next, Duration::ZERO); } Some((i, f)) } Shows::Waits(Some(i)) => Some((i, 1.0)), _ => None });
-    if let Some((i, f)) = i {
-        v.p.rect(at, c.side / 2.0, [255, 255, 255, (f * 235.0) as u8]);
-        v.p.picture(&i, mid(n), [255, 255, 255, (f * 255.0) as u8]);
-    } else { let n = inner(0.9); let i = v.signs.get(Sign::Web, n as u32); v.p.picture(&i, mid(n), c.sign); }
+    emblem(v, c.icon.as_deref(), [q[0] + c.pad, q[1] + c.pad], c.side, c.sign, next);
     v.p.text(&c.name, c.style, q[0] + c.at[0], q[1] + c.at[1], c.color);
+}
+/// Whose something is.
+fn emblem(v: &mut View, icon: Option<&Shot>, at: [f32; 2], side: f32, sign: qingqi::el::Color, next: &mut Option<Duration>) {
+    // There's as much on either side of it.
+    let inner = |part: f32| { let n = (side * part).round(); if (side - n) % 2.0 == 0.0 { n } else { n - 1.0 } };
+    let mid = |n: f32| [at[0] + (side - n) / 2.0, at[1] + (side - n) / 2.0, n, n];
+    let n = inner(0.72);
+    let i = icon.and_then(|s| match v.pics.icon(s, n) { Shows::Here(i, f, _) => { if f < 1.0 { sooner(next, Duration::ZERO); } Some((i, f)) } Shows::Waits(Some(i)) => Some((i, 1.0)), _ => None });
+    if let Some((i, f)) = i {
+        v.p.rect([at[0], at[1], side, side], side / 2.0, [255, 255, 255, (f * 235.0) as u8]);
+        v.p.picture(&i, mid(n), [255, 255, 255, (f * 255.0) as u8]);
+    } else { let n = inner(0.9); let i = v.signs.get(Sign::Web, n as u32); v.p.picture(&i, mid(n), sign); }
+}
+/// All that's known of a page.
+fn card(v: &mut View, c: &crate::rich::Card, q: [f32; 4], lit: bool, next: &mut Option<Duration>) {
+    if q[1] >= v.p.clip[3] || q[1] + q[3] <= v.p.clip[1] { return; }
+    let q = [q[0].round(), q[1].round(), q[2], q[3].round()];
+    v.p.rect(q, c.round, if lit { c.over } else { c.back });
+    if let Some((s, at)) = &c.shot {
+        let r = [q[0] + at[0], q[1] + at[1], at[2], at[3]];
+        let i = match v.pics.cover(s, r[2], r[3], if at[1] > 0.0 { 6.0 * v.k } else { c.round }, at[1] <= 0.0) { Shows::Here(i, f, _) => { if f < 1.0 { sooner(next, Duration::ZERO); } Some((i, f)) } Shows::Waits(Some(i)) => Some((i, 1.0)), _ => None };
+        if let Some((i, f)) = i { v.p.picture(&i, r, [255, 255, 255, (f * 255.0) as u8]); }
+        if let Some((side, long)) = &c.play {
+            let p = [(r[0] + (r[2] - side) / 2.0).round(), (r[1] + (r[3] - side) / 2.0).round(), *side, *side];
+            v.p.rect(p, side / 2.0, [0, 0, 0, if lit { 190 } else { 150 }]);
+            let n = (side * 0.5).round();
+            let i = v.signs.filled("M8 5l11.500 7L8 19z", n as u32);
+            v.p.picture(&i, [(p[0] + (side - n) / 2.0).round(), (p[1] + (side - n) / 2.0).round(), n, n], [255; 4]);
+            if let Some((line, st, b, at)) = long {
+                v.p.rect([q[0] + b[0], q[1] + b[1], b[2], b[3]], 4.0 * v.k, [0, 0, 0, 170]);
+                v.p.text(line, *st, q[0] + at[0], q[1] + at[1], [255; 4]);
+            }
+        }
+    }
+    emblem(v, c.icon.as_deref(), [q[0] + c.at[0], q[1] + c.at[1]], c.at[2], c.sign, next);
+    for (line, st, at, color) in &c.lines { v.p.text(line, *st, q[0] + at[0], q[1] + at[1], *color); }
 }
 fn brief(s: &str, n: usize) -> String { match s.char_indices().nth(n) { Some((i, _)) => format!("{}…", s[..i].trim_end()), None => s.into() } }
 /// What's known of a page, and where it is.
@@ -1605,6 +1657,84 @@ mod tests {
         // A part of it, in either direction.
         p.flow.sel = Some(((t[1].key, 2u64 << 40, 3), (t[0].key, 2 << 40 | 1 << 20, 9)));
         assert_eq!(p.copy(&t), "，很 重 要。\n\n- 甲\n- 乙\n\nfn a() {}\n\na\tb\n1\t2\n\n12:00\n\n问题 1\n\n看看 · 1 个工具 · 1 个错误 · 2s\n\n完");
+    }
+    #[test]
+    fn a_link_alone_becomes_a_card() {
+        let dir = std::env::temp_dir().join(format!("flow-cards-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        let url = |n: usize| format!("https://a{n}.net/x");
+        let keep = |n: usize| crate::cards::keep(&dir, &url(n), &format!("Title {n}"), "What it's about, at some length, so that there's more than one line of it in a window that isn't very wide. ");
+        for n in 0..6 { keep(n); }
+        let text = |n: usize| (0..n).map(|i| format!("第 {i} 段文字。\n\n")).collect::<String>();
+        let t = |s: String| vec![{ let mut t = turn(0, &s); t.parts.remove(0); t }];
+        let cards = |p: &Place| p.flow.seen.iter().filter(|s| s.chunk.puts.iter().any(|q| matches!(q, Put::Text { rich, .. } if rich.things().iter().any(|t| matches!(t.what, crate::rich::What::Card(_)))))).count();
+        let place = || { let mut p = Place::new(); p.pics.cards = Cards::new(dir.clone(), None); p };
+        let mut p = place();
+        p.h = 2000.0;
+        // Three, each address once, and neither in a list nor in a quote nor within a sentence. What was written down before is there at once.
+        let all = t(format!("{}\n\n[甲]({})\n\n{}\n\n{}\n\n{}\n\n- {}\n\n> {}\n\n看 {} 就行\n\n完", url(0), url(1), url(0), url(2), url(3), url(4), url(4), url(5)));
+        p.draw(&all);
+        assert_eq!(cards(&p), 3);
+        // What's taken of it is the link as it was written, and a press goes where that does.
+        p.flow.all(&all);
+        let said = p.copy(&all);
+        assert!(said.starts_with(&format!("问题 0\n\n{}\n\n甲\n\n{}\n\n", url(0), url(0))), "{said}");
+        let y = p.flow.seen.iter().find(|s| s.chunk.full).unwrap().y;
+        assert_eq!(p.flow.link(100.0, y + 60.0).map(|l| l.0.to_owned()), Some(url(0)));
+        // While it's written, one that may still go on is no card.
+        let mut p = place();
+        p.busy = true;
+        p.draw(&t(url(0)));
+        assert_eq!(cards(&p), 0);
+        p.busy = false;
+        p.draw(&t(format!("{} ", url(0))));
+        assert_eq!(cards(&p), 1);
+        // What comes later than the text moves nothing that's seen, wherever the link is and whether the end is followed or not.
+        let turns = t(format!("{}{}\n\n{}", text(30), url(9), text(30)));
+        for (name, end, far) in [("in sight", false, false), ("in sight at the end", true, false), ("above", false, true), ("above the end", true, true)] {
+            std::fs::remove_dir_all(&dir).ok();
+            let turns = if end { t(format!("{}{}\n\n{}", text(30), url(9), text(5))) } else { turns.clone() };
+            let mut p = place();
+            p.calm(&turns);
+            let sign = |p: &Place| p.flow.seen.iter().find(|s| s.chunk.card.is_some()).map(|s| s.y);
+            if end { assert!(p.flow.stick && sign(&p).is_some()); } else { for y in (0..4000).step_by(8) { p.flow.stay(); p.flow.scroll.to(y as f32); p.draw(&turns); if sign(&p).is_some_and(|y| y < 100.0) { break; } } assert!(sign(&p).is_some()); }
+            let rows = |p: &Place| p.flow.seen.iter().map(|s| ((s.chunk.part, s.chunk.sub), s.y)).collect::<HashMap<_, _>>();
+            let turns = if far {
+                // It goes out of sight at the top before anything is known of it.
+                if end { let t = t(format!("{}{}\n\n{}", text(30), url(9), text(40))); p.calm(&t); t } else { p.flow.stay(); let at = p.flow.scroll.at; p.flow.scroll.to(at + 200.0); p.calm(&turns); turns }
+            } else { turns };
+            assert_eq!((sign(&p).is_some(), p.flow.stick), (!far, end), "{name}");
+            let (was, total) = (rows(&p), p.flow.scroll.total);
+            keep(9);
+            p.pics.cards = Cards::new(dir.clone(), None);
+            p.pics.cards.recall(&url(9));
+            p.flow.again_seen();
+            for _ in 0..5 { p.draw(&turns); for (n, y) in &was { let now = rows(&p).get(n).copied(); assert!(now.is_some_and(|b| (b - y).abs() < 0.01), "{name} {n:?} {y} {now:?}"); } }
+            assert_eq!((cards(&p), p.flow.scroll.total > total + 50.0), (0, far), "{name}");
+            // It's there as soon as one comes back to it, and that's all that's needed for it.
+            if !far { p.flow.stay(); let at = p.flow.scroll.at; p.flow.scroll.to(if end { 0.0 } else { at + 1000.0 }); p.calm(&turns); assert!(p.flow.scroll.total > total + 50.0); p.flow.scroll.to(at); p.calm(&turns); }
+            else { p.flow.stay(); let at = p.flow.scroll.at; p.flow.scroll.to(at - if end { 1000.0 } else { 200.0 }); p.calm(&turns); }
+            assert!(p.flow.sheets.values().any(|s| s.chunks.iter().any(|c| c.full)), "{name}");
+        }
+        // With nothing below it there's nothing that it could move. Whoever follows the end still does.
+        for (end, n) in [(true, 1), (true, 30), (false, 30)] {
+            std::fs::remove_dir_all(&dir).ok();
+            let mut p = place();
+            let turns = t(format!("{}{}", text(n), url(9)));
+            p.calm(&turns);
+            if !end { p.flow.stay(); }
+            let rows = |p: &Place| p.flow.seen.iter().take_while(|s| s.chunk.card.is_none()).map(|s| (s.chunk.sub, s.y)).collect::<Vec<_>>();
+            let was = rows(&p);
+            assert_eq!(cards(&p), 0);
+            keep(9);
+            p.pics.cards = Cards::new(dir.clone(), None);
+            p.pics.cards.recall(&url(9));
+            p.flow.again_seen();
+            p.calm(&turns);
+            assert_eq!((cards(&p), p.flow.stick, p.flow.away() < 1.0), (1, end, end || n == 1));
+            if !end { assert_eq!(rows(&p), was); }
+        }
+        std::fs::remove_dir_all(dir).ok();
     }
     #[test]
     fn steps_open_and_text_is_taken() {

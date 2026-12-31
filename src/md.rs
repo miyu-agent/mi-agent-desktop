@@ -43,6 +43,16 @@ impl Words {
         self
     }
 }
+impl Words {
+    /// The one link that it is, if there's nothing else in it.
+    pub fn lone(&self) -> Option<&str> {
+        let mut v = self.marks.iter().filter(|(r, _)| !self.text[r.clone()].trim().is_empty());
+        let link = v.next()?.1.link;
+        (link > 0 && v.all(|m| m.1.link == link)).then(|| self.links[link as usize - 1].as_str()).filter(|u| is_far(u))
+    }
+    /// The same as a sign.
+    pub fn signed(&self) -> Self { self.clone().ends(true) }
+}
 impl Block {
     /// How many links there are in it that are shown as signs.
     pub fn chips(&self) -> usize {
@@ -663,6 +673,8 @@ mod tests {
     #[test]
     fn links_are_signs_only_after_something() {
         let n = |s: &str| read(s).iter().map(Block::chips).sum::<usize>();
+        let lone = |s: &str| if let Some(Block::Text(w)) = read(s).first() { w.lone().map(str::to_owned) } else { None };
+        assert_eq!(["https://a.org/x", "[a **b**](https://a.org/x) ", "see https://a.org/x", "https://a.org/x https://b.org", "[a](file.md)", "a"].map(lone), [Some("https://a.org/x".to_owned()), Some("https://a.org/x".into()), None, None, None, None]);
         assert_eq!([n("见 [甲](https://a.org) https://b.org"), n("[甲](https://a.org)"), n("- [甲](https://a.org)\n- 看 [乙](https://b.org)"), n("|a|\n|-|\n|https://a.org|"), n("看 [甲](https://a.org) 再说")], [2, 0, 1, 1, 0]);
         let m = |s: &str| mend(s).into_owned();
         assert_eq!([m("2 ** 3 是"), m("src/**/*.rs 里"), m("这是 **重点"), m("**好** 和 **不")], ["2 ** 3 是", "src/**/*.rs 里", "这是 **重点**", "**好** 和 **不**"]);

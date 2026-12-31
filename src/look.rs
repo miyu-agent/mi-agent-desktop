@@ -102,7 +102,7 @@ const WORDS: [(&str, &str, &str); 12] = [
     ("notify", "no", zh!("回答完成时发桌面通知，只在窗口没有焦点时发：yes 发送，no 不发")),
     ("agent", "auto", zh!("mi 的程序：auto 依次寻找 mi 和 litemiyu，也可以写程序的名称或者完整的路径")),
     ("browser", "auto", zh!("浏览器页用的 Chrome 或 Chromium：auto 自动寻找，off 不要这一页，也可以写程序的名称或者完整的路径")),
-    ("link-titles", "yes", zh!("回答末尾的链接写出网页的标题和图标：yes 打开网页去取，不带登录信息，也不访问本机和内网的地址；no 只写网站的名称")),
+    ("link-titles", "yes", zh!("回答中的链接显示网页的标题、图标和配图：yes 打开网页获取，不带登录信息，也不访问本机和内网的地址；no 仅显示网站名称")),
     ("browser-ai", "yes", zh!("AI 可以操作浏览器页：yes 可以，no 不可以。从新会话开始生效")),
     ("search", "auto", zh!("在浏览器页的地址栏里写的不是网址时，用什么搜索：auto 自动，时区是上海时用必应，其他用谷歌；也可以写网址，%s 是写的内容，例如 https://www.google.com/search?q=%s")),
     ("browser-args", "", zh!("启动浏览器页的 Chrome 时另外加上的参数，用空格隔开")),
