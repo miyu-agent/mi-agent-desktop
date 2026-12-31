@@ -527,7 +527,7 @@ impl App {
         let v = &all[from..(from + most).min(all.len())];
         let h = v.len() as f32 * high + if wide { 12.0 } else { 16.0 };
         let of = |k: &str| v.iter().map(|v| v.0).find(|n| k == format!("rail-{n}"));
-        let mut e = col().key("rail").on_press(Do::Nothing).pin(None, Some(r[1] + ((r[3] - h) / 2.0).max(0.0)), Some(12.0), None);
+        let mut e = col().key("rail").on_press(Do::Nothing).pin(None, Some(r[1] + ((r[3] - h) / 2.0).max(0.0)), Some(self.size().0 - r[0] - r[2] + 12.0), None);
         e = if wide { e.padding(6.0).radius(l.r16).fill(t.menu).border(t.edge).shadow(28.0).shown(self.rail_in.now()).child(mark("rail", of(&self.hot).map(|k| format!("rail-{k}")).as_deref(), l.r10, t.over)) } else { e.px(4.0).py(8.0).child(mark("line", now.map(|k| format!("line-{k}")).as_deref(), 1.0, a(t.ink, 0.9))) };
         Some(e.children(v.iter().map(|(k, s)| {
             let on = now == Some(*k);
