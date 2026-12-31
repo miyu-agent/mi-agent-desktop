@@ -351,10 +351,10 @@ impl App {
         let side = if w < 560.0 { 0.0 } else if w < 860.0 { 220.0 } else { 276.0 };
         let high = left - EDGE;
         let mut body = line().h(high).gap(if side > 0.0 { 14.0 } else { 0.0 });
-        if side > 0.0 { body = body.child(self.listed(c, side, high)); }
+        if side > 0.0 { body = body.child(self.raw_list(c, side, high)); }
         self.shaded(e.child(body.child(self.reader(room - side - if side > 0.0 { 14.0 } else { 0.0 }, high))))
     }
-    fn listed(&self, c: &Context, w: f32, h: f32) -> El {
+    fn raw_list(&self, c: &Context, w: f32, h: f32) -> El {
         let (l, t) = (&self.look, &self.tone);
         let (v, at, hot) = (entries(c, self.raw.filter), self.raw.list.at, self.raw_hot());
         let from = v.partition_point(|e| e.y + e.h <= at);

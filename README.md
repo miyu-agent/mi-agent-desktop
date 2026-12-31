@@ -157,13 +157,16 @@ LiteMiyu 不报告文件的改动，所以桌面版在一轮开始和结束时�
 
 ## 设置
 
-左栏底部的齿轮、`/config` 和 Ctrl+, 打开设置窗口。“通用”“外观”和“Git”是桌面版自己的设置，修改以后立即生效。其他几页修改的是 LiteMiyu 的设置，由 LiteMiyu 写进它自己的配置文件，终端里也会使用。模型分级、MCP 等没有列出的设置仍然用 `litemiyu config` 修改。
+左栏底部的齿轮、`/config` 和 Ctrl+, 打开设置窗口。分页和说法照 LiteMiyu 的配置程序：通用、外观、供应商和模型、提示词、预设、工具、技能，最后一页是只有桌面版才有的浏览器和 Git。工具或者技能只有一两项时放在“通用”里。
 
-- 开关和选项点了就生效。文字和数字按 Enter 或者“保存”以后才写入，Esc 恢复原来的内容。多行的文字用 Ctrl+S 保存。
-- 名称后面有圆点的设置修改过，点旁边的箭头恢复默认。
+LiteMiyu 的设置由它自己写进 `config.toml`，终端里也会使用。界面语言同时改桌面版和 LiteMiyu 的。桌面版自己的设置写在 `settings.conf` 里，其中时间线的五项没有改过时照 LiteMiyu 的 `config.toml`。
+
+- 没有“保存”按钮：开关和选项点了就生效，写的内容按 Enter 或者离开输入框时保存，Esc 恢复原来的内容。没有保存成功时，原因写在这一项的下面，值恢复成原来的。只有添加供应商、模型和预设要按按钮。
+- 改过的设置，指针放上去会出现箭头，点它恢复默认。
 - 密钥只能写入，不能查看，保存以后输入框清空。
-- “测试连接”只取回模型列表。在模型的页面里测试会发送一句话，产生很少的费用。
-- 只用键盘：Tab、↑、↓ 移动，← → 换选项，Enter 或者空格执行，直接输入文字就是搜索。Esc 返回上一层，最后关闭窗口。
+- “测试连接”取回模型列表，不产生费用。在模型的页面里测试会发送一句话，产生很少的费用。
+- 默认模型是模型分级里的一档时可以换成别的模型，但是 LiteMiyu 的接口还不能换回来。
+- 只用键盘：Tab 在各处之间移动，↑ ↓ 逐个移动，← → 换选项或者进出列表，Enter 或者空格执行，直接输入文字就是搜索。Esc 返回上一层，最后关闭窗口。
 
 没有列在窗口里的设置写在文件里：把 [data/settings.conf](data/settings.conf) 复制到 `~/.config/litemiyu-desktop/settings.conf` 再修改，窗口再次得到焦点时生效。`litemiyu-desktop --settings` 输出同样的内容。
 
@@ -172,8 +175,8 @@ LiteMiyu 不报告文件的改动，所以桌面版在一轮开始和结束时�
 | 位置 | 内容 |
 |---|---|
 | `~/.config/litemiyu-desktop/settings.conf` | 设置。设置窗口只改对应的那一行，其他内容保持原样 |
-| `~/.config/litemiyu-desktop/design.conf` | “面板的底”，只对桌面版有效。`~/.config/qingqi/design.conf` 对所有用清气的程序有效 |
-| `~/.local/state/litemiyu-desktop/state` | 项目、置顶、未读、两边是否展开和多宽、git 页怎么分、设置窗口里“Git”一页的设置 |
+| `~/.config/litemiyu-desktop/design.conf` | “菜单背景”，只对桌面版有效。`~/.config/qingqi/design.conf` 对所有用清气的程序有效 |
+| `~/.local/state/litemiyu-desktop/state` | 项目、置顶、未读、两边是否展开和多宽、git 页怎么分、没有暂存时怎样提交 |
 | `~/.local/state/litemiyu-desktop/history.jsonl` | 在桌面版里说过的话，Ctrl+R 用。LiteMiyu 自己的那份只读 |
 | `~/.local/state/litemiyu-desktop/turns/` | 每个会话最近 300 轮改动了哪些文件 |
 | `~/.cache/litemiyu-desktop/turns/` | 比较改动用的内容，可以随时删除 |
