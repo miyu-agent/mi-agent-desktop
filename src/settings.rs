@@ -88,11 +88,11 @@ pub const GIT: [Own; 1] = [own(Topic::Desk, "Git", "unstaged", zh!("没有暂存
 pub const SEEK: &str = "search-address";
 /// Where LiteMiyu's own are, by how their names begin, and how they're said here. An empty text is LiteMiyu's own. Those that aren't in this list are on the first page, as LiteMiyu has them.
 pub const LITE: [(&str, Topic, &str, &str, &str); 8] = [
-    ("sessions.default", Topic::Common, zh!("会话"), "", zh!("新会话使用的预设")),
-    ("compaction.line", Topic::Common, zh!("会话"), "", zh!("上下文用到窗口的多少时自动压缩，0 为不自动压缩")),
+    ("sessions.default", Topic::Common, zh!("会话"), zh!("默认预设"), zh!("新会话使用的预设")),
+    ("compaction.line", Topic::Common, zh!("会话"), zh!("压缩触发线"), zh!("上下文用到窗口的多少时自动压缩，0 为不自动压缩")),
     ("jobs.max_running", Topic::Common, zh!("会话"), zh!("后台命令最长运行时间"), zh!("到了时间就终止，并且告诉 AI，0 为不限制")),
     ("profile.", Topic::Prompt, "", "", ""),
-    ("tool.block_dangerous", Topic::Tools, zh!("工具"), "", zh!("不运行删除家目录、结束全部进程这类命令，只能防止失误")),
+    ("tool.block_dangerous", Topic::Tools, zh!("工具"), zh!("拦截危险命令"), zh!("不运行删除家目录、结束全部进程这类命令，只能防止失误")),
     ("tool.", Topic::Tools, zh!("工具"), "", ""),
     ("features.", Topic::Tools, zh!("工具"), "", ""),
     ("skills.", Topic::Skills, "", "", ""),

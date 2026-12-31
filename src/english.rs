@@ -1162,4 +1162,7 @@ english! {
     "后台运行中" => "running in the background",
     "输出在右栏的“后台”里" => "Its output is at the right, under Tasks",
     "可以压缩或清空上下文，或者换用窗口更大的模型" => "You can compact or clear the context, or use a model with a larger window",
+    "默认预设" => "Default preset",
+    "压缩触发线" => "Compact automatically at",
+    "拦截危险命令" => "Block dangerous commands",
 }
