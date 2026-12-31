@@ -266,6 +266,8 @@ english! {
     // app
     "这个文件能运行，所以只打开了它所在的目录" => "This file can be run, so only its folder was opened",
     "回答进行中，请中断或等待完成" => "Interrupt the reply or wait",
+    "回答进行中，不能使用 /{}，请中断或等待完成" => "/{} can't be used during a reply. Interrupt it or wait",
+    "回答进行中，请先中断再删除当前会话" => "Interrupt the reply before deleting this session",
     "设置文件{}" => "Settings file, {}",
     "出错，没有完成" => "Stopped on an error",
     "回答完成" => "Reply finished",

@@ -386,14 +386,21 @@ impl App {
             w.wake();
         });
     }
+    /// Whether that's a command and nothing to be said: one of ours, or one that nobody knows.
+    fn is_order(&self, t: &str) -> bool { matches!(self.parsed(t), Ok(_) | Err(Ran::No)) }
+    /// Which command of ours that is, what it was called and what's behind that.
+    fn parsed<'a>(&self, t: &'a str) -> Result<(&'static menu::Own, &'a str, &'a str), Ran> {
+        let Some(t) = t.trim().strip_prefix('/') else { return Err(Ran::Theirs) };
+        let (name, rest) = t.split_once(char::is_whitespace).map_or((t, ""), |(a, b)| (a, b.trim()));
+        if !name.starts_with(|c: char| c.is_ascii_alphabetic()) || !name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')) { return Err(Ran::Theirs); }
+        let there = self.written().and_then(|id| self.desk.get(&id));
+        let Some(c) = menu::known(name) else { return Err(if !rest.is_empty() || there.is_some_and(|s| s.commands.iter().any(|c| c.0 == name)) { Ran::Theirs } else { Ran::No }) };
+        if !rest.is_empty() && !menu::TAKES.contains(&c.name) { Err(Ran::Theirs) } else { Ok((c, name, rest)) }
+    }
     /// Does what a command says, if it's one of ours.
     fn command(&mut self, t: &str) -> Ran {
-        let Some(t) = t.trim().strip_prefix('/') else { return Ran::Theirs };
-        let (name, rest) = t.split_once(char::is_whitespace).map_or((t, ""), |(a, b)| (a, b.trim()));
-        if !name.starts_with(|c: char| c.is_ascii_alphabetic()) || !name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')) { return Ran::Theirs; }
-        let there = self.written().and_then(|id| self.desk.get(&id));
-        let Some(c) = menu::known(name) else { return if !rest.is_empty() || there.is_some_and(|s| s.commands.iter().any(|c| c.0 == name)) { Ran::Theirs } else { Ran::No } };
-        if !rest.is_empty() && !menu::TAKES.contains(&c.name) { return Ran::Theirs; }
+        let (c, name, rest) = match self.parsed(t) { Ok(o) => o, Err(r) => return r };
+        let t = t.trim().trim_start_matches('/');
         if c.name == "context" && !rest.is_empty() { self.set_window(t, rest); return Ran::Yes; }
         let id = self.desk.now.clone();
         let busy = self.desk.current().is_some_and(|s| s.busy.is_some());
@@ -402,8 +409,13 @@ impl App {
             self.area.set("");
             return Ran::Yes;
         }
-        if c.theirs { if busy && c.name != "loop" { self.tell(tr(BUSY)); return Ran::Yes; } return Ran::Theirs; }
+        // What can't be done now stays in the field, and so does what LiteMiyu may still refuse.
+        if busy && matches!(c.name, "undo" | "redo" | "edit" | "clear" | "compact") { self.tell(tr!("回答进行中，不能使用 /{}，请中断或等待完成", name)); return Ran::Yes; }
+        if busy && c.name == "delete" { self.tell(tr("回答进行中，请先中断再删除当前会话")); return Ran::Yes; }
         let id = id.unwrap_or_default();
+        if busy && c.name == "loop" && self.desk.turn_loop(&id, rest, t) { return Ran::Yes; }
+        if c.theirs { return Ran::Theirs; }
+        if c.name == "rename" && !rest.is_empty() { self.desk.rename(&id, if rest == "-" { "" } else { rest }, Some(t)); return Ran::Yes; }
         self.area.set("");
         let same = |a: &str| a.eq_ignore_ascii_case(rest);
         match c.name {
@@ -414,7 +426,7 @@ impl App {
                 self.go_home(dir);
             }
             "sessions" => { (self.page, self.focus) = (Page::All, Focus::Find); self.pages.to(0.0); self.find = TextEdit::new(rest); self.desk.list(); }
-            "rename" => match rest { "" => self.rename(&id), "-" => { self.desk.rename(&id, ""); self.tell(tr("已清除标题")); } t => { self.desk.rename(&id, t); self.tell(tr!("已改名：{}", t)); } },
+            "rename" => self.rename(&id),
             "delete" => self.dialog = Some(Dialog::Delete(id)),
             "undo" | "redo" | "edit" => self.own(c.name),
             "jump" => self.desk.spoken(&id),
@@ -498,8 +510,8 @@ impl App {
             let now = |s: &App, id: &str| s.desk.now.as_deref() == Some(id);
             match n {
                 News::Tell(t) => self.tell(t),
-                News::Window(Ok((typed, t))) => { if self.area.edit.text.trim().strip_prefix('/') == Some(&typed) { self.area.set(""); } self.tell(t); }
-                News::Window(Err(e)) => self.tell(e),
+                News::Ran(Ok((typed, t))) => { if self.area.edit.text.trim().strip_prefix('/') == Some(&typed) { self.area.set(""); } self.tell(t); }
+                News::Ran(Err(e)) => self.tell(e),
                 News::Config(n, r) => self.sets_came(n, r),
                 News::Did(id) => self.stirred(&id),
                 News::Ended(id) if { self.announce(&id); false } => {}
@@ -716,7 +728,7 @@ impl App {
             Some(Dialog::Redo { id, key, .. }) => { self.desk.again(&id, key); self.flow.follow(false); }
             Some(Dialog::Delete(id)) => { self.picked.clear(); self.desk.delete(&id); }
             Some(Dialog::DeleteAll(v)) => { self.picked.clear(); for id in v { self.desk.delete(&id); } }
-            Some(Dialog::Rename(id)) => { let t = self.name.text.trim().to_owned(); self.desk.rename(&id, &t); }
+            Some(Dialog::Rename(id)) => { let t = self.name.text.trim().to_owned(); self.desk.rename(&id, &t, None); }
             Some(Dialog::Costs { id, preset, .. }) => self.desk.preset(&id, &preset, true),
             Some(Dialog::Quit(_)) => w.close(),
             Some(Dialog::Switch(op, _, at)) => self.git_at(at, op),
@@ -998,6 +1010,8 @@ impl App {
     fn hurry(&mut self) {
         let n = Note { text: self.area.edit.text.clone(), files: self.files.clone() };
         let Some(id) = self.desk.now.clone().filter(|_| self.edit.is_none() && !self.reads_files()) else { return self.send() };
+        // A command is only done, and nothing is stopped for that.
+        if n.files.is_empty() && self.desk.current().is_some_and(|s| s.agent.is_none()) && (self.is_order(&n.text) || self.desk.current().unwrap().is_command(&n)) { self.menu = None; return self.send(); }
         if !self.desk.hurry(&id, n.clone()) { return self.send(); }
         if n.is_empty() { return; }
         self.remember(&n.text);
@@ -2202,13 +2216,89 @@ mod tests {
         for t in ["/context 200 k", "/context 0", "/context 二十万"] { assert_eq!(sends(&mut s, t), stays("用法：/context 200k，或者 /context default 恢复默认", t)); }
         // It's there until it has been done.
         assert_eq!(sends(&mut s, "/context 200k "), stays("", "/context 200k "));
-        s.desk.news.push(News::Window(Err("应为整数".into()))); s.news();
+        s.desk.news.push(News::Ran(Err("应为整数".into()))); s.news();
         assert_eq!((said(&s), &*s.area.edit.text), ("应为整数".into(), "/context 200k "));
-        s.desk.news.push(News::Window(Ok(("context 200k".into(), "上下文窗口 200k".into())))); s.news();
+        s.desk.news.push(News::Ran(Ok(("context 200k".into(), "上下文窗口 200k".into())))); s.news();
         assert_eq!((said(&s), &*s.area.edit.text), ("上下文窗口 200k".into(), ""));
         // Something else that's written by then isn't touched.
-        s.area.set("别的"); s.desk.news.push(News::Window(Ok(("context 200k".into(), "x".into())))); s.news();
+        s.area.set("别的"); s.desk.news.push(News::Ran(Ok(("context 200k".into(), "x".into())))); s.news();
         assert_eq!(s.area.edit.text, "别的");
+    }
+    #[test]
+    fn a_title_is_only_new_once_that_is_said() {
+        let mut s = talks();
+        let said = |s: &App| s.toast.as_ref().map(|t| t.0.clone()).unwrap_or_default();
+        for busy in [false, true] {
+            s.desk.get_mut("a").unwrap().busy = busy.then(Instant::now);
+            for t in ["/rename 新的名字", "/rename -"] {
+                s.toast = None; s.area.set(t); s.send();
+                assert_eq!((said(&s), &*s.area.edit.text), (String::new(), t));
+                // It says no: what was typed is still there. Then it's done.
+                s.desk.news.push(News::Ran(Err("上一条消息尚未处理完毕".into()))); s.news();
+                assert_eq!((said(&s), &*s.area.edit.text), ("上一条消息尚未处理完毕".into(), t));
+                s.desk.news.push(News::Ran(Ok((t[1..].into(), "好了".into())))); s.news();
+                assert_eq!((said(&s), &*s.area.edit.text), ("好了".into(), ""));
+            }
+        }
+        // Without a title it's asked for.
+        s.area.set("/rename"); s.send();
+        assert!(matches!(&s.dialog, Some(Dialog::Rename(id)) if id == "a") && s.area.edit.text.is_empty());
+    }
+    #[test]
+    fn commands_while_an_answer_goes_on() {
+        let said = |s: &App| s.toast.as_ref().map(|t| t.0.clone()).unwrap_or_default();
+        let sends = |s: &mut App, t: &str, how: fn(&mut App)| { (s.toast, s.dialog, s.menu) = (None, None, None); s.area.set(t); how(s); (said(s), s.area.edit.text.clone()) };
+        // Enter and the button, and Ctrl+Enter, which only stops what runs if something is to be said.
+        for how in [App::send as fn(&mut App), App::hurry] {
+            let mut s = talks();
+            s.desk.says = true;
+            let mut t = crate::talk::Turn::user("说了什么", vec![]);
+            t.id = Some(1);
+            let step = crate::talk::Step { id: "c".into(), kind: crate::talk::Kind::Command, title: "等三十秒".into(), told: true, about: String::new(), command: "sleep 30".into(), text: String::new(), pics: vec![], state: crate::talk::State::Runs, since: None, took: None, open: false, job: String::new(), back: false };
+            t.parts = vec![crate::talk::Part::Steps { v: vec![step], open: None, span: (0.0, 0.0) }];
+            let of = s.desk.get_mut("a").unwrap();
+            (of.busy, of.turns) = (Some(Instant::now()), vec![t]);
+            assert!(of.runs());
+            for t in ["/undo", "/rewind", "/redo", "/edit", "/clear", "/reset", "/compact", "/compact 只留结论"] {
+                let name = t.split(' ').next().unwrap();
+                assert_eq!(sends(&mut s, t, how), (format!("回答进行中，不能使用 {name}，请中断或等待完成"), t.into()));
+            }
+            assert_eq!(sends(&mut s, "/delete", how), ("回答进行中，请先中断再删除当前会话".into(), "/delete".into()));
+            assert!(s.dialog.is_none() && s.edit.is_none());
+            // What only looks like one is said.
+            assert_eq!(sends(&mut s, "/没有", how).1, "");
+            // The others do what they do.
+            for t in ["/status", "/model", "/context", "/preset", "/help", "/stop", "/jump", "/config", "/export", "/sessions"] { assert_eq!(sends(&mut s, t, how).1, "", "{t}"); s.page = Page::Talk; }
+            assert_eq!(sends(&mut s, "/foo", how), ("命令不存在".into(), "/foo".into()));
+            // Not one of them was said, and what runs goes on.
+            let of = s.desk.get("a").unwrap();
+            assert_eq!((of.handed.iter().map(|h| &*h.note.text).collect::<Vec<_>>(), of.queue.len(), of.busy.is_some()), (vec!["/没有"], 0, true));
+            // From a button nobody has typed anything.
+            (s.toast, s.dialog) = (None, None);
+            let key = of.turns[0].key;
+            s.area.set("写到一半");
+            s.anew(key, Act::Undo);
+            assert_eq!((said(&s), &*s.area.edit.text), ("回答进行中，请中断或等待完成".into(), "写到一半"));
+            // With something only in the background all of them are there.
+            let of = s.desk.get_mut("a").unwrap();
+            (of.busy, of.jobs) = (None, 1);
+            of.handed.clear();
+            assert_eq!(sends(&mut s, "/edit", how), (String::new(), "说了什么".into()));
+            s.unedit();
+            sends(&mut s, "/delete", how);
+            assert!(matches!(s.dialog, Some(Dialog::Delete(_))));
+        }
+    }
+    #[test]
+    fn a_loop_does_not_wait_for_the_turn() {
+        let mut s = talks();
+        s.desk.get_mut("a").unwrap().busy = Some(Instant::now());
+        let waits = |s: &App| s.desk.get("a").unwrap().queue.len();
+        s.area.set("/loop off"); s.send();
+        assert_eq!((waits(&s), &*s.area.edit.text), (1, ""));
+        // With one that can, it's there until LiteMiyu says what came of it.
+        s.desk.can = serde_json::json!({"loop": 3});
+        for t in ["/loop off", "/loop 5m 看一眼"] { s.area.set(t); s.send(); assert_eq!((waits(&s), &*s.area.edit.text), (1, t)); }
     }
     #[test]
     fn a_command_that_takes_nothing_is_none_with_something_after_it() {

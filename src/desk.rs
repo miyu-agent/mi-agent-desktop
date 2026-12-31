@@ -79,7 +79,7 @@ impl Session {
     /// Something runs that has to be over before anything can be said.
     pub fn runs(&self) -> bool { self.live().is_some_and(|t| matches!(t.parts.last(), Some(Part::Steps { v, .. }) if v.iter().any(|s| s.is_run()))) }
     /// LiteMiyu does something itself for this. Clearing takes nothing after it: with that it's a message.
-    fn is_command(&self, n: &Note) -> bool { n.files.is_empty() && self.commands.iter().any(|(c, _)| n.text.trim().strip_prefix('/').and_then(|t| t.strip_prefix(c.as_str())).is_some_and(|r| r.is_empty() || c != "clear" && r.starts_with(char::is_whitespace))) }
+    pub fn is_command(&self, n: &Note) -> bool { n.files.is_empty() && self.commands.iter().any(|(c, _)| n.text.trim().strip_prefix('/').and_then(|t| t.strip_prefix(c.as_str())).is_some_and(|r| r.is_empty() || c != "clear" && r.starts_with(char::is_whitespace))) }
     /// All that waits to be said.
     pub fn waits(&self) -> impl Iterator<Item = &Note> { self.handed.iter().filter(|h| h.is_seen()).map(|h| &h.note).chain(&self.queue) }
     /// Turns that are over and whose files nobody has looked for yet: what tells about them.
@@ -95,10 +95,10 @@ impl Session {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Preset { pub id: String, pub name: String }
 
-enum About { Hello, List, /** Where, and with which preset. */ New(String, String), Load(String), More(String), Say(String, u32), /** Which session, what of it, and what that was before. */ Set(String, String, String), /** It's to be said in the middle of a turn there. */ Hand(String, u32), /** That's to be taken back. */ Back(String, u32), Undo(String), Rename(String), Delete(String), Presets, Preset(String, String), /** Only what went wrong matters. */ Aid, /** It says itself what came of it. */ Says, Stopped, Spoken(String), /** What goes on in this one in the background. */ Jobs(String), /** What one of those wrote. */ Output(String, String), /** This subagent is looked at. */ View(String), /** What's in the context of this one. */ Context(String), /** Something about settings, by its number. */ Config(u64), /** The window of this one was set, by what was typed. */ Window(String, String), Nothing }
+enum About { Hello, List, /** Where, and with which preset. */ New(String, String), Load(String), More(String), Say(String, u32), /** Which session, what of it, and what that was before. */ Set(String, String, String), /** It's to be said in the middle of a turn there. */ Hand(String, u32), /** That's to be taken back. */ Back(String, u32), Undo(String), /** And what was typed for it, if that was. */ Rename(String, Option<String>), Delete(String), Presets, Preset(String, String), /** Only what went wrong matters. */ Aid, /** It says itself what came of it. */ Says, Stopped, Spoken(String), /** What goes on in this one in the background. */ Jobs(String), /** What one of those wrote. */ Output(String, String), /** This subagent is looked at. */ View(String), /** What's in the context of this one. */ Context(String), /** Something about settings, by its number. */ Config(u64), /** The window of this one was set, by what was typed. */ Window(String, String), /** It says itself what came of what was typed. */ Typed(String), Nothing }
 /// What whoever shows it should know.
 #[derive(Clone, PartialEq, Debug)]
-pub enum News { /** Say this for a moment. */ Tell(String), /** This session has ended a turn. */ Ended(String), /** Something was done in this one that may have changed files. */ Did(String), /** It has been opened, begun or loaded again: what was known of its turns means nothing now. */ Opened(String), /** This one is gone, and whether it was looked at. */ Gone(String, bool), /** There's no new session, though one was wanted. */ Unbegun, /** Its message is to be written again. */ Draft(String), /** Changing to this preset has a price, as is said here, with what can be done. */ Costs { session: String, preset: String, text: String }, /** What's in the context of this one, if that can be told. */ Context(String, Option<Value>), /** All sessions are known. */ Listed, /** What was typed to set the window has done so, and what's to be said of that. Else why not. */ Window(Result<(String, String), String>), /** What came of what was asked about settings. */ Config(u64, Result<Value, Fault>), /** What was said in this one: which turn, when, and the beginning of it. */ Spoken(String, Vec<(i64, i64, String)>) }
+pub enum News { /** Say this for a moment. */ Tell(String), /** This session has ended a turn. */ Ended(String), /** Something was done in this one that may have changed files. */ Did(String), /** It has been opened, begun or loaded again: what was known of its turns means nothing now. */ Opened(String), /** This one is gone, and whether it was looked at. */ Gone(String, bool), /** There's no new session, though one was wanted. */ Unbegun, /** Its message is to be written again. */ Draft(String), /** Changing to this preset has a price, as is said here, with what can be done. */ Costs { session: String, preset: String, text: String }, /** What's in the context of this one, if that can be told. */ Context(String, Option<Value>), /** All sessions are known. */ Listed, /** What was typed has been done, and what's to be said of that. Else why not. */ Ran(Result<(String, String), String>), /** What came of what was asked about settings. */ Config(u64, Result<Value, Fault>), /** What was said in this one: which turn, when, and the beginning of it. */ Spoken(String, Vec<(i64, i64, String)>) }
 
 pub struct Desk {
     link: Option<Link<About>>, pub sessions: Vec<Session>, pub presets: Vec<Preset>, pub usual: String, pub limit: Limit, /** It can tell what's in a context. */ tells: bool, /** It can take in what's said in the middle of a turn. */ pub says: bool, /** All that it can do, as it says itself. */ pub can: Value,
@@ -322,12 +322,13 @@ impl Desk {
         self.ask("session/set_config_option", json!({"sessionId": id, "configId": what, "value": value}), About::Set(id.into(), what.into(), was));
     }
     pub fn undo(&mut self, id: &str, turn: i64) { self.ask("_litemiyu/session/undo", json!({"sessionId": id, "turn": turn}), About::Undo(id.into())); }
-    pub fn rename(&mut self, id: &str, to: &str) {
+    /// Gives it another title, or none. `typed` is the command that says so, and is told of once it's done.
+    pub fn rename(&mut self, id: &str, to: &str, typed: Option<&str>) {
         if self.get(id).is_some_and(|s| matches!(s.stage, Stage::Locked | Stage::Bad(_))) { return self.news.push(News::Tell(tr("会话没有打开，现在不能改名").into())); }
         // Only an open one can be, and this one may not be.
         let shut = self.get(id).is_some_and(|s| s.stage == Stage::Shut);
         if shut { let p = json!({"sessionId": id, "cwd": self.get(id).unwrap().dir, "mcpServers": []}); self.ask("session/resume", p, About::Aid); }
-        self.ask("_litemiyu/session/rename", json!({"sessionId": id, "title": to}), About::Rename(id.into()));
+        self.ask("_litemiyu/session/rename", json!({"sessionId": id, "title": to}), About::Rename(id.into(), typed.map(Into::into)));
         if shut { self.ask("session/close", json!({"sessionId": id}), About::Nothing); }
     }
     pub fn delete(&mut self, id: &str) {
@@ -370,6 +371,14 @@ impl Desk {
         self.can["window"].as_u64().filter(|n| *n > 0)?;
         self.ask("_litemiyu/session/window", json!({"sessionId": id, "window": to}), About::Window(id.into(), typed.into()));
         Some(())
+    }
+    /// Begins a loop in the middle of a turn, or ends one: that has no need to wait. False if this LiteMiyu can't.
+    pub fn turn_loop(&mut self, id: &str, words: &str, typed: &str) -> bool {
+        if self.can["loop"].as_u64().is_none_or(|n| n < 3) { return false; }
+        let (what, mut p) = (if matches!(words, "off" | "stop" | "clear") { "stop" } else { "start" }, json!({"sessionId": id}));
+        if what == "start" { p["words"] = words.into(); }
+        self.ask(&format!("_litemiyu/session/loop/{what}"), p, About::Typed(typed.into()));
+        true
     }
     pub fn stop_timer(&mut self, id: &str) { self.ask("_litemiyu/session/loop/stop", json!({"sessionId": id}), About::Says); }
 
@@ -683,7 +692,13 @@ impl Desk {
                 }
                 self.news.push(News::Tell(e.text));
             }
-            (About::Rename(id), Ok(v)) => if let Some(s) = self.get_mut(&id) { s.title = str(&v["title"]).into(); },
+            (About::Rename(id, typed), Ok(v)) => {
+                let t = str(&v["title"]).to_owned();
+                if let Some(t) = typed { let said = if to_none(&t) { tr("已清除标题").to_owned() } else { tr!("已改名：{}", str(&v["title"])) }; self.news.push(News::Ran(Ok((t, said)))); }
+                if let Some(s) = self.get_mut(&id) { s.title = t; }
+            }
+            (About::Rename(_, Some(_)), Err(e)) => self.news.push(News::Ran(Err(e.text))),
+            (About::Typed(t), r) => self.news.push(News::Ran(r.map(|v| (t, str(&v["said"]).to_owned())).map_err(|e| e.text))),
             (About::Delete(id), Ok(_)) => { self.sessions.retain(|s| s.id != id); let shown = self.now.as_ref() == Some(&id); if shown { self.now = None; } self.news.push(News::Gone(id, shown)); }
             (About::Delete(id), Err(e)) => { if let Some(s) = self.get_mut(&id) && s.stage == Stage::Open { s.stage = Stage::Shut; } self.news.push(News::Tell(e.text)); if self.now.as_ref() == Some(&id) { self.open(&id); } }
             (About::Presets, Ok(v)) => { self.presets = v["presets"].as_array().into_iter().flatten().map(|p| Preset { id: str(&p["id"]).into(), name: str(&p["name"]).into() }).collect(); self.usual = str(&v["default"]).into(); }
@@ -692,7 +707,7 @@ impl Desk {
                 if let Some(s) = self.get_mut(&id) { preset(s, &v["preset"]); }
                 if let Some(t) = v["said"].as_str() { self.news.push(News::Tell(t.into())); }
             }
-            (About::Rename(_), Err(e)) if e.code == -32002 => {}
+            (About::Rename(..), Err(e)) if e.code == -32002 => {}
             (About::Config(n), r) => self.news.push(News::Config(n, r)),
             (About::Stopped, Ok(v)) => {
                 let n = |k: &str| v[k].as_u64().unwrap_or(0);
@@ -703,7 +718,7 @@ impl Desk {
             (About::Stopped | About::Spoken(_), Err(e)) => self.news.push(News::Tell(e.text)),
             (About::Says, r) => { let t = match r { Ok(v) => str(&v["said"]).to_owned(), Err(e) => e.text }; if !t.is_empty() { self.news.push(News::Tell(t)); } }
             (About::Set(id, what, was), Err(e)) => { if let Some(s) = self.get_mut(&id) { (if what == "model" { &mut s.model } else { &mut s.effort }).now = was; } self.news.push(News::Tell(e.text)); }
-            (About::Rename(_) | About::Preset(..) | About::Aid, Err(e)) => self.news.push(News::Tell(e.text)),
+            (About::Rename(..) | About::Preset(..) | About::Aid, Err(e)) => self.news.push(News::Tell(e.text)),
             (About::Jobs(id), Ok(v)) => self.jobs(&id, &v),
             (About::Window(id, typed), Ok(v)) => {
                 let Some(s) = self.get_mut(&id) else { return };
@@ -713,9 +728,9 @@ impl Desk {
                 all.extend(crate::say::smaller(u.set, u.size));
                 // It has no line to tell where nothing is packed by itself, or where it didn't know how much fits.
                 if u.set.is_some() && u.line.or((was == 0).then_some(100)).is_some_and(|l| u.used * 100 > u.size * l) { all.push(tr("现在的内容放不下，下一次请求以前会自动压缩").into()); }
-                self.news.push(News::Window(Ok((typed, all.join("\n")))));
+                self.news.push(News::Ran(Ok((typed, all.join("\n")))));
             }
-            (About::Window(..), Err(e)) => self.news.push(News::Window(Err(e.text))),
+            (About::Window(..), Err(e)) => self.news.push(News::Ran(Err(e.text))),
             (About::Context(id), r) => self.news.push(News::Context(id, r.ok())),
             (About::Output(id, job), r) => if let Some(o) = self.get_mut(&id).and_then(|s| s.outs.get_mut(&job)) {
                 o.asked = false;
@@ -768,6 +783,8 @@ fn usage(s: &mut Session, u: &Value) {
     window(&mut s.usage, c);
 }
 /// How large the window is, as LiteMiyu tells it wherever it does.
+/// `/rename -` takes the title away.
+fn to_none(typed: &str) -> bool { typed.split_once(char::is_whitespace).is_some_and(|t| t.1.trim() == "-") }
 fn window(u: &mut Use, v: &Value) { (u.size, u.set, u.usual, u.tells) = (v["window"].as_u64().unwrap_or(0), v["set"].as_u64(), v["default"].as_u64(), v.get("set").is_some()); }
 
 #[cfg(test)]
@@ -1067,6 +1084,22 @@ mod tests {
         assert_eq!(d.get("n").unwrap().usage, Use { used: 5, size: 10, line: Some(80), parts: vec!["Σ9(C50%)".into(), "¥0.1".into()], cost: "¥0.1".into(), total: 9, input: 8, output: 1, cached: 4, folds: 2, bad: false, ..Use::default() });
     }
     #[test]
+    fn what_was_typed_for_a_title_is_told_of() {
+        let mut d = begun();
+        let mut told = |typed: Option<&str>, r: Result<Value, Fault>| { d.news.clear(); d.answer(About::Rename("n".into(), typed.map(Into::into)), r); (d.news.pop(), d.get("n").unwrap().title.clone()) };
+        let ok = |t: &str| Ok(json!({"title": t}));
+        let ran = |t: &str, s: &str| Some(News::Ran(Ok((t.into(), s.into()))));
+        assert_eq!(told(Some("rename 新的"), ok("新的")), (ran("rename 新的", "已改名：新的"), "新的".into()));
+        assert_eq!(told(Some("rename 计划 -"), ok("计划 -")), (ran("rename 计划 -", "已改名：计划 -"), "计划 -".into()));
+        // In a window of its own one sees that it's done.
+        assert_eq!(told(None, ok("别的")), (None, "别的".into()));
+        let no = |code: i64| Err(Fault { code, text: "不行".into(), data: Value::Null });
+        assert_eq!(told(Some("rename x"), no(-32600)), (Some(News::Ran(Err("不行".into()))), "别的".into()));
+        assert_eq!(told(Some("rename x"), no(-32002)).0, Some(News::Ran(Err("不行".into()))));
+        assert_eq!((told(None, no(-32600)).0, told(None, no(-32002)).0), (Some(News::Tell("不行".into())), None));
+        assert_eq!(told(Some("rename -"), ok("说过的话")), (ran("rename -", "已清除标题"), "说过的话".into()));
+    }
+    #[test]
     fn a_session_has_a_window_of_its_own() {
         let mut d = begun();
         assert_eq!(d.window("n", 200_000, "/context 200k"), None);
@@ -1074,7 +1107,7 @@ mod tests {
         assert_eq!(d.window("n", 200_000, "/context 200k"), Some(()));
         let used = |d: &mut Desk, used: u64, window: Value| update(d, "n", json!({"sessionUpdate": "usage_update", "used": used, "size": 1, "_meta": {"litemiyu": {"session": {"context": {"used": used, "window": window, "default": 1_000_000, "set": null, "compactionLine": 80, "state": null}}}}}));
         used(&mut d, 1000, json!(1_000_000));
-        let told = |d: &mut Desk, r: Result<Value, Fault>| { d.news.clear(); d.answer(About::Window("n".into(), "/context x".into()), r); match d.news.pop() { Some(News::Window(Ok((t, s)))) => { assert_eq!(t, "/context x"); s } Some(News::Window(Err(e))) => format!("! {e}"), n => panic!("{n:?}") } };
+        let told = |d: &mut Desk, r: Result<Value, Fault>| { d.news.clear(); d.answer(About::Window("n".into(), "/context x".into()), r); match d.news.pop() { Some(News::Ran(Ok((t, s)))) => { assert_eq!(t, "/context x"); s } Some(News::Ran(Err(e))) => format!("! {e}"), n => panic!("{n:?}") } };
         let says = |w: u64, usual: Value, set: Value| Ok(json!({"window": w, "default": usual, "set": set}));
         assert_eq!(told(&mut d, says(200_000, json!(1_000_000), json!(200_000))), "上下文窗口 200k（本会话设置，默认 1M）");
         let u = &d.get("n").unwrap().usage;
