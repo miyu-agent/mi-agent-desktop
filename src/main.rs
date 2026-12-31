@@ -3,6 +3,7 @@ mod app;
 mod bend;
 mod changes;
 mod ctx;
+mod raw;
 mod desk;
 mod figs;
 mod editor;
