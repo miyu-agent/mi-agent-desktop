@@ -464,7 +464,7 @@ mod tests {
         while left.strong_count() > 0 { std::thread::sleep(Duration::from_millis(1)); assert!(t.elapsed() < Duration::from_secs(20)); }
         std::fs::remove_dir_all(d).unwrap();
     }
-    /// How long it takes in the user's own sessions, or those in SEARCH_IN. Only numbers are printed.
+    /// How long it takes in the sessions under SEARCH_IN, and nowhere without it. Only numbers are printed.
     #[test]
     #[ignore]
     fn how_long_it_takes() {
