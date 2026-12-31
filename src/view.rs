@@ -563,7 +563,7 @@ impl App {
             Dialog::Picture(_) | Dialog::Help | Dialog::Raw | Dialog::Settings | Dialog::Hunt => Default::default(),
             Dialog::Switch(op, n, _) => (if matches!(op, Op::Branch(_) | Op::BranchAt(..)) { tr("新建并切换分支？") } else { tr("切换分支？") }.into(), tr!("{} 个会话正在此仓库中工作，切换后使用的文件会随之改变。", n), tr("切换"), false),
             Dialog::BranchAt(id, _) => (tr("新建分支").into(), tr!("从提交 {} 开始，建好以后切换过去。", &id[..id.len().min(7)]), tr("新建"), false),
-            Dialog::Stash(n, more, _) => (tr("贮藏全部更改").into(), [Some(tr!("{} 个文件的更改会收起来，包括新文件，这里回到上次提交的样子。", n)), more.clone()].into_iter().flatten().collect::<Vec<_>>().join("\n"), tr("贮藏"), false),
+            Dialog::Stash(n, more, _) => (tr("贮藏全部更改").into(), [Some(tr!("{} 个文件的更改会收起来，包括新文件，这里回到上次提交的样子。", n)), more.clone()].into_iter().flatten().collect::<Vec<_>>().join("\n"), tr("贮藏"), more.is_some()),
             Dialog::Git { title, about, yes, bad, .. } => (title.clone(), about.clone(), yes, *bad),
             Dialog::Said(s) => (tr("Git 没有完成").into(), s.clone(), tr("确定"), false),
             Dialog::Quit(n) => {

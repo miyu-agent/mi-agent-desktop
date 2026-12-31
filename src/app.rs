@@ -788,7 +788,7 @@ impl App {
             Some(Dialog::Switch(op, _, at)) => self.git_at(at, op),
             Some(Dialog::Git { then, at, .. }) => self.git_at(at, then),
             Some(Dialog::BranchAt(id, at)) => { let b = self.name.text.trim().to_owned(); if b.is_empty() { self.dialog = Some(Dialog::BranchAt(id, at)); } else { self.go_to(at, Op::BranchAt(b, id)); } }
-            Some(Dialog::Stash(.., at)) => { let t = self.name.text.trim().to_owned(); self.git_at(at, Op::Stash(t)); }
+            Some(Dialog::Stash(n, said, at)) => self.put_aside(n, said.is_some(), at),
             Some(Dialog::Said(_)) => {}
             Some(Dialog::Picture(_) | Dialog::Help | Dialog::Raw | Dialog::Settings | Dialog::Hunt) | None => {}
         }
@@ -1381,6 +1381,11 @@ impl App {
         let Some(root) = at.seen.as_ref().map(|r| r.root.clone()) else { return };
         let n = self.busy_in(&root);
         if n > 0 { self.dialog = Some(Dialog::Switch(op, n, at)); } else { self.git_at(at, op); }
+    }
+    /// Puts everything aside. If sessions have begun to work there since it was asked about, that's asked first.
+    fn put_aside(&mut self, n: usize, said: bool, at: Site) {
+        let loses = self.loses(&at).filter(|_| !said);
+        if loses.is_some() { self.dialog = Some(Dialog::Stash(n, loses, at)); } else { let t = self.name.text.trim().to_owned(); self.git_at(at, Op::Stash(t)); }
     }
     /// So many sessions are at work in there.
     pub fn busy_in(&self, root: &std::path::Path) -> usize { self.desk.sessions.iter().filter(|s| (s.busy.is_some() || s.jobs > 0) && s.agent.is_none() && std::path::Path::new(&s.dir).starts_with(root)).count() }

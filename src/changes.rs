@@ -55,7 +55,7 @@ pub enum Way { Commit, Amend, Push, Sync }
 pub enum Go {
     Fold(Group), All(Group, Deed), /** This one, or all that are chosen if it's one of them. */ One(Of, Deed), Open(Of),
     /** The large button, whatever it does now, and the menu beside it. */ Next, Ways, Way(Way), /** The last commit isn't changed after all. */ Unamend, /** From now on without asking. */ Always,
-    More, Push, /** To the branch that it follows, though that's called something else. */ PushAside, /** As git is set up, or the other way. */ Pull(bool), Sync, Fetch, Undo, /** Asks for the branch that this one is to come after. */ Onto, Rebase(String),
+    More, Push, /** To the branch that it follows, though that's called something else. */ PushAside, /** As git is set up, or with the commits here done again after those that come, or merged. */ Pull(Option<bool>), Sync, Fetch, Undo, /** Asks for the branch that this one is to come after. */ Onto, Rebase(String),
     /** Puts all changes aside, once a word is said on it. */ Stash, /** What was put aside, and one of these. */ Stashes, Stashed(String), /** All that's in it. */ Aside(String), Unstash(String, bool), Forget(String), /** What takes long is to stop. */ Cancel,
     /** Every branch, or only the one that's checked out. */ Every(bool), /** Folds the history, or has it take all of the page. */ Low, Tall, Split,
     Unfold(String), /** Goes to a commit. */ To(String), Copy(String), /** A new branch from there. */ From(String), /** All that it changed. */ Whole(String),
@@ -208,7 +208,7 @@ impl App {
         if r.held().is_none() { match (r.pushes().map(|(n, g)| (n, g.said(), g.is_new())), r.behind) {
             (Some((n, to, false)), b0) if b0 > 0 => e = e.child(b(Sign::Sync, format!("{b0}↓ {n}↑"), "git-sync", tr!("同步：拉取 {} 个提交，再把 {} 个推送到 {}", b0, n, to), Go::Sync)),
             (Some((n, to, new)), _) => e = e.child(b(Sign::Send, if n > 0 { n.to_string() } else { String::new() }, "git-push", if new { tr!("发布分支到 {}", to) } else { tr!("推送 {} 个提交到 {}", n, to) }, Go::Push)),
-            (None, n) if n > 0 => e = e.child(b(Sign::End, n.to_string(), "git-pull", tr!("拉取 {} 个提交", n), Go::Pull(r.rebases))),
+            (None, n) if n > 0 => e = e.child(b(Sign::End, n.to_string(), "git-pull", tr!("拉取 {} 个提交", n), Go::Pull(None))),
             _ => {}
         } }
         e.child(b(Sign::More, String::new(), "git-more", tr("更多").into(), Go::More))
@@ -724,7 +724,7 @@ impl App {
             Go::Open(of) => if let Some(r) = self.git.repo() { let path = r.root.join(git::os(&of.path)); self.visit(crate::leaf::Go::File { path, spot: None, of: None }, crate::leaf::Step::New(Some(Tab::Git))); },
             Go::Next => match self.git.repo().map(|r| next(r, self.panel.bench.amend.is_some())) {
                 Some(Next::Commit(_)) => self.commit_by(Way::Commit), Some(Next::Amend) => self.commit_by(Way::Amend),
-                Some(Next::Push(_) | Next::Publish) => self.git_go(Go::Push, w), Some(Next::Sync(..)) => self.git_go(Go::Sync, w), Some(Next::Pull(_)) => { let how = self.git.repo().is_some_and(|r| r.rebases); self.git_go(Go::Pull(how), w); }
+                Some(Next::Push(_) | Next::Publish) => self.git_go(Go::Push, w), Some(Next::Sync(..)) => self.git_go(Go::Sync, w), Some(Next::Pull(_)) => self.git_go(Go::Pull(None), w),
                 Some(Next::Held | Next::Nothing) | None => {}
             },
             Go::Way(y) => self.commit_by(y),
@@ -746,9 +746,10 @@ impl App {
                 None => {}
             },
             Go::PushAside => if let Some((n, g)) = self.git.repo().and_then(|r| Some((r.ahead, r.other.clone()?))) { let to = g.said(); self.ask(tr!("直接推送到 {}？", to), tr!("本地分支叫 {}，名字和远程的不一样。会把它的 {} 个提交直接放进 {}，其他人可以看到。", g.branch, n, to), tr("推送"), true, false, Op::Push(g)); },
-            Go::Pull(rebase) => if let Some((n, up, set)) = self.git.repo().map(|r| (r.ahead, r.upstream.clone(), r.rebases)) {
-                let op = Op::Pull((rebase != set).then_some(rebase));
-                match up { Some(u) if n > 0 => self.ask(tr!("从 {} 拉取？", u), if rebase { tr!("这里还有 {} 个没推送的提交。远程也有新提交时，它们会接在远程的提交后面。", n) } else { tr!("这里还有 {} 个没推送的提交。远程也有新提交时，两边会合并成一个新的提交。", n) }, tr("拉取"), false, false, op), _ => self.git_do(op) }
+            Go::Pull(how) => if let Some((n, up, set, only)) = self.git.repo().map(|r| (r.ahead, r.upstream.clone(), r.rebases, r.only)) {
+                let (op, rebase) = (Op::Pull(how), how.unwrap_or(set));
+                // One that only takes what comes makes nothing that has to be asked about.
+                match up { Some(u) if n > 0 && !(only && how.is_none()) => self.ask(tr!("从 {} 拉取？", u), if rebase { tr!("这里还有 {} 个没推送的提交。远程也有新提交时，它们会接在远程的提交后面。", n) } else { tr!("这里还有 {} 个没推送的提交。远程也有新提交时，两边会合并成一个新的提交。", n) }, tr("拉取"), false, false, op), _ => self.git_do(op) }
             },
             Go::Onto => { self.pop_more("git-onto"); if let Some(m) = &mut self.menu { (m.find, m.least, m.most) = (Some(qingqi::edit::TextEdit::default()), 280.0, self.look.h32 * 9.5); } }
             Go::Rebase(b) => if let Some(r) = self.git.repo() {
@@ -756,14 +757,14 @@ impl App {
                 let about = [Some(tr!("{} 自己的提交会重做一遍，接在 {} 的后面。有冲突时会恢复原样。", on, b)), sent.then(|| tr("已经推送过的提交重做以后，要强制推送才能更新远程，这里不做强制推送。").to_owned()), self.at_work()].into_iter().flatten().collect::<Vec<_>>().join("\n");
                 self.ask(tr!("把 {} 变基到 {}？", on, b), about, tr("变基"), false, false, Op::Rebase(b));
             },
-            Go::Stash => { self.name = qingqi::edit::TextEdit::default(); let n = self.git.repo().map_or(0, |r| r.staged.iter().chain(&r.files).filter(|f| !f.is_nested()).map(|f| &f.path).collect::<HashSet<_>>().len()); let more = self.at_work(); if let Some(at) = self.site() { self.dialog = Some(Dialog::Stash(n, more, at)); } }
+            Go::Stash => { self.name = qingqi::edit::TextEdit::default(); let n = self.git.repo().map_or(0, |r| r.staged.iter().chain(&r.files).filter(|f| !f.is_nested()).map(|f| &f.path).collect::<HashSet<_>>().len()); if let Some(at) = self.site() { self.dialog = Some(Dialog::Stash(n, self.loses(&at), at)); } }
             Go::Stashes => self.pop_more("git-stashes"),
             Go::Stashed(id) => self.pop_more(&format!("git-stash {id}")),
             Go::Aside(id) => self.act(Do::See(Of { commit: Some(id), staged: true, ..Of::default() }), w),
             Go::Unstash(id, drop) => self.git_do(Op::Unstash(id, drop)),
             Go::Forget(id) => if let Some(s) = self.git.repo().and_then(|r| r.stashes.iter().find(|s| s.id == id)) { let t = tr!("“{}”里的更改会丢掉，不能恢复。", cropped(&called(s), 60)); self.ask(tr("删除这个贮藏？"), t, tr("删除"), true, false, Op::Forget(id)); },
             Go::Sync => if let Some(r) = self.git.repo() {
-                match r.pushes().map(|(n, g)| (n, g.clone())) { Some((n, g)) => { let about = if let Some(up) = &r.upstream { if r.rebases { tr!("先从 {} 拉取，这里的提交接在后面，再把 {} 个提交推送到 {}，其他人可以看到。", up, n, g.said()) } else { tr!("先从 {} 拉取，两边都有新提交时会合并，再把这里的 {} 个提交推送到 {}，其他人可以看到。", up, n, g.said()) } } else { tr!("会把这里的 {} 个提交推送到 {}，其他人可以看到。", n, g.said()) }; self.ask(tr("同步更改？"), about, tr("同步"), false, false, Op::Sync(Some(g))) } None if r.goal.is_none() => { let why = r.stuck(); self.tell(why) } None => self.git_do(Op::Sync(None)) }
+                match r.pushes().map(|(n, g)| (n, g.clone())) { Some((n, g)) => { let about = if let Some(up) = &r.upstream { if r.only { tr!("先从 {} 拉取，再把 {} 个提交推送到 {}，其他人可以看到。Git 设置了 pull.ff=only，两边都有新提交时会停下，什么都不做。", up, n, g.said()) } else if r.rebases { tr!("先从 {} 拉取，这里的提交接在后面，再把 {} 个提交推送到 {}，其他人可以看到。", up, n, g.said()) } else { tr!("先从 {} 拉取，两边都有新提交时会合并，再把这里的 {} 个提交推送到 {}，其他人可以看到。", up, n, g.said()) } } else { tr!("会把这里的 {} 个提交推送到 {}，其他人可以看到。", n, g.said()) }; self.ask(tr("同步更改？"), about, tr("同步"), false, false, Op::Sync(Some(g))) } None if r.goal.is_none() => { let why = r.stuck(); self.tell(why) } None => self.git_do(Op::Sync(None)) }
             },
             Go::Fetch => self.git_do(Op::Fetch),
             Go::Undo => if let Some(c) = self.git.repo().and_then(|r| r.log.iter().find(|c| c.id == r.head)) { let about = tr!("“{}”里的改动会回到暂存里，文件不变。{}", cropped(&c.title, 60), if self.words.edit.text.trim().is_empty() { tr("说明会放回输入框。") } else { "" }); let id = c.id.clone(); self.ask(tr("撤销上次提交？"), about, tr("撤销提交"), false, false, Op::Undo(id)); },
@@ -796,6 +797,8 @@ impl App {
     }
     /// Says that sessions are at work here, if any are, before their files are others.
     fn at_work(&self) -> Option<String> { let n = self.git.repo().map_or(0, |r| self.busy_in(&r.root)); (n > 0).then(|| tr!("有 {} 个会话正在这个仓库里工作，它们用到的文件会跟着变。", n)) }
+    /// Says that what sessions write while this is put aside may be lost, if any are at work there.
+    pub fn loses(&self, at: &Site) -> Option<String> { let n = at.seen.as_ref().map_or(0, |r| self.busy_in(&r.root)); (n > 0).then(|| tr!("有 {} 个会话正在这个仓库里工作。它们在贮藏的那一刻写进文件的内容会丢掉，不能恢复，最好先等它们停下。", n)) }
     /// Brings both parts back, or folds one of them.
     fn fold_log(&mut self, back: bool, to: u16) {
         if back { self.keep.log = self.panel.bench.was.take().filter(|w| (1..1000).contains(w)); } else { if self.keep.log.is_none_or(|l| (1..1000).contains(&l)) { self.panel.bench.was = self.keep.log; } self.keep.log = Some(to); }
@@ -895,19 +898,21 @@ fn more(r: &Repo, wide: bool) -> Vec<Row> {
     let n = |n: u32| if n > 0 { n.to_string() } else { String::new() };
     let (send, last, held) = (r.pushes(), r.log.iter().find(|c| c.id == r.head), r.held().is_some());
     let mut v = vec![
-        go(tr("拉取"), Sign::End, Go::Pull(r.rebases), held || r.upstream.is_none(), n(r.behind)), go(if r.rebases { tr("拉取（合并）") } else { tr("拉取（变基）") }, Sign::End, Go::Pull(!r.rebases), held || r.upstream.is_none(), String::new()),
+        go(tr("拉取"), Sign::End, Go::Pull(None), held || r.upstream.is_none(), n(r.behind)), go(tr("拉取（合并）"), Sign::End, Go::Pull(Some(false)), held || r.upstream.is_none(), String::new()), go(tr("拉取（变基）"), Sign::End, Go::Pull(Some(true)), held || r.upstream.is_none(), String::new()),
         go(if send.is_some_and(|p| p.1.is_new()) { tr("发布分支…") } else { tr("推送…") }, Sign::Send, Go::Push, held || send.is_none(), n(r.sends)), go(tr("同步"), Sign::Sync, Go::Sync, held || r.goal.is_none(), String::new()), go(tr("获取"), Sign::Again, Go::Fetch, r.remotes.is_empty(), String::new()), Row::Line,
         go(tr("变基到…"), Sign::Branch, Go::Onto, held || r.unborn || r.branch.is_empty() || r.branches.len() + r.far.len() < 2, String::new()),
         go(tr("撤销上次提交…"), Sign::Undo, Go::Undo, held || last.is_none_or(|c| !c.here || c.parents.len() != 1), if last.is_some_and(|c| !c.here) { tr("已经推送").into() } else { String::new() }), Row::Line,
         go(tr("贮藏全部更改…"), Sign::Stash, Go::Stash, !stashable(r), String::new()),
     ];
+    // The way it's done anyway isn't there twice.
+    if !r.only { v.remove(if r.rebases { 2 } else { 1 }); }
     // The last one is what's wanted most, and the others are behind it.
     if let Some(s) = r.stashes.first() { v.push(go(tr("应用最近的贮藏并删除"), Sign::Undo, Go::Unstash(s.id.clone(), true), held, String::new())); v.push(go(tr("贮藏列表…"), Sign::Lines, Go::Stashes, false, r.stashes.len().to_string())); }
     v.extend([
         Row::Line, with(entry(tr("查看全部更改"), Sign::Diff, Cmd::Do(Do::AllChanges)), |e| e.off = r.staged.is_empty() && r.files.is_empty()),
         entry(if wide { tr("历史只显示当前分支") } else { tr("历史显示全部分支") }, Sign::Branch, Cmd::Do(Do::Git(Go::Every(!wide)))),
     ]);
-    if let Some(g) = &r.other { v.insert(3, go(&tr!("直接推送到 {}…", g.said()), Sign::Send, Go::PushAside, held || r.ahead == 0, n(r.ahead))); }
+    if let Some(g) = &r.other { v.insert(if r.only { 4 } else { 3 }, go(&tr!("直接推送到 {}…", g.said()), Sign::Send, Go::PushAside, held || r.ahead == 0, n(r.ahead))); }
     v
 }
 
@@ -953,6 +958,14 @@ mod tests {
         assert_eq!((place_of(&r, &of(true, "d/b")), place_of(&r, &of(false, "c")), place_of(&r, &of(true, "c"))), ((Some(Group::Staged), 1), (Some(Group::Files), 1), (None, 0)));
         assert!(lines(&Repo::default(), &[]).is_empty());
         assert_eq!((apart("a/b/c.x"), apart("c"), apart("a/b/")), (("c.x", "a/b"), ("c", ""), ("b", "a")));
+    }
+    #[test]
+    fn every_way_to_pull_is_there_once() {
+        let ways = |rebases, only| more(&Repo { upstream: Some("origin/x".into()), rebases, only, other: Some(crate::git::goal("main", "origin", "x", false)), ..Repo::default() }, true).iter().filter_map(|r| match r { Row::Do(e) => Some(e.label.clone()), _ => None }).take(5).collect::<Vec<_>>().join(" ");
+        assert_eq!(ways(false, false), "拉取 拉取（变基） 推送… 直接推送到 origin/x… 同步");
+        assert_eq!(ways(true, false), "拉取 拉取（合并） 推送… 直接推送到 origin/x… 同步");
+        // Set to stop where it would have to do either, both can still be asked for.
+        assert_eq!(ways(false, true), "拉取 拉取（合并） 拉取（变基） 推送… 直接推送到 origin/x…");
     }
     #[test]
     fn names_say_what_they_can() {

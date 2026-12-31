@@ -86,7 +86,7 @@ pub fn branches(g: &Git, find: &str) -> Vec<Row> {
     let f = find.trim();
     let has = |b: &&String| f.is_empty() || b.to_lowercase().contains(&f.to_lowercase());
     let mut v: Vec<Row> = r.branches.iter().filter(has).map(|b| tick(b, *b == r.branch, Cmd::Switch(b.clone()))).collect();
-    let far: Vec<Row> = r.far.iter().filter(has).map(|b| tick(b, false, Cmd::Switch(b.clone()))).collect();
+    let far: Vec<Row> = r.far.iter().filter(|b| !b.split_once('/').is_some_and(|(_, n)| r.branches.iter().any(|l| l == n))).filter(has).map(|b| tick(b, false, Cmd::Switch(b.clone()))).collect();
     if !far.is_empty() { v.push(Row::Head(tr("仅在远程仓库").into())); v.extend(far); }
     if !f.is_empty() && !r.branches.iter().any(|b| b == f) { if !v.is_empty() { v.push(Row::Line); } v.push(entry(tr!("新建分支 {}", f), Sign::Plus, Cmd::NewBranch(f.into()))); }
     let n = r.staged.len() + r.files.len();
@@ -357,6 +357,16 @@ mod tests {
         for _ in 0..4 { m.step(1); v.push(m.at_row.unwrap()); }
         m.step(-1);
         assert_eq!((v, m.at_row, m.cmd(1), m.cmd(3), m.cmd(9)), (vec![0, 2, 4, 0], Some(4), None, None, None));
+    }
+    #[test]
+    fn a_branch_at_a_remote_can_be_come_after() {
+        let v = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let mut g = Git::new(None);
+        g.found = Some(Found::Repo(std::sync::Arc::new(crate::git::Repo { branch: "work".into(), upstream: Some("origin/work".into()), branches: v(&["work", "main"]), far: v(&["origin/main", "origin/work", "origin/new"]), ..Default::default() })));
+        let kind = |v: Vec<Row>| v.iter().map(|r| match r { Row::Do(e) => e.label.clone(), Row::Head(s) => format!("[{s}]"), _ => "-".into() }).collect::<Vec<_>>().join(" ");
+        assert_eq!(kind(onto(&g, "")), "main [远程仓库里] origin/work origin/main origin/new");
+        // To go to one that's here already the one here is meant.
+        assert_eq!(kind(branches(&g, "")), "work main [只在远程仓库里] origin/new");
     }
     #[test]
     fn models_are_grouped_and_found() {

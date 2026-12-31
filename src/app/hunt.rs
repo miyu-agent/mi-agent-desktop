@@ -398,6 +398,17 @@ mod tests {
         let t = Instant::now();
         while s.git.busy.is_some() { assert!(t.elapsed().as_secs() < 30); std::thread::sleep(std::time::Duration::from_millis(5)); s.git.take(); }
         assert!(there("a") && !there("b") && s.holds_up().is_none());
+        // Someone has begun to work here since nobody was: what they write could be lost, so that's asked first.
+        std::fs::write(d.join("b/f"), "2").unwrap();
+        let at = s.site().unwrap();
+        assert_eq!(s.loses(&at), None);
+        s.desk.get_mut("b").unwrap().jobs = 1;
+        s.put_aside(1, false, at.clone());
+        assert!(s.git.busy.is_none() && matches!(&s.dialog, Some(Dialog::Stash(1, Some(w), _)) if w.contains("有 1 个会话正在这个仓库里工作")));
+        s.dialog = None;
+        s.put_aside(1, true, at);
+        assert!(s.git.busy.is_some() && s.dialog.is_none());
+        while s.git.busy.is_some() { std::thread::sleep(std::time::Duration::from_millis(5)); s.git.take(); }
         std::fs::remove_dir_all(&d).ok();
     }
 }
