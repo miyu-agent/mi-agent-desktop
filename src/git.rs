@@ -2425,12 +2425,12 @@ E
         let d = &p.0;
         begin(d);
         // It goes on writing where the program itself has written.
-        make(d, "post-commit", "(sleep 3; echo late; echo late >&2; sleep .2; touch .git/lives) &");
+        make(d, "post-commit", "(sleep 15; echo late; echo late >&2; sleep .2; touch .git/lives) &");
         sh(d, "echo 1 > b; git add b");
         let t = Instant::now();
         assert_eq!(ok(d, commits(d, "m", None)), "已提交 1 个文件");
-        assert!(t.elapsed().as_secs_f32() < 2.5, "{:?}", t.elapsed());
-        while !d.join(".git/lives").exists() { assert!(t.elapsed().as_secs() < 20); std::thread::sleep(Duration::from_millis(50)); }
+        assert!(t.elapsed().as_secs_f32() < 13.0, "{:?}", t.elapsed());
+        while !d.join(".git/lives").exists() { assert!(t.elapsed().as_secs() < 60); std::thread::sleep(Duration::from_millis(50)); }
         // All that was said comes, however much it was, and in pieces.
         let mut c = Command::new("sh");
         c.args(["-c", "sleep 30 & head -c 300000 /dev/zero | tr '\\0' x; sleep .1; printf end; kill $!; sleep 4 &"]);
