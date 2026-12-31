@@ -80,7 +80,7 @@ pub fn presets(v: &[Preset], now: &str) -> Vec<Row> { v.iter().map(|p| tick(&p.n
 pub fn attach(said: bool) -> Vec<Row> { vec![entry(tr("添加附件…"), Sign::Clip, Cmd::Files), Row::Line, with(entry(tr("导出会话…"), Sign::Out, Cmd::Export), |e| e.off = !said)] }
 /// The branches there are, those that were used last first, and what's typed as a new one.
 pub fn branches(g: &Git, find: &str) -> Vec<Row> {
-    let r = match &g.found { Some(Found::Repo(r)) => r, Some(Found::Bad(e)) => return vec![Row::Head(e.lines().next().unwrap_or_default().into())], Some(Found::None) => return vec![Row::Head(tr("这里不是 git 仓库").into())], None => return vec![Row::Head(tr("正在读取").into())] };
+    let r = match &g.found { Some(Found::Repo(r)) => r, Some(Found::Bad(e)) => return vec![Row::Head(e.lines().next().unwrap_or_default().into())], Some(Found::None) => return vec![Row::Head(tr("这里不是 Git 仓库").into())], None => return vec![Row::Head(tr("正在读取").into())] };
     let f = find.trim();
     let has = |b: &&String| f.is_empty() || b.to_lowercase().contains(&f.to_lowercase());
     let mut v: Vec<Row> = r.branches.iter().filter(has).map(|b| tick(b, *b == r.branch, Cmd::Switch(b.clone()))).collect();

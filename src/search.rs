@@ -428,7 +428,8 @@ mod tests {
     #[test]
     #[ignore]
     fn how_long_it_takes() {
-        let at = std::env::var_os("SEARCH_IN").map_or_else(|| crate::keep::litemiyu().join("data/sessions"), PathBuf::from);
+        // Nobody's own sessions are read unless they're named.
+        let Some(at) = std::env::var_os("SEARCH_IN").map(PathBuf::from) else { return };
         let mut all: Vec<_> = std::fs::read_dir(&at).unwrap().flatten().filter_map(|e| { let m = e.path().join("log.jsonl").metadata().ok()?; Some((m.modified().ok()?, m.len(), e.file_name().into_string().ok()?)) }).collect();
         all.sort_by(|a, b| b.cmp(a));
         println!("{} files, {} bytes", all.len(), all.iter().map(|a| a.1).sum::<u64>());

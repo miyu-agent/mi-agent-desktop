@@ -99,7 +99,7 @@ impl App {
         let go = rails(&v.iter().map(|l| l.deep.min(most)).collect::<Vec<_>>());
         let agent = self.desk.current().and_then(|c| c.agent.as_ref()).map(|a| a.1.clone());
         let on = match &agent { Some(a) => shown(&s.tasks, &v, a).map(Line::key), None => Some(MAIN.into()) };
-        let mut e = col().w_full().grow(1.0).key("tasks").px(8.0).pb(14.0).scroll(self.panel.scroll.at).child(mark("agents", Some(on.as_deref().unwrap_or("")), l.r6 + 2.0, crate::look::a(t.ink, 0.11)));
+        let mut e = col().w_full().grow(1.0).key("tasks").px(8.0).pb(14.0).scroll(self.panel.scroll.at).child(mark("agents", Some(on.as_deref().unwrap_or("")), l.r6 + 2.0, t.pick));
         for (i, x) in v.iter().enumerate() {
             let next = v.get(i + 1).is_some_and(|n| n.deep > x.deep);
             e = e.child(self.limb(s, x, most, go[i], next, on.as_deref() == Some(&x.key()), w - 16.0));
@@ -118,7 +118,7 @@ impl App {
         let one = |x: f32, y: f32, w: f32, h: f32| el::el().pin(Some(x), Some(y), None, None).size(w, h).fill(rail);
         let mid = HIGH / 2.0;
         let mut e = row().key(&*key).w_full().h(HIGH).pr(4.0).radius(l.r6 + 2.0).center_y().hover(if on { [0; 4] } else { t.over });
-        if self.panel.at.as_ref() == Some(&key) && self.focus == Focus::Tree { e = e.border(crate::look::a(t.ink, 0.3)); }
+        if self.panel.at.as_ref() == Some(&key) && self.focus == Focus::Tree { e = e.border(t.accent); }
         for i in 1..deep { if go & 1 << i != 0 { e = e.child(one(at(i), 0.0, 1.0, HIGH)); } }
         let leaf = !matches!(&x.what, What::Task { kids: true, .. } | What::Over { .. }) && !matches!(&x.what, What::Task { job, .. } if !job.agent);
         if deep > 0 {
@@ -151,7 +151,8 @@ impl App {
                 let doing = if j.agent { if j.goes == Goes::Done { String::new() } else { first(&j.said) } } else if runs { let c = first(&j.command); if c == title { String::new() } else { c } } else if j.goes == Goes::Done { String::new() } else { j.said.split(crate::say::SEP).skip(j.said.contains(crate::say::SEP) as usize).collect::<Vec<_>>().join(crate::say::SEP) };
                 let tokens = w >= 320.0 && j.tokens > 0;
                 // It isn't begun where there's no room for a word of it.
-                let room = w - inner - 41.0 - 12.0 - 26.0 - TIME - if tokens { TOKENS } else { 0.0 } - if *more > 0 { 24.0 } else { 0.0 };
+                let room = w - inner - 41.0 - 12.0 - 26.0 - if tokens { TIME + TOKENS } else { 30.0 } - if *more > 0 { 24.0 } else { 0.0 };
+                if about(&title, l.t3) > room { e = e.hint(title.clone()); }
                 let mut name = row().pl(8.0).grow(1.0).gap(8.0).center_y();
                 if x.deep > most { name = name.child(self.small(format!("{}›", x.deep), t.faint)); }
                 name = name.child(text(title.clone(), l.t3, if j.goes == Goes::Done { t.dim } else { t.ink }).cut(Cut::End));
@@ -160,11 +161,12 @@ impl App {
                 let cell = |w: f32, s: String| row().w(w).h(HIGH).center_y().child(el::el().grow(1.0)).child(self.small(s, t.dim));
                 if tokens { e = e.child(cell(TOKENS, crate::say::count(j.tokens))); }
                 let secs = if runs { ((crate::talk::now() as i64 - j.since).max(0) / 1000) as u64 } else { j.took / 1000 };
-                e = e.child(cell(TIME, crate::say::clock(secs)));
+                let time = crate::say::clock(secs);
+                e = e.child(if tokens { cell(TIME, time) } else { row().h(HIGH).center_y().child(self.small(time, t.dim)) });
                 let hot = [&key, &fold, &stop].iter().any(|k| **k == self.hot);
                 let waits = [tr("排队中"), tr("定时继续"), tr("等待回复")].iter().position(|w| j.said.starts_with(w));
                 e.child(row().w(26.0).h(HIGH).center().child(match j.goes {
-                    Goes::Runs if hot => self.button(Sign::Close, 22.0, l.r6, 12.0, &stop, tr("停止"), Do::Halt(j.id.clone())),
+                    Goes::Runs if hot => row().size(22.0, 22.0).radius(l.r6).center().key(&*stop).label(tr("停止")).hint(tr("停止")).hover(t.over).press(t.press).on_press(Do::Halt(j.id.clone())).child(el::el().size(9.0, 9.0).radius(2.0).fill(t.dim)),
                     Goes::Runs if j.agent && waits == Some(2) => self.sign(Sign::Star, 14.0, t.warn),
                     Goes::Runs if j.agent && waits.is_some() => self.sign(Sign::Clock, 14.0, t.dim),
                     Goes::Runs if j.agent && !j.works => self.sign(Sign::Pause, 14.0, t.dim),
@@ -206,6 +208,8 @@ impl App {
         let act = match &x.what { What::Main => Do::Into(String::new()), What::Over { .. } => Do::Limb(key.clone()), What::Task { job, .. } => if job.agent { Do::Into(job.id.clone()) } else { Do::Peek(job.id.clone()) } };
         let turn = match &x.what { What::Task { job, .. } if !job.agent => Do::Peek(job.id.clone()), _ => Do::Limb(key) };
         let halt = match &x.what { What::Task { job, .. } if job.goes == Goes::Runs => Some(Do::Halt(job.id.clone())), _ => None };
+        // What's under a pointer that rests isn't what's meant now.
+        self.hot.clear();
         let to = match k {
             Key::Up => i.saturating_sub(1), Key::Down => (i + 1).min(v.len() - 1), Key::Home => 0, Key::End => v.len() - 1,
             Key::Left if !open => v[..i].iter().rposition(|l| l.deep < deep).unwrap_or(0),

@@ -99,10 +99,10 @@ pub fn told(v: &[One], loose: &[(PathBuf, Option<u64>)], root: &Path, ask: Ask, 
     pictures.sort_by_key(place);
     let kinds = [!code.is_empty(), !pictures.is_empty(), !others.is_empty()];
     let many = kinds.iter().filter(|k| **k).count() > 1;
-    let title = |s: &str| if many { format!("### {s}\n\n") } else { String::new() };
+    let title = |s: &str| if many { format!("{s}\n\n") } else { String::new() };
     let block = |s: &str, v: &[Row]| format!("```{s}\n{}\n```\n\n", v.iter().map(Row::line).collect::<Vec<_>>().join("\n"));
     let mut out = String::new();
-    if kinds[0] { out += &title(tr("文本")); out += &code; }
+    out += &code;
     if kinds[1] { out += &title(tr_as("图片", "kind")); out += &block(PICS, &pictures); }
     if kinds[2] { out += &title(tr("其他文件")); out += &block(FILES, &others); }
     if cut { out += tr("\n> 改动太多，只显示前面的。\n"); }
@@ -163,8 +163,8 @@ mod tests {
         let v: Vec<One> = files.iter().map(|f| One::of(f, "HEAD^:", Some("HEAD:"))).collect();
         let s = told(&v, &[(d.join("x.log"), Some(9))], &d, &ask, &|_| crate::git::parse("@@ -1 +1,2 @@\n 1\n+2\n"), true);
         let b = read(&s);
-        let titles: Vec<&str> = b.iter().filter_map(|b| if let Block::Title(_, w) = b { Some(&*w.text) } else { None }).collect();
-        assert_eq!(titles, ["文本", "图片", "其他文件"]);
+        // What the lines are of is said by themselves, and only the rest has a name.
+        assert!(!s.contains("文本") && s.contains("\n\n图片\n\n") && s.contains("\n\n其他文件\n\n"));
         let of = |k: &str| b.iter().find_map(|b| if let Block::Code { lang, text, .. } = b { lang.starts_with(k).then(|| rows(text)) } else { None }).unwrap();
         let wide = |s: &Option<Seen>| s.as_ref().and_then(|s| s.shot.as_ref()).map(|s| s.w);
         assert_eq!(of(PICS).iter().map(|r| (&*r.name, wide(&r.was), wide(&r.is))).collect::<Vec<_>>(), [("new.png", None, Some(6)), ("same name.png → moved.png", Some(3), Some(3)), ("old.png", Some(3), Some(9)), ("s.svg", Some(4), Some(8)), ("gone.png", Some(5), None)]);

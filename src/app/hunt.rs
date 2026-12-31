@@ -313,7 +313,7 @@ mod tests {
         s.git.busy = Some("正在推送");
         for f in [|s: &mut App| s.git_do(crate::git::Op::Fetch), |s: &mut App| s.commit_now()] {
             f(&mut s);
-            assert_eq!(s.toast.take().unwrap().0, "git 正在推送，等它完成再试");
+            assert_eq!(s.toast.take().unwrap().0, "Git 正在推送，等它完成再试");
         }
     }
     #[test]

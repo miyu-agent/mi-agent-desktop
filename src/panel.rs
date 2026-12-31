@@ -47,7 +47,7 @@ impl App {
     pub fn panel(&self, w: f32, h: f32) -> El {
         let (l, t, n) = (&self.look, &self.tone, &self.panel);
         // How many there are is said where that's of use.
-        let many = |of: Tab| match of { Tab::Tasks => self.desk.root().map_or(0, |s| s.jobs as usize), Tab::Git => self.git.repo().map_or(0, |r| r.staged.len() + r.torn.len() + r.files.len()), _ => 0 };
+        let many = |of: Tab| match of { Tab::Tasks => self.desk.root().map_or(0, |s| s.at_work() as usize), Tab::Git => self.git.repo().map_or(0, |r| r.staged.len() + r.torn.len() + r.files.len()), _ => 0 };
         let count = |of: Tab| Some(many(of)).filter(|n| *n > 0).map(|n| if n > 999 { "999+".into() } else { n.to_string() });
         let one = |word: &str, n: &Option<String>| 14.0 + 16.0 + if word.is_empty() { 0.0 } else { 6.0 + about(word, l.t3) } + n.as_ref().map_or(0.0, |n| 5.0 + about(n, l.t4));
         // Where there isn't room for all of the words, only the one that's shown keeps its own.

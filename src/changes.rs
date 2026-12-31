@@ -280,7 +280,7 @@ impl App {
             .child(self.logo(&f.path, 16.0)).child(row().grow(1.0).gap(7.0).center_y().child(text(n, l.t3, if f.how == How::Gone { t.dim } else { t.ink }).cut(Cut::Middle)).children((!d.is_empty()).then(|| text(d, l.t4, t.faint).cut(Cut::Path))));
         // Where it is can still be found out then.
         if d.len() < full.len() { e = e.hint(path.clone().into_owned()); }
-        if at && !lit { e = e.border(a(t.ink, 0.3)); }
+        if at && !lit { e = e.border(t.accent); }
         if hot && self.git.busy.is_none() {
             let mut v = vec![];
             if f.how != How::Gone && !f.path.ends_with('/') { v.push(self.go(Sign::Out, &open, tr("打开文件"), Go::Open(of.clone()))); }
@@ -565,7 +565,7 @@ impl App {
     /// Says what git is still at, if it is.
     fn is_busy(&mut self) -> bool {
         let Some(b) = self.git.busy else { return false };
-        self.tell(if b == tr("正在写提交说明") { tr!("{}，等它完成再试", b) } else { tr!("git {}，等它完成再试", b) });
+        self.tell(if b == tr("正在写提交说明") { tr!("{}，等它完成再试", b) } else { tr!("Git {}，等它完成再试", b) });
         true
     }
     /// Has git do something, as the user has said so.
@@ -580,14 +580,14 @@ impl App {
                 let subs = self.git.repo().map_or(vec![], |r| r.subs.clone());
                 let (left, v): (Vec<File>, Vec<File>) = v.into_iter().partition(|f| f.is_nested() || subs.contains(&f.path));
                 let left: Vec<String> = left.into_iter().map(|f| f.path).collect();
-                if v.is_empty() { return self.tell(tr!("{} 是另一个 git 仓库，要在它自己的目录里处理", some(&left))); }
+                if v.is_empty() { return self.tell(tr!("{} 是另一个 Git 仓库，要在它自己的目录里处理", some(&left))); }
                 let new = v.iter().filter(|f| f.how == How::New).count();
                 let (title, about) = match &v[..] {
                     [f] => (tr("放弃这个文件的更改？").into(), if new > 0 { tr!("{} 会移到回收站。", shown(&f.path)) } else if f.how == How::Gone { tr!("{} 会恢复。", shown(&f.path)) } else { tr!("{} 会恢复成暂存的或者上一次提交的内容，不能撤销。", shown(&f.path)) }),
                     v if new == v.len() => (tr!("放弃 {} 个新文件？", v.len()), tr("它们会移到回收站。").into()),
                     v => (tr!("放弃 {} 个文件的更改？", v.len()), tr!("它们会恢复成暂存的或者上一次提交的内容，不能撤销。{}", if new > 0 { tr!("其中 {} 个新文件会移到回收站。", new) } else { String::new() })),
                 };
-                let about: String = if left.is_empty() { about } else { tr!("{}\n{} 是另一个 git 仓库，不会动它。", about, some(&left)) };
+                let about: String = if left.is_empty() { about } else { tr!("{}\n{} 是另一个 Git 仓库，不会动它。", about, some(&left)) };
                 self.ask(title, about, tr("放弃更改"), true, false, Op::Drop(v));
             }
         }
@@ -600,7 +600,7 @@ impl App {
             if self.is_busy() { return; }
             let (shut, nested) = kept_out(&mut v);
             let touchy = Git::touchy(&v);
-            let s: Vec<String> = [(!shut.is_empty()).then(|| tr!("没有暂存 {}：名字像密钥，要暂存就单独暂存它", some(&shut))), (!nested.is_empty()).then(|| tr!("没有暂存 {}：是另一个 git 仓库", some(&nested))), (!touchy.is_empty()).then(|| tr!("也暂存了 {}，名字像密钥，提交前看一下", some(&touchy)))].into_iter().flatten().collect();
+            let s: Vec<String> = [(!shut.is_empty()).then(|| tr!("没有暂存 {}：名字像密钥，要暂存就单独暂存它", some(&shut))), (!nested.is_empty()).then(|| tr!("没有暂存 {}：是另一个 Git 仓库", some(&nested))), (!touchy.is_empty()).then(|| tr!("也暂存了 {}，名字像密钥，提交前看一下", some(&touchy)))].into_iter().flatten().collect();
             if !s.is_empty() { self.tell(s.join("\n")); }
         }
         self.deed(v, d);
@@ -627,7 +627,7 @@ impl App {
             if r.files.is_empty() { return self.tell(tr("没有要提交的更改")); }
             let mut v = r.files.clone();
             (shut, nested) = kept_out(&mut v);
-            if v.is_empty() { return self.tell(if shut.is_empty() { tr!("{} 是另一个 git 仓库，要提交就先单独暂存它", some(&nested)) } else { tr!("{} 的名字像密钥，要提交就先单独暂存它", some(&shut)) }); }
+            if v.is_empty() { return self.tell(if shut.is_empty() { tr!("{} 是另一个 Git 仓库，要提交就先单独暂存它", some(&nested)) } else { tr!("{} 的名字像密钥，要提交就先单独暂存它", some(&shut)) }); }
             all = Some(v);
         }
         // It stays in the history for good.
@@ -638,7 +638,7 @@ impl App {
         let mut about = vec![];
         if asks { about.push(tr("没有暂存的更改。要暂存全部更改并直接提交吗？").to_owned()); }
         if asks && !shut.is_empty() { about.push(tr!("{} 的名字像密钥，不会放进去。", some(&shut))); }
-        if asks && !nested.is_empty() { about.push(tr!("{} 是另一个 git 仓库，不会放进去。", some(&nested))); }
+        if asks && !nested.is_empty() { about.push(tr!("{} 是另一个 Git 仓库，不会放进去。", some(&nested))); }
         if !touchy.is_empty() { about.push(tr!("{} 的名字像密钥，提交以后会一直留在历史里。", some(&touchy))); }
         match &then {
             Then::Nothing => {}

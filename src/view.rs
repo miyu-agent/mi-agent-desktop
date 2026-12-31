@@ -66,7 +66,7 @@ impl App {
     fn mark(&self, s: &Session) -> Option<(El, String, Color)> {
         let t = &self.tone;
         Some(if s.busy.is_some() { (self.spin(15.0), tr("运行中").into(), t.dim) }
-        else if s.jobs > 0 { (self.spin(15.0), tr!("{} 个后台任务", s.jobs), t.dim) }
+        else if s.jobs > 0 { (self.spin(15.0), tr!("{} 个后台任务", s.at_work()), t.dim) }
         else if s.mark { (self.sign(Sign::Bad, 15.0, t.bad), tr("出错").into(), t.bad) }
         else if self.keep.unread.contains(&s.id) { (el::el().size(7.0, 7.0).radius(3.5).fill(t.ink), tr("未读").into(), t.dim) }
         else if let Some(n) = &s.timer { (self.sign(Sign::Clock, 14.0, t.dim), format!("{}{}", if n.once { tr("定时触发") } else { tr("循环") }, n.next.map_or(String::new(), |n| format!(" {}", moment(n, false)))), t.dim) }
@@ -232,7 +232,7 @@ impl App {
             let b = |s: Sign, label: String, key: &str, hint: &str, act: Do| row().key(key).label(hint).hint(hint).h(l.h36).px(12.0).gap(7.0).radius(l.r10).center_y().fill(t.soft).hover(t.over).on_press(act).child(self.sign(s, 14.0, t.dim)).child(text(label, l.t3, t.ink).cut(Cut::Path));
             let set = (self.desk.presets.len() > 1).then(|| b(Sign::Set, name.into(), "preset", tr("预设"), Do::Preset));
             let place = |cut: bool| b(Sign::Dir, short(&of.0), "where", if cut { &of.0 } else { tr("工作目录") }, Do::Where);
-            let on = self.head.1.as_ref().filter(|_| self.head.0 == of.0).map(|h| self.branch(h).h(l.h36));
+            let on = self.head.1.as_ref().filter(|_| self.head.0 == of.0).map(|h| self.branch(h).h(l.h36).fill(t.soft));
             let room = w - 4.0 - set.as_ref().map_or(0.0, |e| e.wide(p, self.k, w) + 7.0) - if on.is_some() { 7.0 } else { 0.0 };
             let wants = place(false).wide(p, self.k, 1e5);
             let (dir_w, on_w) = match share(room.max(0.0), wants, on.as_ref().map_or(0.0, |e| e.wide(p, self.k, 1e5))) { (0.0, _) => (wants.min(room + 7.0).max(0.0), 0.0), v => v };
@@ -314,7 +314,7 @@ impl App {
         let mut e = e;
         if self.desk.presets.len() > 1 && !s.preset.1.is_empty() { e = e.child(b("preset", tr("预设"), Do::Preset).child(self.sign(Sign::Set, 13.0, t.dim)).child(self.small(s.preset.1.as_str(), t.dim))); }
         let mut end: Vec<El> = vec![];
-        if s.jobs > 0 && !(self.has_out() && self.panel.tab == crate::panel::Tab::Tasks) { end.push(b("jobs", tr("看后台命令和子代理"), Do::Tasks).child(self.spin(14.0)).child(self.small(tr!("{} 个后台任务", s.jobs), t.dim))); }
+        if s.jobs > 0 && !(self.has_out() && self.panel.tab == crate::panel::Tab::Tasks) { end.push(b("jobs", tr("看后台命令和子代理"), Do::Tasks).child(self.spin(14.0)).child(self.small(tr!("{} 个后台任务", s.at_work()), t.dim))); }
         let u = &s.usage;
         if u.used > 0 {
             let near = u.size > 0 && u.used * 800 >= u.size * u.line.unwrap_or(80) * 7;
@@ -378,7 +378,7 @@ impl App {
         let w = w.min(740.0);
         let n = across(w);
         let one = (w - 48.0 - 12.0 * (n - 1) as f32) / n as f32;
-        let mut e = col().w(w).px(24.0).gap(12.0).pb(32.0).child(row().w_full().h(l.t1 * 1.5 + 8.0).pt(4.0).center_y().child(text(tr("项目"), l.t1, t.ink).bold().grow(1.0)).child(self.plain(tr("添加项目…"), Some(Sign::Plus), "add-project", Do::AddProject)));
+        let mut e = col().w(w).px(24.0).gap(12.0).pb(32.0).child(row().w_full().h(l.t1 * 1.5 + 8.0).pt(4.0).pl(12.0).center_y().child(text(tr("项目"), l.t1, t.ink).bold().grow(1.0)).child(self.plain(tr("添加项目…"), Some(Sign::Plus), "add-project", Do::AddProject)));
         if self.keep.projects.is_empty() { e = e.child(text(tr("把常用的目录添加到这里，左栏会把它的会话放在一起。"), l.t3, t.dim).cut(Cut::Wrap(4)).line(l.t3 * 1.6).w_full()); }
         for c in self.keep.projects.chunks(n) {
             e = e.child(row().w_full().gap(12.0).children(c.iter().map(|d| {
@@ -551,7 +551,7 @@ impl App {
             Dialog::Switch(op, n) => (if matches!(op, Op::Branch(_) | Op::BranchAt(..)) { tr("新建并切换分支？") } else { tr("切换分支？") }.into(), tr!("有 {} 个会话正在这个仓库里工作，切换以后它们用到的文件会跟着变。", n), tr("切换"), false),
             Dialog::BranchAt(id) => (tr("新建分支").into(), tr!("从提交 {} 开始，建好以后切换过去。", &id[..id.len().min(7)]), tr("新建"), false),
             Dialog::Git { title, about, yes, bad, .. } => (title.clone(), about.clone(), yes, *bad),
-            Dialog::Said(s) => (tr("git 没有完成").into(), s.clone(), tr("好"), false),
+            Dialog::Said(s) => (tr("Git 没有完成").into(), s.clone(), tr("好"), false),
             Dialog::Quit(n) => (tr("现在退出？").into(), tr!("还有 {} 个会话在工作，退出以后它们会停止。已经完成的内容不会丢失。", n), tr("退出"), true),
         };
         if let Dialog::Help = d { return self.help(s); }

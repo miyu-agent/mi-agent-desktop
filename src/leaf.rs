@@ -213,6 +213,8 @@ const PICTURES: &str = " png jpg jpeg webp gif svg bmp avif ico tiff ";
 /// Those that say nothing here, or not all there is to them.
 const OUTSIDE: &str = " html htm xhtml pdf doc docx xls xlsx ppt pptx odt ods odp epub mp4 webm mkv mov avi mp3 wav ogg flac m4a opus zip gz xz zst tar 7z rar deb rpm iso ttf otf woff woff2 sqlite db desktop ";
 
+/// It may look like text to a program, but isn't any.
+pub fn is_closed(p: &Path) -> bool { among(p, " pdf doc docx xls xlsx ppt pptx odt ods odp epub ") }
 /// There's nothing of it to be read here.
 pub fn is_other(p: &Path) -> bool { among(p, OUTSIDE) || among(p, PICTURES) }
 /// What can be done with a file here.
@@ -410,7 +412,7 @@ impl App {
     }
     fn shelf_row(&self, of: usize, p: &Past, x: &Line, c: &Cols, w: f32) -> El {
         let (l, t) = (&self.look, &self.tone);
-        let at = |k: &str, e: El| if self.focus == Focus::Shelf && self.panel.at.as_deref() == Some(k) { e.border(crate::look::a(t.ink, 0.3)) } else { e };
+        let at = |k: &str, e: El| if self.focus == Focus::Shelf && self.panel.at.as_deref() == Some(k) { e.border(t.accent) } else { e };
         if let Line::Pics(v, deep) = x { return self.tiles(of, p, v, *deep, w, &at); }
         let key = x.keys(p).remove(0);
         let mut e = at(&key, row().key(&*key).w_full().px(8.0).radius(l.r6 + 2.0).center_y());

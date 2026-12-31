@@ -577,7 +577,8 @@ fn numbers(v: &[String]) -> Vec<(String, Option<(u32, u32)>, Option<String>)> {
     while i < v.len() {
         let mut c = v[i].splitn(3, '\t');
         let (Some(a), Some(b), Some(p)) = (c.next(), c.next(), c.next()) else { i += 1; continue };
-        let n = a.parse().ok().zip(b.parse().ok());
+        // Some have lines, but nobody reads those.
+        let n = a.parse().ok().zip(b.parse().ok()).filter(|_| !crate::leaf::is_closed(Path::new(if p.is_empty() { v.get(i + 2).map_or("", |p| p) } else { p })));
         if p.is_empty() && i + 2 < v.len() { out.push((v[i + 2].clone(), n, Some(v[i + 1].clone()))); i += 3; } else { out.push((p.to_owned(), n, None)); i += 1; }
     }
     out
@@ -646,7 +647,7 @@ pub fn diff(root: &Path, f: &File, of: &Of) -> Diff {
     const HOW: [&str; 4] = ["--no-ext-diff", "--no-textconv", "-M", "--no-color"];
     let fresh = f.fresh && of.commit.is_none() && !of.staged;
     if fresh && std::fs::symlink_metadata(f.at(root)).is_ok_and(|m| m.len() > MOST as u64) { return Diff { hunks: vec![], note: Some(zh!("文件太大，没有显示")) }; }
-    if f.is_nested() && fresh { return Diff { hunks: vec![], note: Some(zh!("这是另一个 git 仓库")) }; }
+    if f.is_nested() && fresh { return Diff { hunks: vec![], note: Some(zh!("这是另一个 Git 仓库")) }; }
     // A path that begins with a line is no option there, but one of another kind.
     let own = format!("./{}", f.path);
     let mut a: Vec<&str> = vec![];
@@ -701,7 +702,7 @@ const LIST: [&str; 2] = ["--pathspec-from-file=-", "--pathspec-file-nul"];
 /// Exactly these are prepared: by its path, a folder that has taken the place of a file would come with everything in it.
 fn stage(root: &Path, v: &[File]) -> Result<(), String> {
     if v.is_empty() { return Ok(()); }
-    if let Some(f) = v.iter().find(|f| f.is_nested() && head(&f.at(root)).is_empty()) { return Err(tr!("没有暂存：{} 是另一个 git 仓库，里面还没有提交", shown(&f.path))); }
+    if let Some(f) = v.iter().find(|f| f.is_nested() && head(&f.at(root)).is_empty()) { return Err(tr!("没有暂存：{} 是另一个 Git 仓库，里面还没有提交", shown(&f.path))); }
     git(root, false, &["update-index", "--add", "--remove", "--replace", "-z", "--stdin"], Some(&paths(v))).map(|_| ())
 }
 /// What's prepared of these, as git can be given it again.
@@ -783,7 +784,7 @@ fn clear(dir: &Path) { for e in std::fs::read_dir(dir).into_iter().flatten().fla
 fn toss(root: &Path, v: &[File]) -> Result<String, String> {
     if v.iter().any(|f| f.how == How::Torn) { return Err(tr("先解决冲突，再放弃改动").into()); }
     let now = basis(root)?;
-    if let Some(f) = v.iter().find(|f| f.is_nested() || now.subs.contains(&f.path)) { return Err(tr!("没有放弃：{} 是另一个 git 仓库", shown(&f.path))); }
+    if let Some(f) = v.iter().find(|f| f.is_nested() || now.subs.contains(&f.path)) { return Err(tr!("没有放弃：{} 是另一个 Git 仓库", shown(&f.path))); }
     let is = |p: &Path, dir: bool| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir() == dir);
     let there = |p: &Path| std::fs::symlink_metadata(p).is_ok();
     let seen: HashMap<&str, &File> = now.files.iter().map(|f| (&*f.path, f)).collect();
@@ -859,7 +860,7 @@ fn commit(root: &Path, text: &str, all: Option<&[File]>, seen: &[File], amend: O
         // The message that git has ready for a merge has remarks in it.
         if text.is_empty() { a.push("--no-edit"); if !amend { a.push("--cleanup=strip"); } } else { a.extend([&*file, "--cleanup=whitespace"]); }
         git(root, false, &a, None).map_err(|e| {
-            if git(root, true, &["var", "GIT_COMMITTER_IDENT"], None).is_err() || git(root, true, &["var", "GIT_AUTHOR_IDENT"], None).is_err() { return tr("没有提交：git 还不知道你是谁，先设置 user.name 和 user.email").into(); }
+            if git(root, true, &["var", "GIT_COMMITTER_IDENT"], None).is_err() || git(root, true, &["var", "GIT_AUTHOR_IDENT"], None).is_err() { return tr("没有提交：Git 还不知道你是谁，先设置 user.name 和 user.email").into(); }
             if amend && git(root, true, &["diff", "--cached", "--name-only", "HEAD~1"], None).is_ok_and(|o| o.is_empty()) { return tr("没有修改：这样上一个提交里就没有改动了，可以撤销它").into(); }
             e
         })?;
@@ -909,7 +910,7 @@ fn pull(root: &Path, r: &Repo, stop: &Stop) -> Result<Option<String>, String> {
         if stop.asked() && head(root) == was { return Err(tr("已取消拉取").into()); }
         return Err(tr!("没有拉取：{}", if let Some(v) = held(&e) { tr!("{} 的改动还没提交，和远程的有冲突", v) }
             else if ["You have unstaged changes", "contains uncommitted changes"].iter().any(|s| e.contains(s)) { tr("先提交这里的改动").into() }
-            else if e.contains("Not possible to fast-forward") { tr("两边都有新的提交，git 设置了 pull.ff=only，不合并").into() }
+            else if e.contains("Not possible to fast-forward") { tr("两边都有新的提交，Git 设置了 pull.ff=only，不合并").into() }
             else if e.contains("unrelated histories") { tr("两边的提交没有共同的来源").into() } else { astray(&e) }));
     }
     let now = head(root);
@@ -925,7 +926,7 @@ fn sync(root: &Path, r: &Repo, g: Option<&Goal>, stop: &Stop) -> Result<Vec<Did>
     Ok(vec![Did::Moved, match (got, sent) { (Some(g), Ok(Some(t))) => Did::Said(tr!("{}，推送到 {}", g, t)), (None, Ok(Some(t))) => Did::Said(tr!("已推送到 {}", t)), (g, Ok(None)) => Did::Said(g.unwrap_or_else(|| tr("已经是最新的").into())), (Some(g), Err(e)) => Did::Bad(tr!("{}。{}", g, e)), (None, Err(e)) => Did::Bad(e) }])
 }
 fn run(root: &Path, r: &Repo, op: &Op, stop: &Stop) -> Result<Vec<Did>, String> {
-    tell(root, r, op, stop).map_err(|e| if e.contains("index.lock") { tr("另一个 git 正在用这个仓库，等它完成再试。没有别的 git 在运行时，删除 .git/index.lock").into() } else { e })
+    tell(root, r, op, stop).map_err(|e| if e.contains("index.lock") { tr("另一个 Git 正在用这个仓库，等它完成再试。没有别的 Git 在运行时，删除 .git/index.lock").into() } else { e })
 }
 /// `r` is what the user has seen.
 fn tell(root: &Path, r: &Repo, op: &Op, stop: &Stop) -> Result<Vec<Did>, String> {
@@ -986,7 +987,7 @@ fn tell(root: &Path, r: &Repo, op: &Op, stop: &Stop) -> Result<Vec<Did>, String>
         Op::Branch(b) => { act(&["check-ref-format", "--branch", b], None).map_err(|_| tr("分支不能叫这个名字").to_owned())?; switch(root, b, &["switch", "--no-track", "--create", b])?; changed(tr!("已新建分支 {}", b)) }
         Op::BranchAt(b, at) => { act(&["check-ref-format", "--branch", b], None).map_err(|_| tr("分支不能叫这个名字").to_owned())?; switch(root, b, &["switch", "--no-track", "--create", b, at])?; changed(tr!("已新建分支 {}", b)) }
         Op::Drop(v) => changed(toss(root, v)?),
-        Op::Init => { act(&["init", "--quiet"], None)?; said(tr("已建立 git 仓库").into()) }
+        Op::Init => { act(&["init", "--quiet"], None)?; said(tr("已建立 Git 仓库").into()) }
         Op::Words { agent, model } => {
             let (staged, files) = if r.staged.is_empty() { (false, &r.files) } else { (true, &r.staged) };
             if files.is_empty() { return Err(tr("没有要写说明的改动").into()); }
@@ -1212,10 +1213,10 @@ mod tests {
         sh(d, "git reset -q z");
         // Nor is there anything of it if git doesn't know who it is.
         sh(d, "rm .git/hooks/pre-commit; git config --unset user.name; git config --unset user.email; git config user.useConfigOnly true");
-        assert_eq!(bad(d, commits(d, "x", Some(at(d).files))), "没有提交：git 还不知道你是谁，先设置 user.name 和 user.email");
+        assert_eq!(bad(d, commits(d, "x", Some(at(d).files))), "没有提交：Git 还不知道你是谁，先设置 user.name 和 user.email");
         assert_eq!((short(d), sh(d, "git diff --cached; git diff")), was);
         sh(d, "touch .git/index.lock");
-        assert!(bad(d, Op::Stage(at(d).files)).starts_with("另一个 git 正在用这个仓库"));
+        assert!(bad(d, Op::Stage(at(d).files)).starts_with("另一个 Git 正在用这个仓库"));
     }
     #[test]
     fn before_the_first_commit() {
@@ -1283,7 +1284,7 @@ mod tests {
         // One that's prepared isn't taken for a new one, nor is another repository moved.
         assert_eq!(bad(d, Op::Drop(vec![one(&at(d).staged, "staged")])), "没有放弃：staged 刚刚有变化，请再看一次");
         sh(d, "git init -q sub; touch sub/f");
-        assert_eq!((names(&at(d).files), bad(d, Op::Drop(at(d).files))), ("Asub/".into(), "没有放弃：sub/ 是另一个 git 仓库".into()));
+        assert_eq!((names(&at(d).files), bad(d, Op::Drop(at(d).files))), ("Asub/".into(), "没有放弃：sub/ 是另一个 Git 仓库".into()));
         // A new name that git was only told of.
         sh(d, "rm -rf sub; mv keep kept; git add -N kept");
         let r = at(d);
@@ -1380,7 +1381,7 @@ mod tests {
         assert_eq!((ok(d, Op::Pull), at(d).log[0].title.clone(), at(d).log[0].parents.len()), ("已拉取 1 个提交，这里的提交接在后面".into(), "i".into(), 1));
         // Nor does it merge for someone who doesn't want that at all.
         sh(d, "git config pull.rebase false; git config pull.ff only; cd other; echo 5 > o; git commit -qam o5; git push -q");
-        assert_eq!(bad(d, Op::Pull), "没有拉取：两边都有新的提交，git 设置了 pull.ff=only，不合并");
+        assert_eq!(bad(d, Op::Pull), "没有拉取：两边都有新的提交，Git 设置了 pull.ff=only，不合并");
         sh(d, "git switch -q --detach");
         assert_eq!((bad(d, Op::Pull), at(d).stuck(), at(d).goal), ("没有拉取：不在分支上".into(), "没有推送：不在分支上", None));
     }
@@ -1462,7 +1463,7 @@ mod tests {
         let r = match find(&d.join("part"), true, 200) { Found::Repo(r) => *r, f => panic!("{f:?}") };
         assert_eq!((r.log.len(), r.more, r.log[1].parents.len()), (2, false, 0));
         assert_eq!((names(&at(d).files), &at(d).subs[..]), ("Msub".into(), &["sub".to_owned()][..]));
-        assert_eq!(bad(d, Op::Drop(at(d).files)), "没有放弃：sub 是另一个 git 仓库");
+        assert_eq!(bad(d, Op::Drop(at(d).files)), "没有放弃：sub 是另一个 Git 仓库");
         go(d, Op::Stage(at(d).files)).unwrap();
         // What isn't committed in there is that one's own.
         assert_eq!((names(&at(d).staged), names(&at(d).files), sh(d, "cat sub/mine")), ("Msub".into(), "".into(), "x".into()));
@@ -1726,13 +1727,13 @@ mod tests {
         let r = at(d);
         assert_eq!((names(&r.files), r.files.iter().filter(|f| f.is_nested()).count()), ("Ae/ An/ Anew".into(), 2));
         // There's nothing yet that this one could write down of it. Nothing is prepared then.
-        assert_eq!((bad(d, Op::Stage(r.files.clone())), bad(d, commits(d, "x", Some(r.files.clone())))), ("没有暂存：e/ 是另一个 git 仓库，里面还没有提交".into(), "没有暂存：e/ 是另一个 git 仓库，里面还没有提交".into()));
+        assert_eq!((bad(d, Op::Stage(r.files.clone())), bad(d, commits(d, "x", Some(r.files.clone())))), ("没有暂存：e/ 是另一个 Git 仓库，里面还没有提交".into(), "没有暂存：e/ 是另一个 Git 仓库，里面还没有提交".into()));
         assert_eq!(at(d).staged.len(), 0);
         go(d, Op::Stage(vec![one(&r.files, "n/")])).unwrap();
         assert_eq!(names(&at(d).staged), "An");
         go(d, Op::Unstage(at(d).staged)).unwrap();
         assert_eq!(names(&at(d).files), "Ae/ An/ Anew");
-        assert!(bad(d, Op::Drop(r.files)).contains("是另一个 git 仓库") && d.join("new").exists());
+        assert!(bad(d, Op::Drop(r.files)).contains("是另一个 Git 仓库") && d.join("new").exists());
     }
     #[test]
     fn what_takes_too_long_can_be_stopped() {

@@ -101,7 +101,7 @@ impl App {
         let on = set.split && !matches!(set.sub(), Some(Sub::Vendors | Sub::Vendor(_) | Sub::AddPreset)) && set.looked().is_some_and(|p| key == format!("one-{p}"));
         let mut e = row().key(key).label(name).w_full().h(l.h32).px(IN).gap(8.0).radius(l.r10).center_y().child(text(name, l.t3, t.ink).cut(Cut::End).grow(1.0));
         if about(name, l.t3) > LIST - 36.0 { e = e.hint(name); }
-        e = if on { e.fill(a(t.ink, 0.11)) } else { e.hover(t.over) };
+        e = if on { e.fill(t.pick) } else { e.hover(t.over) };
         e = e.children(more.map(|(s, warn)| self.small(s, if warn { t.warn } else { t.dim })));
         if set.split { e.on_press(Do::Set(Press::Show(sub))) } else { e.on_press(Do::Set(Press::Open(sub))).child(self.sign(Sign::Right, 12.0, t.faint)) }
     }
@@ -109,7 +109,7 @@ impl App {
     pub(super) fn set_new(&self, label: &str, on: bool, act: Press) -> El {
         let (l, t) = (&self.look, &self.tone);
         let e = row().key("set-new").label(label).w_full().h(l.h32).pl(IN - 2.0).pr(IN).gap(6.0).radius(l.r10).center_y().on_press(Do::Set(act)).child(self.sign(Sign::Plus, 14.0, t.dim)).child(self.t(label, t.dim).grow(1.0));
-        if on { e.fill(a(t.ink, 0.11)) } else { e.hover(t.over) }
+        if on { e.fill(t.pick) } else { e.hover(t.over) }
     }
     /// What's on top of something that was opened from a page.
     pub(super) fn set_top(&self, title: impl Into<String>) -> El { row().w_full().h(self.look.h36).pl(2.0).pr(IN).gap(4.0).center_y().child(self.button(Sign::Left, 28.0, self.look.r6 + 2.0, 13.0, "back", tr("返回（Esc）"), Do::Set(Press::Back))).child(text(title, self.look.t3, self.tone.ink).cut(Cut::Middle).grow(1.0)) }

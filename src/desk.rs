@@ -64,6 +64,8 @@ pub struct Session {
 }
 impl Session {
     /// Nothing would be lost by closing it.
+    /// How many commands and subagents run, those that a subagent has begun too.
+    pub fn at_work(&self) -> u64 { (self.tasks.iter().filter(|j| j.goes == Goes::Runs).count() as u64).max(self.jobs) }
     fn is_idle(&self) -> bool { self.busy.is_none() && self.jobs == 0 && self.timer.is_none() && self.queue.is_empty() && self.handed.is_empty() }
     /// Something runs that has to be over before anything can be said.
     pub fn runs(&self) -> bool { self.live().is_some_and(|t| matches!(t.parts.last(), Some(Part::Steps { v, .. }) if v.iter().any(|s| s.is_run()))) }

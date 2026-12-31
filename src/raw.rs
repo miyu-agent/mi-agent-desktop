@@ -369,7 +369,7 @@ impl App {
             let b = &c.bits[i];
             let on = i == self.raw.at;
             let lit = !on && hot.as_ref().is_some_and(|h| h.contains(&i));
-            row().key(format!("ri-{i}")).label(b.called()).w_full().h(e.h).pl(10.0).pr(14.0).gap(10.0).radius(l.r6 + 2.0).center_y().fill(if on { a(t.ink, 0.11) } else if lit && !self.hot.starts_with("ri-") { t.over } else { [0; 4] }).hover(if on { [0; 4] } else { t.over }).on_press(Do::RawAt(i))
+            row().key(format!("ri-{i}")).label(b.called()).w_full().h(e.h).pl(10.0).pr(14.0).gap(10.0).radius(l.r6 + 2.0).center_y().fill(if on { t.pick } else if lit && !self.hot.starts_with("ri-") { t.over } else { [0; 4] }).hover(if on { [0; 4] } else { t.over }).on_press(Do::RawAt(i))
                 .child(el::el().size(6.0, 6.0).radius(2.0).fill(b.sort.colour(self.is_dark())))
                 .child(text(b.called(), l.t3, t.ink).cut(if b.sort == Sort::View { Cut::Path } else { Cut::End }).grow(1.0)).child(self.small(count(b.tokens), t.dim))
         })).child(el::el().w_full().h(end - v.get(to).map_or(end, |e| e.y)))
@@ -398,7 +398,7 @@ impl App {
             let tab = |of: Option<Of>, s: &str, n: Option<u64>| {
                 let on = self.raw.only == of;
                 let ink = if on || of.is_some() && of == reads { if of == Some(Of::Bad) { t.bad } else { t.ink } } else { t.dim };
-                row().key(format!("rs-{of:?}")).label(s).h(26.0).px(9.0).gap(6.0).radius(l.r6).center_y().fill(if on { a(t.ink, 0.11) } else { [0; 4] }).hover(if on { [0; 4] } else { t.over }).on_press(Do::RawPart(of)).child(self.small(s, ink)).children(n.map(|n| self.small(count(n), t.dim)))
+                row().key(format!("rs-{of:?}")).label(s).h(26.0).px(9.0).gap(6.0).radius(l.r6).center_y().fill(if on { t.pick } else { [0; 4] }).hover(if on { [0; 4] } else { t.over }).on_press(Do::RawPart(of)).child(self.small(s, ink)).children(n.map(|n| self.small(count(n), t.dim)))
             };
             e = e.child(row().w_full().h(38.0).px(PAD - 9.0).gap(2.0).center_y().child(tab(None, tr("全部"), None)).children(b.text.iter().map(|(of, s)| tab(Some(*of), of.name(), Some((weigh(s) / all * b.tokens as f64).round() as u64))))).child(el::el().w_full().h(1.0).fill(t.line));
         }
