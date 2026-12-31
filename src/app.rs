@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use qingqi::area::{Area, Ink};
 use qingqi::edit::{Did, TextEdit};
+use qingqi::el::Grip;
 use qingqi::fade::Fade;
 use qingqi::font::Style;
 use qingqi::hint::{About, Hint};
@@ -16,7 +17,7 @@ use qingqi::paint::Painter;
 use qingqi::scroll::Scroll;
 use qingqi::theme::Theme;
 use qingqi::way::Way;
-use qingqi::window::{AROUND, Button, Cursor, Event, Formats, Popup, Program, Side, Waker, Window};
+use qingqi::window::{AROUND, Button, Cursor, Event, Formats, Popup, Program, Side, Take, Waker, Window};
 
 use crate::bend::{self, Bend, Marks, STEP};
 use crate::ctx::{self, Context, Sort};
@@ -1483,7 +1484,7 @@ impl App {
         }
         match b {
             Button::Left => {}
-            Button::Right => return self.right(x, y),
+            Button::Right => { if self.on_top(x, y) != Grip::Free || self.on_leaf(x, y) || self.on_flow(x, y) || !w.grip(Grip::Free, b, x, y, clicks) { self.right(x, y); } return; }
             Button::Back | Button::Forward if self.is_reading() && self.rect("panel").is_some_and(|r| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]) => return self.act(if b == Button::Back { Do::Back } else { Do::Forth }, w),
             Button::Back => return self.escape(),
             _ => return,
@@ -1503,6 +1504,8 @@ impl App {
             if s.handle().is_some() { let g = s.grab(y - r[1]); s.drag(y - r[1], g); self.held = Some(Held::Bar(of, g)); return; }
         }
         if self.on_raw(x, y) { self.raw_down(x, y, clicks, extend); self.held = Some(Held::Raw); return; }
+        // What's a title as well comes once more if the window wasn't moved by it.
+        if w.grip(self.on_top(x, y), b, x, y, clicks) { self.flow.clear(); return; }
         let Some((key, act)) = self.hit(x, y).map(|e| (e.key.clone(), e.action.clone())) else { self.flow.clear(); return };
         self.flow.clear();
         if self.in_sets() && self.sets_down(&key, act.as_ref(), (x, y), clicks, extend) { return; }
@@ -1527,6 +1530,12 @@ impl App {
             Some(_) => self.held = Some(Held::Press(key)),
             None => {}
         }
+    }
+    /// Whether the window is moved from there: by its top, or that of what lies over it, where there's nothing to press but a title.
+    fn on_top(&self, x: f32, y: f32) -> Grip {
+        let strip = |r: [f32; 4], h: f32| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + h;
+        if !strip([0.0, 0.0, self.size.0, 0.0], crate::view::HEAD) && !self.over.find(&|e| e.key == "dialog").is_some_and(|e| strip(e.rect, 44.0)) { return Grip::No; }
+        match self.hit(x, y) { None => Grip::Free, Some(e) => match e.action { Some(Do::Nothing) => Grip::Free, Some(Do::More(_)) if e.key == "title" => Grip::Lent, _ => Grip::No } }
     }
     /// Puts the caret where the pointer is in what's looked for in the menu.
     fn seek(&mut self, x: f32, clicks: u32, extend: bool) {
@@ -1676,8 +1685,11 @@ fn settings() -> (Set, Vec<String>) {
 }
 
 impl Program for App {
+    // There may be no title bar although the compositor says it's its own, so the top of the window is one.
+    fn moves(&self) -> bool { true }
     fn event(&mut self, e: Event, w: &mut Window) {
-        if self.web_event(&e, w) { return; }
+        // The page has its own copies of what was dropped on it.
+        if self.web_event(&e, w) { if let Event::Dropped { land, .. } = e { land.done(Take::Copy); } return; }
         match e {
             Event::Wake => { if self.take() { self.soon(w); } return; }
             Event::Timer => { self.hint.due(Instant::now()); if self.strays.is_some() { self.stray(w); } return w.redraw_briefly(); }
@@ -1757,10 +1769,10 @@ impl Program for App {
             Event::Data(n, d) => { let Some(k) = self.reads.remove(&n) else { return }; if let Some(d) = d { self.pasted(k, d); } self.sent_late(); }
             Event::DragOver(..) => { if self.dropping || !self.has_field() { return; } self.dropping = true; }
             Event::DragLeave => self.dropping = false,
-            Event::Dropped { uris, .. } => { self.dropping = false; let v: Vec<PathBuf> = uris.lines().filter_map(|l| qingqi::from_uri(l.trim())).collect(); if !v.is_empty() && self.has_field() { self.add(v); } }
+            Event::Dropped { uris, land, .. } => { self.dropping = false; let v: Vec<PathBuf> = uris.lines().filter_map(|l| qingqi::from_uri(l.trim())).collect(); if !v.is_empty() && self.has_field() { self.add(v); land.done(Take::Copy); } }
             Event::Dismissed(id) => if self.menu.as_ref().is_some_and(|m| m.id == id) { self.menu = None; } else if let Some(m) = &mut self.menu && m.sub.as_ref().is_some_and(|s| s.id == id) { m.sub = None; },
             Event::Close => self.close(w),
-            Event::Up { .. } | Event::Released | Event::Mods(_) | Event::DragEnd => return,
+            Event::Up { .. } | Event::Released | Event::Mods(_) | Event::DragEnd | Event::DragDone | Event::DragFiles => return,
         }
         w.redraw_briefly();
     }
@@ -2121,6 +2133,21 @@ mod tests {
         assert_eq!(place(&mut s).unwrap()[1], 486.0);
         s.base.rect[1] = 700.0;
         let q = place(&mut s).unwrap(); assert_eq!(q[1] + q[3], 694.0);
+    }
+    #[test]
+    fn the_window_is_held_by_its_top() {
+        let (mut s, mut p) = (talks(), Painter::new("sans"));
+        s.desk.sessions[0].title = "说了什么".into();
+        let shape = s.shape(20.0);
+        s.base = s.frame(&mut p, &shape);
+        let title = s.rect("title").unwrap();
+        let on = |s: &App, x: f32, y: f32| s.on_top(x, y);
+        assert!(s.moves());
+        // Free room and the title, but no button, and nothing below.
+        assert_eq!((on(&s, title[0] + title[2] + 60.0, 20.0), on(&s, title[0] + 5.0, title[1] + 5.0), on(&s, title[0] + title[2] + 60.0, 60.0)), (Grip::Free, Grip::Lent, Grip::No));
+        let mut seen = 0;
+        for key in ["panel-out", "panel-shut", "fold", "tab-git", "tab-file"] { if let Some(r) = s.rect(key) { seen += 1; assert_eq!(on(&s, r[0] + r[2] / 2.0, r[1] + r[3] / 2.0), Grip::No, "{key}"); } }
+        assert!(seen > 0);
     }
     #[test]
     fn a_window_is_set_from_the_field() {

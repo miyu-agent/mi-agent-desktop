@@ -271,7 +271,7 @@ impl App {
                 if self.hands.reads.is_empty() { let v = std::mem::take(&mut self.hands.got); if !v.is_empty() { self.web.tell("paste", Value::Object(v)); } }
                 return true;
             }
-            Event::Dropped { ref uris, x, y } if self.on_web(x, y) => {
+            Event::Dropped { ref uris, x, y, .. } if self.on_web(x, y) => {
                 let v: Vec<std::path::PathBuf> = uris.lines().filter_map(|l| qingqi::from_uri(l.trim())).collect();
                 let (x, y) = self.web_at(x, y);
                 self.dropping = false;
