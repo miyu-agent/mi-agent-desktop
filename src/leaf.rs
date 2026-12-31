@@ -360,7 +360,7 @@ impl App {
         let Some((_, _, lost)) = &self.panel.past else { return e };
         let Some(p) = self.listed() else { 
             // Of turns that nothing is known about it can't be said that they changed nothing.
-            return e.child(if lost.is_empty() { self.nothing(tr("还没有改动"), None) } else { col().w_full().grow(1.0).center().child(row().key("past-lost").hint(lost.as_str()).px(10.0).py(6.0).child(self.small(tr("没有改动记录"), self.tone.faint))) })
+            return e.child(if lost.is_empty() { self.nothing(tr("还没有改动"), None) } else { col().w_full().grow(1.0).center().child(row().key("past-lost").on_press(Do::Nothing).hint(lost.as_str()).px(10.0).py(6.0).child(self.small(tr("没有改动记录"), self.tone.faint))) })
         };
         let head = 46.0;
         let e = e.child(self.about_all(p, lost, w).h(head));
@@ -383,7 +383,7 @@ impl App {
         let (l, t) = (&self.look, &self.tone);
         let whole = tr("看全部 Diff");
         let see = row().key("see-all").label(whole).hint(whole).h(28.0).px(8.0).radius(l.r6).center_y().hover(t.over).on_press(Do::Every).child(self.small(tr("看 Diff"), t.dim));
-        let mark = (!lost.is_empty()).then(|| row().key("past-lost").hint(lost).h(28.0).px(2.0).center_y().child(self.sign(Sign::Info, 14.0, t.faint)));
+        let mark = (!lost.is_empty()).then(|| row().key("past-lost").on_press(Do::Nothing).hint(lost).h(28.0).px(2.0).center_y().child(self.sign(Sign::Info, 14.0, t.faint)));
         // The numbers end where those below do.
         let lines = p.made.lines().filter(|n| *n != (0, 0) && !p.vague && w > 240.0).map(|n| self.counted(Some(n), 0.0));
         row().w_full().pl(16.0).pr(if lines.is_some() { 16.0 + LETTER + 8.0 } else { 8.0 }).gap(6.0).center_y().child(text(tr!("改动了 {} 个文件", p.made.items.len()), l.t3, t.ink).cut(Cut::End)).children(mark).child(el::el().grow(1.0)).children((!p.made.is_empty()).then_some(see)).children(lines)
