@@ -151,7 +151,7 @@ mod tests {
         (shown, chosen)
     }
     /// Texts that aren't for people, or are mi's own and only looked for: where they are, and what's in them.
-    const DATA: [(&str, &str); 16] = [
+    const DATA: [(&str, &str); 21] = [
         ("settings.rs", "语言 / Language"), ("settings.rs", "中文"),
         ("say.rs", "后台命令完成"), ("say.rs", "子代理完成"), ("say.rs", "后台命令失败"), ("say.rs", "子代理出错"), ("desk.rs", "其他窗口"), ("talk.rs", "："), ("page.rs", "："), ("view.rs", "[图片"),
         // What pages are called, all of it. Nothing in there is shown.
@@ -160,6 +160,7 @@ mod tests {
         ("git.rs", "（后面省略）"), ("git.rs", "为下面的改动写一条 git 提交说明"), ("git.rs", "（还没有，用中文）"),
         // What git says.
         ("git.rs", "无法为数据签名"), ("git.rs", "无法写提交对象"),
+        ("git.rs", "设备上没有空间"), ("git.rs", "超出磁盘限额"), ("git.rs", "权限不够"), ("git.rs", "只读文件系统"), ("git.rs", "文件已存在"),
     ];
     #[test]
     fn every_text_is_in_both_languages() {
