@@ -61,15 +61,14 @@ chmod +x mi-agent-desktop-*-x86_64.AppImage
 
 > If the AppImage says that FUSE is missing, install `fuse3`, or add `--appimage-extract-and-run` to the command.
 
-Open `mi agent` from the application menu, or run `mi-agent-desktop`.
+Open `mi agent` from the application menu, or run `mi-agent-desktop`. If no model can be used yet, it guides you through choosing a provider and a model.
+
+- On the Git page, pulling, rebasing and stashes need Git 2.40 or later, which is newer than what Debian 12 and Ubuntu 22.04 come with.
+- The browser page needs Chrome or Chromium. On Ubuntu, install Chrome.
 
 ## Sponsor
 
-If this project has helped you, you are welcome to buy me a coffee ☕ Your support keeps it going.
-
-<img src="https://raw.githubusercontent.com/SHORiN-KiWATA/.github/main/images/wechat.jpg" width="200" alt="WeChat reward code"> <img src="https://raw.githubusercontent.com/SHORiN-KiWATA/.github/main/images/alipay.png" width="134" alt="Alipay code">
-
-On a phone you can open the [sponsor page](https://github.com/SHORiN-KiWATA/.github/blob/main/SPONSOR.md), where the Alipay link can be tapped.
+I build this project in my spare time and at my own expense. If you like it, you can chip in on the [sponsor page](https://github.com/SHORiN-KiWATA/.github/blob/main/SPONSOR.md). Your support keeps it going.
 
 ## License
 

@@ -61,15 +61,14 @@ chmod +x mi-agent-desktop-*-x86_64.AppImage
 
 > 如果 AppImage 提示缺少 FUSE，请安装 `fuse3`，或者在命令后面加上 `--appimage-extract-and-run`。
 
-安装以后从程序菜单打开 `mi agent`，或者运行 `mi-agent-desktop`。
+安装以后从程序菜单打开 `mi agent`，或者运行 `mi-agent-desktop`。没有可用的模型时会打开首次引导，按步骤选择供应商和模型。
+
+- Git 页的拉取、变基和贮藏需要 Git 2.40 或更高版本，Debian 12 和 Ubuntu 22.04 自带的版本不够。
+- 浏览器页需要 Chrome 或 Chromium，在 Ubuntu 上请安装 Chrome。
 
 ## 赞助
 
-如果这个项目帮到了你，欢迎请我喝杯咖啡 ☕ 你的支持会让它持续更新下去。
-
-<img src="https://raw.githubusercontent.com/SHORiN-KiWATA/.github/main/images/wechat.jpg" width="200" alt="微信赞赏码"> <img src="https://raw.githubusercontent.com/SHORiN-KiWATA/.github/main/images/alipay.png" width="134" alt="支付宝收款码">
-
-手机上看可以打开 [赞助页](https://github.com/SHORiN-KiWATA/.github/blob/main/SPONSOR.md)，支付宝能直接点链接付款。
+我用业余时间自费开发了这个项目，如果觉得不错的话可以到[赞助页](https://github.com/SHORiN-KiWATA/.github/blob/main/SPONSOR.md)赞助一手，你的支持会让它持续更新下去。
 
 ## 许可证
 
