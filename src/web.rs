@@ -40,11 +40,7 @@ pub fn find(own: &str) -> Option<PathBuf> {
         n => by_name(n),
     }
 }
-/// The program beside this one, or where it's installed.
-fn helper() -> Option<PathBuf> {
-    let own = std::env::current_exe().ok()?;
-    [own.with_file_name("mi-agent-desktop-web"), "/usr/lib/mi-agent-desktop/web".into()].into_iter().find(|p| p.is_file())
-}
+fn helper() -> Option<PathBuf> { crate::figs::helper("web") }
 
 struct Map { at: *mut u8, #[allow(dead_code)] fd: OwnedFd }
 // SAFETY: what's in it is only read, apart from the flags, which are atomic.

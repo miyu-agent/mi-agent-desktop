@@ -88,10 +88,11 @@ impl Figs {
 fn here(id: u64, [w, h, down]: [f32; 3]) -> Now { Now::Here(Rc::new(Fig { shot: Rc::new(Shot { id, file: file(id), w: (w.ceil() as u32).max(1), h: (h.ceil() as u32).max(1), any: true }), w, h, down })) }
 
 /// Beside the program itself, or where a package puts it.
-fn program() -> Option<PathBuf> {
-    let own = std::env::current_exe().ok()?;
-    let near = own.with_file_name("mi-agent-desktop-figures");
-    [near, own.parent()?.join("../lib/mi-agent-desktop/figures"), "/usr/lib/mi-agent-desktop/figures".into()].into_iter().find(|p| p.is_file())
+pub fn helper(name: &str) -> Option<PathBuf> { beside(&std::env::current_exe().ok()?, name) }
+/// An AppImage is somewhere else each time, so what's next to the program comes before the fixed place.
+fn beside(own: &Path, name: &str) -> Option<PathBuf> {
+    let (near, lib) = (own.with_file_name(format!("mi-agent-desktop-{name}")), format!("lib/mi-agent-desktop/{name}"));
+    [near, own.parent()?.parent()?.join(&lib), Path::new("/usr").join(&lib)].into_iter().find(|p| p.is_file())
 }
 /// What `figures` says of what it can't draw. It only speaks Chinese, and that's said in the window's language where it's shown.
 #[cfg(test)]
@@ -99,7 +100,7 @@ pub const THEIRS: [&str; 3] = [zh!("公式过大"), zh!("公式为空"), zh!("�
 struct Helper { child: Child, out: BufReader<ChildStdout> }
 impl Helper {
     fn start() -> Option<Helper> {
-        let mut child = Command::new(program()?).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).current_dir("/").spawn().ok()?;
+        let mut child = Command::new(helper("figures")?).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).current_dir("/").spawn().ok()?;
         let out = BufReader::new(child.stdout.take()?);
         Some(Helper { child, out })
     }
@@ -142,6 +143,22 @@ fn work(rx: &Receiver<Ask>, news: &News, waker: &Waker) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn helpers_are_found_wherever_all_of_it_is() {
+        let d = std::env::temp_dir().join(format!("lm-beside-{}", std::process::id()));
+        let (bin, lib) = (d.join("usr/bin"), d.join("usr/lib/mi-agent-desktop"));
+        for p in [&bin, &lib] { std::fs::create_dir_all(p).unwrap(); }
+        let own = bin.join("mi-agent-desktop");
+        for n in ["figures", "web"] {
+            std::fs::write(lib.join(n), "").unwrap();
+            assert_eq!(beside(&own, n), Some(lib.join(n)));
+            // One built beside the program comes first.
+            let near = bin.join(format!("mi-agent-desktop-{n}"));
+            std::fs::write(&near, "").unwrap();
+            assert_eq!(beside(&own, n), Some(near));
+        }
+        std::fs::remove_dir_all(&d).ok();
+    }
     #[test]
     fn what_figures_says_is_known() { let s = include_str!("../figures/src/main.rs"); for t in super::THEIRS { assert!(s.contains(&format!("\"{t}\"")), "{t}"); } }
     #[test]
