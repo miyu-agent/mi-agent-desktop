@@ -46,11 +46,11 @@ impl App {
     }
     /// There's no model that could be used. If only none was chosen yet, that's done where a message is written.
     pub fn is_bare(&self) -> bool { self.desk.bare }
-    /// There are models, and the guide was closed before one was chosen: then it goes on where it was.
+    /// There are models, and the guide was broken off before one was chosen: then it goes on where it was.
     fn is_half_way(&mut self) -> bool {
         if self.desk.bare || !self.desk.unset || !self.desk.ready || !Guide::can(&self.desk.can) { return false; }
         let saves = self.saves;
-        *self.guide_left.get_or_insert_with(|| saves && load().is_some_and(|v| Guide::resume(&v, false).is_some()))
+        *self.guide_left.get_or_insert_with(|| saves && load().is_some_and(|v| Guide::goes_on(&v)))
     }
     /// Somebody else may have chosen one while nobody looked.
     pub(super) fn guide_again(&mut self) { if self.guide.is_none() && self.sets.is_none() && self.desk.ready && self.is_bare() && self.is_home() && !self.desk.is_looking() { self.desk.look_again(); let (d, p) = self.at_home(); self.desk.begin(&d, &p); } }
@@ -80,10 +80,15 @@ impl App {
     }
     fn guide_open(&mut self) {
         let none = self.desk.missing || self.desk.old;
-        let again = !self.is_bare() && !none && !self.is_half_way();
-        let left = load().filter(|_| self.saves).and_then(|v| Guide::resume(&v, again));
+        let bare = self.is_bare() || none;
+        let mut left = None;
+        if let Some(mut v) = load().filter(|_| self.saves) {
+            left = Guide::left(&v, bare);
+            // It isn't closed any more.
+            if left.is_some() && v["shut"] == true { v["shut"] = false.into(); let _ = crate::guide::save(&v); }
+        }
         let on_disk = left.is_some();
-        let mut g = left.unwrap_or_else(|| Guide::new(again));
+        let mut g = left.unwrap_or_else(|| Guide::new(!bare));
         g.on_disk = on_disk;
         if none { (g.step, g.view) = (Step::Install, View::List); } else { g.read(); }
         (self.menu, self.picker, self.over_side, self.panel.over, self.peek, self.peek_at) = (None, None, false, false, false, None);
@@ -151,6 +156,7 @@ impl App {
             Press::Open | Press::File => {}
             Press::Shut if g.told => g.done = true,
             Press::Shut => {
+                g.shut = true;
                 self.guide_off = true; self.guide_hide();
                 // One that was tried may be used by now.
                 return self.guide_again();
@@ -368,11 +374,11 @@ impl App {
                     let mut e = col().w_full().gap(6.0);
                     for id in &unused {
                         let b = if g.is_dropping(id) { row().h(l.h32).px(12.0).gap(7.0).radius(l.r10).center_y().fill(t.soft).child(self.spin(14.0)).child(self.t(tr("正在删除"), t.dim)) } else { self.guide_button(tr("删除"), &format!("gd-{id}"), false, Press::Drop(id.clone())) };
-                        e = e.child(row().w_full().gap(8.0).center_y().child(text(tr!("未使用的供应商：{}", id), l.t3, t.ink).cut(Cut::Wrap(2)).grow(1.0)).child(b));
+                        e = e.child(row().w_full().gap(8.0).center_y().child(text(tr!("未设为默认的供应商：{}", id), l.t3, t.ink).cut(Cut::Wrap(2)).grow(1.0)).child(b));
                     }
                     v.push(e.child(self.guide_note(tr("删除供应商时，已保存的密钥会一起删除，无法恢复。"))));
                 }
-                v.extend(g.bad.get("drop").map(|e| self.guide_bad(tr!("无法删除：{}", e))));
+                v.extend(g.bad.get("drop").map(|e| self.guide_bad(e.as_str())));
                 // mi says that itself of a file.
                 v.extend(g.stuck.as_ref().map(|e| self.guide_bad(not_saved(e))));
                 v
@@ -421,7 +427,7 @@ impl App {
         let way = |about: &str, how: &'static str, any: bool| col().w_full().gap(6.0).child(self.guide_note(about)).child(row().w_full().h(44.0).pl(14.0).pr(8.0).gap(8.0).radius(l.r10).center_y().fill(t.code).child(text(how, l.t3, t.ink).mono().cut(Cut::End).grow(1.0)).child(self.button(Sign::Copy, 28.0, l.r6 + 2.0, 15.0, if any { "guide-copy-any" } else { "guide-copy" }, tr("复制命令"), Do::Guide(Press::Copy(any)))));
         v.push(way(if old { tr("Arch Linux：更新 AUR 包 mi-agent") } else { tr("Arch Linux：从 AUR 安装 mi-agent") }, if old { UPDATE } else { INSTALL }, false));
         v.push(way(if old { tr("其他发行版：用安装脚本更新") } else { tr("其他发行版：用安装脚本安装") }, SCRIPT, true));
-        if !old { v.push(self.guide_note(tr("已安装在其他位置时，在桌面版配置文件中用 agent 指定程序路径。"))); }
+        if !old { v.push(self.guide_note(tr("已安装在其他位置时，在桌面版配置文件中用 agent 指定路径。"))); }
         v
     }
     /// A line that leads to what can be written about one.

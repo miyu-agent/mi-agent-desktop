@@ -2016,7 +2016,10 @@ impl Program for App {
         if let Some(r) = room && let Some(n) = &mut self.picker { n.find.focused = self.focused && self.dialog.is_none(); n.place(r, self.look.h32, self.look.h38); glides |= n.scroll.glide(); }
         let top = p.quads.len();
         self.sets_ready();
+        // It fades in from the next picture on, even if nothing else happens.
+        let had = self.dialog.is_some();
         self.guide_ready();
+        moves |= !had && self.dialog.is_some();
         glides |= self.hunt_ready();
         self.raw_ready(p);
         let mut over = self.over(&shape, talk);
