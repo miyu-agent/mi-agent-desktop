@@ -411,7 +411,7 @@ mod tests {
         let kind = |v: Vec<Row>| v.iter().map(|r| match r { Row::Do(e) => e.label.clone(), Row::Head(s) => format!("[{s}]"), _ => "-".into() }).collect::<Vec<_>>().join(" ");
         assert_eq!(kind(onto(&g, "")), "main [远程仓库里] origin/work origin/main origin/new");
         // To go to one that's here already the one here is meant.
-        assert_eq!(kind(branches(&g, "")), "work main [只在远程仓库里] origin/new");
+        assert_eq!(kind(branches(&g, "")), "work main [仅在远程仓库] origin/new");
     }
     #[test]
     fn models_are_grouped_and_found() {

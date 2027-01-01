@@ -1194,7 +1194,8 @@ fn made(root: &Path, tree: &str, parents: &[&str], text: &str, by: &[String]) ->
 /// Why git makes no commit at all, if it's one of these.
 fn unmade(root: &Path, e: &str) -> Option<String> {
     if ["GIT_COMMITTER_IDENT", "GIT_AUTHOR_IDENT"].iter().any(|v| git(root, true, &["var", v], None).is_err()) { return Some(tr("Git 还不知道你是谁，先设置 user.name 和 user.email").into()); }
-    ["failed to sign", "failed to write commit object", "user.signingkey"].iter().any(|s| e.contains(s)).then(|| tr!("签名失败，检查签名用的密钥，或者关掉 commit.gpgSign。{}", brief(e)))
+    // A commit speaks the user's language, as its hooks do.
+    ["failed to sign", "failed to write commit object", "user.signingkey", "无法为数据签名", "无法写提交对象"].iter().any(|s| e.contains(s)).then(|| tr!("签名失败，检查签名用的密钥，或者关掉 commit.gpgSign。{}", brief(e)))
 }
 /// Has a hook say whether it may go on, if there's one.
 fn hook(root: &Path, name: &str, a: &str) -> Result<(), String> { git(root, false, &["hook", "run", "--ignore-missing", name, "--", a], None).map(|_| ()).map_err(|e| tr!("钩子 {} 没有通过：{}", name, e)) }
@@ -3083,7 +3084,7 @@ E
         // Someone asks for another branch while this is at it.
         sh(d, "cd other; git switch -qc feature; echo f > feature; git add .; git commit -qm f; git push -q origin feature; cd ..; echo 'a/x merge=slow' > .git/info/attributes; git config merge.slow.driver 'git fetch -q origin feature; true'");
         assert_eq!((ok(d, sync(d)), d.join("feature").exists()), ("已拉取 1 个提交，和这里的合并了，推送到 origin/main".into(), false));
-        assert_eq!(sh(d, "git -C far.git log --format=%s main | sort | tr '\\n' ' '"), "Merge remote-tracking branch 'origin/main' m t 开始 ");
+        assert_eq!(sh(d, "git -C far.git log --format=%s main | LC_ALL=C sort | tr '\\n' ' '"), "Merge remote-tracking branch 'origin/main' m t 开始 ");
     }
     #[test]
     fn what_others_do_meanwhile_is_theirs() {
@@ -3102,7 +3103,7 @@ E
     }
     #[test]
     fn what_is_in_the_place_of_a_folder_is_not_cleared_away() {
-        let p = place("nested");
+        let p = place("insides");
         let d = &p.0;
         shared(d);
         sh(d, "git switch -qc side; echo f > b; git add b; git commit -qm b; git push -q origin side:main; git switch -qc dirs main; mkdir c; echo f > c/f; git add c; git commit -qm c; git switch -q main; mkdir b; echo ONLY > b/z; echo ONLY > c; git add b c");
