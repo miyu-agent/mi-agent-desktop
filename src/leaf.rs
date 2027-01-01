@@ -1,4 +1,4 @@
-//! What's looked at at the right: a file, how files differ, or something else that's read like one. It's remembered how one got there, so that one can go back. While nothing is open, the files that turns have changed are listed.
+//! What's looked at at the right: a file, how files differ, or something else that's read like one. The files that turns have changed are listed beside it, or instead while nothing is looked at. What's open has tabs, see `tabs.rs`.
 
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -12,18 +12,18 @@ use qingqi::window::Window;
 use crate::app::{App, Do, Focus};
 use crate::bend::mark;
 use crate::changes::{LETTER, ink_of};
-use crate::flow::Flow;
 use crate::git::{File, How, Of, Repo};
 use crate::keep::short;
 use crate::look::Look;
-use crate::panel::{Panel, Tab, about};
+use crate::panel::{Tab, about};
 use crate::paths::{Spot, aims, among, likely};
 use crate::say::SEP;
 use crate::search::{Told, outline};
 use crate::signs::Sign;
+use crate::tabs::SIDE;
 use crate::talk::{From, Part, Turn};
 use crate::turns::{self, Left, Made};
-use crate::view::{El, HEAD, moment};
+use crate::view::{El, moment};
 use crate::words::tr;
 
 /// In which session something was done, in which turn, and when, in milliseconds since 1970.
@@ -37,7 +37,7 @@ impl Whence {
         join([self.nth().map(|n| tr!("第 {} 轮", n)).unwrap_or_default(), if self.begun > 0.0 { moment(self.begun as i64, false) } else { String::new() }])
     }
 }
-fn join<const N: usize>(v: [String; N]) -> String { v.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(SEP) }
+pub fn join<const N: usize>(v: [String; N]) -> String { v.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(SEP) }
 
 /// Something that can be looked at, and all it takes to get it once more.
 #[derive(Clone)]
@@ -57,16 +57,17 @@ impl Go {
 fn stands(of: &Of, title: &str) -> String {
     match &of.commit { Some(_) if of.staged => tr!("贮藏{}{}", SEP, title), Some(c) => tr!("提交 {}{}{}", &c[..c.len().min(7)], if title.is_empty() { "" } else { SEP }, title), None => if of.staged { tr("暂存的更改") } else { tr("未提交的改动") }.into() }
 }
-/// It's there now: what it's called, where it's from, how many lines are new and gone in all of it, where it is if it's a file, and its text, unless it's a picture.
-pub struct Got { pub go: Go, pub name: String, pub about: String, pub lines: Option<(u32, u32)>, pub file: Option<PathBuf>, pub text: Option<String> }
+/// It's there now: what it's called, where it's from, how many lines are new and gone in all of it, where it is if it's a file, and its text, unless it's a picture. `many` files are in it if it isn't about only one.
+pub struct Got { pub go: Go, pub name: String, pub many: usize, pub about: String, pub lines: Option<(u32, u32)>, pub file: Option<PathBuf>, pub text: Option<String> }
 /// What came of looking for it.
-pub enum Came { Here(Box<Got>), /** Another program has it, or its folder if it could have run. */ Outside(Result<bool, String>), /** There's no such file. */ None(PathBuf) }
+pub enum Came { Here(Box<Got>), /** Another program has it, or its folder if it could have run. */ Outside(Result<bool, String>), /** There's no such file. */ None(PathBuf), /** It can't be shown here. */ Unfit }
 
-/// Gets it. That may take a while, so a thread of its own is to do it. `with` opens what can't be seen here.
-pub fn get(go: Go, with: &str) -> Came {
-    let here = |go: Go, name: String, about: String, file: Option<PathBuf>, text: Option<String>| Came::Here(Box::new(Got { go, name, about, lines: None, file, text }));
+/// Gets it. That may take a while, so a thread of its own is to do it. `with` opens what can't be seen here, if anything is to.
+pub fn get(go: Go, with: Option<&str>) -> Came {
+    let here = |go: Go, name: String, about: String, file: Option<PathBuf>, text: Option<String>| Came::Here(Box::new(Got { go, name, many: 0, about, lines: None, file, text }));
     let sum = |v: &mut dyn Iterator<Item = &File>| v.filter_map(|f| f.lines).reduce(|a, b| (a.0.saturating_add(b.0), a.1.saturating_add(b.1)));
     let with_lines = |c: Came, lines: Option<(u32, u32)>| match c { Came::Here(g) => Came::Here(Box::new(Got { lines, ..*g })), c => c };
+    let of_many = |c: Came, many: usize| match c { Came::Here(g) => Came::Here(Box::new(Got { name: tr!("{} 个文件的改动", many), many, ..*g })), c => c };
     match &go {
         Go::Link { to, dir } => {
             let v = aims(to, dir);
@@ -78,23 +79,25 @@ pub fn get(go: Go, with: &str) -> Came {
         Go::File { path, .. } => {
             let path = path.clone();
             if !path.exists() { return Came::None(path); }
-            let text = match read(&path) { Read::Outside => return Came::Outside(crate::paths::show(with, &path)), Read::Text(s) => Some(s), Read::Picture => None };
+            let text = match read(&path) { Read::Outside => return with.map_or(Came::Unfit, |w| Came::Outside(crate::paths::show(w, &path))), Read::Text(s) => Some(s), Read::Picture => None };
             here(go, name(&path), path.parent().map(|d| short(&d.to_string_lossy())).unwrap_or_default(), Some(path), text)
         }
         Go::Turn { made, one, whence } => {
             let i = one.and_then(|n| made.items.get(n));
             let (s, about) = (turns::told(made, *one, &turns::stores()), whence.said());
-            let n = i.map_or_else(|| tr!("{} 个文件的改动", made.items.len()), |i| name(&i.path));
+            let n = i.map_or_else(String::new, |i| name(&i.path));
             let file = i.filter(|i| i.path.is_file()).map(|i| i.path.clone());
             let lines = i.map_or_else(|| made.lines(), |i| i.change.as_ref()?.lines);
-            with_lines(here(go, n, about, file, Some(s)), lines)
+            let (many, c) = (made.items.len(), i.is_none());
+            let g = with_lines(here(go.clone(), n, about, file, Some(s)), lines);
+            if c { of_many(g, many) } else { g }
         }
         Go::Session { whence, goes } => {
             let (v, lost) = matched_in(&whence.session, *goes);
             let m = turns::sum(&v.iter().map(|p| &p.1).collect::<Vec<_>>(), &turns::stores()).made;
             let s = if m.is_empty() && !v.is_empty() { tr("文件已全部恢复原状。\n").into() } else { turns::told(&m, None, &turns::stores()) };
-            let (n, about) = (tr!("{} 个文件的改动", m.items.len()), join([tr("整个会话").into(), if v.len() > 1 { tr!("{} 轮合并", v.len()) } else { tr!("{} 轮", v.len()) }]));
-            with_lines(here(go, n, about, None, Some(if lost.is_empty() { s } else { format!("{s}\n\n> {lost}\n") })), m.lines())
+            let about = join([tr("整个会话").into(), if v.len() > 1 { tr!("{} 轮合并", v.len()) } else { tr!("{} 轮", v.len()) }]);
+            of_many(with_lines(here(go, String::new(), about, None, Some(if lost.is_empty() { s } else { format!("{s}\n\n> {lost}\n") })), m.lines()), m.items.len())
         }
         Go::Git { root, file: Some(f), of, from } => {
             let s = crate::git::told(root, std::slice::from_ref(f), of, false);
@@ -108,10 +111,10 @@ pub fn get(go: Go, with: &str) -> Came {
             let (mut v, mut s) = within(of);
             // Files that git didn't know when they were put aside are in a commit of their own.
             if of.staged && let Some(c) = crate::git::fresh(root, of.commit.as_deref().unwrap_or_default()) { let (w, t) = within(&Of { commit: Some(c), ..Of::default() }); v.extend(w); s += &t; }
-            let (n, about) = (tr!("{} 个文件的改动", v.len()), stands(of, from));
-            with_lines(here(go, n, about, None, Some(if s.is_empty() { tr("无改动文件。\n").into() } else { s })), sum(&mut v.iter()))
+            let about = stands(of, from);
+            of_many(with_lines(here(go, String::new(), about, None, Some(if s.is_empty() { tr("无改动文件。\n").into() } else { s })), sum(&mut v.iter())), v.len())
         }
-        Go::Changes(r) => { let (n, s) = (r.staged.len() + r.files.len(), crate::git::all(r)); let lines = sum(&mut r.staged.iter().chain(&r.files)); with_lines(here(go, tr!("{} 个文件的改动", n), tr("未提交的改动").into(), None, Some(s)), lines) }
+        Go::Changes(r) => { let (n, s) = (r.staged.len() + r.files.len(), crate::git::all(r)); let lines = sum(&mut r.staged.iter().chain(&r.files)); of_many(with_lines(here(go, String::new(), tr("未提交的改动").into(), None, Some(s)), lines), n) }
         Go::Output(_) => Came::None(PathBuf::new()),
     }
 }
@@ -184,45 +187,11 @@ fn matched(told: Vec<Told>, mut kept: std::collections::HashMap<i64, (f64, Made)
 }
 
 /// What's open.
-pub struct Leaf { pub go: Go, pub name: String, pub about: String, pub lines: Option<(u32, u32)>, pub file: Option<PathBuf>, pub holds: Holds }
-pub enum Holds { Text(Vec<Turn>), Picture }
-/// How one comes to look at something: it's new, and there may be another page that one goes back to in the end. Or it's there instead of what was, or one goes back to it or forward.
+pub struct Leaf { pub go: Go, pub name: String, pub many: usize, pub about: String, pub lines: Option<(u32, u32)>, pub file: Option<PathBuf>, pub holds: Holds }
+pub enum Holds { Text(Vec<Turn>), Picture, /** Nothing, and why. */ None(&'static str) }
+/// How one comes to look at something: it's new, and there may be another page that one goes back to in the end. It may only be there until something else is. Or it's there instead of what was, or one goes back to it or forward.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Step { New(Option<Tab>), Same, Back, Forth, /** Nobody asked for it: it was there when the session was left, and is where it was then. */ Again }
-/// So many are remembered to go back to.
-const TRAIL: usize = 50;
-impl Panel {
-    /// Shows it. What was there before is only remembered, not kept.
-    pub fn look(&mut self, l: Leaf, step: Step) {
-        let spot = if let Go::File { spot, .. } = &l.go { spot.clone() } else { None };
-        let mut at = 0.0;
-        let was = self.leaf.take().map(|l| (l.go, self.flow.scroll.at));
-        match step {
-            Step::New(from) => {
-                if self.tab == Tab::File && let Some(w) = was { self.was.push(w); if self.was.len() > TRAIL { self.was.remove(0); } if from.is_some() { self.from = from; } } else { self.was.clear(); self.from = from; }
-                self.next.clear();
-            }
-            Step::Same => {}
-            Step::Back => { at = self.was.pop().map_or(0.0, |w| w.1); self.next.extend(was); }
-            Step::Forth | Step::Again => { at = self.next.pop().map_or(0.0, |w| w.1); self.was.extend(was); }
-        }
-        // What a command wrote is shown from its end, and everything else from its beginning.
-        self.flow = if matches!(l.go, Go::Output(_)) && at == 0.0 { Flow::default() } else { Flow::read(at) };
-        if let Some(s) = spot.filter(|_| at == 0.0) { self.flow.aim(s); }
-        if step != Step::Again { self.tab = Tab::File; }
-        (self.leaf, self.lost) = (Some(l), None);
-    }
-    /// What one can go forth to once this is left for the list, and nothing if it's left for another page.
-    pub fn left(&mut self) -> Vec<(Go, f32)> {
-        let mut v = std::mem::take(&mut self.next);
-        if self.from.is_some_and(|f| f != Tab::File) { return vec![]; }
-        v.extend(self.leaf.as_ref().map(|l| (l.go.clone(), self.flow.scroll.at)));
-        v
-    }
-    /// What was read is let go of.
-    pub fn shut(&mut self) { (self.leaf, self.lost) = (None, None); self.was.clear(); self.next.clear(); if let Some(t) = self.from.take() && self.tab == Tab::File && t != Tab::File { self.tab = t; self.scroll.to(0.0); } self.flow = Flow::default(); }
-}
-
+pub enum Step { New(Option<Tab>), Peek(Option<Tab>), Same, Back, Forth, /** It's in the tab that's on, as it was left there. */ Again }
 /// How much of a file is read, and how many of its lines are shown.
 const READS: usize = 512 << 10;
 const LINES: usize = 4000;
@@ -268,6 +237,9 @@ pub fn page(s: String) -> Holds { let mut t = Turn::new(From::Nobody); t.parts.p
 /// The name of a file.
 pub fn name(p: &Path) -> String { p.file_name().map_or_else(|| p.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned()) }
 
+/// How high what's above the list is, and what's above what's open.
+const HEADING: f32 = 46.0;
+const ABOVE: f32 = 40.0;
 /// How high a row of the list is, how far one in a folder is in, how high pictures are there, how wide they are at least, and what's between them.
 const HIGH: f32 = 32.0;
 const STEP: f32 = 18.0;
@@ -314,8 +286,6 @@ fn wide((a, b): (u32, u32), size: f32) -> f32 { [a, b].iter().filter(|n| **n > 0
 impl App {
     /// How many lines are new and gone.
     fn plus(&self, l: Option<(u32, u32)>) -> Vec<El> { let t = &self.tone; let (p, m) = l.unwrap_or_default(); [(p, format!("+{p}"), t.ok), (m, format!("−{m}"), t.bad)].into_iter().filter(|n| n.0 > 0).map(|(_, s, c)| self.small(s, c)).collect() }
-    /// It's in line with what's below it, and as far from that as from what's above.
-    fn ways(&self, w: f32, v: [(&str, &str, bool, Do); 2]) -> El { row().w_full().px(crate::flow::side(w)).pt(12.0).child(self.either(v)) }
     /// Beside each other, with what's chosen marked. One that does nothing isn't there to be chosen.
     fn either(&self, v: [(&str, &str, bool, Do); 2]) -> El {
         let (l, t) = (&self.look, &self.tone);
@@ -324,49 +294,51 @@ impl App {
         let way = |(key, s, on, act): (&str, &str, bool, Do)| row().key(key).label(s).h(l.h32 - 4.0).px(10.0).center_y().radius(round).hover(if on || act == Do::Nothing { [0; 4] } else { t.over }).child(self.small(s, if on { t.ink } else if act == Do::Nothing { t.faint } else { t.dim })).on_press(if on { Do::Nothing } else { act });
         row().padding(2.0).radius(l.r10).fill(t.soft).child(mark("ways", on, round, t.pick)).children(v.map(way))
     }
-    pub fn leaf(&self, e: El, w: f32, h: f32) -> El {
-        let (l, t, n) = (&self.look, &self.tone, &self.panel);
-        let Some(f) = &n.leaf else { return self.list(e, w, h - HEAD) };
-        let b = |s: Sign, key: &str, hint: &str, act: Do| self.button(s, 30.0, l.r6, 15.0, key, hint, act);
+    pub fn leaf(&self, mut e: El, w: f32, h: f32) -> El {
+        let n = &self.panel;
+        let h = self.below_tabs(h);
+        if !n.tabs.is_empty() { e = e.child(self.tabs(w)); }
+        if n.on.is_none() { return self.list(e, w, h); }
+        if !self.has_side() { return e.child(self.leaf_page(w, h)); }
+        e.child(row().w_full().grow(1.0).child(self.list(col().w(SIDE).h_full(), SIDE, h)).child(el::el().w(1.0).h_full().fill(self.tone.line)).child(self.leaf_page((w - SIDE - 1.0).max(0.0), h)))
+    }
+    /// What's open, with where it's from above it.
+    fn leaf_page(&self, w: f32, h: f32) -> El {
+        let (l, t) = (&self.look, &self.tone);
+        let e = col().w(w).grow(if self.has_side() { 0.0 } else { 1.0 }).h_full();
+        let Some(f) = &self.panel.leaf else { return e };
         // Whose it is matters only while another one is shown.
         let other = f.go.whence().filter(|w| self.desk.root().is_none_or(|s| s.id != w.session)).map_or(String::new(), |w| w.name.clone());
-        let about = join([f.about.clone(), other]);
-        // There's one way out, which leads to where all this was opened from.
-        let out = match n.from { Some(Tab::Git) => tr("返回 Git（Esc）"), Some(Tab::Tasks) => tr("返回后台（Esc）"), _ => tr("返回列表（Esc）") };
-        let bar = row().w_full().h(46.0).pl(8.0).pr(8.0).gap(2.0).center_y().child(b(Sign::Left, "leaf-back", out, Do::Shut))
-            .child(col().grow(1.0).pl(4.0).pr(8.0).child(row().w_full().gap(7.0).center_y().children(f.file.as_ref().map(|p| self.logo(&p.to_string_lossy(), 15.0))).child(text(f.name.as_str(), l.t3, t.ink).cut(Cut::Middle)).children(self.plus(f.lines)))
-                .children((!about.is_empty()).then(|| row().w_full().pl(if f.file.is_some() { 22.0 } else { 0.0 }).child(text(about, l.t4, t.dim).cut(if matches!(f.go, Go::File { .. }) { Cut::Path } else { Cut::End })))))
-            .children(f.file.as_ref().filter(|p| crate::webview::is_page(p) && matches!(f.go, Go::Turn { one: Some(_), .. })).map(|_| b(Sign::Web, "leaf-web", tr("打开网页"), Do::Flip)))
-            .children(f.file.as_ref().map(|p| b(Sign::Out, "leaf-out", tr("用默认程序打开"), Do::Outside(p.clone()))))
-            .children(f.file.as_ref().and_then(|p| p.parent()).map(|d| b(Sign::Dir, "leaf-dir", tr("打开所在目录"), Do::Outside(d.into()))));
+        let place = f.go.place().map(|p| short(&p.to_string_lossy())).unwrap_or_default();
+        let (said, cut) = if matches!(f.go, Go::File { .. }) { (join([place.clone(), other]), Cut::Path) } else { (join([f.about.clone(), other]), Cut::End) };
         // Both ways to look at it, if there's something to be seen in each.
         let ways = match &f.go {
-            Go::File { of: Some((m, i, _)), .. } if m.items[*i].change.as_ref().is_some_and(crate::sides::One::shows) => Some(self.ways(w, [("way-diff", tr("Diff"), false, Do::Flip), ("way-file", tr("内容"), true, Do::Flip)])),
-            Go::Turn { made, one: Some(i), .. } if made.items[*i].size.is_some() && !among(&made.items[*i].path, OUTSIDE) => Some(self.ways(w, [("way-diff", tr("Diff"), true, Do::Flip), ("way-file", tr("内容"), false, Do::Flip)])),
+            Go::File { of: Some((m, i, _)), .. } if m.items[*i].change.as_ref().is_some_and(crate::sides::One::shows) => Some(self.either([("way-diff", tr("Diff"), false, Do::Flip), ("way-file", tr("内容"), true, Do::Flip)])),
+            Go::Turn { made, one: Some(i), .. } if made.items[*i].size.is_some() && !among(&made.items[*i].path, OUTSIDE) => Some(self.either([("way-diff", tr("Diff"), true, Do::Flip), ("way-file", tr("内容"), false, Do::Flip)])),
             _ => None,
         };
-        let low = ways.is_some() as u8 as f32 * (l.h32 + 12.0);
-        let e = e.child(bar).children(ways);
+        let e = e.child(row().w_full().h(ABOVE).px(crate::flow::side(w)).gap(8.0).center_y().child(row().grow(1.0).key("leaf-from").hint(if place != said { place } else { String::new() }).child(text(said, l.t4, t.dim).cut(cut))).children(self.plus(f.lines)).children(ways));
+        let none = |s: &str| col().w_full().grow(1.0).center().child(self.t(s, t.dim));
         match &f.holds {
             Holds::Text(_) => e.child(el::el().key("leaf").w_full().grow(1.0)),
+            Holds::None(why) => e.child(none(tr(why))),
             Holds::Picture => {
                 let p = f.file.as_deref().unwrap_or(Path::new(""));
-                e.child(col().w_full().grow(1.0).center().child(match self.pics.of(p) {
-                    Some(o) => { let (pw, ph) = o.fit((w - 32.0) * self.k, (h - HEAD - 46.0 - 32.0 - low).max(40.0) * self.k); self.shot(&o, pw, ph, l.r10).key("leaf-pic").label(tr("查看大图")).hint(tr("查看大图")).on_press(Do::Show(p.into())) }
-                    None => self.t(tr("文件不存在"), t.dim),
-                }))
+                let Some(o) = self.pics.of(p) else { return e.child(none(tr("文件不存在"))) };
+                let (pw, ph) = o.fit((w - 32.0).max(1.0) * self.k, (h - ABOVE - 32.0).max(40.0) * self.k);
+                e.child(col().w_full().grow(1.0).center().child(self.shot(&o, pw, ph, l.r10).key("leaf-pic").label(tr("查看大图")).hint(tr("查看大图")).on_press(Do::Show(p.into()))))
             }
         }
     }
     fn listed(&self) -> Option<&Past> { self.panel.past.as_ref()?.1.as_ref() }
     /// The files that turns have changed.
-    fn list(&self, e: El, w: f32, h: f32) -> El {
+    pub fn list(&self, e: El, w: f32, h: f32) -> El {
         let Some((_, _, lost)) = &self.panel.past else { return e };
         let Some(p) = self.listed() else { 
             // Of turns that nothing is known about it can't be said that they changed nothing.
             return e.child(if lost.is_empty() { self.nothing(tr("暂无改动"), None) } else { col().w_full().grow(1.0).center().child(row().key("past-lost").on_press(Do::Nothing).hint(lost.as_str()).px(10.0).py(6.0).child(self.small(tr("无改动记录"), self.tone.faint))) })
         };
-        let head = 46.0;
+        let head = HEADING;
         let e = e.child(self.about_all(p, lost, w).h(head));
         let v = lines(p, &self.panel.flip, across(w));
         let c = self.cols(p);
@@ -382,6 +354,8 @@ impl App {
         s = s.child(el::el().w_full().h(above)).children(rows).child(el::el().w_full().h(below));
         e.child(s.child(el::el().h(14.0)))
     }
+    /// How high all of it is.
+    pub fn rows_high(&self, p: &Past, w: f32) -> f32 { HEADING + lines(p, &self.panel.flip, across(w)).iter().map(|x| x.high(&self.look)).sum::<f32>() + 14.0 }
     /// Above the list: what the session's turns come to, and the way to all of it at once.
     fn about_all(&self, p: &Past, lost: &str, w: f32) -> El {
         let (l, t) = (&self.look, &self.tone);
@@ -408,7 +382,9 @@ impl App {
     fn counted(&self, n: Option<(u32, u32)>, room: f32) -> El { let e = row().gap(6.0).children(self.plus(n)); if room > 0.0 { row().w(room).child(el::el().grow(1.0)).child(e) } else { e } }
     fn shelf_row(&self, p: &Past, x: &Line, c: f32, w: f32) -> El {
         let (l, t) = (&self.look, &self.tone);
-        let at = |k: &str, e: El| if self.focus == Focus::Shelf && self.panel.at.as_deref() == Some(k) { e.border(t.accent) } else { e };
+        let open = self.row_on();
+        let at = |k: &str, e: El| if open.as_deref() == Some(k) { e.fill(t.pick) } else { e };
+        let at = |k: &str, e: El| if self.focus == Focus::Shelf && self.panel.at.as_deref() == Some(k) { at(k, e).border(t.accent) } else { at(k, e) };
         if let Line::Pics(v, deep) = x { return self.tiles(p, v, *deep, w, &at); }
         let key = x.keys(p).remove(0);
         let mut e = at(&key, row().key(&*key).w_full().px(8.0).radius(l.r6 + 2.0).center_y());
@@ -434,7 +410,7 @@ impl App {
                 if let Some(o) = &was && w <= 300.0 { e = e.hint(format!("← {o}")); }
                 if let Some(w) = was.as_ref().filter(|_| w > 300.0) { said = said.child(text(format!("← {w}"), l.t4, t.dim).cut(Cut::Path)); }
                 if !dir.is_empty() { said = said.child(text(*dir, l.t4, t.dim).cut(Cut::Path)); }
-                e = e.label(&*n).hover(t.over).on_press(Do::Past(*i)).child(self.logo(&f.path.to_string_lossy(), 16.0)).child(said).child(el::el().w(10.0));
+                e = e.label(&*n).hover(t.over).on_press(Do::Past(*i)).child(self.logo(&f.path.to_string_lossy(), 16.0)).child(said).child(el::el().w(if w < SIDE { 0.0 } else { 10.0 }));
                 let how = row().pl(8.0).child(match change { Some(c) => row().size(LETTER, HIGH).center().key(format!("how-{}", f.path.display())).hint(c.how.word()).on_press(Do::Past(*i)).child(text(c.how.letter(), l.t4, ink_of(c.how, t)).mono()), None => row().w(LETTER) });
                 e.child(match (change.and_then(|c| c.lines), f.size) { (None, Some(n)) => row().w(c).child(el::el().grow(1.0)).child(self.small(crate::paths::size(n), t.dim)), (n, _) => self.counted(n, c) }).child(how)
             }
@@ -452,29 +428,29 @@ impl App {
             let (n, key) = (name(&f.path), format!("see-{}", f.path.display()));
             let said = join([n.clone(), f.change.as_ref().map(|c| c.how.word().to_owned()).unwrap_or_default(), f.size.map(crate::paths::size).unwrap_or_default()]);
             let seen = match self.pics.of(&f.path) { Some(o) => { let (a, b) = o.fit(one * self.k, PIC * self.k); self.shot(&o, a, b, l.r6) } None => self.sign(Sign::Pic, 18.0, t.faint) };
-            col().w(one).gap(2.0).child(at(&key, row().key(&*key).label(&*n).hint(said).w(one).h(PIC).center().radius(l.r6).fill(t.code).hover(t.over).on_press(Do::Past(*i)).child(seen))).child(row().w(one).center_x().child(text(n, l.t4, t.dim).cut(Cut::Middle)))
+            col().w(one).gap(2.0).child(at(&key, row().key(&*key).label(&*n).hint(said).w(one).h(PIC).center().radius(l.r6).fill(t.code).hover(t.over).on_press(Do::Past(*i)).child(seen))).child({ let on = self.row_on().as_deref() == Some(&*key); row().w(one).center_x().radius(4.0).fill(if on { t.pick } else { [0; 4] }).child(text(n, l.t4, if on { t.ink } else { t.dim }).cut(Cut::Middle)) })
         }))
     }
 
     /// Has the keys go through the list, if it's there.
     pub fn shelf_in(&mut self) -> bool {
-        if self.panel.tab != Tab::File || !self.has_out() || self.panel.leaf.is_some() { return false; }
+        if self.panel.tab != Tab::File || !self.has_out() || self.panel.on.is_some() { return false; }
         let Some(p) = self.listed() else { return false };
-        let v = lines(p, &self.panel.flip, across(self.panel_wide()));
+        let v = lines(p, &self.panel.flip, across(self.rows_wide()));
         let Some(first) = v.iter().flat_map(|l| l.keys(p)).find(|k| Some(k) == self.panel.at.as_ref()).or_else(|| Some(v.first()?.keys(p).remove(0))) else { return false };
         (self.panel.at, self.focus) = (Some(first), Focus::Shelf);
         true
     }
     /// The keys are for the list, or for what was opened from there.
-    pub fn in_shelf(&self) -> bool { self.focus == Focus::Shelf && self.panel.tab == Tab::File && self.dialog.is_none() && self.picker.is_none() && self.has_out() && (self.panel.leaf.is_none() || self.panel.from == Some(Tab::File)) }
+    pub fn in_shelf(&self) -> bool { self.focus == Focus::Shelf && self.panel.tab == Tab::File && self.dialog.is_none() && self.picker.is_none() && self.has_out() && (self.has_rows() || self.panel.from() == Some(Tab::File)) }
     /// Shows what's in a folder, or doesn't any more.
     pub fn shelf_turn(&mut self, key: &str) { let k = key.to_owned(); if !self.panel.flip.remove(&k) { self.panel.flip.insert(k); } (self.panel.at, self.focus) = (Some(key.into()), Focus::Shelf); }
     /// What the keys do in there. False if that's for others.
     pub fn shelf_key(&mut self, k: &Key, m: Mods, w: &mut Window) -> bool {
         if m.ctrl || m.alt { return false; }
-        if self.panel.leaf.is_some() { if *k == Key::Escape { self.act(Do::Shut, w); return true; } self.focus = Focus::Say; return false; }
+        if self.panel.on.is_some() { if *k == Key::Escape { self.act(Do::Shut, w); return true; } if !self.has_rows() { self.focus = Focus::Say; return false; } }
         let Some(p) = self.listed() else { return false };
-        let v = lines(p, &self.panel.flip, across(self.panel_wide()));
+        let v = lines(p, &self.panel.flip, across(self.rows_wide()));
         if v.is_empty() { return false; }
         // Which row it is, and which one in that if there are several.
         let (i, j) = v.iter().enumerate().find_map(|(i, l)| Some((i, l.keys(p).iter().position(|k| Some(k) == self.panel.at.as_ref())?))).unwrap_or((0, 0));
@@ -556,28 +532,5 @@ mod tests {
         let v = ["/etc/a", "/w/src/app/m", "/w/src/9.png", "/w/src/x10", "/w/src/x2", "/w/z"];
         let made = Made { items: v.iter().map(|p| turns::Item { path: p.into(), size: Some(1), change: None }).collect(), ..Made::default() };
         assert_eq!(order(&made, Path::new("/w")), [5, 4, 3, 2, 1, 0]);
-    }
-    #[test]
-    fn one_goes_back_the_way_one_came() {
-        let mut p = Panel::new(true);
-        let l = |s: &str| Leaf { go: Go::Output(s.into()), name: s.into(), about: String::new(), lines: None, file: None, holds: Holds::Picture };
-        let at = |p: &Panel| (p.leaf.as_ref().map(|l| l.name.clone()).unwrap_or_default(), p.was.len(), p.next.len());
-        p.tab = Tab::File;
-        p.look(l("a"), Step::New(Some(Tab::File)));
-        p.look(l("b"), Step::New(None));
-        p.look(l("c"), Step::New(None));
-        assert_eq!(at(&p), ("c".into(), 2, 0));
-        p.look(l("b"), Step::Back);
-        assert_eq!(at(&p), ("b".into(), 1, 1));
-        p.look(l("c"), Step::Forth);
-        p.look(l("b"), Step::Back);
-        p.look(l("d"), Step::New(None));
-        assert_eq!(at(&p), ("d".into(), 2, 0));
-        // From the repository a new way begins, and in the end one is there again.
-        p.tab = Tab::Git;
-        p.look(l("e"), Step::New(Some(Tab::Git)));
-        assert_eq!(at(&p), ("e".into(), 0, 0));
-        p.shut();
-        assert!(p.leaf.is_none() && p.tab == Tab::Git);
     }
 }

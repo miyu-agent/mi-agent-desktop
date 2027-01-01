@@ -467,7 +467,7 @@ impl App {
             }
             if let Some(o) = self.rail(r) { e = e.child(o); }
         }
-        e = e.children(self.web_over());
+        e = e.children(self.web_over()).children(self.tabs_over());
         if let Some(p) = &self.picker && p.area[2] > 0.0 { e = e.child(el::el().key("picker-veil").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).on_press(Do::Unpick)).child(self.picker(p)); }
         let f = self.drawer.now();
         if self.pins.moving() {

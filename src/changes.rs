@@ -563,7 +563,7 @@ impl App {
     // ---------- What's done ----------
 
     /// The keys are for the list of files, or for how one of them has changed.
-    pub fn in_git(&self) -> bool { self.focus == Focus::Git && self.dialog.is_none() && self.picker.is_none() && self.has_out() && (self.panel.tab == Tab::Git || self.panel.tab == Tab::File && self.panel.leaf.is_some() && self.panel.from == Some(Tab::Git)) }
+    pub fn in_git(&self) -> bool { self.focus == Focus::Git && self.dialog.is_none() && self.picker.is_none() && self.has_out() && (self.panel.tab == Tab::Git || self.panel.tab == Tab::File && self.panel.on.is_some() && self.panel.from() == Some(Tab::Git)) }
     /// Has this file chosen too, or no more, or all from the one before to this.
     pub fn pick_file(&mut self, of: Of, range: bool) {
         self.focus = Focus::Git;

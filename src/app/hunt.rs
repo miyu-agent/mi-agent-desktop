@@ -179,8 +179,8 @@ mod tests {
         s.web.on = 0;
         assert!(s.one_to_shut().is_none());
         for t in [Tab::Tasks, Tab::Git, Tab::Context, Tab::File] { s.panel.tab = t; assert!(s.one_to_shut().is_none()); }
-        s.panel.look(crate::leaf::Leaf { go: crate::leaf::Go::Output("x".into()), name: String::new(), about: String::new(), lines: None, file: None, holds: crate::leaf::Holds::Picture }, crate::leaf::Step::New(Some(Tab::File)));
-        assert!(s.one_to_shut() == Some(Do::Shut));
+        s.panel.look(crate::leaf::Leaf { go: crate::leaf::Go::Output("x".into()), name: String::new(), many: 0, about: String::new(), lines: None, file: None, holds: crate::leaf::Holds::Picture }, crate::leaf::Step::New(Some(Tab::File)));
+        assert!(s.one_to_shut() == s.panel.on.map(Do::Shed) && s.panel.on.is_some());
         s.keep.panel = false;
         assert!(s.one_to_shut().is_none());
     }

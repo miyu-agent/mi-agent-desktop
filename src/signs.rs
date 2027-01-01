@@ -4,7 +4,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use qingqi::paint::Pixels;
+use qingqi::font::Style;
+use qingqi::paint::{Kind, Painter, Pixels};
 use qingqi::widgets::{path, symbol};
 
 macro_rules! signs { ($($name:ident = $d:literal,)*) => {
@@ -58,7 +59,7 @@ pub const TURN: u32 = 800;
 
 /// The signs that have been drawn, by size. Their numbers begin where the pictures' own ones can't be.
 #[derive(Default)]
-pub struct Signs { fills: RefCell<HashMap<(*const u8, u32), Rc<Pixels>>>, drawn: RefCell<HashMap<(Sign, u32), Rc<Pixels>>>, spins: RefCell<HashMap<(u32, u32), Rc<Pixels>>>, corners: RefCell<HashMap<(bool, bool, u32, u32), Rc<Pixels>>>, next: std::cell::Cell<u32> }
+pub struct Signs { fills: RefCell<HashMap<(*const u8, u32), Rc<Pixels>>>, drawn: RefCell<HashMap<(Sign, u32), Rc<Pixels>>>, spins: RefCell<HashMap<(u32, u32), Rc<Pixels>>>, corners: RefCell<HashMap<(bool, bool, u32, u32), Rc<Pixels>>>, next: std::cell::Cell<u32>, /** The last line at a slant, and how much of it there was. */ slant: RefCell<Option<(String, Style, usize, Rc<Pixels>)>> }
 impl Signs {
     fn id(&self) -> u32 { let n = self.next.get() + 1; self.next.set(n); n }
     pub fn get(&self, s: Sign, px: u32) -> Rc<Pixels> {
@@ -87,8 +88,39 @@ impl Signs {
         }).clone()
     }
     /// Lets go of all that can be drawn again. Their numbers aren't used twice.
-    pub fn forget(&self) { self.drawn.borrow_mut().clear(); self.spins.borrow_mut().clear(); self.fills.borrow_mut().clear(); self.corners.borrow_mut().clear(); }
+    pub fn forget(&self) { self.drawn.borrow_mut().clear(); self.spins.borrow_mut().clear(); self.fills.borrow_mut().clear(); self.corners.borrow_mut().clear(); self.slant.take(); }
+    /// A line of text at a slant, `EDGE` pixels from the left and as high as a line. There's only one at a time.
+    pub fn slant(&self, p: &mut Painter, s: &str, st: Style) -> Rc<Pixels> {
+        let (line, (up, high)) = (p.line(s, st), p.fonts.line(st));
+        let (from, clip, up) = (p.quads.len(), std::mem::replace(&mut p.clip, [-1e6, -1e6, 1e6, 1e6]), up.round());
+        p.text(&line, st, 0.0, up, [255; 4]);
+        p.clip = clip;
+        let v = p.quads.split_off(from);
+        if let Some(o) = &*self.slant.borrow() && o.0 == s && o.1 == st && o.2 == v.len() { return o.3.clone(); }
+        let (w, h) = (line.width.ceil() as usize + 2 * EDGE, high.ceil() as usize);
+        let (mut data, size) = (vec![0u8; w * h], p.masks.size as usize);
+        for q in v.iter().filter(|q| q.kind == Kind::Mask) {
+            let [u, t, qw, qh] = q.uv.map(|v| v as usize);
+            for y in 0..qh {
+                let to = q.rect[1] + y as f32;
+                if to < 0.0 || to as usize >= h { continue; }
+                // Every row is moved by a part of a pixel more than the one below it, and covers a part of two then.
+                let x = q.rect[0] + EDGE as f32 + (up - to - 0.5) * SLANT;
+                let (first, part) = (x.floor(), x - x.floor());
+                for i in 0..qw {
+                    let c = p.masks.data[(t + y) * size + u + i] as f32;
+                    for (at, c) in [(first + i as f32, c * (1.0 - part)), (first + i as f32 + 1.0, c * part)] { if at >= 0.0 && (at as usize) < w { let o = &mut data[to as usize * w + at as usize]; *o = o.saturating_add(c.round() as u8); } }
+                }
+            }
+        }
+        let i = Rc::new(Pixels { id: self.id(), w: w as u32, h: h as u32, mask: true, data: data.into(), apart: None });
+        *self.slant.borrow_mut() = Some((s.into(), st, v.len(), i.clone()));
+        i
+    }
 }
+/// How far a line at a slant leans over, and how much room is around it for that.
+const SLANT: f32 = 0.2;
+pub const EDGE: usize = 4;
 /// No more filled ones are kept than this.
 const MOST: usize = 256;
 /// How much of each pixel is inside of some lines, each of which goes back to where it began. What's gone round twice is inside too, and what's gone round the other way within it isn't.
