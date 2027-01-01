@@ -19,7 +19,10 @@ debian | appimage-debian | ubuntu)
     rm -f /etc/dpkg/dpkg.cfg.d/excludes; apt-get update -q
     look() { apt-get install -qy --no-install-recommends $wm grim python3 fonts-noto-cjk "$@"; } ;;
 fedora) look() { dnf install -yq labwc xorg-x11-server-Xwayland grim python3 google-noto-sans-cjk-fonts "$@"; } ;;
-opensuse) look() { zypper -nq install --no-recommends labwc xwayland grim python3 google-noto-sans-sc-fonts "$@"; } ;;
+opensuse)
+    # 官方的地址连不上时，OPENSUSE_MIRROR=https://…/tumbleweed/repo/oss 换一个。
+    [ -z "$OPENSUSE_MIRROR" ] || { rm -f /etc/zypp/repos.d/* /etc/zypp/services.d/*; zypper -nq addrepo "$OPENSUSE_MIRROR" oss; }
+    look() { zypper -nq install --no-recommends labwc xwayland grim python3 google-noto-sans-sc-fonts "$@"; } ;;
 arch | appimage-arch) pacman -Syu --noconfirm > /dev/null; look() { pacman -S --noconfirm --needed labwc xorg-xwayland grim python noto-fonts-cjk "$@"; } ;;
 esac
 case $KIND in
@@ -73,7 +76,7 @@ esac
 IN
 one() {
     local out=$PWD/target/try/$1; rm -rf "$out"; mkdir -p "$out"
-    "$engine" run --rm ${DOCKER_ARGS:-} -v "$PWD/dist:/dist:ro" -v "$PWD/target/try/in.sh:/in.sh:ro" -v "$out:/out" -e KIND="$1" -e V="$v" "$2" bash -c "bash /in.sh; r=\$?; chown -R $(id -u):$(id -g) /out; exit \$r"
+    "$engine" run --rm ${DOCKER_ARGS:-} -v "$PWD/dist:/dist:ro" -v "$PWD/target/try/in.sh:/in.sh:ro" -v "$out:/out" -e KIND="$1" -e V="$v" -e OPENSUSE_MIRROR="${OPENSUSE_MIRROR:-}" "$2" bash -c "bash /in.sh; r=\$?; chown -R $(id -u):$(id -g) /out; exit \$r"
 }
 bad=0
 for kind in "${all[@]}"; do
