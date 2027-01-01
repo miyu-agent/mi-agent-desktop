@@ -103,8 +103,8 @@ pub fn onto(g: &Git, find: &str) -> Vec<Row> {
     let row = |b: &String| entry(b, Sign::Branch, Cmd::Do(Do::Git(crate::changes::Go::Rebase(b.clone()))));
     let mut v: Vec<Row> = r.branches.iter().filter(|b| **b != r.branch).filter(has).map(row).collect();
     let far: Vec<Row> = r.upstream.iter().chain(r.far.iter().filter(|b| Some(*b) != r.upstream.as_ref())).filter(has).map(row).collect();
-    if !far.is_empty() { v.push(Row::Head(tr("远程仓库里").into())); v.extend(far); }
-    if v.is_empty() { v.push(Row::Head(tr("没有匹配的分支").into())); }
+    if !far.is_empty() { v.push(Row::Head(tr("远程仓库").into())); v.extend(far); }
+    if v.is_empty() { v.push(Row::Head(tr("无匹配的分支").into())); }
     v
 }
 pub fn usage(s: &Session) -> Vec<Row> {
@@ -409,7 +409,7 @@ mod tests {
         let mut g = Git::new(None);
         g.found = Some(Found::Repo(std::sync::Arc::new(crate::git::Repo { branch: "work".into(), upstream: Some("origin/work".into()), branches: v(&["work", "main"]), far: v(&["origin/main", "origin/work", "origin/new"]), ..Default::default() })));
         let kind = |v: Vec<Row>| v.iter().map(|r| match r { Row::Do(e) => e.label.clone(), Row::Head(s) => format!("[{s}]"), _ => "-".into() }).collect::<Vec<_>>().join(" ");
-        assert_eq!(kind(onto(&g, "")), "main [远程仓库里] origin/work origin/main origin/new");
+        assert_eq!(kind(onto(&g, "")), "main [远程仓库] origin/work origin/main origin/new");
         // To go to one that's here already the one here is meant.
         assert_eq!(kind(branches(&g, "")), "work main [仅在远程仓库] origin/new");
     }

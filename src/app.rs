@@ -1392,7 +1392,7 @@ impl App {
     pub fn busy_in(&self, root: &std::path::Path) -> usize { self.desk.sessions.iter().filter(|s| (s.busy.is_some() || s.jobs > 0) && s.agent.is_none() && std::path::Path::new(&s.dir).starts_with(root)).count() }
     /// What was asked about the repository that was looked at before isn't asked about another one.
     fn stay(&mut self) {
-        if let Some(Dialog::Git { at, .. } | Dialog::Switch(.., at) | Dialog::BranchAt(_, at) | Dialog::Stash(.., at)) = &self.dialog && at.dir != std::path::Path::new(&self.place()) { self.dialog = None; self.tell(tr("已经换到别的目录，刚才问的没有做")); }
+        if let Some(Dialog::Git { at, .. } | Dialog::Switch(.., at) | Dialog::BranchAt(_, at) | Dialog::Stash(.., at)) = &self.dialog && at.dir != std::path::Path::new(&self.place()) { self.dialog = None; self.tell(tr("目录已切换，未执行刚才的操作")); }
     }
     /// How wide a page is.
     fn page_wide(&self) -> f32 { self.size.0 - if !self.is_slim() && self.keep.side { self.wide() } else { 0.0 } }

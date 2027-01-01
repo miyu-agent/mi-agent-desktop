@@ -307,7 +307,7 @@ mod tests {
         // Something else was committed while it wasn't looked at.
         s.git.found = repo("/one", "c");
         s.amend_ends();
-        assert!(s.panel.bench.amend.is_none() && s.words.edit.text.is_empty() && s.toast.take().unwrap().0 == "上一个提交变了，不再修补");
+        assert!(s.panel.bench.amend.is_none() && s.words.edit.text.is_empty() && s.toast.take().unwrap().0 == "上次提交已改变，已取消修补");
         // What the user has written stays.
         s.git_did("/one", Did::Says("c".into(), "commit c".into()));
         s.words.set("commit c, better");
@@ -326,7 +326,7 @@ mod tests {
         s.git.busy = Some("正在推送");
         for f in [|s: &mut App| s.git_do(crate::git::Op::Fetch), |s: &mut App| s.commit_now()] {
             f(&mut s);
-            assert_eq!(s.toast.take().unwrap().0, "Git 正在推送，等它完成再试");
+            assert_eq!(s.toast.take().unwrap().0, "Git 正在推送，请等待完成后重试");
         }
     }
     #[test]
@@ -373,7 +373,7 @@ mod tests {
         s.since = Instant::now().checked_sub(LATE * 2).unwrap();
         s.arrive();
         assert_eq!(s.desk.now.as_deref(), Some("b"));
-        let said = "已经换到别的目录，刚才问的没有做";
+        let said = "目录已切换，未执行刚才的操作";
         // Whether the other one is known yet or not, and even if it was said yes to before anything was drawn.
         for known in [false, true] {
             if known { look(&mut s); }
@@ -404,7 +404,7 @@ mod tests {
         assert_eq!(s.loses(&at), None);
         s.desk.get_mut("b").unwrap().jobs = 1;
         s.put_aside(1, false, at.clone());
-        assert!(s.git.busy.is_none() && matches!(&s.dialog, Some(Dialog::Stash(1, Some(w), _)) if w.contains("有 1 个会话正在这个仓库里工作")));
+        assert!(s.git.busy.is_none() && matches!(&s.dialog, Some(Dialog::Stash(1, Some(w), _)) if w.contains("1 个会话正在此仓库中工作")));
         s.dialog = None;
         s.put_aside(1, true, at);
         assert!(s.git.busy.is_some() && s.dialog.is_none());
