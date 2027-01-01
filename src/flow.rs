@@ -285,10 +285,13 @@ impl Flow {
         let ends = |s: &Seen| turns.last().is_some_and(|t| t.key == s.turn && t.parts.len() == s.chunk.part as usize) && self.sheets.get(&s.turn).is_some_and(|o| !o.chunks.iter().any(|c| c.part == s.chunk.part && c.sub > s.chunk.sub));
         self.seen.iter().filter(|s| !s.chunk.full && !ends(s)).filter_map(|s| Some((s.turn, s.chunk.card.clone()?))).collect()
     }
+    /// The turn that's still answered.
+    fn live(&self, v: &View, turns: &[Turn]) -> Option<u32> { turns.last().filter(|_| v.busy).map(|t| t.key) }
     /// The turns with links that may become cards now. `new` leaves out those that are laid out again anyway, which some are only once they're near.
-    fn late_cards(&self, v: &View, new: bool) -> Vec<u32> {
+    fn late_cards(&self, v: &View, turns: &[Turn], new: bool) -> Vec<u32> {
+        let live = self.live(v, turns);
         let may = |t: u32, c: &Chunk| !c.full && c.card.as_ref().is_some_and(|u| !self.still.iter().any(|s| s.0 == t && s.1 == *u) && page::told_of(&v.pics.cards, u).is_some());
-        self.sheets.iter().filter(|(t, s)| !(new && s.of.is_some_and(|o| o.0 == u32::MAX)) && s.chunks.iter().any(|c| may(**t, c))).map(|(t, _)| *t).collect()
+        self.sheets.iter().filter(|(t, s)| Some(**t) != live && !(new && s.of.is_some_and(|o| o.0 == u32::MAX)) && s.chunks.iter().any(|c| may(**t, c))).map(|(t, _)| *t).collect()
     }
     fn lay(&mut self, v: &mut View, turns: &[Turn], i: usize) -> bool {
         let (t, last) = (&turns[i], i + 1 == turns.len());
@@ -431,8 +434,14 @@ impl Flow {
         // What's known of a page takes its place above what's read, or where nobody looks.
         self.still = self.stays(turns);
         // A page that was asked for while its link was in sight gets its picture as well, though that's further up by now.
-        for c in self.sheets.values().flat_map(|s| &s.chunks).filter(|c| !c.full) { if let Some(u) = &c.card && v.pics.cards.get(u).is_some() { v.pics.cards.show(u); } }
-        let cards = self.late_cards(v, false);
+        // Once an answer is over, those that waited for that are asked for, wherever they are.
+        let live = self.live(v, turns);
+        for (_, c) in self.sheets.iter().filter(|(t, _)| Some(**t) != live).flat_map(|(t, s)| s.chunks.iter().map(move |c| (t, c))).filter(|(_, c)| !c.full) {
+            let Some(u) = &c.card else { continue };
+            if c.waits { v.pics.cards.recall(u); }
+            if c.waits || v.pics.cards.get(u).is_some() { v.pics.cards.show(u); }
+        }
+        let cards = self.late_cards(v, turns, false);
         for t in &cards { if let Some(o) = self.sheets.get_mut(t).and_then(|s| s.of.as_mut()) { o.0 = u32::MAX; } }
         // That isn't followed, as what's read is further down then, and not what's new.
         let keeps = |f: &Flow, hs: &[f32]| (f.stick && !cards.is_empty()).then(|| f.kept_at(turns).map(|(i, g)| place(hs, i) + g)).flatten();
@@ -573,7 +582,7 @@ impl Flow {
                                 if qingqi::design::motion() && (o.off > 0.3 || o.speed.abs() > 8.0) && o.off < c.h * 2.0 { spring(&mut o.off, &mut o.speed, dt); sooner(&mut next, Duration::ZERO); } else { (o.off, o.speed) = (0.0, 0.0); }
                                 o.off.max(0.0)
                             });
-                            if let Some(k) = &self.cards { for u in &c.pages { k.ask(u); } if let Some(u) = &c.card { k.show(u); } }
+                            if let Some(k) = &self.cards { for u in &c.pages { k.ask(u); } if let Some(u) = &c.card && !c.waits { k.show(u); } }
                             self.seen.push(Seen { turn: t.key, chunk: c.clone(), x: left, y: if age < 1.0 || self.moving { dy + off } else { (dy + off + 0.01).round() }, clip: own, shown: f * clear * age, back: 1.0, lit: f * g * age, off: climbs });
                         }
                         dy += high;
@@ -590,7 +599,7 @@ impl Flow {
         if self.anchor.is_none() { self.anchor = turns.last().map(|t| (t.key, 0.0, self.scroll.at)); }
         // One that has just gone out of sight is done with the next frame.
         self.still = self.stays(turns);
-        if !self.late_cards(v, true).is_empty() { sooner(&mut next, Duration::ZERO); }
+        if !self.late_cards(v, turns, true).is_empty() { sooner(&mut next, Duration::ZERO); }
         self.paint(v, turns, w, &mut next);
         next
     }
@@ -994,12 +1003,15 @@ impl Flow {
         let order = |s: Spot| turns.iter().position(|t| t.key == s.0).map(|i| (i, s.1, s.2));
         let Some((a, b)) = self.sel.and_then(|(a, b)| Some((order(a)?, order(b)?))).map(|(a, b)| (a.min(b), a.max(b))) else { return String::new() };
         let mut out = String::new();
+        // Cards by themselves are copied as where they lead, and with other text as they're called there.
+        let (mut urls, mut other) = (vec![], false);
         for (i, t) in turns.iter().enumerate().take(b.0 + 1).skip(a.0) {
             self.lay(v, turns, i);
             let mut c: Vec<&Rc<Chunk>> = self.sheets[&t.key].chunks.iter().filter(|c| self.open(t.key, c) * self.within(t.key, c) > 0.0).collect();
             c.sort_by_key(|c| c.part);
-            for c in c { c.copy(|ord, len| within(Some((a, b)), i, ord, len), &mut out); }
+            for c in c { let n = out.len(); c.copy(|ord, len| within(Some((a, b)), i, ord, len), &mut out); if out.len() > n { match &c.card { Some(u) if c.full => urls.push(u.to_string()), _ => other = true } } }
         }
+        if !other && !urls.is_empty() { return urls.join("\n"); }
         out.trim_end().into()
     }
 
@@ -1681,14 +1693,39 @@ mod tests {
         assert!(said.starts_with(&format!("问题 0\n\n{}\n\n甲\n\n{}\n\n", url(0), url(0))), "{said}");
         let y = p.flow.seen.iter().find(|s| s.chunk.full).unwrap().y;
         assert_eq!(p.flow.link(100.0, y + 60.0).map(|l| l.0.to_owned()), Some(url(0)));
-        // While it's written, one that may still go on is no card.
+        // One by itself is copied as where it leads, whatever it's called.
+        for s in [url(1), format!("[甲]({})", url(1))] {
+            let (mut p, t) = (place(), t(format!("前面\n\n{s}\n\n后面")));
+            p.draw(&t);
+            let c = p.flow.seen.iter().find(|s| s.chunk.full).unwrap().chunk.clone();
+            let Put::Text { ord, .. } = c.puts[0] else { panic!() };
+            p.flow.sel = Some(((t[0].key, ord, 0), (t[0].key, ord, usize::MAX)));
+            assert_eq!(p.copy(&t), url(1));
+            p.flow.sel = Some(((t[0].key, 0, 0), (t[0].key, ord, usize::MAX)));
+            assert!(p.copy(&t).ends_with(if s.starts_with('[') { "前面\n\n甲" } else { &s }));
+        }
+        // It's the same page wherever in it a link points.
         let mut p = place();
-        p.busy = true;
-        p.draw(&t(url(0)));
-        assert_eq!(cards(&p), 0);
-        p.busy = false;
-        p.draw(&t(format!("{} ", url(0))));
+        p.draw(&t(format!("{}#a\n\n甲\n\n{}#b\n\n乙\n\n{}", url(0), url(0), url(0))));
         assert_eq!(cards(&p), 1);
+        // While the answer is written there's none, whatever comes after the link, and nobody is asked about it.
+        for (n, end) in [(1, true), (30, true), (30, false)] {
+            let mut p = place();
+            p.busy = true;
+            let (long, out) = (t(format!("{}{}\n\n{}", text(n), url(0), text(if end { 40 } else { 5 }))), t(format!("{}{}\n\n{}", text(n), url(7), text(3))));
+            p.calm(&out);
+            assert_eq!((cards(&p), p.pics.cards.was_asked(&url(7))), (0, false));
+            p.calm(&long);
+            assert_eq!((cards(&p), p.pics.cards.was_asked(&url(0))), (0, false));
+            if !end { p.flow.stay(); }
+            let rows = |p: &Place| p.flow.seen.iter().map(|s| ((s.chunk.part, s.chunk.sub), s.y)).collect::<HashMap<_, _>>();
+            let was = rows(&p);
+            p.busy = false;
+            // Then it's there where nobody looks, and what's read stays where it is.
+            for _ in 0..5 { p.draw(&long); for (n, y) in &was { let now = rows(&p).get(n).copied(); assert!(now.is_some_and(|b| (b - y).abs() < 0.01), "{n:?} {y} {now:?}"); } }
+            assert!(p.pics.cards.was_asked(&url(0)));
+            assert_eq!(p.flow.sheets.values().any(|s| s.chunks.iter().any(|c| c.full)), end, "{n}");
+        }
         // What comes later than the text moves nothing that's seen, wherever the link is and whether the end is followed or not.
         let turns = t(format!("{}{}\n\n{}", text(30), url(9), text(30)));
         for (name, end, far) in [("in sight", false, false), ("in sight at the end", true, false), ("above", false, true), ("above the end", true, true)] {

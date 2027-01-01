@@ -86,7 +86,7 @@ fn has_out(s: &Step, n: &Nums) -> bool { n.outs >= 1.0 && s.kind == Kind::Comman
 fn shows(s: &Step) -> bool { !s.pics.is_empty() && s.state == State::Done }
 /// Others may still follow these steps.
 pub fn goes_on(t: &Turn, part: usize, live: bool) -> bool { live && part + 1 == t.parts.len() || matches!(&t.parts[part], Part::Steps { v, .. } if v.iter().any(Step::is_on)) }
-pub struct Chunk { of: u64, /** Which part of the turn it's of. */ pub part: u32, /** Which of that part's. */ pub sub: u32, pub h: f32, pub puts: Vec<Put>, pub hits: Vec<Hit>, pub fold: Fold, /** Where the links of its texts lead to, with the text's number. */ pub links: Vec<(u64, Box<str>)>, /** The pages that signs in it stand for, as far as somebody is to be asked what they're called. */ pub pages: Vec<Box<str>>, /** The link that's all there is of it, and that may be shown with what's known of its page. */ pub card: Option<Box<str>>, /** That's so by now. */ pub full: bool, /** An answer begins with it. */ pub answer: bool, /** It's a title, and an address calls it that. */ pub title: Option<Box<str>>, /** It's what the user said: from where to where that is, in pixels. */ pub asks: Option<[f32; 2]>, pub tail: Option<Tail> }
+pub struct Chunk { of: u64, /** Which part of the turn it's of. */ pub part: u32, /** Which of that part's. */ pub sub: u32, pub h: f32, pub puts: Vec<Put>, pub hits: Vec<Hit>, pub fold: Fold, /** Where the links of its texts lead to, with the text's number. */ pub links: Vec<(u64, Box<str>)>, /** The pages that signs in it stand for, as far as somebody is to be asked what they're called. */ pub pages: Vec<Box<str>>, /** The link that's all there is of it, and that may be shown with what's known of its page. */ pub card: Option<Box<str>>, /** That's so by now. */ pub full: bool, /** It isn't before the answer is over, and nobody is asked about it. */ pub waits: bool, /** An answer begins with it. */ pub answer: bool, /** It's a title, and an address calls it that. */ pub title: Option<Box<str>>, /** It's what the user said: from where to where that is, in pixels. */ pub asks: Option<[f32; 2]>, pub tail: Option<Tail> }
 
 /// Everything that how things are laid out depends on.
 pub struct Way<'a> { /** They're only to be read: nothing can be taken back or asked again. */ pub plain: bool, pub p: &'a mut Painter, /** Pixels per point. */ pub k: f32, /** In pixels. */ pub w: f32, pub look: &'a Look, pub tone: &'a Tone, pub set: &'a Set, pub pics: &'a Pics, pub figs: &'a Figs, /** Where the session is. */ pub dir: &'a std::path::Path, /** Which files of the turn are only gone because earlier ones had made them. */ pub temp: &'a [usize], /** How thoughts look: all of it as small and as dark. */ pub calm: &'a (Look, Tone), /** Links that stay as signs for now, as what's known of them has come late and would move what's read. */ pub still: &'a [Box<str>] }
@@ -125,7 +125,10 @@ fn is_diagram(b: &Block) -> bool { matches!(b, Block::Code { lang, .. } if lang.
 /// More of what a command wrote isn't laid out.
 const MOST: usize = 200_000;
 
-struct Pen<'a, 'b> { w: &'a mut Way<'b>, c: Chunk, ord: u64, /** Links at the end of a paragraph are signs, and how many of them come before those in here. */ chips: bool, asked: usize, /** It's nothing but a link: whether that may be shown as a card, and whether it is now. */ lone: Option<(bool, bool)>, /** It's a thought, and which one. */ calm: Option<u64> }
+struct Pen<'a, 'b> { w: &'a mut Way<'b>, c: Chunk, ord: u64, /** Links at the end of a paragraph are signs, and how many of them come before those in here. */ chips: bool, asked: usize, /** It's nothing but a link. */ lone: Option<Lone>, /** It's a thought, and which one. */ calm: Option<u64> }
+/// What a paragraph that's only a link is shown as: a sign for good, one until the answer is over, one for now, or all that's known of the page.
+#[derive(Clone, Copy, PartialEq, Hash)]
+enum Lone { Sign, Waits, Still, Card }
 /// The pages of so many links in an answer are asked for what they're called.
 const CHIPS: usize = 8;
 /// A message with more lines than the first is folded up to as many as the second.
@@ -153,7 +156,7 @@ pub fn turn(w: &mut Way, t: &Turn, last: bool, live: bool, waits: bool, shown: i
         let same = |c: &Rc<Chunk>| c.of == of && c.part == part;
         let i = if old.get(next).is_some_and(same) { Some(next) } else { old.iter().position(same) };
         if let Some(i) = i && old[i].sub == sub { next = i + 1; out.push(old[i].clone()); return; }
-        let mut pen = Pen { w, c: Chunk { of, part, sub, h: 0.0, puts: vec![], hits: vec![], fold, links: vec![], pages: vec![], card: None, full: false, answer: false, title: None, asks: None, tail: None }, ord: (part as u64) << 40 | (sub as u64) << 20, chips: false, asked: 0, lone: None, calm: None };
+        let mut pen = Pen { w, c: Chunk { of, part, sub, h: 0.0, puts: vec![], hits: vec![], fold, links: vec![], pages: vec![], card: None, full: false, waits: false, answer: false, title: None, asks: None, tail: None }, ord: (part as u64) << 40 | (sub as u64) << 20, chips: false, asked: 0, lone: None, calm: None };
         f(&mut pen);
         out.push(Rc::new(pen.c));
     };
@@ -178,7 +181,7 @@ pub fn turn(w: &mut Way, t: &Turn, last: bool, live: bool, waits: bool, shown: i
                     links += own;
                     // One that's all there is of a paragraph is shown with what's known of it, the first time.
                     let lone = if let Block::Text(w) = b && chips { w.lone() } else { None };
-                    let lone = lone.map(|u| { let first = sheets.len() < SHEETS && !sheets.iter().any(|s| s == u); if first { sheets.push(u.to_owned()); } if first { w.pics.cards.recall(u); } (u, (first, first && !w.still.iter().any(|s| **s == *u))) });
+                    let lone = lone.map(|u| { let first = sheets.len() < SHEETS && !sheets.iter().any(|s| s == crate::cards::bare(u)); if first { sheets.push(crate::cards::bare(u).to_owned()); } if first && !live { w.pics.cards.recall(u); } (u, if !first { Lone::Sign } else if live { Lone::Waits } else if w.still.iter().any(|s| **s == *u) { Lone::Still } else { Lone::Card }) });
                     let known = lone.map(|(u, how)| (how, w.pics.cards.get(u).map(|c| (c.name.clone(), c.icon.clone(), c.picture.clone()))));
                     put(w, n, j as u32, hash(&(b, j == 0, j + 1 == last, w.state(b), chips && own > 0, known)), Fold::No, &mut |p| { (p.chips, p.asked, p.lone) = (chips, from, lone.map(|l| l.1)); p.answer(b, j == 0, j + 1 == last) });
                 }
@@ -853,7 +856,7 @@ impl Pen<'_, '_> {
         // Above a title there's more room than below what's before it.
         let above = if first { 0.0 } else { match b { Block::Title(1..=2, _) => 9.0, Block::Title(..) => 7.0, _ => 0.0 } };
         let y = self.px(above);
-        let h = match (b, self.lone) { (Block::Text(w), Some((first, now))) => self.alone(w, first, now, y), _ => self.block(b, 0.0, y, self.w.w) };
+        let h = match (b, self.lone) { (Block::Text(w), Some(how)) => self.alone(w, how, y), _ => self.block(b, 0.0, y, self.w.w) };
         self.c.h = y + h + self.px(if last { 12.0 } else { 11.0 });
     }
     fn words(&mut self, w: &md::Words, size: f32, bold: bool, color: Color, line: f32, room: f32) -> Rich {
@@ -875,7 +878,7 @@ impl Pen<'_, '_> {
             let mut was = 0;
             for (_, m) in w.marks.iter().filter(|m| m.1.chip && std::mem::replace(&mut was, m.1.link) != m.1.link) {
                 let u = &w.links[m.link as usize - 1];
-                if self.asked < CHIPS { self.c.pages.push(u.as_str().into()); }
+                if self.asked < CHIPS && !self.c.waits { self.c.pages.push(u.as_str().into()); }
                 self.asked += 1;
                 known |= self.w.pics.cards.get(u).is_some();
             }
@@ -944,11 +947,12 @@ impl Pen<'_, '_> {
         Thing { w, up: top, down: h - top, said: said.into(), what: What::Chip(Rc::new(chip)) }
     }
     /// A paragraph that's only a link: what's known of that, or its sign.
-    fn alone(&mut self, w: &md::Words, first: bool, now: bool, y: f32) -> f32 {
+    fn alone(&mut self, w: &md::Words, how: Lone, y: f32) -> f32 {
         let Some(u) = w.lone() else { return self.block(&Block::Text(w.clone()), 0.0, y, self.w.w) };
-        if first {
+        if how != Lone::Sign {
             self.c.card = Some(u.into());
-            if now && let Some(s) = self.sheet(u, w.text.trim()) {
+            self.c.waits = how == Lone::Waits;
+            if how == Lone::Card && let Some(s) = self.sheet(u, w.text.trim()) {
                 self.c.full = true;
                 let link = w.links.iter().position(|l| l == u).map_or(1, |i| i as u16 + 1);
                 let span = Span { link, thing: 1, ..Span::new(THING.len_utf8(), self.base(), self.w.tone.link) };

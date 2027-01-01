@@ -95,6 +95,9 @@ impl Cards {
         if let Some(p) = self.0.drawn(&c.shot).filter(|_| c.picture == Shot::Waits) { c.picture = Shot::Here(p); }
         self.0.put(url, c);
     }
+    /// Whether anybody has wanted to know about it.
+    #[cfg(test)]
+    pub fn was_asked(&self, url: &str) -> bool { self.0.all.lock().unwrap().known.contains_key(bare(url)) }
     /// What's known by now. Until then, and if nothing comes, there's `name_of`.
     pub fn get(&self, url: &str) -> Option<Arc<Card>> {
         let a = self.0.all.lock().unwrap();
@@ -121,7 +124,7 @@ pub fn keep(dir: &Path, url: &str, title: &str, about: &str) {
     Cards::new(dir.into(), None).0.store(url, &card(url, &u.shown(), u.site(), title, about, "Site"), "Site");
 }
 /// The page itself is the same wherever in it the link points.
-fn bare(url: &str) -> &str { url.split('#').next().unwrap_or(url) }
+pub fn bare(url: &str) -> &str { url.split('#').next().unwrap_or(url) }
 
 /// Those that only lead on, so that nobody takes them for the place itself.
 const SHORT: [&str; 14] = ["doi.org", "dx.doi.org", "t.co", "youtu.be", "bit.ly", "goo.gl", "g.co", "aka.ms", "b23.tv", "redd.it", "amzn.to", "git.io", "tinyurl.com", "t.cn"];
