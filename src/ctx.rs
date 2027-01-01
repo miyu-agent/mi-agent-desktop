@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::app::{App, Do};
 use crate::look::a;
-use crate::say::{SEP, context, count, part, shares, tenths};
+use crate::say::{SEP, context, count, shares, tenths};
 use crate::signs::Sign;
 use crate::talk::{From, Kind, Part, State, Tell, Turn};
 use crate::view::El;
@@ -388,8 +388,18 @@ fn slices(sums: &[(Sort, u64, usize)], all: u64, room: f32) -> (Vec<(Sort, u64)>
     (v, rest)
 }
 
-/// So many turns have a bar.
-const BARS: usize = 48;
+/// How wide each of these is in so much room, with one between two of them. None is too small to be seen, and the largest has less for that. What's nothing isn't there.
+fn widths(v: &[u64], room: f32) -> Vec<f32> {
+    const LEAST: f32 = 4.0;
+    let (all, n) = (v.iter().sum::<u64>().max(1) as f32, v.iter().filter(|n| **n > 0).count());
+    let room = room - n.saturating_sub(1) as f32;
+    let mut out: Vec<f32> = v.iter().map(|n| if *n > 0 { (*n as f32 / all * room).max(LEAST) } else { 0.0 }).collect();
+    if let Some(i) = (0..v.len()).max_by_key(|i| v[*i]) { out[i] -= (out.iter().sum::<f32>() - room).max(0.0); }
+    out
+}
+/// So many tenths of a percent, and whether it's something all the same.
+fn little(tenth: u64, n: u64) -> String { if tenth == 0 && n > 0 { "<0.1%".into() } else { tenths(tenth) + "%" } }
+
 /// How far all of the page is from its sides. What lights up under the pointer reaches out as far as the second.
 const SIDE: f32 = 14.0;
 const OUT: f32 = 6.0;
@@ -451,36 +461,35 @@ impl App {
         for ((s, n, many), tenth) in sums.iter().zip(parts) {
             let mut r = row().key(format!("cs-{s:?}")).label(s.name()).w_full().h(l.h32).px(SIDE - OUT).gap(8.0).radius(l.r10).center_y()
                 .child(el::el().size(8.0, 8.0).radius(2.5).fill(s.colour(self.is_dark()))).child(row().grow(1.0).gap(8.0).center_y().child(self.t(s.name(), t.ink)).children((*many > 1).then(|| self.t(many.to_string(), t.dim))))
-                .child(row().child(cell(52.0, count(*n))).child(cell(56.0, if tenth == 0 && *n > 0 { "<0.1%".into() } else { tenths(tenth) + "%" })));
+                .child(row().child(cell(52.0, count(*n))).child(cell(56.0, little(tenth, *n))));
             r = if *s == Sort::Rest { r.on_press(Do::Nothing).hint(tr!("当前版本的 mi 未列出{}", c.lack.as_ref().map_or("", |l| &l.0))) } else { r.hover(t.over).on_press(Do::RawSort(*s)) };
             e = e.child(r);
         }
-        // What each turn took, and all of them.
-        let turns: Vec<(u32, [u64; 3])> = s.turns.iter().filter_map(|t| Some((t.key, t.end.as_ref()?.took?))).filter(|t| t.1[0] + t.1[2] > 0).collect();
-        if !turns.is_empty() || u.total > 0 {
-            let mut all = vec![];
-            if !u.cost.is_empty() { all.push(u.cost.clone()); }
-            if u.total > 0 { all.push(tr!("{} token", count(u.total))); }
-            if u.total > 0 && u.input > 0 { all.push(tr!("缓存命中 {}", part(u.cached, u.input))); }
-            let mut r = line().pt(6.0).h(38.0).gap(12.0).center_y().child(self.small(tr("用量"), t.dim)).child(el::el().grow(1.0)).child(self.small(all.join(SEP), t.dim));
-            if u.total > 0 { r = r.key("ctx-sum").on_press(Do::Nothing).hint(tr!("输入 {}，输出 {}", count(u.input), count(u.output))); }
-            e = e.child(line().pt(10.0).child(el::el().w(room).h(1.0).fill(t.line))).child(r);
+        // What all turns took, and what that was: read again from what the service had kept, new to it, and written by the model.
+        let v = [u.cached.min(u.input), u.input.saturating_sub(u.cached), u.output];
+        let whole: u64 = v.iter().sum();
+        if whole > 0 || !u.cost.is_empty() {
+            let all = [(!u.cost.is_empty()).then(|| u.cost.clone()), (whole > 0).then(|| tr!("{} token", count(u.total.max(whole))))].into_iter().flatten().collect::<Vec<_>>().join(SEP);
+            e = e.child(line().pt(10.0).child(el::el().w(room).h(1.0).fill(t.line)))
+                .child(line().pt(4.0).h(38.0).gap(12.0).center_y().child(self.small(tr("用量"), t.faint)).child(el::el().grow(1.0)).child(self.small(all, t.dim)));
         }
-        if turns.len() > 1 {
-            let v = &turns[turns.len().saturating_sub(BARS)..];
-            let most = v.iter().map(|t| t.1[0] + t.1[2]).max().unwrap_or(1).max(1) as f32;
-            let wide = ((room + 2.0) / v.len() as f32 - 2.0).clamp(2.0, 14.0);
-            let high = 56.0;
+        if whole > 0 {
             // Shades of one colour, as those above stand for something else.
-            let [out, new, old] = [0.85, 0.45, 0.18].map(|v| a(t.ink, v));
-            e = e.child(line().h(high).children(v.iter().enumerate().map(|(at, (k, [i, c, o]))| {
-                let h = |n: u64| (n as f32 / most * high).max(if n > 0 { 1.0 } else { 0.0 });
-                let (l, r) = (if at > 0 { 1.0 } else { 0.0 }, if at + 1 < v.len() { 1.0 } else { 0.0 });
-                col().key(format!("cu-{k}")).w(l + wide + r).pl(l).pr(r).h(high).on_press(Do::Jump(*k)).hint(tr!("输入 {}，缓存命中 {}，输出 {}，点击跳转到此轮", count(*i), part(*c, (*i).max(1)), count(*o))).child(el::el().grow(1.0))
-                    .child(col().w_full().radius(2.0).child(el::el().w_full().h(h(*o)).fill(out)).child(el::el().w_full().h(h(i.saturating_sub(*c))).fill(new)).child(el::el().w_full().h(h(*c)).fill(old)))
-            })));
-            let key = |c: Color, s: &str| row().gap(6.0).center_y().child(el::el().size(8.0, 8.0).radius(2.5).fill(c)).child(self.small(s, t.dim));
-            e = e.child(line().pt(8.0).pb(6.0).gap(14.0).child(key(out, tr("输出"))).child(key(new, tr("新的输入"))).child(key(old, tr("缓存命中"))));
+            let names = [tr("缓存命中"), tr("新的输入"), tr("输出")];
+            let hot = self.hot.strip_prefix("cu-").or(self.hot.strip_prefix("cr-")).and_then(|k| k.parse::<usize>().ok());
+            let shade = |i: usize| a(t.ink, [0.24, 0.56, 0.92][i]);
+            let (mut x, wide) = (0.0, widths(&v, room));
+            let last = v.iter().rposition(|n| *n > 0).unwrap_or(0);
+            let bar = row().h(8.0).w(room).children((0..3).filter(|i| v[*i] > 0).map(|i| {
+                let (at, l, r) = (x, if x > 0.0 { 0.5 } else { 0.0 }, if i < last { 0.5 } else { 0.0 });
+                x += wide[i] + 1.0;
+                row().pin(Some(at - l), Some(-6.0), None, None).size(l + wide[i] + r, 20.0).pl(l).center_y().key(format!("cu-{i}")).on_press(Do::Nothing).child(el::el().h(8.0).w(wide[i]).radius(2.0).fill(shade(i)).shown(if hot.is_some_and(|h| h != i) { 0.3 } else { 1.0 }))
+            }).collect::<Vec<_>>());
+            e = e.child(line().pt(2.0).pb(8.0).child(bar));
+            for (i, tenth) in shares(&v, whole, whole).into_iter().enumerate() {
+                e = e.child(row().key(format!("cr-{i}")).label(names[i]).w_full().h(l.h32).px(SIDE - OUT).gap(8.0).radius(l.r10).center_y().fill(if hot == Some(i) { t.over } else { [0; 4] }).on_press(Do::Nothing)
+                    .child(el::el().size(8.0, 8.0).radius(2.5).fill(shade(i))).child(self.t(names[i], t.ink).grow(1.0)).child(row().child(cell(52.0, count(v[i]))).child(cell(56.0, little(tenth, v[i])))));
+            }
         }
         e
     }
@@ -571,6 +580,20 @@ mod tests {
         // In less room more of them go together.
         assert_eq!(slices(&v, 1000, 20.0).0, [(Sort::Run, 900)]);
         assert_eq!(slices(&[], 1, 20.0), (vec![], (vec![], 0)));
+    }
+    #[test]
+    fn what_it_took_adds_up() {
+        let said = |v: [u64; 3]| { let all = v.iter().sum(); shares(&v, all, all).into_iter().zip(v).map(|(t, n)| little(t, n)).collect::<Vec<_>>().join(" ") };
+        assert_eq!(said([1_581_200, 92_100, 12_100]), "93.8% 5.5% 0.7%");
+        assert_eq!(said([1, 1, 1]), "33.4% 33.3% 33.3%");
+        // Hardly anything is still something, and nothing is nothing.
+        assert_eq!((said([999_999_999, 0, 20]), said([0, 900, 100])), ("100% 0% <0.1%".into(), "0% 90% 10%".into()));
+        for v in [[1_581_200, 92_100, 12_100], [999_999_999, 1, 20], [0, 5, 1], [0, 0, 7]] {
+            let w = widths(&v, 262.0);
+            let n = v.iter().filter(|n| **n > 0).count();
+            assert!((w.iter().sum::<f32>() + n as f32 - 1.0 - 262.0).abs() < 0.01, "{w:?}");
+            assert!(w.iter().zip(v).all(|(w, n)| if n > 0 { *w >= 4.0 } else { *w == 0.0 }), "{w:?}");
+        }
     }
     #[test]
     fn it_is_due_shortly_before_it_is_packed() {

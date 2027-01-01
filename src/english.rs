@@ -737,7 +737,6 @@ english! {
     "已压缩或清空 {} 次" => "Compacted or cleared {0} {0|time|times}",
     "当前版本的 mi 未列出{}" => "This version of mi doesn't list {}",
     "当前版本的 mi 未列出{}，约 {} token" => "This version of mi doesn't list {}, about {} tokens",
-    "输入 {}，输出 {}" => "{} input, {} output",
     // raw
     "图片文件不存在" => "The image file is gone",
     "无内容" => "Nothing here",
@@ -753,10 +752,8 @@ english! {
     "复制错误" => "Copy error",
     "上一项（↑）" => "Previous (↑)",
     "下一项（↓）" => "Next (↓)",
-    "输入 {}，缓存命中 {}，输出 {}，点击跳转到此轮" => "{} input, {} from cache, {} output. Click to go to this turn",
     "输出" => "Output",
     "新的输入" => "New input",
-    "缓存命中 {}" => "{} from cache",
     "输入" => "Input",
     "工具" => "Tools",
     // turns
