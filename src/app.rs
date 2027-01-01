@@ -96,7 +96,7 @@ pub struct App {
     /** What was typed before: the list of it, and what the arrows bring back. */ pub picker: Option<Picker>, recall: Option<Recall>, /** This turn is to be gone to once it's there. */ seeks: Option<(String, i64)>, /** This session is to be saved as a document once all of it is there. */ exports: Option<String>, /** What the clipboard is to get, and whether the window is to close. */ clip: Option<Formats>, quits: bool, /** The window for settings is to open. */ opens_sets: bool, pub help: Scroll,
     /** What's known of the repository that's worked in. */ pub git: Git, /** Looks for sessions. */ pub hunt: hunt::Hunt, /** What the next commit is to say, and what was begun for other folders. */ pub words: Area, pub begun_words: HashMap<String, crate::changes::Begun>, pub words_of: String, /** Something was done where the repository is, so it has to be looked at by then. */ stale: Option<Instant>, /** What was chosen with the keys on a page. */ pub at_row: Option<String>, /** What was in the field as it was cleared, the last first, and what was put aside. */ cleared: Vec<String>, aside: Option<Note>,
     /** What was there as the turns began that go on, by session. */ watch: HashMap<String, (u32, turns::Start)>, /** So often something was asked for at the right: only the last one counts. And whether the list there may be another by now, with what it's being read for. */ pub asks: u32, made: usize, listing: Option<(String, usize)>,
-    /** What's in the context, as long as that's looked at, and what it was asked for. */ pub ctx: Option<Context>, /** The window for settings, as long as it's open. */ pub sets: Option<Box<Settings>>, /** The first steps, as long as they're there, whether they were put off, and how far the next one is from its place. */ pub guide: Option<Box<crate::guide::Guide>>, guide_off: bool, /** The first run was left half way, if that's known. */ guide_left: Option<bool>, guide_turn: Bend, ctx_key: Option<(String, u64, usize, bool)>, pub raw: Raw,
+    /** What's in the context, as long as that's looked at, and what it was asked for. */ pub ctx: Option<Context>, /** The window for settings, as long as it's open. */ pub sets: Option<Box<Settings>>, /** How that comes and goes. */ sets_seen: settings::Seen, /** The first steps, as long as they're there, whether they were put off, and how far the next one is from its place. */ pub guide: Option<Box<crate::guide::Guide>>, guide_off: bool, /** The first run was left half way, if that's known. */ guide_left: Option<bool>, guide_turn: Bend, ctx_key: Option<(String, u64, usize, bool)>, pub raw: Raw,
     /** What the portal knows our window by. */ handle: String,
     /** What was last saved. */ saved: Keep, /** How long drawing it took. */ cost: Duration, /** Which program mi is, once that was started, and how often it was. */ program: String, launches: u32, waker: Waker, to: mpsc::Sender<Msg>, from: mpsc::Receiver<Msg>, saves: bool, /** Where mi goes when the window does. */ left: Left,
 }
@@ -154,7 +154,7 @@ impl App {
             flow: Flow::default(), list: Scroll::default(), pages: Scroll::default(), hot: String::new(), picked: vec![], anchor: None, menu: None, menus: 0, dialog: None, toast: None, dropping: false,
             first: None, preset: String::new(), since: Instant::now(), begun: Instant::now(), escape: None, panel: Panel::new(keep.panel), in_leaf: false, mid: qingqi::el::el(), mid_marks: Marks::default(), base: qingqi::el::el(), over: qingqi::el::el(), shown: None, shown_by: None, strays: None, popped: None, repop: false, hint: Hint::default(), mouse: None, held: None, queue: vec![], drawn: Instant::now(), size: (0.0, 0.0), focused: true, reads: HashMap::new(), adds: vec![], sends: false, listed: Instant::now(),
             opens: HashMap::new(), drawer: Bend::new(0.0, 0.26), dialog_in: Bend::new(0.0, 0.14), guide: None, guide_off: false, guide_left: None, guide_turn: Bend::new(0.0, 0.2), rail_in: Bend::new(0.0, 0.16), stops: Bend::new(0.0, 0.18), sends_now: Bend::new(0.0, 0.14), marks: Default::default(), lands: None, leaves: None, edit: None, fade: Fade::default(), menu_at: Instant::now(),
-            head: Default::default(), heeds: None, head_of: None, turns: Cell::new(false), comes: Cell::new(false), picker: None, recall: None, seeks: None, exports: None, clip: None, quits: false, opens_sets: false, git: Git::new(start.then(|| waker.clone())), hunt: hunt::Hunt::new(start.then(|| waker.clone())), words: Area::default(), begun_words: HashMap::new(), words_of: String::new(), stale: None, at_row: None, cleared: vec![], aside: None, watch: HashMap::new(), asks: 0, made: 0, listing: None, ctx: None, sets: None, ctx_key: None, raw: Raw::default(), handle: String::new(), help: Scroll::default(), saved: keep.clone(), cost: Duration::ZERO, program: String::new(), launches: 0, waker, to, from, saves: start, left,
+            head: Default::default(), heeds: None, head_of: None, turns: Cell::new(false), comes: Cell::new(false), picker: None, recall: None, seeks: None, exports: None, clip: None, quits: false, opens_sets: false, sets_seen: Default::default(), git: Git::new(start.then(|| waker.clone())), hunt: hunt::Hunt::new(start.then(|| waker.clone())), words: Area::default(), begun_words: HashMap::new(), words_of: String::new(), stale: None, at_row: None, cleared: vec![], aside: None, watch: HashMap::new(), asks: 0, made: 0, listing: None, ctx: None, sets: None, ctx_key: None, raw: Raw::default(), handle: String::new(), help: Scroll::default(), saved: keep.clone(), cost: Duration::ZERO, program: String::new(), launches: 0, waker, to, from, saves: start, left,
         };
         s.git.wide = s.keep.every;
         s.motion_set(); s.pics.cards.allow(s.set.pages); s.measured(1.0);
@@ -2014,8 +2014,10 @@ impl Program for App {
         if let Some(n) = &mut self.menu && let Some(f) = &mut n.find { f.focused = self.focused; }
         let room = self.rect("box").filter(|_| self.picker.is_some());
         if let Some(r) = room && let Some(n) = &mut self.picker { n.find.focused = self.focused && self.dialog.is_none(); n.place(r, self.look.h32, self.look.h38); glides |= n.scroll.glide(); }
-        let top = p.quads.len();
         self.sets_ready();
+        moves |= self.sets_moves(dt);
+        self.sets_leaves(p);
+        let top = p.quads.len();
         // It fades in from the next picture on, even if nothing else happens.
         let had = self.dialog.is_some();
         self.guide_ready();
@@ -2028,9 +2030,12 @@ impl Program for App {
         over = over.children(self.fade.old()).children(self.slash(p));
         over.layout(p, k, [0.0, 0.0, self.size.0, self.size.1]);
         moves |= self.marks.1.place(&mut over, dt, 0.14 * self.set.nums.motion);
-        over.paint(p, k, if self.menu.is_some() && !self.has_slash() { "" } else { &self.hot }, self.held.is_some());
+        let mut dialog = 0..0;
+        for e in &over.kids { let from = p.quads.len(); e.paint(p, k, if self.menu.is_some() && !self.has_slash() { "" } else { &self.hot }, self.held.is_some()); if e.key == "shade" { dialog = from..p.quads.len(); } }
         self.over = over;
+        let last = p.quads.len();
         for (c, again) in [self.sets_drawn(p, top), self.guide_drawn(p, top)] { caret = caret.or(c); if let Some(d) = again { sooner(d); } }
+        if self.in_sets() { self.sets_swells(p, dialog); self.sets_swells(p, last..p.quads.len()); }
         for (key, s) in [("said", self.picker.as_ref().map(|n| &n.scroll)), ("help", Some(&self.help)), ("hunt-list", Some(&self.hunt.scroll))] { if let Some(s) = s && let Some(e) = self.over.find(&|e| e.key == key) { menu::fade(&mut p.quads[top..], e.rect.map(|v| v * k), (s.at > 0.5, s.at < s.most() - 0.5), k); } }
         if let Some((h, all)) = self.over.find(&|e| e.key == "help" && e.scroll.is_some()).map(|e| (e.rect[3], e.content)) { self.help.fit(h, all); glides |= self.help.glide(); }
         let (moved, again) = self.raw_draw(p, top);

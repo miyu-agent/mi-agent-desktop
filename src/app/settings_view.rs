@@ -16,10 +16,16 @@ use crate::words::{self, Tongue, tr, tr_as};
 const SIZE: (f32, f32) = (912.0, 640.0);
 /// Narrower than this, the pages are in a list on top.
 const SLIM: f32 = 640.0;
+/// So much beside it is enough to press on, to close it.
+const ROOM: f32 = 32.0;
 /// From here on a list and what's chosen there are beside each other.
 const BOTH: f32 = 560.0;
-/// How high what's on top of it is.
+/// How high what's on top of it is then.
 const TOP: f32 = 56.0;
+/// From the edge of the window to what's looked for, and to the pages below that.
+pub(super) const EDGE: f32 = 8.0;
+/// The room above a page that begins at the top of the window.
+const ABOVE: f32 = 14.0;
 /// The room around a page, and of a row within that: what's lit is wider than what's written there.
 pub(super) const OUT: f32 = 14.0;
 pub(super) const IN: f32 = 10.0;
@@ -28,14 +34,18 @@ const LIST: f32 = 212.0;
 /// How wide what something is called is in front of its field.
 const NAME: f32 = 92.0;
 
+/// What the pages and what's looked for are in.
+pub(super) const NAV: &str = "set-nav";
+
 /// How it's divided.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Parts { pub w: f32, pub h: f32, pub slim: bool, /** The pages at the left, and what's beside them. */ pub nav: f32, pub page: f32, /** There's room for a list beside what's chosen there. */ pub split: bool }
+pub struct Parts { pub w: f32, pub h: f32, pub slim: bool, /** It's narrow, and there's next to nothing beside it to press on. */ pub full: bool, /** The pages at the left, and what's beside them. */ pub nav: f32, pub page: f32, /** There's room for a list beside what's chosen there. */ pub split: bool }
 fn parts(w: f32, h: f32, nav: f32) -> Parts {
+    let all = h;
     let (w, h) = (SIZE.0.min(w - 28.0), SIZE.1.min(h - 28.0));
     let slim = w < SLIM;
     let page = if slim { w } else { w - nav - 1.0 };
-    Parts { w, h, slim, nav, page, split: page >= BOTH }
+    Parts { w, h, slim, full: slim && all - h < ROOM * 2.0, nav, page, split: page >= BOTH }
 }
 
 /// Something on a page: what it stands below, what it's found by, and how it looks.
@@ -50,25 +60,24 @@ impl App {
         let (l, t, s) = (&self.look, &self.tone, self.sets_shape(sh.w, sh.h));
         let find = set.sought();
         let page = set.page.unwrap_or(Topic::Common);
-        // What's on top is on all pages: what's looked for, and the way out.
-        let search = self.set_field(set, &At::All, tr("搜索设置"), Some(Sign::Find), "").grow(1.0);
-        let close = self.button(Sign::Close, l.h32, l.r10, 14.0, "no", tr("关闭（Esc）"), Do::No);
-        let mut top = row().w_full().h(TOP).pl(OUT + IN).pr(12.0).gap(12.0).center_y();
-        if s.slim { top = top.child(self.set_list(&At::Page, crate::settings::TOPICS.iter().find(|p| p.0 == page).map_or("", |p| tr_as(p.2, "page"))).w(150.0)); }
-        top = top.child(search).child(close);
+        // What's looked for is in sight on all pages: above them, or beside the list of them.
+        let search = self.set_field(set, &At::All, tr("搜索设置"), Some(Sign::Find), "");
         let body = if !find.is_empty() { self.set_whole(set, self.set_found(set, find, s.page - 2.0 * OUT)) } else { self.set_page(set, page, s) };
-        let right = col().w(s.page).h_full().child(top).child(body.grow(1.0));
-        let mut e = if s.slim { right.w(s.w).h(s.h) } else {
+        let mut e = if s.slim {
+            let list = self.set_list(&At::Page, crate::settings::TOPICS.iter().find(|p| p.0 == page).map_or("", |p| tr_as(p.2, "page"))).w(150.0);
+            let close = s.full.then(|| self.button(Sign::Close, l.h32, l.r10, 14.0, "no", tr("关闭（Esc）"), Do::No));
+            col().size(s.w, s.h).child(row().key(NAV).w_full().h(TOP).pl(OUT + IN).pr(if s.full { 12.0 } else { OUT + IN }).gap(12.0).center_y().child(list).child(search.grow(1.0)).children(close)).child(body.grow(1.0))
+        } else {
             let on = Some(format!("page-{page:?}")).filter(|_| find.is_empty());
             let nav = |p: &(Topic, Sign, &'static str)| {
                 let (name, k) = (tr_as(p.2, "page"), format!("page-{:?}", p.0));
                 let at = on.as_ref() == Some(&k);
                 let e = row().key(k).label(name).w_full().h(l.h34).px(10.0).gap(10.0).radius(l.r10).center_y().hover(if at { [0; 4] } else { t.over }).on_press(Do::Set(Press::Turn(p.0))).child(self.sign(p.1, 16.0, t.dim)).child(self.t(name, t.ink).grow(1.0));
                 // What only this program has stands by itself.
-                if p.0 == Topic::Desk { col().w_full().pt(12.0).child(e) } else { e }
+                if p.0 == Topic::Web { col().w_full().pt(12.0).child(e) } else { e }
             };
-            let pages = col().w(s.nav).h_full().px(8.0).pb(8.0).child(row().h(TOP).px(10.0).center_y().child(text(tr("设置"), l.t2, t.ink).bold())).child(col().w_full().grow(1.0).gap(1.0).child(mark("set-pages", on.as_deref(), l.r10, t.pick)).children(set.pages().map(nav))).children(self.set_files());
-            row().size(s.w, s.h).child(pages).child(el::el().size(1.0, s.h).fill(t.line)).child(right)
+            let pages = col().key(NAV).w(s.nav).h_full().padding(EDGE).child(search.w_full()).child(el::el().h(EDGE)).child(col().w_full().grow(1.0).gap(1.0).child(mark("set-pages", on.as_deref(), l.r10, t.pick)).children(set.pages().map(nav))).children(self.set_files());
+            row().size(s.w, s.h).child(pages).child(el::el().size(1.0, s.h).fill(t.line)).child(body.w(s.page).h_full())
         };
         e = e.key("dialog").radius(l.r16).fill(t.menu).border(t.edge).shadow(t.lift(40.0)).on_press(Do::Nothing);
         if let Some(q) = &set.sure {
@@ -90,11 +99,13 @@ impl App {
         let at = |p: std::path::PathBuf| tr!("打开 {}", keep::short(&p.to_string_lossy()));
         [(tr("mi 配置文件"), "file-lite", false, at(crate::agent::home().join("config/config.toml"))), (tr("桌面版配置文件"), "file-own", true, at(keep::settings()))].map(|(label, key, own, hint)| row().hint(hint).key(key).label(label).w_full().h(28.0).px(IN).radius(l.r6 + 2.0).center_y().hover(t.over).on_press(Do::Set(Press::File(own))).child(self.small(label, t.faint)))
     }
+    /// How far down a page begins: below its parts or what's on top there's room already.
+    fn set_above(&self, set: &Settings) -> f32 { let parts = set.sought().is_empty() && set.page == Some(Topic::Models) && set.knows(Topic::Models); if parts || self.sets_shape(self.size().0, self.size().1).slim { 2.0 } else { ABOVE } }
     /// A page that's one piece, and scrolls.
-    pub(super) fn set_whole(&self, set: &Settings, v: Vec<El>) -> El { col().key("set-page").w_full().px(OUT).pt(2.0).pb(20.0).scroll(set.scroll.at).children(v) }
+    pub(super) fn set_whole(&self, set: &Settings, v: Vec<El>) -> El { col().key("set-page").w_full().px(OUT).pt(self.set_above(set)).pb(20.0).scroll(set.scroll.at).children(v) }
     /// One that has a list, and beside it what's chosen there.
     pub(super) fn set_both(&self, set: &Settings, list: Vec<El>, v: Vec<El>) -> El {
-        row().w_full().child(col().key("set-list").w(LIST).h_full().pl(OUT).pr(8.0).pt(2.0).pb(12.0).gap(1.0).scroll(set.side.at).children(list)).child(el::el().w(1.0).h_full().fill(self.tone.line)).child(self.set_whole(set, v).w_full().h_full().grow(1.0))
+        row().w_full().child(col().key("set-list").w(LIST).h_full().pl(OUT).pr(8.0).pt(self.set_above(set)).pb(12.0).gap(1.0).scroll(set.side.at).children(list)).child(el::el().w(1.0).h_full().fill(self.tone.line)).child(self.set_whole(set, v).w_full().h_full().grow(1.0))
     }
     /// One in such a list, and what's wrong with it. Where there's no room beside it, it leads to a page of its own.
     pub(super) fn set_one(&self, set: &Settings, key: String, name: &str, more: Option<(&str, bool)>, sub: Sub) -> El {
@@ -279,5 +290,33 @@ mod tests {
         let p = parts(700.0, 500.0, 176.0);
         assert_eq!((p.slim, p.split, p.h), (false, false, 472.0));
         assert_eq!((parts(640.0, 500.0, 176.0).split, parts(560.0, 500.0, 176.0).split), (true, false));
+        // A button closes it only where nothing else can be pressed for that.
+        assert_eq!([(1300.0, 900.0), (700.0, 500.0), (420.0, 760.0), (420.0, 640.0)].map(|(w, h)| parts(w, h, 176.0).full), [false, false, false, true]);
+    }
+    fn keys(e: &El, v: &mut Vec<String>) { if e.action.is_some() && !e.key.is_empty() { v.push(e.key.clone()); } for k in &e.kids { keys(k, v); } }
+    #[test]
+    fn what_is_looked_for_is_above_the_pages() {
+        let mut s = crate::app::app();
+        s.sets = Some(Box::new(Settings::new(Value::Null)));
+        for (size, first, close) in [((1300.0, 900.0), ["shade", "dialog", "at-All", "page-Common"], false), ((420.0, 760.0), ["shade", "dialog", "at-Page", "at-All"], false), ((420.0, 600.0), ["shade", "dialog", "at-Page", "at-All"], true)] {
+            s.size = size;
+            let (shape, mut v) = (s.shape(0.0), vec![]);
+            keys(&s.settings(&Shape { w: size.0, h: size.1, ..shape }), &mut v);
+            assert_eq!((v[..4].iter().map(|k| k.as_str()).collect::<Vec<_>>(), v.iter().any(|k| k == "no")), (first.to_vec(), close), "{size:?}");
+        }
+    }
+    #[test]
+    fn the_browser_and_git_have_a_page_each() {
+        let mut s = crate::app::app();
+        (s.size, s.sets) = ((1300.0, 900.0), Some(Box::new(Settings::new(Value::Null))));
+        let on = |s: &App, e: El| { let _ = s; let mut v = vec![]; keys(&e, &mut v); v.retain(|k| k.starts_with("row-at-")); v };
+        let p = s.sets_shape(1300.0, 900.0);
+        let set = s.sets.as_deref().unwrap();
+        assert_eq!(on(&s, s.set_page(set, Topic::Web, p)), ["row-at-Own(\"browser\")", "row-at-Own(\"browser-ai\")", "row-at-Own(\"search\")"]);
+        assert_eq!(on(&s, s.set_page(set, Topic::Git, p)), ["row-at-Git(\"unstaged\")"]);
+        // What's found says on which of them it is.
+        let heads = |e: &El| e.kids.iter().flat_map(|k| &k.kids).chain(&e.kids).filter_map(|e| e.text.as_ref().map(|t| t.text.to_string())).collect::<Vec<_>>();
+        let found = |find: &str| { let v = s.set_found(set, find, 700.0); heads(&col().children(v)) };
+        assert!(found("搜索引擎").contains(&"浏览器".into()) && found("暂存").contains(&"Git".into()) && !found("暂存").contains(&"浏览器".into()));
     }
 }

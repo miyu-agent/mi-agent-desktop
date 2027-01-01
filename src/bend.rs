@@ -25,6 +25,45 @@ impl Bend {
     pub fn lasts(&mut self, long: f32) { self.long = long; }
 }
 
+/// How a window that lies over the rest comes and goes: it grows from a little less than its size as it gets clear, and as it goes it shrinks a little and fades.
+#[derive(Clone, Copy, Debug)]
+pub struct Swell { on: bool, /** How large and how clear it was when that began, and for how many seconds it's been going. */ from: (f32, f32), t: f32 }
+/// What it begins with, how long that takes, and by which curve.
+const SMALL: f32 = 0.94;
+const COMES: f32 = 0.15;
+const CURVE: [f32; 4] = [0.22, 1.0, 0.36, 1.0];
+/// How large it is at last, and how long that takes.
+const LEFT: f32 = 0.95;
+const GOES: f32 = 0.12;
+/// The first frame shows a little of it already.
+const FIRST: f32 = 0.008;
+impl Default for Swell { fn default() -> Self { Swell { on: false, from: (1.0, 0.0), t: f32::MAX } } }
+impl Swell {
+    /// From however it is now, or at once.
+    pub fn turn(&mut self, on: bool, once: bool) {
+        let now = if self.on || self.moving() { self.look() } else { (SMALL, 0.0) };
+        if on != self.on { (self.on, self.from, self.t) = (on, now, FIRST); }
+        if once || !qingqi::design::motion() { self.t = f32::MAX; }
+    }
+    /// Whether it's there, or on its way there.
+    pub fn end(&self) -> bool { self.on }
+    pub fn moving(&self) -> bool { self.t < if self.on { COMES } else { GOES } }
+    pub fn step(&mut self, dt: f32) { self.t += dt; }
+    /// How large it is, and how clear.
+    pub fn look(&self) -> (f32, f32) {
+        let (s, c) = self.from;
+        if self.on { let f = bezier(CURVE, self.t / COMES); (s + (1.0 - s) * f, c + (1.0 - c) * f) } else { let f = (self.t / GOES).min(1.0); let f = f * (2.0 - f); (s * (1.0 - (1.0 - LEFT) * f), c * (1.0 - f)) }
+    }
+}
+/// The curve that CSS calls `cubic-bezier`.
+fn bezier([x1, y1, x2, y2]: [f32; 4], x: f32) -> f32 {
+    if x >= 1.0 { return 1.0; }
+    let at = |a: f32, b: f32, t: f32| { let u = 1.0 - t; 3.0 * u * u * t * a + 3.0 * u * t * t * b + t * t * t };
+    let (mut low, mut high) = (0.0, 1.0);
+    for _ in 0..16 { let t = (low + high) / 2.0; if at(x1, x2, t) < x { low = t; } else { high = t; } }
+    at(y1, y2, (low + high) / 2.0)
+}
+
 /// What lies behind the one that's chosen of several. It's put into what holds them, before them, and gets its place once that's known.
 pub fn mark<S>(group: &str, chosen: Option<&str>, round: f32, color: Color) -> El<S> { el().key(format!("{MARK}{group}\u{1}{}", chosen.unwrap_or_default())).pin(Some(0.0), Some(0.0), None, None).size(0.0, 0.0).radius(round).fill(color) }
 const MARK: &str = "mark\u{1}";
@@ -105,6 +144,38 @@ mod tests {
         assert!(b.moving() && b.now() < 0.3, "{}", b.now());
         for _ in 0..10 { b.step(3.0); }
         assert!(!b.moving() && b.now() == 1.0);
+    }
+    #[test]
+    fn a_window_grows_as_it_comes_and_shrinks_as_it_goes() {
+        qingqi::design::set_motion(true);
+        let mut s = Swell::default();
+        assert!(!s.moving() && s.look().1 == 0.0);
+        s.turn(true, false);
+        let (a, mut n) = (s.look(), 0);
+        assert!(a.0 > SMALL && a.0 < 0.98 && a.1 > 0.0 && a.1 < 0.5, "{a:?}");
+        while s.moving() { let was = s.look(); s.step(0.016); n += 1; assert!(s.look().0 >= was.0 && s.look().1 >= was.1 && s.look().0 <= 1.0); }
+        assert_eq!((s.look(), n), ((1.0, 1.0), 9));
+        // It doesn't begin anew while it's wanted to stay.
+        s.turn(true, false);
+        assert!(!s.moving());
+        s.turn(false, false);
+        for _ in 0..3 { s.step(0.016); }
+        let half = s.look();
+        assert!(half.0 > LEFT && half.0 < 1.0 && half.1 > 0.1 && half.1 < 0.9);
+        // Wanted again on its way, it goes on from there.
+        s.turn(true, false);
+        assert!(s.look().0 >= half.0 && s.look().1 >= half.1 && s.look().1 < 1.0);
+        s.turn(false, false);
+        while s.moving() { s.step(0.016); }
+        assert_eq!(s.look().1, 0.0);
+        // At once, if that's wanted or nothing moves at all.
+        s.turn(true, true);
+        assert_eq!((s.moving(), s.look()), (false, (1.0, 1.0)));
+        qingqi::design::set_motion(false);
+        s.turn(false, false);
+        assert_eq!((s.moving(), s.look().1), (false, 0.0));
+        s.turn(true, false);
+        assert_eq!((s.moving(), s.look()), (false, (1.0, 1.0)));
     }
     #[test]
     fn marks_are_behind_what_is_chosen() {

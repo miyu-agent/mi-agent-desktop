@@ -13,9 +13,9 @@ use crate::signs::Sign;
 use crate::words::{tr, zh};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Topic { Common, Look, Models, Prompt, Presets, Tools, Skills, /** What only this program has. */ Desk }
+pub enum Topic { Common, Look, Models, Prompt, Presets, Tools, Skills, /** What only this program has. */ Web, Git }
 /// In the order that mi's own program for its settings has them.
-pub const TOPICS: [(Topic, Sign, &str); 8] = [(Topic::Common, Sign::Gear, zh!("通用")), (Topic::Look, Sign::Sun, zh!("外观")), (Topic::Models, Sign::Chip, zh!("供应商和模型")), (Topic::Prompt, Sign::Pen, zh!("提示词")), (Topic::Presets, Sign::Set, zh!("预设")), (Topic::Tools, Sign::Term, zh!("工具")), (Topic::Skills, Sign::Bulb, zh!("技能")), (Topic::Desk, Sign::Web, zh!("浏览器和 Git"))];
+pub const TOPICS: [(Topic, Sign, &str); 9] = [(Topic::Common, Sign::Gear, zh!("通用")), (Topic::Look, Sign::Sun, zh!("外观")), (Topic::Models, Sign::Chip, zh!("供应商和模型")), (Topic::Prompt, Sign::Pen, zh!("提示词")), (Topic::Presets, Sign::Set, zh!("预设")), (Topic::Tools, Sign::Term, zh!("工具")), (Topic::Skills, Sign::Bulb, zh!("技能")), (Topic::Web, Sign::Web, zh!("浏览器")), (Topic::Git, Sign::Branch, zh!("Git"))];
 /// What the page about models is divided into.
 pub const TABS: [&str; 3] = [zh!("供应商"), zh!("默认模型"), zh!("模型分级")];
 /// With no more than so many of them, tools and skills have no page of their own, and are on the first one.
@@ -78,12 +78,12 @@ pub const OWN: [Own; 16] = [
     own(Topic::Look, LINE, "thinking-lines", zh!("思考预览行数"), zh!("最多显示思考的最后几行，0 为不显示"), Can::Count(zh!("行"))),
     own(Topic::Look, LINE, "command-lines", zh!("命令预览行数"), zh!("一条命令最多显示开头的几行，0 为不显示"), Can::Count(zh!("行"))),
     own(Topic::Look, LINE, "output-lines", zh!("输出预览行数"), zh!("命令的输出最多显示最后几行，0 为不显示"), Can::Count(zh!("行"))),
-    own(Topic::Desk, zh!("浏览器"), "browser", zh!("使用的浏览器"), zh!("用于在右栏中显示网页"), Can::Browser),
-    own(Topic::Desk, zh!("浏览器"), "browser-ai", zh!("允许 AI 操作"), zh!("AI 可在浏览器页中打开网页、点击和填写，对新会话生效"), Can::Switch),
-    own(Topic::Desk, zh!("浏览器"), "search", zh!("搜索引擎"), zh!("自动：上海时区使用必应，其他使用谷歌"), Can::Search),
+    own(Topic::Web, "", "browser", zh!("使用的浏览器"), zh!("用于在右栏中显示网页"), Can::Browser),
+    own(Topic::Web, "", "browser-ai", zh!("允许 AI 操作"), zh!("AI 可在浏览器页中打开网页、点击和填写，对新会话生效"), Can::Switch),
+    own(Topic::Web, "", "search", zh!("搜索引擎"), zh!("自动：上海时区使用必应，其他使用谷歌"), Can::Search),
 ];
 /// Those about git, which the page for it goes by.
-pub const GIT: [Own; 1] = [own(Topic::Desk, "Git", "unstaged", zh!("无暂存内容时提交"), zh!("没有暂存任何文件时，提交前询问，或暂存全部后提交"), Can::One(&[("ask", zh!("询问")), ("all", zh!("全部暂存"))]))];
+pub const GIT: [Own; 1] = [own(Topic::Git, "", "unstaged", zh!("无暂存内容时提交"), zh!("没有暂存任何文件时，提交前询问，或暂存全部后提交"), Can::One(&[("ask", zh!("询问")), ("all", zh!("全部暂存"))]))];
 /// Where the address is written that's searched with, if it's none of those in the list.
 pub const SEEK: &str = "search-address";
 /// Where mi's own are, by how their names begin, and how they're said here. An empty text is mi's own. Those that aren't in this list are on the first page, as mi has them.
@@ -153,7 +153,7 @@ impl Settings {
     /// Whether this can be asked at all. If mi's program for its settings is missing, it says so itself when it's asked, and finds it again by then.
     pub fn knows(&self, p: Topic) -> bool {
         let n = |k: &str| self.can[k].as_u64().unwrap_or(0);
-        self.can["settingsError"].is_object() || match p { Topic::Common | Topic::Look | Topic::Desk => true, Topic::Prompt => n("settings") > 0, Topic::Models => n("models") > 1, Topic::Presets => n("presets") > 2, Topic::Skills => n("skills") > 0, Topic::Tools => n("tools") > 0 }
+        self.can["settingsError"].is_object() || match p { Topic::Common | Topic::Look | Topic::Web | Topic::Git => true, Topic::Prompt => n("settings") > 0, Topic::Models => n("models") > 1, Topic::Presets => n("presets") > 2, Topic::Skills => n("skills") > 0, Topic::Tools => n("tools") > 0 }
     }
     /// So few of these are there that they're on the first page.
     pub fn is_lone(&self, p: Topic) -> bool {
@@ -185,7 +185,7 @@ impl Settings {
         if !self.knows(p) { return; }
         let on = |s: &Self, k: &str| s.can[k].as_u64().is_some_and(|n| n > 0) || s.can["settingsError"].is_object();
         match p {
-            Topic::Look | Topic::Desk => {}
+            Topic::Look | Topic::Web | Topic::Git => {}
             Topic::Common | Topic::Prompt | Topic::Tools | Topic::Skills => {
                 if on(self, "settings") { self.read(List::Lite, again); if p == Topic::Prompt { self.read(List::Prompt, again); } }
                 if p != Topic::Skills && p != Topic::Prompt && on(self, "tools") { self.read(List::Tools, again); }

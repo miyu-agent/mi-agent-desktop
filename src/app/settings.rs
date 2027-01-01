@@ -2,9 +2,13 @@
 
 use serde_json::{Value, json};
 
+use qingqi::paint::{Kind, Quad};
+
 use super::*;
+use crate::bend::Swell;
 use crate::settings::{APIS, Ask, At, Can, GIT, GROUND, List, OWN, Of, Own, Press, SEEK, Settings, Sub, TABS, TONGUE, Then, Topic, UNITS, said};
 use crate::words::{tr, tr_as};
+use super::settings_view::NAV;
 
 /// One of several: what's set by it, and what it's called.
 pub type Choice = (Value, String);
@@ -20,6 +24,25 @@ fn design() -> PathBuf { crate::own::config().join("design.conf") }
 fn ground() -> String {
     let s = std::fs::read_to_string(design()).unwrap_or_default();
     s.lines().filter_map(|l| l.split('#').next()?.split_once('=')).filter(|(k, _)| k.trim() == GROUND).last().map_or(String::new(), |(_, v)| v.trim().into())
+}
+
+/// How it comes and goes.
+#[derive(Default)]
+pub struct Seen { swell: Swell, /** What's still seen of it after it was closed. */ left: Option<Left>, /** Something else was over the rest in the last frame. */ other: bool }
+/// How it was last seen, what was pointed at there, how large the window was, and what it knew.
+struct Left { el: El, hot: String, of: ((f32, f32), f32), sets: Option<Box<Settings>> }
+/// Has all of it smaller, around the middle of a frame this large, and less clear. What's as large as the frame only gets less clear.
+fn swell(v: &mut [Quad], (scale, clear): (f32, f32), all: [f32; 2]) {
+    let on = |v: f32, i: usize| { let m = all[i % 2] / 2.0; m + (v - m) * scale };
+    for q in v {
+        q.color[3] = (q.color[3] as f32 * clear).round() as u8;
+        if q.rect[2] >= all[0] && q.rect[3] >= all[1] { continue; }
+        q.rect = [on(q.rect[0], 0), on(q.rect[1], 1), q.rect[2] * scale, q.rect[3] * scale];
+        q.clip = std::array::from_fn(|i| on(q.clip[i], i));
+        (q.radius, q.line) = (q.radius * scale, q.line * scale);
+        // A shadow would show through what it's under, and make that darker.
+        if q.kind == Kind::Shadow { q.uv[0] = 1.0; }
+    }
 }
 
 /// Has what's in here go on beyond its ends, and leaves what's beside it alone.
@@ -276,10 +299,12 @@ impl App {
         if s.is_unsaved() { s.sure = Some(crate::settings::Sure { title: tr("放弃未保存的内容？").into(), about: tr("关闭后，未保存的内容无法恢复。").into(), yes: tr("放弃").into(), bad: true, then: Then::Close }); } else { self.sets_gone(); }
     }
     fn sets_gone(&mut self) {
-        let Some(s) = &mut self.sets else { return };
+        if self.sets.is_none() { return; }
         (self.dialog, self.menu, self.focus) = (None, None, Focus::Say);
+        // It's still seen for a moment, and what's pressed from now on is for what's under it.
+        if let Some(i) = self.over.kids.iter().position(|e| e.key == "shade") { self.sets_seen.left = Some(Left { el: self.over.kids.remove(i), hot: std::mem::take(&mut self.hot), of: (self.size, self.k), sets: None }); }
         // What's still being saved may go wrong, and what's new is only used once it's saved.
-        if s.is_saving() { s.shut = true; } else { self.sets_end(); }
+        if let Some(s) = self.sets.as_mut().filter(|s| s.is_saving()) { s.shut = true; } else { self.sets_end(); }
     }
     /// Opens what mi reads its settings from.
     pub(super) fn mi_file(&mut self) { let p = crate::agent::home().join("config/config.toml"); if p.exists() { self.outside(p); } else { self.tell(tr!("{} 不存在", keep::short(&p.to_string_lossy()))); } }
@@ -293,6 +318,7 @@ impl App {
             self.desk.bare = false;
             if self.is_home() { let (d, p) = self.at_home(); let p = if self.desk.presets.iter().any(|o| o.id == p) { p } else { String::new() }; self.preset = p.clone(); self.desk.begin(&d, &p); }
         }
+        if let Some(l) = &mut self.sets_seen.left { l.sets = Some(s); }
     }
     /// A press on something there, before it's known whether it's let go of there too.
     pub(super) fn sets_down(&mut self, key: &str, a: Option<&Do>, at: (f32, f32), clicks: u32, extend: bool) -> bool { let took = self.sets_took(key, a, at, clicks, extend); self.sets_ask(); took }
@@ -351,8 +377,8 @@ impl App {
         let i = match v.iter().position(|o| o.0 == s.focus) { Some(i) => (i as isize + by).rem_euclid(n), None if s.subs.is_empty() => (s.nth as isize).min(n - 1), None => return self.sets_first() } as usize;
         self.sets_focus(i, &v);
     }
-    /// The first on the page itself. The pages and the button that closes it all come before that.
-    fn sets_first(&mut self) { self.sets_past(|k| k == "no" || k.starts_with("page-") || k == "at-Page"); }
+    /// The first on the page itself, after the pages and what's looked for.
+    fn sets_first(&mut self) { let nav = self.over.find(&|e| e.key == NAV); let v = self.sets_stops(); if let Some(i) = v.iter().position(|o| nav.is_none_or(|n| n.find(&|e| e.key == o.0).is_none())) { self.sets_focus(i, &v); } }
     /// The first after the last of these.
     fn sets_past(&mut self, of: impl Fn(&str) -> bool) { let v = self.sets_stops(); if let Some(i) = v.iter().rposition(|o| of(&o.0)).map(|i| i + 1).filter(|i| *i < v.len()) { self.sets_focus(i, &v); } }
     fn sets_focus(&mut self, i: usize, v: &[(String, Do)]) {
@@ -360,6 +386,16 @@ impl App {
         s.leave();
         match &v[i].1 { Do::Set(Press::Field(at)) => s.begin(at, true), Do::Set(Press::Turn(p)) => s.turn(*p), Do::Set(Press::Show(o)) => s.show(o.clone()), _ => {} }
         (s.focus, s.nth, s.ring, s.seek) = (v[i].0.clone(), i, true, true);
+    }
+    /// From what's looked for to the page that's open, which is below that where all pages are. False if they aren't.
+    fn sets_below(&mut self) -> bool {
+        let v = self.sets_stops();
+        let Some(s) = &mut self.sets else { return false };
+        let on = format!("page-{:?}", s.page.unwrap_or(Topic::Common));
+        let Some(i) = v.iter().position(|o| o.0 == on) else { return false };
+        s.leave();
+        (s.focus, s.nth, s.ring) = (on, i, true);
+        true
     }
     /// The next of several.
     fn sets_beside(&mut self, at: At, by: isize) {
@@ -381,6 +417,8 @@ impl App {
             (Key::PageUp | Key::PageDown, _) if s.typed.as_ref().is_none_or(|t| !s.areas.contains_key(t)) => { let by = s.scroll.view * if k == Key::PageUp { -0.85 } else { 0.85 }; let at = s.scroll.at + by; return s.scroll.to(at); }
             _ => {}
         }
+        if k == Key::Down && s.typed == Some(At::All) && s.sought().is_empty() && self.sets_below() { return; }
+        let Some(s) = &mut self.sets else { return };
         if let Some(at) = s.typed.clone() {
             let area = s.areas.contains_key(&at);
             match (&k, m.ctrl) {
@@ -414,7 +452,7 @@ impl App {
             Key::Escape => self.sets_escape(),
             Key::Up => self.sets_step(-1, false),
             Key::Down => self.sets_step(1, false),
-            Key::Home => self.sets_focus(0, &on),
+            Key::Home => self.sets_focus(on.iter().position(|o| o.1 != Do::Set(Press::Field(At::All))).unwrap_or(0), &on),
             Key::End => self.sets_focus(on.len() - 1, &on),
             Key::Left | Key::Right => match now {
                 Some(Do::Set(Press::Several(at))) => self.sets_beside(at, if k == Key::Left { -1 } else { 1 }),
@@ -449,6 +487,31 @@ impl App {
 
     // ---------- Drawing ----------
 
+    /// Has it come, or go. True while it's on its way. Whatever else is asked over the rest takes its place at once, and gives it back the same way.
+    pub(super) fn sets_moves(&mut self, dt: f32) -> bool {
+        let (on, m) = (self.in_sets(), self.set.nums.motion);
+        let other = self.dialog.is_some() && !on;
+        let once = std::mem::replace(&mut self.sets_seen.other, other) || other || m <= 0.0;
+        if self.sets_seen.swell.end() != on || once { self.sets_seen.swell.turn(on, once); } else { self.sets_seen.swell.step(dt / m); }
+        if on || !self.sets_seen.swell.moving() { self.sets_seen.left = None; }
+        self.sets_seen.swell.moving()
+    }
+    /// What's left of it after it was closed, as it was last seen.
+    pub(super) fn sets_leaves(&mut self, p: &mut Painter) {
+        if self.sets_seen.swell.end() { return; }
+        let Some(mut l) = self.sets_seen.left.take().filter(|l| l.of == (self.size, self.k)) else { return };
+        let from = p.quads.len();
+        l.el.paint(p, self.k, &l.hot, false);
+        // While something is still being saved it isn't let go of.
+        if let Some(s) = l.sets.as_mut() { self.sets_paint(p, from, s, &l.el); } else if let Some(mut s) = self.sets.take() { self.sets_paint(p, from, &mut s, &l.el); self.sets = Some(s); }
+        self.sets_swells(p, from..p.quads.len());
+        self.sets_seen.left = Some(l);
+    }
+    /// Has this part of the frame as large and as clear as all of it is now.
+    pub(super) fn sets_swells(&self, p: &mut Painter, part: std::ops::Range<usize>) {
+        let look = self.sets_seen.swell.look();
+        if look != (1.0, 1.0) { swell(&mut p.quads[part], look, [self.size.0 * self.k, self.size.1 * self.k]); }
+    }
     /// What has to be there before it's laid out.
     pub(super) fn sets_ready(&mut self) {
         // Something else was asked in between.
@@ -467,19 +530,25 @@ impl App {
     }
     /// What isn't a box, over what was drawn from `from` on: fields of several lines, and around what has the keys. Says where the caret is, and when it has to be drawn again.
     pub(super) fn sets_drawn(&mut self, p: &mut Painter, from: usize) -> (Option<[f32; 4]>, Option<Duration>) {
-        let (k, l, letters) = (self.k, self.look.clone(), self.letters());
+        if !self.in_sets() { return (None, None); }
+        let (Some(mut s), over) = (self.sets.take(), std::mem::replace(&mut self.over, qingqi::el::el())) else { return (None, None) };
+        let r = self.sets_paint(p, from, &mut s, &over);
+        (self.sets, self.over) = (Some(s), over);
+        r
+    }
+    fn sets_paint(&self, p: &mut Painter, from: usize, s: &mut Settings, over: &El) -> (Option<[f32; 4]>, Option<Duration>) {
+        let (k, l, letters) = (self.k, &self.look, self.letters());
         let (ink, ring) = (Ink { text: self.tone.ink, hint: self.tone.faint, select: self.tone.select }, self.tone.link);
-        let Some(s) = self.sets.as_mut().filter(|_| matches!(self.dialog, Some(Dialog::Settings))) else { return (None, None) };
         let (mut caret, mut again) = (None, None);
-        let page = self.over.find(&|e| e.key == "set-page");
+        let page = over.find(&|e| e.key == "set-page");
         let within = page.map(|e| e.rect);
         if let Some(e) = page {
             s.scroll.fit(e.rect[3], e.content);
             // Where the long list begins is known only now.
-            if let Some(r) = self.over.find(&|e| e.key == "set-long").map(|r| r.rect[1] - e.rect[1] + e.scroll.unwrap_or(0.0)) && (r - s.top).abs() > 1.0 { s.top = r; again = Some(Duration::ZERO); }
+            if let Some(r) = over.find(&|e| e.key == "set-long").map(|r| r.rect[1] - e.rect[1] + e.scroll.unwrap_or(0.0)) && (r - s.top).abs() > 1.0 { s.top = r; again = Some(Duration::ZERO); }
             if s.scroll.glide() { again = Some(Duration::ZERO); }
         }
-        if let Some(e) = self.over.find(&|e| e.key == "set-list") {
+        if let Some(e) = over.find(&|e| e.key == "set-list") {
             s.side.fit(e.rect[3], e.content);
             if s.side.glide() { again = Some(Duration::ZERO); }
             fade_in(&mut p.quads[from..], e.rect.map(|v| v * k), &s.side, k);
@@ -488,7 +557,7 @@ impl App {
         let cut = |r: [f32; 4]| [clip[0].max(r[0] * k), clip[1].max(r[1] * k), clip[2].min((r[0] + r[2]) * k), clip[3].min((r[1] + r[3]) * k)];
         // While something is asked, their text is one of the boxes, below that.
         for (at, a) in s.areas.iter_mut().filter(|_| s.sure.is_none()) {
-            let Some(r) = self.over.find(&|e| e.key == at.key() + "-area").map(|e| e.rect) else { continue };
+            let Some(r) = over.find(&|e| e.key == at.key() + "-area").map(|e| e.rect) else { continue };
             a.fit(p, k, r[2], letters);
             if let Some(w) = within { p.clip = cut(w); }
             let c = a.paint(p, r, &ink, if *at == At::Prompt { tr("未填写") } else { tr("不设") });
@@ -502,15 +571,13 @@ impl App {
             fade_in(&mut p.quads[from..], w.map(|v| v * k), &s.scroll, k);
             for (i, a) in large { p.quads[i].color[3] = a; }
         }
-        let f = self.dialog_in.now();
-        if f < 1.0 && !s.areas.is_empty() { again = Some(Duration::ZERO); }
-        if s.ring && s.typed.is_none() && self.menu.is_none() && s.sure.is_none() == !s.focus.starts_with("sure") && let Some(r) = self.over.find(&|e| e.key == s.focus).map(|e| e.rect) {
+        if s.ring && s.typed.is_none() && self.menu.is_none() && s.sure.is_none() == !s.focus.starts_with("sure") && let Some(r) = over.find(&|e| e.key == s.focus).map(|e| e.rect) {
             if let Some(w) = within.filter(|_| page.is_some_and(|e| e.find(&|e| e.key == s.focus).is_some())) { p.clip = cut(w); }
             let q = [r[0] * k, r[1] * k, r[2] * k, r[3] * k].map(f32::round);
             p.outline(q, l.r10.min(r[3] / 2.0) * k, (1.6 * k).round().max(1.0), ring);
             p.clip = clip;
         }
-        if std::mem::take(&mut s.seek) && let (Some(w), Some(r)) = (within, self.over.find(&|e| e.key == "set-page").and_then(|e| e.find(&|e| e.key == s.focus)).map(|e| e.rect)) {
+        if std::mem::take(&mut s.seek) && let (Some(w), Some(r)) = (within, over.find(&|e| e.key == "set-page").and_then(|e| e.find(&|e| e.key == s.focus)).map(|e| e.rect)) {
             let was = s.scroll.at;
             s.scroll.show(r[1] - w[1] + was, r[3], 28.0);
             if s.scroll.at != was { again = Some(Duration::ZERO); }
@@ -526,6 +593,58 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn shown(s: &mut App, p: &mut Painter) { let sh = s.shape(0.0); let mut e: El = qingqi::el::el().size(s.size.0, s.size.1).child(s.settings(&Shape { w: s.size.0, h: s.size.1, ..sh })); e.layout(p, 1.0, [0.0, 0.0, s.size.0, s.size.1]); s.over = e; }
+    #[test]
+    fn it_takes_nothing_any_more_once_it_closes() {
+        qingqi::design::set_motion(true);
+        let (mut s, mut p) = (crate::app::app(), Painter::new("sans"));
+        s.size = (1300.0, 900.0);
+        let begin = |s: &mut App| { s.sets = Some(Box::new(Settings::new(json!({})))); s.sets.as_mut().unwrap().turn(Topic::Common); s.dialog = Some(Dialog::Settings); };
+        begin(&mut s);
+        assert!(s.sets_moves(0.016));
+        shown(&mut s, &mut p);
+        while s.sets_moves(0.016) {}
+        assert_eq!(s.hit(10.0, 890.0).map(|e| e.key.as_str()), Some("shade"));
+        s.sets_close();
+        // What's under it is there at once, while it's still seen.
+        assert!(s.dialog.is_none() && s.sets.is_none() && s.hit(10.0, 890.0).is_none() && s.hit(650.0, 450.0).is_none());
+        assert!(s.sets_moves(0.016));
+        p.begin(1300.0, 900.0);
+        s.sets_leaves(&mut p);
+        let n = p.quads.len();
+        assert!(n > 20 && p.quads[0].rect == [0.0, 0.0, 1300.0, 900.0]);
+        // Wanted again meanwhile, it's only there once.
+        begin(&mut s);
+        assert!(s.sets_moves(0.016) && s.sets_seen.left.is_none());
+        shown(&mut s, &mut p);
+        s.sets_close();
+        let mut steps = 0;
+        while s.sets_moves(0.016) { steps += 1; assert!(steps < 12); }
+        assert!(s.sets_seen.left.is_none());
+        // Nothing is left of it where something else takes its place, or nothing moves.
+        begin(&mut s); while s.sets_moves(0.016) {} shown(&mut s, &mut p);
+        s.sets_close(); s.dialog = Some(Dialog::Help);
+        assert!(!s.sets_moves(0.016) && s.sets_seen.left.is_none());
+        s.dialog = None; s.sets_moves(0.016);
+        qingqi::design::set_motion(false);
+        begin(&mut s);
+        assert!(!s.sets_moves(0.016));
+        shown(&mut s, &mut p);
+        s.sets_close();
+        assert!(!s.sets_moves(0.016) && s.sets_seen.left.is_none());
+    }
+    #[test]
+    fn what_is_not_saved_is_asked_about_before_it_goes() {
+        let (mut s, mut p) = (crate::app::app(), Painter::new("sans"));
+        s.size = (1300.0, 900.0);
+        let mut set = Settings::new(json!({"models": 2}));
+        set.turn(Topic::Models); set.open(Sub::Vendor(None));
+        set.begin(&At::New(Of::Id), true); set.edits.get_mut(&At::New(Of::Id)).unwrap().insert("relay");
+        (s.sets, s.dialog) = (Some(Box::new(set)), Some(Dialog::Settings));
+        shown(&mut s, &mut p);
+        s.sets_close();
+        assert!(s.in_sets() && s.sets.as_ref().unwrap().sure.is_some() && s.sets_seen.left.is_none());
+    }
     #[test]
     fn presets_are_in_a_list_however_few_there_are() {
         let (mut s, at) = (crate::app::app(), At::Lite("sessions.default".into()));

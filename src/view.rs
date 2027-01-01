@@ -483,7 +483,8 @@ impl App {
             e = e.child(self.fold((FOLD, (HEAD - l.h38) / 2.0)));
             if f >= 1.0 && !s.slim { e = e.child(self.grip(8.0 + w, 24.0, s.h - 48.0, false)); }
         }
-        if let Some(d) = &self.dialog { e = e.child(self.dialog(d, s).shown(self.dialog_in.now())); }
+        // The window for settings comes as a whole, once all of it is drawn.
+        if let Some(d) = &self.dialog { e = e.child(self.dialog(d, s).shown(if matches!(d, Dialog::Settings) { 1.0 } else { self.dialog_in.now() })); }
         if let Some((m, _)) = &self.toast {
             // Above the field, so that it covers neither what's written nor what's below. Where there's room under that, it's at the bottom.
             let dock = self.rect("dock").filter(|r| r[1] + r[3] + 80.0 > s.h);

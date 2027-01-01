@@ -873,7 +873,6 @@ english! {
     "主目录" => "Home",
     // settings
     "工具和技能" => "Tools and skills",
-    "浏览器和 Git" => "Browser and Git",
     "默认模型" => "Default models",
     "模型分级" => "Model tiers",
     "显示" => "Display",

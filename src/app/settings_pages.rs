@@ -3,7 +3,7 @@
 use qingqi::el::{self, Cut, col, row, text};
 use serde_json::Value;
 
-use super::settings_view::{IN, Line, Parts, s};
+use super::settings_view::{EDGE, IN, Line, Parts, s};
 use super::*;
 use crate::settings::{Ask, At, Can, FEW, GIT, Gone, LITE, List, OWN, Of, Own, Press, Provider, SEEK, Settings, Sub, TIERS, TONGUE, Topic, Val, has, place, said, told};
 use crate::signs::Sign;
@@ -37,7 +37,7 @@ impl App {
         if !set.knows(page) { return self.set_whole(set, self.set_unknown()); }
         match page {
             Topic::Models => {
-                let tabs = row().w_full().px(super::settings_view::OUT + IN).pb(10.0).child(self.set_choice(&At::Tab, w));
+                let tabs = row().w_full().px(super::settings_view::OUT + IN).pt(if p.slim { 0.0 } else { EDGE }).pb(10.0).child(self.set_choice(&At::Tab, w));
                 let body = if set.tab > 0 { self.set_whole(set, self.set_defaults(set, w)) } else { self.set_vendors(set, p.split) };
                 col().w_full().child(tabs).child(body.grow(1.0))
             }
@@ -105,8 +105,8 @@ impl App {
                 for p in [Topic::Tools, Topic::Skills] { if set.is_lone(p) { v.extend(self.set_lines(set, p, w).into_iter().map(|l| if both { Line { group: tr("工具和技能").into(), ..l } } else { l })); } }
                 v
             }
-            Topic::Look => OWN.iter().filter(|o| o.page == page).map(|o| self.set_own(set, At::Own(o.name), o, w)).collect(),
-            Topic::Desk => OWN.iter().filter(|o| o.page == page).map(|o| self.set_own(set, At::Own(o.name), o, w)).chain(GIT.iter().map(|o| self.set_own(set, At::Git(o.name), o, w))).collect(),
+            Topic::Look | Topic::Web => OWN.iter().filter(|o| o.page == page).map(|o| self.set_own(set, At::Own(o.name), o, w)).collect(),
+            Topic::Git => GIT.iter().map(|o| self.set_own(set, At::Git(o.name), o, w)).collect(),
             Topic::Prompt => items(page).collect(),
             Topic::Tools => of(&set.tools, "tools").iter().map(|i| one(tr("工具"), i, At::Tool(said(&i["name"])))).chain(items(page)).collect(),
             Topic::Skills => items(page).map(|l| Line { group: tr("技能").into(), ..l }).chain(of(&set.skills, "skills").iter().map(|i| one(tr("技能"), i, At::Skill(said(&i["name"]))))).collect(),
