@@ -46,6 +46,12 @@ sudo apt install ./mi-agent-desktop-*-x86_64.deb
 sudo dnf install ./mi-agent-desktop-*-x86_64.rpm
 ```
 
+**openSUSE Tumbleweed**, with the `.rpm`:
+
+```bash
+sudo zypper install --allow-unsigned-rpm ./mi-agent-desktop-*-x86_64.rpm
+```
+
 **Other distributions**, with the `.AppImage`, which needs glibc 2.35 or later:
 
 ```bash

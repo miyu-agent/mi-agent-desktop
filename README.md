@@ -46,6 +46,12 @@ sudo apt install ./mi-agent-desktop-*-x86_64.deb
 sudo dnf install ./mi-agent-desktop-*-x86_64.rpm
 ```
 
+**openSUSE Tumbleweed**，下载 `.rpm`：
+
+```bash
+sudo zypper install --allow-unsigned-rpm ./mi-agent-desktop-*-x86_64.rpm
+```
+
 **其他发行版**，下载 `.AppImage`，需要 glibc 2.35 或更高版本：
 
 ```bash
