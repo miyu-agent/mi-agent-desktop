@@ -222,13 +222,16 @@ mod tests {
         f.write_all(b"a").unwrap();
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         // Always there, by the old name, whenever it looks.
-        let (d, s) = (t.0.join(WAS), stop.clone());
-        let looks = std::thread::spawn(move || { let mut n = 0; while !s.load(std::sync::atomic::Ordering::Relaxed) { fs::write(d.join("state"), "x").unwrap(); assert!(d.join("browser/Cookies").exists()); n += 1; } n });
-        std::thread::sleep(Duration::from_millis(5));
+        let seen = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (d, s, n) = (t.0.join(WAS), stop.clone(), seen.clone());
+        let looks = std::thread::spawn(move || { while !s.load(std::sync::atomic::Ordering::Relaxed) { fs::write(d.join("state"), "x").unwrap(); assert!(d.join("browser/Cookies").exists()); n.fetch_add(1, std::sync::atomic::Ordering::Relaxed); } });
+        // It looks before and after, however long it takes to get its turn.
+        let again = || { let was = seen.load(std::sync::atomic::Ordering::Relaxed); while !looks.is_finished() && seen.load(std::sync::atomic::Ordering::Relaxed) < was + 2 { std::thread::sleep(Duration::from_millis(1)); } };
+        again();
         t.take().unwrap();
-        std::thread::sleep(Duration::from_millis(5));
+        again();
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
-        assert!(looks.join().unwrap() > 0);
+        looks.join().unwrap();
         f.write_all(b"b").unwrap();
         assert_eq!(fs::read_to_string(t.0.join(NAME).join("log")).unwrap(), "ab");
     }
