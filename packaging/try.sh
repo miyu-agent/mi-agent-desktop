@@ -22,7 +22,7 @@ fedora) look() { dnf install -yq labwc xorg-x11-server-Xwayland grim python3 goo
 opensuse)
     # 官方的地址连不上时，OPENSUSE_MIRROR=https://…/tumbleweed/repo/oss 换一个。
     [ -z "$OPENSUSE_MIRROR" ] || { rm -f /etc/zypp/repos.d/* /etc/zypp/services.d/*; zypper -nq addrepo "$OPENSUSE_MIRROR" oss; }
-    look() { zypper -nq install --no-recommends labwc xwayland grim python3 google-noto-sans-sc-fonts "$@"; } ;;
+    look() { zypper -nq install --no-recommends findutils labwc xwayland grim python3 google-noto-sans-sc-fonts "$@"; } ;;
 arch | appimage-arch) pacman -Syu --noconfirm > /dev/null; look() { pacman -S --noconfirm --needed labwc xorg-xwayland grim python noto-fonts-cjk "$@"; } ;;
 esac
 case $KIND in
@@ -59,8 +59,9 @@ echo '<labwc_config><windowRules><windowRule identifier="mi-agent-desktop" serve
 # 装好的带着容器里没有的权限，不能直接运行，复制的没有。
 wm=${wm:-labwc}; cp "$(command -v $wm)" /tmp/$wm
 mkdir -p $HOME/.config/sway; printf 'default_border none\noutput * bg #405060 solid_color\n' > $HOME/.config/sway/config
-args=(); [ $wm != sway ] || args=(--unsupported-gpu)
-/tmp/$wm "${args[@]}" > /out/$wm.log 2>&1 & lab=$!
+# sway 不肯由 root 运行，主机上有 Nvidia 驱动时也要另外说明。
+as=(/tmp/$wm); [ $wm != sway ] || { chown -R 1000:1000 $HOME /tmp/run; as=(setpriv --reuid 1000 --regid 1000 --clear-groups /tmp/sway --unsupported-gpu); }
+"${as[@]}" > /out/$wm.log 2>&1 & lab=$!
 for i in $(seq 50); do s=$(ls /tmp/run | grep -m1 '^wayland-[0-9]$') && break; sleep .1; done
 export WAYLAND_DISPLAY=$s; sleep .5
 grim /out/empty.png
