@@ -145,7 +145,8 @@ impl App {
         let dark = self.is_dark();
         let on = match self.page { Page::Talk if self.is_home() => Some("nav-new".into()), Page::Talk => self.desk.now.as_ref().map(|n| format!("s-{n}")), Page::All => Some("nav-all".into()), Page::Projects => Some("nav-projects".into()) };
         col().w(w).h(h).key("side").on_press(Do::Nothing).child(mark("side", on.as_deref(), l.r10, t.pick))
-            .child(row().w_full().h(HEAD - 2.0 * at.1).pl(FOLD - at.0 + l.h38 + 8.0).pr(8.0).center_y().child(text(crate::own::SHOWN, l.t2, t.ink).bold().shown(if at.1 > 0.0 { 1.0 } else { ((self.slid() - 0.6) / 0.4).clamp(0.0, 1.0) })))
+            // The name is gone by the time it gets to the button, which stays where it is.
+            .child(row().w_full().h(HEAD - 2.0 * at.1).pl(FOLD - at.0 + l.h38 + 8.0).pr(8.0).center_y().child(text(crate::own::SHOWN, l.t2, t.ink).bold().shown(if at.1 > 0.0 { 1.0 } else { (1.0 - (1.0 - self.slid()) * w / 20.0).clamp(0.0, 1.0) })))
             .child(col().w_full().px(8.0).pt(2.0 + at.1).pb(8.0)
                 .child(nav(Sign::Plus, tr("新建会话"), "Ctrl+N", "nav-new", self.page == Page::Talk && self.is_home(), Do::New(None)))
                 .child(nav(Sign::Find, tr("搜索"), "Ctrl+K", "nav-hunt", false, Do::Hunt))
