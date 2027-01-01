@@ -8,7 +8,7 @@ use super::*;
 use crate::bend::Swell;
 use crate::settings::{APIS, Ask, At, Can, GIT, GROUND, List, OWN, Of, Own, Press, SEEK, Settings, Sub, TABS, TONGUE, Then, Topic, UNITS, said};
 use crate::words::{tr, tr_as};
-use super::settings_view::NAV;
+use super::settings_view::{NAV, PAGES};
 
 /// One of several: what's set by it, and what it's called.
 pub type Choice = (Value, String);
@@ -31,12 +31,12 @@ fn ground() -> String {
 pub struct Seen { swell: Swell, /** What's still seen of it after it was closed. */ left: Option<Left>, /** Something else was over the rest in the last frame. */ other: bool }
 /// How it was last seen, what was pointed at there, how large the window was, and what it knew.
 struct Left { el: El, hot: String, of: ((f32, f32), f32), sets: Option<Box<Settings>> }
-/// Has all of it smaller, around the middle of a frame this large, and less clear. What's as large as the frame only gets less clear.
+fn dim(q: &mut Quad, clear: f32) { q.color[3] = (q.color[3] as f32 * clear).round() as u8; }
+/// Has all of it smaller, around the middle of a frame this large, and less clear.
 fn swell(v: &mut [Quad], (scale, clear): (f32, f32), all: [f32; 2]) {
     let on = |v: f32, i: usize| { let m = all[i % 2] / 2.0; m + (v - m) * scale };
     for q in v {
-        q.color[3] = (q.color[3] as f32 * clear).round() as u8;
-        if q.rect[2] >= all[0] && q.rect[3] >= all[1] { continue; }
+        dim(q, clear);
         q.rect = [on(q.rect[0], 0), on(q.rect[1], 1), q.rect[2] * scale, q.rect[3] * scale];
         q.clip = std::array::from_fn(|i| on(q.clip[i], i));
         (q.radius, q.line) = (q.radius * scale, q.line * scale);
@@ -349,7 +349,8 @@ impl App {
         if s.sure.is_some() { return; }
         for (at, a) in &mut s.areas { if a.scroll.most() > 0.0 && self.over.find(&|e| e.key == at.key() + "-area").is_some_and(|e| { let r = e.rect; x >= r[0] && y >= r[1] && x < r[0] + r[2] && y < r[1] + r[3] }) { return a.scroll.wheel(dy, wheel, end); } }
         let side = self.over.find(&|e| e.key == "set-list").is_some_and(|e| x < e.rect[0] + e.rect[2] && x >= e.rect[0] && y >= e.rect[1]);
-        if side { s.side.wheel(dy, wheel, end); } else { s.scroll.wheel(dy, wheel, end); }
+        let nav = s.nav.most() > 0.0 && self.over.find(&|e| e.key == PAGES).is_some_and(|e| x < e.rect[0] + e.rect[2]);
+        if nav { s.nav.wheel(dy, wheel, end); } else if side { s.side.wheel(dy, wheel, end); } else { s.scroll.wheel(dy, wheel, end); }
     }
 
     // ---------- Keys ----------
@@ -373,12 +374,19 @@ impl App {
         let Some(s) = &mut self.sets else { return };
         if v.is_empty() { return; }
         if tab { for k in ["page-", "one-"] { let on = if s.focus.starts_with(k) { s.focus.clone() } else if k == "page-" { format!("page-{:?}", s.page.unwrap_or(Topic::Common)) } else { format!("one-{}", s.looked().unwrap_or_default()) }; v.retain(|o| !o.0.starts_with(k) || o.0 == on); } }
+        // What's found comes right after what's looked for, whatever else is between them.
+        if !s.sought().is_empty() {
+            let (at, find) = (s.focus.clone(), At::All.key());
+            if let (Some(i), Some(f)) = (self.sets_begin(&v), v.iter().position(|o| o.0 == find)) { if by > 0 && at == find { return self.sets_focus(i, &v); } if by < 0 && at == v[i].0 { return self.sets_focus(f, &v); } }
+        }
+        let Some(s) = &mut self.sets else { return };
         let n = v.len() as isize;
         let i = match v.iter().position(|o| o.0 == s.focus) { Some(i) => (i as isize + by).rem_euclid(n), None if s.subs.is_empty() => (s.nth as isize).min(n - 1), None => return self.sets_first() } as usize;
         self.sets_focus(i, &v);
     }
-    /// The first on the page itself, after the pages and what's looked for.
-    fn sets_first(&mut self) { let nav = self.over.find(&|e| e.key == NAV); let v = self.sets_stops(); if let Some(i) = v.iter().position(|o| nav.is_none_or(|n| n.find(&|e| e.key == o.0).is_none())) { self.sets_focus(i, &v); } }
+    /// Where the first on the page itself is, after the pages, what's looked for and what closes it.
+    fn sets_begin(&self, v: &[(String, Do)]) -> Option<usize> { let nav = self.over.find(&|e| e.key == NAV); v.iter().position(|o| o.1 != Do::No && nav.is_none_or(|n| n.find(&|e| e.key == o.0).is_none())) }
+    fn sets_first(&mut self) { let v = self.sets_stops(); if let Some(i) = self.sets_begin(&v) { self.sets_focus(i, &v); } }
     /// The first after the last of these.
     fn sets_past(&mut self, of: impl Fn(&str) -> bool) { let v = self.sets_stops(); if let Some(i) = v.iter().rposition(|o| of(&o.0)).map(|i| i + 1).filter(|i| *i < v.len()) { self.sets_focus(i, &v); } }
     fn sets_focus(&mut self, i: usize, v: &[(String, Do)]) {
@@ -394,7 +402,7 @@ impl App {
         let on = format!("page-{:?}", s.page.unwrap_or(Topic::Common));
         let Some(i) = v.iter().position(|o| o.0 == on) else { return false };
         s.leave();
-        (s.focus, s.nth, s.ring) = (on, i, true);
+        (s.focus, s.nth, s.ring, s.seek) = (on, i, true, true);
         true
     }
     /// The next of several.
@@ -504,13 +512,17 @@ impl App {
         l.el.paint(p, self.k, &l.hot, false);
         // While something is still being saved it isn't let go of.
         if let Some(s) = l.sets.as_mut() { self.sets_paint(p, from, s, &l.el); } else if let Some(mut s) = self.sets.take() { self.sets_paint(p, from, &mut s, &l.el); self.sets = Some(s); }
-        self.sets_swells(p, from..p.quads.len());
+        self.sets_swells(p, from..p.quads.len(), true);
         self.sets_seen.left = Some(l);
     }
-    /// Has this part of the frame as large and as clear as all of it is now.
-    pub(super) fn sets_swells(&self, p: &mut Painter, part: std::ops::Range<usize>) {
+    /// It was closed, and there's something left of it to be seen.
+    pub fn sets_go(&self) -> bool { self.sets_seen.left.is_some() }
+    /// Has this part of the frame as large and as clear as all of it is now. If it begins with what darkens the window around it, that stays as large as it is.
+    pub(super) fn sets_swells(&self, p: &mut Painter, mut part: std::ops::Range<usize>, shade: bool) {
         let look = self.sets_seen.swell.look();
-        if look != (1.0, 1.0) { swell(&mut p.quads[part], look, [self.size.0 * self.k, self.size.1 * self.k]); }
+        if look == (1.0, 1.0) || part.is_empty() { return; }
+        if shade { dim(&mut p.quads[part.start], look.1); part.start += 1; }
+        swell(&mut p.quads[part], look, [self.size.0 * self.k, self.size.1 * self.k]);
     }
     /// What has to be there before it's laid out.
     pub(super) fn sets_ready(&mut self) {
@@ -548,6 +560,16 @@ impl App {
             if let Some(r) = over.find(&|e| e.key == "set-long").map(|r| r.rect[1] - e.rect[1] + e.scroll.unwrap_or(0.0)) && (r - s.top).abs() > 1.0 { s.top = r; again = Some(Duration::ZERO); }
             if s.scroll.glide() { again = Some(Duration::ZERO); }
         }
+        let pages = over.find(&|e| e.key == PAGES);
+        if let Some(e) = pages {
+            let (was, page) = (s.nav.at, s.page.unwrap_or(Topic::Common));
+            s.nav.fit(e.rect[3], e.content);
+            // The one that's open is in sight, unless the user has gone elsewhere since.
+            if (s.nav_of != Some((page, e.rect[3])) || s.seek && s.focus.starts_with("page-")) && let Some(r) = e.find(&|e| e.key == format!("page-{page:?}")).map(|e| e.rect) { s.nav.show(r[1] - e.rect[1] + was, r[3], 8.0); }
+            s.nav_of = Some((page, e.rect[3]));
+            if s.nav.glide() || s.nav.at != was { again = Some(Duration::ZERO); }
+            fade_in(&mut p.quads[from..], e.rect.map(|v| v * k), &s.nav, k);
+        }
         if let Some(e) = over.find(&|e| e.key == "set-list") {
             s.side.fit(e.rect[3], e.content);
             if s.side.glide() { again = Some(Duration::ZERO); }
@@ -572,7 +594,7 @@ impl App {
             for (i, a) in large { p.quads[i].color[3] = a; }
         }
         if s.ring && s.typed.is_none() && self.menu.is_none() && s.sure.is_none() == !s.focus.starts_with("sure") && let Some(r) = over.find(&|e| e.key == s.focus).map(|e| e.rect) {
-            if let Some(w) = within.filter(|_| page.is_some_and(|e| e.find(&|e| e.key == s.focus).is_some())) { p.clip = cut(w); }
+            if let Some(e) = [page, pages].into_iter().flatten().find(|e| e.find(&|e| e.key == s.focus).is_some()) { p.clip = cut(e.rect); }
             let q = [r[0] * k, r[1] * k, r[2] * k, r[3] * k].map(f32::round);
             p.outline(q, l.r10.min(r[3] / 2.0) * k, (1.6 * k).round().max(1.0), ring);
             p.clip = clip;
@@ -593,7 +615,60 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn shown(s: &mut App, p: &mut Painter) { let sh = s.shape(0.0); let mut e: El = qingqi::el::el().size(s.size.0, s.size.1).child(s.settings(&Shape { w: s.size.0, h: s.size.1, ..sh })); e.layout(p, 1.0, [0.0, 0.0, s.size.0, s.size.1]); s.over = e; }
+    fn shown(s: &mut App, p: &mut Painter) { let (sh, k) = (s.shape(0.0), s.k); let mut e: El = qingqi::el::el().size(s.size.0, s.size.1).child(s.settings(&Shape { w: s.size.0, h: s.size.1, ..sh })); e.layout(p, k, [0.0, 0.0, s.size.0, s.size.1]); s.over = e; }
+    fn open(size: (f32, f32)) -> (App, Painter) {
+        let (mut s, mut p) = (crate::app::app(), Painter::new("sans"));
+        s.size = size;
+        s.sets = Some(Box::new(Settings::new(json!({"settings": 1, "models": 2, "presets": 3}))));
+        s.sets.as_mut().unwrap().turn(Topic::Common);
+        s.dialog = Some(Dialog::Settings);
+        shown(&mut s, &mut p);
+        (s, p)
+    }
+    #[test]
+    fn what_is_around_it_covers_the_window_at_every_scale() {
+        qingqi::design::set_motion(true);
+        for k in [1.0f32, 1.1, 1.2, 1.25, 1.5, 1.7, 1.75] { for (w, h) in [(1704.0, 906.0), (1301.0, 901.0), (1707.0, 1067.0)] {
+            let (mut s, mut p) = open((w / k, h / k));
+            s.k = k;
+            shown(&mut s, &mut p);
+            while s.sets_moves(0.016) {}
+            s.sets_close();
+            s.sets_moves(0.016);
+            p.begin(w, h);
+            s.sets_leaves(&mut p);
+            assert_eq!(p.quads[0].rect, [0.0, 0.0, w, h], "{k}");
+            // The window itself does get smaller.
+            assert!(p.quads[1].rect[0] > 0.0);
+        } }
+    }
+    #[test]
+    fn what_is_found_is_right_after_what_is_looked_for() {
+        for size in [(1300.0, 900.0), (420.0, 600.0)] {
+            let (mut s, mut p) = open(size);
+            let set = s.sets.as_mut().unwrap();
+            set.begin(&At::All, true);
+            set.edits.get_mut(&At::All).unwrap().insert("Git");
+            set.focus = At::All.key();
+            shown(&mut s, &mut p);
+            let first = At::Git("unstaged").key();
+            for tab in [true, false] { for (by, at) in [(1, first.clone()), (-1, At::All.key())] { s.sets_step(by, tab); assert_eq!(s.sets.as_ref().unwrap().focus, at, "{size:?} {tab} {by}"); } }
+        }
+    }
+    #[test]
+    fn the_pages_scroll_where_they_have_no_room() {
+        let (mut s, mut p) = open((800.0, 362.0));
+        let mut see = |s: &mut App, page: Topic| {
+            s.sets.as_mut().unwrap().turn(page);
+            for _ in 0..3 { shown(s, &mut p); s.sets_drawn(&mut p, 0); }
+            let at = |k: &str| s.over.find(&|e| e.key == k).unwrap().rect;
+            let (r, above, below) = (at(&format!("page-{page:?}")), at(&At::All.key()), at("file-lite"));
+            assert!(r[1] >= above[1] + above[3] && r[1] + r[3] <= below[1], "{page:?} {r:?} {above:?} {below:?}");
+            (above, below)
+        };
+        let fixed = see(&mut s, Topic::Common);
+        for page in [Topic::Git, Topic::Models, Topic::Web, Topic::Common] { assert_eq!(see(&mut s, page), fixed); }
+    }
     #[test]
     fn it_takes_nothing_any_more_once_it_closes() {
         qingqi::design::set_motion(true);

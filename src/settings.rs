@@ -137,7 +137,7 @@ pub const TIERS: [(&str, &str); 3] = [("@flagship", zh!("旗舰")), ("@normal", 
 
 #[derive(Default)]
 pub struct Settings {
-    pub page: Option<Topic>, /** What's looked at there, the last one on top, and how far down what's under it was. */ pub subs: Vec<(Sub, f32)>,
+    pub page: Option<Topic>, /** How far down the list of pages is, and for which page and in how much room that was. */ pub nav: Scroll, pub nav_of: Option<(Topic, f32)>, /** What's looked at there, the last one on top, and how far down what's under it was. */ pub subs: Vec<(Sub, f32)>,
     /** What has the keys, by its name in the window, and where that was among the others. It's shown once a key was used. */ pub focus: String, pub nth: usize, pub ring: bool, /** It's to be brought into sight. */ pub seek: bool,
     /** What's written in. */ pub typed: Option<At>, pub edits: HashMap<At, TextEdit>, pub areas: HashMap<At, Area>, pub scroll: Scroll, /** The list beside that, if there's room for both, and which part of the page this is. */ pub side: Scroll, pub split: bool, pub tab: usize, /** Where the long list on the page begins, and how much of the page is in sight. */ pub top: f32,
     /** What mi can do. */ pub can: Value, pub lite: Option<Value>, pub providers: Option<Vec<Provider>>, pub chat: String, pub sight: String, /** The three tiers, if mi tells of them. */ pub tiers: Option<[String; 3]>, /** Which of the chosen models are from what's shared with other programs, by the names mi has for them. */ shared: Vec<String>, pub catalog: Option<Value>, pub presets: Option<Value>, pub trees: HashMap<String, Value>, /** The new preset is to be like this one. */ copies: Option<(String, Value)>, pub prompt: Option<(String, bool)>, pub skills: Option<Value>, pub tools: Option<Value>,

@@ -18,6 +18,8 @@ const SIZE: (f32, f32) = (912.0, 640.0);
 const SLIM: f32 = 640.0;
 /// So much beside it is enough to press on, to close it.
 const ROOM: f32 = 32.0;
+/// How much narrower a page is that has the button for that beside it.
+const SHUT: f32 = 28.0;
 /// From here on a list and what's chosen there are beside each other.
 const BOTH: f32 = 560.0;
 /// How high what's on top of it is then.
@@ -36,16 +38,19 @@ const NAME: f32 = 92.0;
 
 /// What the pages and what's looked for are in.
 pub(super) const NAV: &str = "set-nav";
+/// The pages themselves, which scroll where there's no room for all of them.
+pub(super) const PAGES: &str = "set-nav-pages";
 
 /// How it's divided.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Parts { pub w: f32, pub h: f32, pub slim: bool, /** It's narrow, and there's next to nothing beside it to press on. */ pub full: bool, /** The pages at the left, and what's beside them. */ pub nav: f32, pub page: f32, /** There's room for a list beside what's chosen there. */ pub split: bool }
+pub struct Parts { pub w: f32, pub h: f32, pub slim: bool, /** There's next to nothing around it to press on, so a button closes it. */ pub full: bool, /** The pages at the left, and what's beside them. */ pub nav: f32, pub page: f32, /** There's room for a list beside what's chosen there. */ pub split: bool }
 fn parts(w: f32, h: f32, nav: f32) -> Parts {
-    let all = h;
+    let all = (w, h);
     let (w, h) = (SIZE.0.min(w - 28.0), SIZE.1.min(h - 28.0));
     let slim = w < SLIM;
-    let page = if slim { w } else { w - nav - 1.0 };
-    Parts { w, h, slim, full: slim && all - h < ROOM * 2.0, nav, page, split: page >= BOTH }
+    let full = (all.0 - w).max(all.1 - h) < ROOM * 2.0;
+    let page = if slim { w } else { w - nav - 1.0 - if full { SHUT } else { 0.0 } };
+    Parts { w, h, slim, full, nav, page, split: page >= BOTH }
 }
 
 /// Something on a page: what it stands below, what it's found by, and how it looks.
@@ -63,9 +68,9 @@ impl App {
         // What's looked for is in sight on all pages: above them, or beside the list of them.
         let search = self.set_field(set, &At::All, tr("搜索设置"), Some(Sign::Find), "");
         let body = if !find.is_empty() { self.set_whole(set, self.set_found(set, find, s.page - 2.0 * OUT)) } else { self.set_page(set, page, s) };
+        let close = s.full.then(|| self.button(Sign::Close, l.h32, l.r10, 14.0, "no", tr("关闭（Esc）"), Do::No));
         let mut e = if s.slim {
             let list = self.set_list(&At::Page, crate::settings::TOPICS.iter().find(|p| p.0 == page).map_or("", |p| tr_as(p.2, "page"))).w(150.0);
-            let close = s.full.then(|| self.button(Sign::Close, l.h32, l.r10, 14.0, "no", tr("关闭（Esc）"), Do::No));
             col().size(s.w, s.h).child(row().key(NAV).w_full().h(TOP).pl(OUT + IN).pr(if s.full { 12.0 } else { OUT + IN }).gap(12.0).center_y().child(list).child(search.grow(1.0)).children(close)).child(body.grow(1.0))
         } else {
             let on = Some(format!("page-{page:?}")).filter(|_| find.is_empty());
@@ -76,8 +81,8 @@ impl App {
                 // What only this program has stands by itself.
                 if p.0 == Topic::Web { col().w_full().pt(12.0).child(e) } else { e }
             };
-            let pages = col().key(NAV).w(s.nav).h_full().padding(EDGE).child(search.w_full()).child(el::el().h(EDGE)).child(col().w_full().grow(1.0).gap(1.0).child(mark("set-pages", on.as_deref(), l.r10, t.pick)).children(set.pages().map(nav))).children(self.set_files());
-            row().size(s.w, s.h).child(pages).child(el::el().size(1.0, s.h).fill(t.line)).child(body.w(s.page).h_full())
+            let pages = col().key(NAV).w(s.nav).h_full().padding(EDGE).child(search.w_full()).child(el::el().h(EDGE)).child(col().key(PAGES).w_full().grow(1.0).gap(1.0).scroll(set.nav.at).child(mark("set-pages", on.as_deref(), l.r10, t.pick)).children(set.pages().map(nav))).children(self.set_files());
+            row().size(s.w, s.h).child(pages).child(el::el().size(1.0, s.h).fill(t.line)).children(close.map(|c| c.pin(None, Some(EDGE), Some(EDGE), None))).child(body.w(s.page).h_full())
         };
         e = e.key("dialog").radius(l.r16).fill(t.menu).border(t.edge).shadow(t.lift(40.0)).on_press(Do::Nothing);
         if let Some(q) = &set.sure {
@@ -290,15 +295,16 @@ mod tests {
         let p = parts(700.0, 500.0, 176.0);
         assert_eq!((p.slim, p.split, p.h), (false, false, 472.0));
         assert_eq!((parts(640.0, 500.0, 176.0).split, parts(560.0, 500.0, 176.0).split), (true, false));
-        // A button closes it only where nothing else can be pressed for that.
-        assert_eq!([(1300.0, 900.0), (700.0, 500.0), (420.0, 760.0), (420.0, 640.0)].map(|(w, h)| parts(w, h, 176.0).full), [false, false, false, true]);
+        // A button closes it only where there's next to nothing around it that could be pressed for that, and the page is beside that.
+        assert_eq!([(1300.0, 900.0), (900.0, 760.0), (1100.0, 500.0), (420.0, 760.0), (900.0, 500.0), (700.0, 500.0), (420.0, 640.0)].map(|(w, h)| parts(w, h, 176.0).full), [false, false, false, false, true, true, true]);
+        assert_eq!((parts(700.0, 500.0, 176.0).page, parts(700.0, 760.0, 176.0).page), (467.0, 495.0));
     }
     fn keys(e: &El, v: &mut Vec<String>) { if e.action.is_some() && !e.key.is_empty() { v.push(e.key.clone()); } for k in &e.kids { keys(k, v); } }
     #[test]
     fn what_is_looked_for_is_above_the_pages() {
         let mut s = crate::app::app();
         s.sets = Some(Box::new(Settings::new(Value::Null)));
-        for (size, first, close) in [((1300.0, 900.0), ["shade", "dialog", "at-All", "page-Common"], false), ((420.0, 760.0), ["shade", "dialog", "at-Page", "at-All"], false), ((420.0, 600.0), ["shade", "dialog", "at-Page", "at-All"], true)] {
+        for (size, first, close) in [((1300.0, 900.0), ["shade", "dialog", "at-All", "page-Common"], false), ((700.0, 500.0), ["shade", "dialog", "at-All", "page-Common"], true), ((420.0, 760.0), ["shade", "dialog", "at-Page", "at-All"], false), ((420.0, 600.0), ["shade", "dialog", "at-Page", "at-All"], true)] {
             s.size = size;
             let (shape, mut v) = (s.shape(0.0), vec![]);
             keys(&s.settings(&Shape { w: size.0, h: size.1, ..shape }), &mut v);
@@ -309,11 +315,11 @@ mod tests {
     fn the_browser_and_git_have_a_page_each() {
         let mut s = crate::app::app();
         (s.size, s.sets) = ((1300.0, 900.0), Some(Box::new(Settings::new(Value::Null))));
-        let on = |s: &App, e: El| { let _ = s; let mut v = vec![]; keys(&e, &mut v); v.retain(|k| k.starts_with("row-at-")); v };
+        let on = |e: El| { let mut v = vec![]; keys(&e, &mut v); v.retain(|k| k.starts_with("row-at-")); v };
         let p = s.sets_shape(1300.0, 900.0);
         let set = s.sets.as_deref().unwrap();
-        assert_eq!(on(&s, s.set_page(set, Topic::Web, p)), ["row-at-Own(\"browser\")", "row-at-Own(\"browser-ai\")", "row-at-Own(\"search\")"]);
-        assert_eq!(on(&s, s.set_page(set, Topic::Git, p)), ["row-at-Git(\"unstaged\")"]);
+        assert_eq!(on(s.set_page(set, Topic::Web, p)), ["row-at-Own(\"browser\")", "row-at-Own(\"browser-ai\")", "row-at-Own(\"search\")"]);
+        assert_eq!(on(s.set_page(set, Topic::Git, p)), ["row-at-Git(\"unstaged\")"]);
         // What's found says on which of them it is.
         let heads = |e: &El| e.kids.iter().flat_map(|k| &k.kids).chain(&e.kids).filter_map(|e| e.text.as_ref().map(|t| t.text.to_string())).collect::<Vec<_>>();
         let found = |find: &str| { let v = s.set_found(set, find, 700.0); heads(&col().children(v)) };

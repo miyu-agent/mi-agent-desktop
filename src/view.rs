@@ -485,6 +485,8 @@ impl App {
         }
         // The window for settings comes as a whole, once all of it is drawn.
         if let Some(d) = &self.dialog { e = e.child(self.dialog(d, s).shown(if matches!(d, Dialog::Settings) { 1.0 } else { self.dialog_in.now() })); }
+        // What's left of that has the same place.
+        if self.dialog.is_none() && self.sets_go() { e = e.child(el::el().key("sets-left")); }
         if let Some((m, _)) = &self.toast {
             // Above the field, so that it covers neither what's written nor what's below. Where there's room under that, it's at the bottom.
             let dock = self.rect("dock").filter(|r| r[1] + r[3] + 80.0 > s.h);

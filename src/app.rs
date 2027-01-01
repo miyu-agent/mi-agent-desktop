@@ -2016,7 +2016,6 @@ impl Program for App {
         if let Some(r) = room && let Some(n) = &mut self.picker { n.find.focused = self.focused && self.dialog.is_none(); n.place(r, self.look.h32, self.look.h38); glides |= n.scroll.glide(); }
         self.sets_ready();
         moves |= self.sets_moves(dt);
-        self.sets_leaves(p);
         let top = p.quads.len();
         // It fades in from the next picture on, even if nothing else happens.
         let had = self.dialog.is_some();
@@ -2031,11 +2030,11 @@ impl Program for App {
         over.layout(p, k, [0.0, 0.0, self.size.0, self.size.1]);
         moves |= self.marks.1.place(&mut over, dt, 0.14 * self.set.nums.motion);
         let mut dialog = 0..0;
-        for e in &over.kids { let from = p.quads.len(); e.paint(p, k, if self.menu.is_some() && !self.has_slash() { "" } else { &self.hot }, self.held.is_some()); if e.key == "shade" { dialog = from..p.quads.len(); } }
+        for e in &over.kids { let from = p.quads.len(); e.paint(p, k, if self.menu.is_some() && !self.has_slash() { "" } else { &self.hot }, self.held.is_some()); if e.key == "shade" { dialog = from..p.quads.len(); } if e.key == "sets-left" { self.sets_leaves(p); } }
         self.over = over;
         let last = p.quads.len();
         for (c, again) in [self.sets_drawn(p, top), self.guide_drawn(p, top)] { caret = caret.or(c); if let Some(d) = again { sooner(d); } }
-        if self.in_sets() { self.sets_swells(p, dialog); self.sets_swells(p, last..p.quads.len()); }
+        if self.in_sets() { self.sets_swells(p, dialog, true); self.sets_swells(p, last..p.quads.len(), false); }
         for (key, s) in [("said", self.picker.as_ref().map(|n| &n.scroll)), ("help", Some(&self.help)), ("hunt-list", Some(&self.hunt.scroll))] { if let Some(s) = s && let Some(e) = self.over.find(&|e| e.key == key) { menu::fade(&mut p.quads[top..], e.rect.map(|v| v * k), (s.at > 0.5, s.at < s.most() - 0.5), k); } }
         if let Some((h, all)) = self.over.find(&|e| e.key == "help" && e.scroll.is_some()).map(|e| (e.rect[3], e.content)) { self.help.fit(h, all); glides |= self.help.glide(); }
         let (moved, again) = self.raw_draw(p, top);
