@@ -23,6 +23,8 @@ const LIST: f32 = 264.0;
 /// How mi is installed.
 const INSTALL: &str = "yay -S mi-agent";
 const UPDATE: &str = "yay -Syu mi-agent";
+/// The same for any system, and it updates too.
+const SCRIPT: &str = "curl -fsSL https://shorin.xyz/misetup | sh";
 const FIND: &str = zh!("按名称或编号搜索");
 /// Why a test went wrong, and what's said of the chosen model.
 const WHY: &str = "guide-why";
@@ -181,7 +183,7 @@ impl App {
             Press::Features(p) => { g.looks = p; g.turn(View::Features, 1.0); }
             Press::Has(f) => if !g.off.remove(&f) { g.off.insert(f); },
             Press::Catalog => g.read_catalog(true),
-            Press::Copy => { w.copy_text(if self.desk.old { UPDATE } else { INSTALL }); self.tell(tr("已复制")); }
+            Press::Copy(any) => { w.copy_text(if any { SCRIPT } else if self.desk.old { UPDATE } else { INSTALL }); self.tell(tr("已复制")); }
         }
         self.guide_ask();
         if self.guide.as_ref().is_some_and(|g| (g.step, g.view) != was) { self.guide_keep(); }
@@ -416,7 +418,9 @@ impl App {
         let mut v = vec![if old { self.guide_title(tr("mi 版本过旧"), tr("桌面版需要较新的 mi。请更新后重试。")) } else { self.guide_title(tr("未找到 mi"), tr("桌面版通过 mi 与模型对话。请安装后重试。")) }];
         // There may be something else with its name.
         v.extend(self.desk.down.as_deref().filter(|d| !old && *d != tr!("未找到程序 {}", "mi")).map(|d| self.guide_bad(known(d))));
-        v.push(col().w_full().gap(6.0).child(self.guide_note(if old { tr("Arch Linux：更新 AUR 包 mi-agent") } else { tr("Arch Linux：从 AUR 安装 mi-agent") })).child(row().w_full().h(44.0).pl(14.0).pr(8.0).gap(8.0).radius(l.r10).center_y().fill(t.code).child(text(if old { UPDATE } else { INSTALL }, l.t3, t.ink).mono().cut(Cut::End).grow(1.0)).child(self.button(Sign::Copy, 28.0, l.r6 + 2.0, 15.0, "guide-copy", tr("复制命令"), Do::Guide(Press::Copy)))));
+        let way = |about: &str, how: &'static str, any: bool| col().w_full().gap(6.0).child(self.guide_note(about)).child(row().w_full().h(44.0).pl(14.0).pr(8.0).gap(8.0).radius(l.r10).center_y().fill(t.code).child(text(how, l.t3, t.ink).mono().cut(Cut::End).grow(1.0)).child(self.button(Sign::Copy, 28.0, l.r6 + 2.0, 15.0, if any { "guide-copy-any" } else { "guide-copy" }, tr("复制命令"), Do::Guide(Press::Copy(any)))));
+        v.push(way(if old { tr("Arch Linux：更新 AUR 包 mi-agent") } else { tr("Arch Linux：从 AUR 安装 mi-agent") }, if old { UPDATE } else { INSTALL }, false));
+        v.push(way(if old { tr("其他发行版：用安装脚本更新") } else { tr("其他发行版：用安装脚本安装") }, SCRIPT, true));
         if !old { v.push(self.guide_note(tr("已安装在其他位置时，在桌面版配置文件中用 agent 指定程序路径。"))); }
         v
     }

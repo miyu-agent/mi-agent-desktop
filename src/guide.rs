@@ -34,7 +34,7 @@ const PICKS: [(Pick, &str); 3] = [(Pick::Usual, "usual"), (Pick::Full, "full"), 
 
 /// What a press does.
 #[derive(Clone, PartialEq, Debug)]
-pub enum Press { /** From the settings, or to go on with it. */ Open, Shut, Go(Step), Back, Next, Field(At), /** What's looked for there isn't any more. */ Clear(At), Vendor(String), More, Own, Apis, Api(usize), Eye, Test, /** Although that went wrong. */ Keep, Stop, Model(String), Preset(Pick), /** What one that's there can do. */ Features(Pick), /** The new preset has this, or not. */ Has(String), Catalog, Copy, /** One that was added here and isn't used is taken away, with its key. */ Drop(String), /** mi's file with its settings, where it has to be put right. */ File }
+pub enum Press { /** From the settings, or to go on with it. */ Open, Shut, Go(Step), Back, Next, Field(At), /** What's looked for there isn't any more. */ Clear(At), Vendor(String), More, Own, Apis, Api(usize), Eye, Test, /** Although that went wrong. */ Keep, Stop, Model(String), Preset(Pick), /** What one that's there can do. */ Features(Pick), /** The new preset has this, or not. */ Has(String), Catalog, Copy(/** The way for any system. */ bool), /** One that was added here and isn't used is taken away, with its key. */ Drop(String), /** mi's file with its settings, where it has to be put right. */ File }
 
 /// Those that are listed: number, name, and the variable that usually has the key, without `_API_KEY`.
 const LISTED: [(&str, &str, &str); 17] = [

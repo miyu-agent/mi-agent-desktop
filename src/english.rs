@@ -1103,6 +1103,8 @@ english! {
     "现在的默认模型是 {}，不选择则不更改。" => "The default model is {}. It stays unless you choose another.",
     "mi 版本过旧" => "mi is out of date",
     "桌面版需要较新的 mi。请更新后重试。" => "This app needs a newer version of mi. Update it, then try again.",
+    "其他发行版：用安装脚本更新" => "Other distributions: update with the install script",
+    "其他发行版：用安装脚本安装" => "Other distributions: install with the install script",
     "Arch Linux：更新 AUR 包 mi-agent" => "Arch Linux: update the AUR package mi-agent",
     "未设置模型" => "No model selected",
     "无法读取 mi 配置文件" => "Cannot read mi's configuration file",
