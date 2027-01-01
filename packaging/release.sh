@@ -54,6 +54,7 @@ pack)
     for kind in deb rpm archlinux; do
         end=$kind; [ $kind != archlinux ] || end=pkg.tar.zst
         $tools/nfpm pkg -f packaging/nfpm.yaml -p $kind -t "dist/$name-$v-x86_64.$end"
+        [ "$(stat -c %s "dist/$name-$v-x86_64.$end")" -gt 1000000 ] || die "$kind 包里没有文件"
     done
     # AppImage：一个能运行的文件，后面接着压缩的目录。里面没有系统的库，和其他三种包一样用系统的。
     app=$work/AppDir; cp -a "$ROOT" "$app"; rm "$app/usr/bin/litemiyu-desktop"
@@ -61,7 +62,7 @@ pack)
     cp -a "$app/usr/share/applications/$name.desktop" "$app/usr/share/icons/hicolor/256x256/apps/$name.png" "$app/"
     echo "X-AppImage-Version=$v" >> "$app/$name.desktop"
     ln -s $name.png "$app/.DirIcon"
-    mksquashfs "$app" "$work/app.squashfs" -root-owned -noappend -comp zstd -Xcompression-level 19 -b 256K -mkfs-time "$SOURCE_DATE_EPOCH" -all-time "$SOURCE_DATE_EPOCH" -quiet -no-progress
+    mksquashfs "$app" "$work/app.squashfs" -root-owned -noappend -comp zstd -Xcompression-level 19 -b 256K -quiet -no-progress
     cat $tools/runtime "$work/app.squashfs" > "dist/$name-$v-x86_64.AppImage"; chmod +x "dist/$name-$v-x86_64.AppImage"
     (cd dist && sha256sum -- "$name-$v"-* > SHA256SUMS); ls -l dist ;;
 try) packaging/try.sh "$v" "$@" ;;

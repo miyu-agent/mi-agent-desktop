@@ -1,0 +1,83 @@
+# 推 v<版本> 标签时：测试，在 Ubuntu 22.04 的容器里编译，做 deb、rpm、Arch 的包和 AppImage，在各个系统的容器里试装，最后建一个草稿。
+# 草稿的说明是空的，由仓库的维护者写好以后再公开。重新运行只更换草稿里的文件，已经公开的不动。
+# 手动启动是演练：做到试装为止。做的事都在 packaging/release.sh 里。
+# 不用密钥，只用 GitHub 官方的动作。
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: 标签和版本一致
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then packaging/release.sh version "$GITHUB_REF_NAME"; else packaging/release.sh version; fi
+      - name: 测试
+        run: packaging/release.sh test
+
+  pack:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: 编译
+        run: packaging/release.sh build
+      - name: 打包
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends squashfs-tools curl
+          packaging/release.sh pack
+      - name: 试装
+        run: packaging/release.sh try debian ubuntu fedora arch appimage-debian appimage-arch
+      - name: 试装的截图和日志
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: try
+          path: target/try
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  draft:
+    # 在标签上手动启动的也是演练。
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [test, pack]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    # 能写发布的任务，动作固定到提交，别人改了标签也不变。
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - name: 草稿
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: packaging/release.sh draft "$GITHUB_REF_NAME"

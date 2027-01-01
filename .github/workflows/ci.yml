@@ -1,0 +1,29 @@
+# 推送到 main 和 PR 时编译、测试。做的事都在 packaging/release.sh 里，在自己的电脑上运行同样的命令即可。
+# 不用密钥，只用 GitHub 官方的动作。
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: 版本一致
+        run: packaging/release.sh version
+      - name: 测试
+        run: packaging/release.sh test

@@ -17,7 +17,7 @@ provides: [litemiyu-desktop]
 conflicts: [litemiyu-desktop]
 replaces: [litemiyu-desktop]
 contents:
-  - { src: "${ROOT}/", dst: /, type: tree }
+  - { src: "${ROOT}/", dst: /, type: tree, expand: true }
 deb:
   compression: xz
 rpm:
