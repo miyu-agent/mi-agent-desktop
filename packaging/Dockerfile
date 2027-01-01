@@ -2,7 +2,7 @@
 ARG BASE=ubuntu:22.04
 FROM $BASE
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update -q && apt-get install -qy --no-install-recommends ca-certificates curl git python3 gcc lld libc6-dev pkg-config \
+RUN apt-get update -q && apt-get install -qy --no-install-recommends ca-certificates curl git python3 python3-cairo python3-pil gcc lld libc6-dev pkg-config \
     libwayland-dev libxkbcommon-dev libharfbuzz-dev libfreetype-dev libfontconfig-dev \
     libturbojpeg0-dev librsvg2-2 libgdk-pixbuf-2.0-0 libxml2-utils fonts-noto-cjk fonts-dejavu imagemagick procps && rm -rf /var/lib/apt/lists/*
 ARG RUST=1.101.0

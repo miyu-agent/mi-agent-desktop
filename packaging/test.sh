@@ -1,5 +1,5 @@
 #!/bin/bash
-# 全部测试：packaging/test.sh。不联网的话先 cargo fetch --locked。要装 git（2.40 以上）、python3 和 packaging/Dockerfile 里列的库。
+# 全部测试：packaging/test.sh。不联网的话先 cargo fetch --locked。要装 git（2.40 以上）、python3（带 cairo 和 Pillow）和 packaging/Dockerfile 里列的库。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/target}

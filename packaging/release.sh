@@ -24,7 +24,7 @@ inside() {
     local os=$1 e; shift; e=$(engine)
     "$e" build --build-arg BASE="ubuntu:$os" -t "$name-build:$os" - < packaging/Dockerfile >&2
     mkdir -p "target/$os/home"
-    "$e" run --rm ${DOCKER_ARGS:-} --user "$(id -u):$(id -g)" -v "$PWD:/src" -e HOME="/src/target/$os/home" -e CARGO_HOME="/src/target/$os/cargo" -e CARGO_TARGET_DIR="/src/target/$os" -e CARGO_BUILD_JOBS -e LANG=C.UTF-8 "$name-build:$os" "$@"
+    "$e" run --rm ${DOCKER_ARGS:-} --user "$(id -u):$(id -g)" -v "$PWD:/src" -v "$PWD/target/$os/home:/home/me" -e HOME=/home/me -e CARGO_HOME="/src/target/$os/cargo" -e CARGO_TARGET_DIR="/src/target/$os" -e CARGO_BUILD_JOBS -e LANG=C.UTF-8 "$name-build:$os" "$@"
 }
 get() { # get <地址> <校验和> <放在哪里>
     [ -f "$3" ] && echo "$2  $3" | sha256sum -c --quiet 2>/dev/null && return
