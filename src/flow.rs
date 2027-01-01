@@ -144,6 +144,10 @@ impl Flow {
     pub fn down_to(&self) -> f32 { self.first.unwrap_or(self.scroll.at) }
     /// One that's read from its beginning, or from so far down.
     pub fn read(at: f32) -> Flow { Flow { stick: false, first: Some(at), ..Flow::default() } }
+    /// Whether it stays with the newest.
+    pub fn sticks(&self) -> bool { self.stick }
+    /// Whether it's still to go to a place in it.
+    pub fn aims(&self) -> bool { self.aim.is_some() }
     /// Goes to a place in it.
     pub fn aim(&mut self, s: paths::Spot) { self.aim = Some(s); self.stay(); }
     /// How far down a place is, in pixels from where the first turn begins.
@@ -811,11 +815,11 @@ impl Flow {
         Some(((s.turn, ord, b), on, s.chunk.link(ord, link).filter(|_| on).map(Into::into)))
     }
     fn hit(&self, x: f32, y: f32) -> Option<(&Seen, &page::Hit)> { self.seen.iter().find_map(|s| s.chunk.hits.iter().rev().find(|h| inside(s.on(h.at), s.clip, x, y)).map(|h| (s, h))) }
-    /// A file that's there and named at a point in points: which text that's in, and which of its files.
-    pub fn file(&self, x: f32, y: f32) -> Option<(PathBuf, (u32, u64, usize), [f32; 4])> {
+    /// A file that's there and named at a point in points: which text that's in, which of its files, where, and the line that's named with it.
+    pub fn file(&self, x: f32, y: f32) -> Option<(PathBuf, (u32, u64, usize), [f32; 4], Option<u32>)> {
         let (x, y) = (x * self.k, y * self.k);
         let known = self.paths.as_ref()?;
-        self.texts().filter(|t| inside(t.3, t.0.clip, x, y)).find_map(|(s, ord, rich, _, at)| rich.files_at(x - at[0], y - at[1]).into_iter().find_map(|i| { let p = paths::full(rich.file(i), &self.dir); if !known.is(&p) { return None; } let q = rich.below(i).into_iter().find(|q| x >= at[0] + q[0] - 1.0 && x <= at[0] + q[0] + q[2] + 1.0 && y <= at[1] + q[1] + 6.0 * self.k)?; let h = 18.0 * self.k; Some((p, (s.turn, ord, i), [at[0] + q[0], at[1] + q[1] - h, q[2], h])) }))
+        self.texts().filter(|t| inside(t.3, t.0.clip, x, y)).find_map(|(s, ord, rich, _, at)| rich.files_at(x - at[0], y - at[1]).into_iter().find_map(|i| { let p = paths::full(rich.file(i), &self.dir); if !known.is(&p) { return None; } let q = rich.below(i).into_iter().find(|q| x >= at[0] + q[0] - 1.0 && x <= at[0] + q[0] + q[2] + 1.0 && y <= at[1] + q[1] + 6.0 * self.k)?; let h = 18.0 * self.k; Some((p, (s.turn, ord, i), [at[0] + q[0], at[1] + q[1] - h, q[2], h], rich.line_of(i))) }))
     }
     /// Which line of a file is there, and of which one if it isn't the one that's read.
     pub fn line(&self, x: f32, y: f32) -> Option<(u32, Option<PathBuf>)> {
@@ -851,7 +855,7 @@ impl Flow {
     pub fn hint(&self, x: f32, y: f32) -> Option<(String, String, [f32; 4])> {
         if let Some(p) = self.pin.as_ref().filter(|_| self.on_pin(x, y)) { return Some((format!("flow-pin-{}", p.turn), brief(&p.said, 300), p.at.map(|v| v / self.k))); }
         if let Some((u, q)) = self.link(x, y) { return Some((format!("flow-link-{u}"), if is_net(u) { self.cards.as_ref().and_then(|c| c.get(u)).map_or_else(|| shown(u), |c| about(&c, u)) } else { near(u, &self.dir) }, q.map(|v| v / self.k))); }
-        if let Some((p, id, q)) = self.file(x, y) { return Some((format!("flow-file-{id:?}"), crate::keep::short(&p.to_string_lossy()), q.map(|v| v / self.k))); }
+        if let Some((p, id, q, _)) = self.file(x, y) { return Some((format!("flow-file-{id:?}"), crate::keep::short(&p.to_string_lossy()), q.map(|v| v / self.k))); }
         if let Some((s, h)) = self.hit(x * self.k, y * self.k).filter(|h| !h.1.hint.is_empty()) { let r = s.on(h.at); return Some((format!("flow-{}-{}-{:?}", s.turn, s.chunk.part, h.act), h.hint.into(), r.map(|v| v / self.k))); }
         None
     }
@@ -924,7 +928,7 @@ impl Flow {
         self.count = clicks;
         if clicks > 1 { self.soon = None; }
         let Some((spot, on, link)) = self.text_at(p, px, py) else { self.held = act.map(|a| Held::Press(a.0, a.1)); return };
-        let named = link.map(|l| (spot.0, if l.starts_with(NOTE) || l.starts_with(BACK) { Act::Jump((spot.1 >> 40) as u32, l) } else { Act::Link(l) })).or_else(|| self.file(x, y).map(|f| (spot.0, Act::File(f.0))));
+        let named = link.map(|l| (spot.0, if l.starts_with(NOTE) || l.starts_with(BACK) { Act::Jump((spot.1 >> 40) as u32, l) } else { Act::Link(l) })).or_else(|| self.file(x, y).map(|f| (spot.0, f.3.map_or_else(|| Act::File(f.0.clone()), |n| Act::Line(f.0.clone(), n)))));
         if named.is_some() { body = Body::No; }
         let act = named.or(act);
         // Text can be selected from beside it as well, where a press does the same everywhere.

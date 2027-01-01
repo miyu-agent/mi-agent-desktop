@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use qingqi::font::Style;
-use qingqi::paint::{Kind, Painter, Pixels};
+use qingqi::paint::{Quad, Kind, Painter, Pixels};
 use qingqi::widgets::{path, symbol};
 
 macro_rules! signs { ($($name:ident = $d:literal,)*) => {
@@ -89,17 +89,17 @@ impl Signs {
     }
     /// Lets go of all that can be drawn again. Their numbers aren't used twice.
     pub fn forget(&self) { self.drawn.borrow_mut().clear(); self.spins.borrow_mut().clear(); self.fills.borrow_mut().clear(); self.corners.borrow_mut().clear(); self.slant.take(); }
-    /// A line of text at a slant, `EDGE` pixels from the left and as high as a line. There's only one at a time.
-    pub fn slant(&self, p: &mut Painter, s: &str, st: Style) -> Rc<Pixels> {
+    /// A line of text at a slant, `EDGE` pixels from the left and as high as a line. There's only one at a time. What has colours of its own in it stands upright, and is for the painter as it is, from the same corner without the edge.
+    pub fn slant(&self, p: &mut Painter, s: &str, st: Style) -> (Rc<Pixels>, Vec<Quad>) {
         let (line, (up, high)) = (p.line(s, st), p.fonts.line(st));
         let (from, clip, up) = (p.quads.len(), std::mem::replace(&mut p.clip, [-1e6, -1e6, 1e6, 1e6]), up.round());
         p.text(&line, st, 0.0, up, [255; 4]);
         p.clip = clip;
-        let v = p.quads.split_off(from);
-        if let Some(o) = &*self.slant.borrow() && o.0 == s && o.1 == st && o.2 == v.len() { return o.3.clone(); }
+        let (v, own): (Vec<Quad>, Vec<Quad>) = p.quads.split_off(from).into_iter().partition(|q| q.kind == Kind::Mask);
+        if let Some(o) = &*self.slant.borrow() && o.0 == s && o.1 == st && o.2 == v.len() { return (o.3.clone(), own); }
         let (w, h) = (line.width.ceil() as usize + 2 * EDGE, high.ceil() as usize);
         let (mut data, size) = (vec![0u8; w * h], p.masks.size as usize);
-        for q in v.iter().filter(|q| q.kind == Kind::Mask) {
+        for q in &v {
             let [u, t, qw, qh] = q.uv.map(|v| v as usize);
             for y in 0..qh {
                 let to = q.rect[1] + y as f32;
@@ -115,7 +115,7 @@ impl Signs {
         }
         let i = Rc::new(Pixels { id: self.id(), w: w as u32, h: h as u32, mask: true, data: data.into(), apart: None });
         *self.slant.borrow_mut() = Some((s.into(), st, v.len(), i.clone()));
-        i
+        (i, own)
     }
 }
 /// How far a line at a slant leans over, and how much room is around it for that.

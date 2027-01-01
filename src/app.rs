@@ -87,7 +87,7 @@ pub struct App {
     pub page: Page, pub focus: Focus, pub over_side: bool, /** How far the sidebar is out. */ slide: Way, /** It lies over the rest as long as the pointer is there. When that changes, and that it doesn't come out until the pointer was elsewhere. */ pub peek: bool, peek_at: Option<Instant>, peek_off: bool, /** How far it has gone from there to its own place. */ pub pins: Bend, pub area: Area, pub files: Vec<Added>, /** What was written for a new session. */ home: Note, pub find: TextEdit, pub name: TextEdit, pub filter: u8,
     pub flow: Flow, pub list: Scroll, pub pages: Scroll, pub hot: String, /** Sessions that something is to be done with together, and the one that a range begins at. */ pub picked: Vec<String>, anchor: Option<String>, pub menu: Option<Menu>, menus: u64, pub dialog: Option<Dialog>, pub toast: Option<(String, Instant)>, pub dropping: bool,
     /** The first message, which has no session yet. */ first: Option<Note>, preset: String, since: Instant, /** When mi was started. */ begun: Instant, escape: Option<Instant>,
-    pub panel: Panel, /** The menu is about what's at the right. */ in_leaf: bool, mid: El, mid_marks: Marks,
+    pub panel: Panel, /** The menu is about what's at the right. */ in_leaf: bool, mid: El, /** The list beside what's open, as it was drawn. */ pub side: Option<crate::tabs::Side>, mid_marks: Marks,
     base: El, over: El, shown: Option<(u64, [f32; 4], El)>, /** The same of the one beside it. */ shown_by: Option<(u64, [f32; 4], El)>, /** When that closes, with the pointer on another line. */ strays: Option<Instant>, /** Which menu the window knows of. */ popped: Option<(u64, bool)>, /** What's in it has changed since. */ repop: bool, pub hint: Hint, pub mouse: Option<(f32, f32)>, pub held: Option<Held>, queue: Vec<In>, drawn: Instant, size: (f32, f32), pub focused: bool, reads: HashMap<u64, Kind>, /** Files that are still being read, by whose they are. */ adds: Vec<Option<String>>, /** It's to be sent once they have been. */ sends: bool, listed: Instant,
     /** Projects in the sidebar, and how far they're open. */ pub opens: HashMap<String, Bend>, /** The sidebar over the rest, a dialog, the user's messages at the right: how far they're there. */ pub drawer: Bend, pub dialog_in: Bend, pub rail_in: Bend, /** The button in the field stops something, and it sends something. */ pub stops: Bend, pub sends_now: Bend,
     marks: (Marks, Marks, Marks, Marks), /** The field's box comes down from there. */ lands: Option<(f32, Bend)>, leaves: Option<Leaves>, pub edit: Option<Edit>, /** The list of commands comes and goes. */ fade: Fade<Do>, /** When the menu was last drawn. */ menu_at: Instant,
@@ -152,7 +152,7 @@ impl App {
             desk: Desk::default(), look: look::look(set.all(), 1.0), tone: look::tone(&theme, keep.shade.unwrap_or(set.shade)), keep: keep.clone(), set, theme, signs: Signs::default(), pics: Pics::new(start.then(|| waker.clone())), figs: Figs::new(start.then(|| waker.clone())), k: 1.0, born: Instant::now(),
             page: Page::Talk, focus: Focus::Say, over_side: false, slide: Way::new(keep.side as u8 as f32, SLIDE), peek: false, peek_at: None, peek_off: false, pins: Bend::new(1.0, SLIDE), area: Area::default(), files: vec![], home: Note::default(), find: TextEdit::default(), name: TextEdit::default(), filter: 0,
             flow: Flow::default(), list: Scroll::default(), pages: Scroll::default(), hot: String::new(), picked: vec![], anchor: None, menu: None, menus: 0, dialog: None, toast: None, dropping: false,
-            first: None, preset: String::new(), since: Instant::now(), begun: Instant::now(), escape: None, panel: Panel::new(keep.panel), in_leaf: false, mid: qingqi::el::el(), mid_marks: Marks::default(), base: qingqi::el::el(), over: qingqi::el::el(), shown: None, shown_by: None, strays: None, popped: None, repop: false, hint: Hint::default(), mouse: None, held: None, queue: vec![], drawn: Instant::now(), size: (0.0, 0.0), focused: true, reads: HashMap::new(), adds: vec![], sends: false, listed: Instant::now(),
+            first: None, preset: String::new(), since: Instant::now(), begun: Instant::now(), escape: None, panel: Panel::new(keep.panel), in_leaf: false, mid: qingqi::el::el(), side: None, mid_marks: Marks::default(), base: qingqi::el::el(), over: qingqi::el::el(), shown: None, shown_by: None, strays: None, popped: None, repop: false, hint: Hint::default(), mouse: None, held: None, queue: vec![], drawn: Instant::now(), size: (0.0, 0.0), focused: true, reads: HashMap::new(), adds: vec![], sends: false, listed: Instant::now(),
             opens: HashMap::new(), drawer: Bend::new(0.0, 0.26), dialog_in: Bend::new(0.0, 0.14), guide: None, guide_off: false, guide_left: None, guide_turn: Bend::new(0.0, 0.2), rail_in: Bend::new(0.0, 0.16), stops: Bend::new(0.0, 0.18), sends_now: Bend::new(0.0, 0.14), marks: Default::default(), lands: None, leaves: None, edit: None, fade: Fade::default(), menu_at: Instant::now(),
             head: Default::default(), heeds: None, head_of: None, turns: Cell::new(false), comes: Cell::new(false), picker: None, recall: None, seeks: None, exports: None, clip: None, quits: false, opens_sets: false, sets_seen: Default::default(), git: Git::new(start.then(|| waker.clone())), hunt: hunt::Hunt::new(start.then(|| waker.clone())), words: Area::default(), begun_words: HashMap::new(), words_of: String::new(), stale: None, at_row: None, cleared: vec![], aside: None, watch: HashMap::new(), asks: 0, made: 0, listing: None, ctx: None, sets: None, ctx_key: None, raw: Raw::default(), handle: String::new(), help: Scroll::default(), saved: keep.clone(), cost: Duration::ZERO, program: String::new(), launches: 0, waker, to, from, saves: start, left,
         };
@@ -590,7 +590,7 @@ impl App {
 
     // ---------- Doing things ----------
 
-    pub fn seen(&self, key: &str) -> Option<&El> { self.over.find(&|e| e.key == key).or_else(|| self.mid.find(&|e| e.key == key)).or_else(|| self.base.find(&|e| e.key == key)) }
+    pub fn seen(&self, key: &str) -> Option<&El> { self.over.find(&|e| e.key == key).or_else(|| self.side_list()?.find(&|e| e.key == key)).or_else(|| self.mid.find(&|e| e.key == key)).or_else(|| self.base.find(&|e| e.key == key)) }
     pub fn rect(&self, key: &str) -> Option<[f32; 4]> { self.seen(key).map(|e| e.rect) }
     pub fn pop(&mut self, from: menu::From, at: [f32; 4], side: Side, rows: Vec<Row>) {
         // The button it came from closes it.
@@ -1190,6 +1190,7 @@ impl App {
             Act::Copy(s) => { w.copy_text(&s); self.tell(tr!("已复制 {} 个字符", s.chars().count())); }
             Act::Show(p) => self.dialog = Some(Dialog::Picture(p)),
             Act::File(p) => self.visit(Go::File { path: p, spot: None, of: None }, Step::New(None)),
+            Act::Line(p, n) => self.visit(Go::File { path: p, spot: Some(crate::paths::Spot::Line(n)), of: None }, Step::New(None)),
             Act::Place(p) => if let Some(d) = p.parent() { self.outside(d.into()); },
             Act::Turn(id) => { self.figs.turn(id); let open = self.figs.is_open(id); self.panel.flow.opened_leaf(Act::Turn(id), open); self.panel.flow.again(); }
             Act::Fetch(u) => { self.pics.fetch(&u); self.panel.flow.stay(); self.panel.flow.renew(); }
@@ -1205,7 +1206,7 @@ impl App {
         // Only what's read at the right has titles to go to.
         if let Some(t) = u.strip_prefix('#') {
             let Some(l) = self.panel.leaf.as_ref().filter(|_| inside) else { return self.tell(tr("标题不存在")) };
-            let at = (l.go.clone(), self.panel.flow.scroll.at);
+            let at = (l.go.clone(), Some(self.panel.flow.scroll.at));
             self.panel.was.push(at);
             self.panel.next.clear();
             if let Some((_, Some(s))) = crate::paths::aims(&format!("x#{t}"), std::path::Path::new("/")).into_iter().next() { self.panel.flow.aim(s); }
@@ -1227,6 +1228,7 @@ impl App {
         // A web page is best seen as one.
         if let Go::File { path, .. } = &go && !matches!(step, Step::Again | Step::Back | Step::Forth) && self.web.is_there() && self.has_panel() && crate::webview::is_page(path) && path.is_file() { let p = path.clone(); return self.web_file(&p); }
         self.asks += 1;
+        self.panel.closed.clear();
         // One goes on writing where one was. Escape closes it all the same.
         if matches!(step, Step::New(Some(Tab::File)) | Step::Peek(Some(Tab::File))) { self.focus = Focus::Say; }
         if let Go::Output(j) = &go {
@@ -1293,7 +1295,7 @@ impl App {
         let live = s.busy.is_some() && i + 1 == n;
         let title = s.title.clone();
         let t = &mut s.turns[i];
-        let made = if matches!(a, Act::File(_) | Act::Diff(_)) { t.made.clone().map(|m| (Arc::new(m), Whence { session: id.clone(), name: crate::view::named(&title), turn: t.id, begun: t.work().2 })) } else { None };
+        let made = if matches!(a, Act::File(_) | Act::Line(..) | Act::Diff(_)) { t.made.clone().map(|m| (Arc::new(m), Whence { session: id.clone(), name: crate::view::named(&title), turn: t.id, begun: t.work().2 })) } else { None };
         let copied = match a {
             Act::Asked => { self.flow.to_asked(); None }
             Act::Group(p) => { let now = crate::page::is_open(t, p as usize, live, &set); if let Some(Part::Steps { open, .. }) = t.parts.get_mut(p as usize) { *open = Some(!now); } t.touch(); self.flow.opened(turn, Act::Group(p), !now); None }
@@ -1311,7 +1313,7 @@ impl App {
             Act::Model => { self.models(); None }
             Act::Show(p) => { self.dialog = Some(Dialog::Picture(p)); None }
             Act::Turn(id) => { self.figs.turn(id); self.flow.opened(turn, Act::Turn(id), self.figs.is_open(id)); self.flow.again(); None }
-            Act::File(p) => { let of = made.and_then(|(m, w)| Some((m.item(&p)?, m, w))).map(|(n, m, w)| (m, n, w)); self.visit(Go::File { path: p, spot: None, of }, Step::New(Some(Tab::File))); None }
+            Act::File(_) | Act::Line(..) => { let (p, spot) = match a { Act::File(p) => (p, None), Act::Line(p, n) => (p, Some(crate::paths::Spot::Line(n))), _ => return }; let of = made.and_then(|(m, w)| Some((m.item(&p)?, m, w))).map(|(n, m, w)| (m, n, w)); self.visit(Go::File { path: p, spot, of }, Step::New(Some(Tab::File))); None }
             Act::Diff(n) => { if let Some((made, whence)) = made { if let Some(n) = n { self.show_file(made, n as usize, whence); } else { let made = self.without_passing(&id, turn, made); self.visit(Go::Turn { made, one: None, whence }, Step::New(Some(Tab::File))); } } None }
             Act::Place(p) => { if let Some(d) = p.parent() { self.outside(d.into()); } None }
             Act::Fetch(u) => { self.pics.fetch(&u); self.flow.stay(); self.flow.renew(); None }
@@ -1542,7 +1544,7 @@ impl App {
         Shape { w, h, slim, docked, side, stage, panel, dock: (self.look.n.column - 60.0).min(stage - if slim { 16.0 } else { 36.0 }).max(80.0), field: high }
     }
     /// What's under a point that can be pressed. A dialog and a menu let nothing below them be.
-    pub fn hit(&self, x: f32, y: f32) -> Option<&El> { let want = |e: &El| e.action.is_some(); self.over.hit(x, y, &want).or_else(|| self.mid.hit(x, y, &want)).or_else(|| self.base.hit(x, y, &want)) }
+    pub fn hit(&self, x: f32, y: f32) -> Option<&El> { let want = |e: &El| e.action.is_some(); self.over.hit(x, y, &want).or_else(|| self.side_list()?.hit(x, y, &want)).or_else(|| self.mid.hit(x, y, &want)).or_else(|| self.base.hit(x, y, &want)) }
     fn in_menu(&self, x: f32, y: f32) -> Option<Option<&El>> {
         let m = self.menu.as_ref()?;
         if self.has_slash() { let r = self.over.find(&|e| e.key == menu::SLASH)?.rect; return (x >= r[0] && y >= r[1] && x < r[0] + r[2] && y < r[1] + r[3]).then(|| self.over.hit(x, y, &|e| e.action.is_some())); }
@@ -1703,7 +1705,7 @@ impl App {
         }
     }
 
-    fn take(&mut self) -> bool {
+    pub fn take(&mut self) -> bool {
         let mut any = false;
         while let Ok(m) = self.from.try_recv() {
             match m {
@@ -1712,7 +1714,7 @@ impl App {
                     // Once is an accident. If it goes on like that, someone has to look at it.
                     if self.desk.died && self.begun.elapsed() > STEADY { self.launch(); self.tell(tr("mi 意外退出，已重新启动")); }
                     continue; }
-                Msg::Interface => { let t = qingqi::theme::load(); self.motion_set(); if t != self.theme { self.theme = t; self.tone = look::tone(&self.theme, self.keep.shade.unwrap_or(self.set.shade)); any = true; } continue; }
+                Msg::Interface => { let t = qingqi::theme::load(); self.motion_set(); if t != self.theme { self.theme = t; self.tone = look::tone(&self.theme, self.keep.shade.unwrap_or(self.set.shade)); self.panel.sized = None; any = true; } continue; }
                 Msg::Files(id, v) => {
                     if let Some(i) = self.adds.iter().position(|a| *a == id) { self.adds.swap_remove(i); }
                     for f in v { match f { Ok(f) => self.added(&id, f), Err(e) => { self.sends = false; self.tell(e); } } }
@@ -1737,6 +1739,8 @@ impl App {
                 // Something else was wanted since.
                 Msg::Came(n, ..) if n != self.asks => continue,
                 Msg::Came(_, step, c) => match c {
+                    // Its tab was closed while it was on its way.
+                    Came::Here(g) if self.panel.closed.iter().any(|c| c.is(&g.go)) => if self.panel.late { self.again(); },
                     Came::Here(g) => {
                         let g = *g;
                         self.panel.look(Leaf { go: g.go, name: g.name, many: g.many, about: g.about, lines: g.lines, file: g.file, holds: g.text.map_or(Holds::Picture, leaf::page) }, step);
@@ -1752,7 +1756,7 @@ impl App {
                         if self.panel.late { self.again(); }
                     }
                 },
-                Msg::Past(key, v, lost) => { self.listing = None; if self.desk.root().is_none_or(|s| s.id != key.0) { continue; } self.panel.past = Some((key, v, lost)); }
+                Msg::Past(key, v, lost) => { self.listing = None; if self.desk.root().is_none_or(|s| s.id != key.0) { continue; } self.panel.past = Some((key, v, lost)); if self.panel.lacks() { self.panel.late = true; self.again(); } }
                 Msg::Opened(Ok(false)) => continue,
                 Msg::Opened(Ok(true)) => self.tell(tr(RUNS)),
                 Msg::Opened(Err(e)) => self.tell(e),
@@ -1882,6 +1886,8 @@ impl Program for App {
                 }
             }
             Event::Scroll { dx, dy, wheel, end } => {
+                let stroke = std::mem::take(&mut self.panel.stroke);
+                if !end && !wheel { self.panel.stroke = stroke; }
                 let Some((x, y)) = self.mouse else { return };
                 self.hint.enough();
                 let over = self.in_menu(x, y).flatten().is_some_and(|e| e.action == Some(Do::Read));
@@ -1896,7 +1902,7 @@ impl Program for App {
                 if let Some(p) = &mut self.picker { p.scroll.wheel(dy, wheel, end); return w.redraw(); }
                 let on = |r: Option<[f32; 4]>| r.is_some_and(|r| x >= r[0] && y >= r[1] && x < r[0] + r[2] && y < r[1] + r[3]);
                 if on(self.rect("leaf-rows")) { self.panel.scroll.wheel(dy, wheel, end); return w.redraw(); }
-                if on(self.rect("leaf-tabs")) { self.panel.strip.wheel(if dx == 0.0 { dy } else { dx }, wheel, end); return w.redraw(); }
+                if on(self.rect("leaf-tabs")) { self.panel.tabs_wheel(dx, dy, wheel, end); return w.redraw(); }
                 if on(self.rect("leaf")) { self.panel.flow.wheel(dy, wheel, end); } else if on(self.rect("tasks")) { self.panel.scroll.wheel(dy, wheel, end); } else if on(self.rect("shelf")) { self.panel.scroll.wheel(dy, wheel, end); } else if on(self.rect("files")) { self.panel.bench.files.wheel(dy, wheel, end); } else if on(self.rect("log")) { self.panel.bench.log.wheel(dy, wheel, end); } else if on(self.rect("words")) { self.words.scroll.wheel(dy, wheel, end); } else if on(self.rect("panel")) { return; } else if on(self.rect("list")) { self.list.wheel(dy, wheel, end); } else if on(self.rect("say")) && self.area.scroll.most() > 0.0 { self.area.scroll.wheel(dy, wheel, end); } else if self.page != Page::Talk { self.pages.wheel(dy, wheel, end); } else { self.flow.wheel(dy, wheel, end); }
                 return w.redraw();
             }
@@ -2015,6 +2021,7 @@ impl Program for App {
         for (key, s) in [("tasks", &self.panel.scroll), ("shelf", &self.panel.scroll), ("files", &self.panel.bench.files), ("log", &self.panel.bench.log)] { if let Some(r) = mid.find(&|e| e.key == key).map(|e| e.rect) { menu::fade(&mut p.quads[first..], r.map(|v| v * k), (s.at > 0.5, s.at < s.most() - 0.5), k); } }
         self.mid = mid;
         if let Some(d) = self.bench_drawn(p) { sooner(d); }
+        self.side_drawn(p);
         self.tabs_drawn(p);
         for key in ["files", "log"] { if let Some(r) = self.rect(key) { let held = matches!(self.held, Some(Held::Bar(of, _)) if of == key); if let Some(d) = self.bar(p, r, key, held) { sooner(d); } } }
         if let Some(r) = self.rect("words-text") {
@@ -2139,7 +2146,7 @@ impl Program for App {
     }
     fn idle(&mut self) { if !self.has_out() && self.menu.is_none() && self.git.busy.is_none() { self.git.rest(); self.panel.bench.rest(); } if let Some(s) = self.desk.current() { self.flow.forget(&s.turns); } self.flow.rest(); self.panel.flow.rest();
         // What isn't in sight is laid out again when it is.
-        if !self.is_reading() && self.panel.leaf.as_ref().is_some_and(|l| !matches!(l.go, Go::Output(_))) { self.panel.flow = Flow::read(self.panel.flow.scroll.at); }
+        if !self.is_reading() && self.panel.leaf.as_ref().is_some_and(|l| !matches!(l.go, Go::Output(_))) { self.panel.anew(); }
         self.signs.forget(); self.pics.rest(); self.figs.rest(); qingqi::memory::release(); }
 }
 impl App {
@@ -2241,6 +2248,8 @@ pub fn app() -> App {
 impl App {
     /// The window is so wide, and all is where it goes.
     pub fn sized(&mut self, w: f32) { self.size = (w, 900.0); self.rests(); }
+    /// This is what's between the sides.
+    pub fn put(&mut self, mut e: El, p: &mut Painter, r: [f32; 4]) { e.layout(p, 1.0, r); self.mid = e; }
     pub fn rests(&mut self) { self.slides(); self.slide = Way::new(self.slide.end(), SLIDE); for b in [&mut self.panel.slide, &mut self.panel.kind, &mut self.panel.drawer] { b.put(b.end()); } self.slides(); let k = &mut self.panel.kind; k.put(k.end()); }
 }
 
@@ -2314,7 +2323,7 @@ mod tests {
         for id in ["d", "e", "f", "g", "h", "i"] { to(&mut s, id); }
         let n = s.asks;
         to(&mut s, "a");
-        assert_eq!((sees(&s), s.asks, s.panel.tabs.len(), s.panel.now().map(|o| (&*o.name, o.at))), ((Tab::File, None, 1, 70.0), n + 2, 2, Some(("two", 70.0))));
+        assert_eq!((sees(&s), s.asks, s.panel.tabs.len(), s.panel.now().map(|o| (&*o.name, o.at))), ((Tab::File, None, 1, 70.0), n + 2, 2, Some(("two", Some(70.0)))));
         s.panel.look(leaf("two"), Step::Again);
         assert_eq!((sees(&s), s.panel.next.len()), ((Tab::File, Some("two".into()), 1, 70.0), 0));
         // In another language all that was put away is made anew.
@@ -2331,6 +2340,15 @@ mod tests {
         let mut n = Session::default(); (n.id, n.stage) = ("a".into(), Stage::Open); s.desk.sessions.push(n);
         to(&mut s, "a");
         assert_eq!(sees(&s), (Tab::File, None, 0, 0.0));
+    }
+    #[test]
+    fn a_rest_forgets_no_place() {
+        let mut s = talks();
+        s.turn_to("a"); s.panel_follows();
+        s.panel.look(Leaf { go: Go::File { path: "/none/one".into(), spot: None, of: None }, name: "one".into(), many: 0, about: String::new(), lines: None, file: None, holds: leaf::page("一行".into()) }, Step::New(Some(Tab::File)));
+        s.panel.flow = Flow::read(70.0);
+        s.panel.tab = Tab::Git;
+        for _ in 0..3 { s.idle(); assert_eq!(s.panel.flow.down_to(), 70.0); }
     }
     #[test]
     fn only_what_the_user_deletes_is_forgotten() {

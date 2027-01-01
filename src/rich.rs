@@ -188,6 +188,8 @@ impl Rich {
         self.spots.borrow().iter().filter(|s| s.0 == n && x >= s.1 && x < s.2).map(|s| s.3).collect()
     }
     pub fn file(&self, i: usize) -> &str { &self.text[self.files[i].clone()] }
+    /// The line of it that's named along with it.
+    pub fn line_of(&self, i: usize) -> Option<u32> { crate::paths::line_after(&self.text[self.files[i].end..]) }
     /// Those that were painted.
     pub fn seen(&self) -> Vec<usize> { let mut v: Vec<usize> = self.spots.borrow().iter().map(|s| s.3).collect(); v.dedup(); v }
     /// A line below one of them, from the corner.

@@ -135,6 +135,14 @@ pub fn scheme(u: &str) -> Option<&str> {
 }
 /// A line at the end of an address: `L12`, or `L12-L20`.
 fn line(s: &str) -> Option<u32> { let s = s.strip_prefix(['L', 'l'])?; let n: String = s.chars().take_while(char::is_ascii_digit).collect(); if s[n.len()..].is_empty() || s[n.len()..].starts_with(['-', 'C']) { n.parse().ok() } else { None } }
+/// A line that's named right after a file, as in `a.rs:12`, `a.rs:12:3` and `a.rs#L12`.
+pub fn line_after(s: &str) -> Option<u32> {
+    if let Some(s) = s.strip_prefix('#') { let n = s.find(|c: char| !c.is_ascii_alphanumeric() && c != '-').unwrap_or(s.len()); return line(&s[..n]).filter(|n| *n > 0); }
+    let s = s.strip_prefix(':')?;
+    let n = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
+    if s[n..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_') { return None; }
+    s[..n].parse().ok().filter(|n| *n > 0)
+}
 /// What a link leads to that isn't on the net, seen from a folder: files, in the order in which they're to be looked for, and the place in each. It may be written as in an address, or just as the file is called.
 pub fn aims(u: &str, dir: &Path) -> Vec<(PathBuf, Option<Spot>)> {
     if scheme(u).is_some() { return vec![]; }
@@ -199,6 +207,10 @@ pub fn size(n: u64) -> String { if n < 1000 { format!("{n} B") } else if n < 1_0
 mod tests {
     use super::*;
     fn found(t: &str) -> Vec<&str> { spans(t).into_iter().map(|r| &t[r]).collect() }
+    #[test]
+    fn a_line_is_named_after_a_file() {
+        for (s, n) in [(":120", Some(120)), (":12:3。", Some(12)), (":12-20", Some(12)), ("#L9", Some(9)), ("#L9-L12 里", Some(9)), (": 12", None), (":0", None), (":", None), (":12px", None), (":99999999999", None), ("#标题", None), (" 12", None), ("", None)] { assert_eq!(line_after(s), n, "{s}"); }
+    }
     #[test]
     fn they_are_seen_where_they_are() {
         assert_eq!(found("文件在 /home/a/pelican-bicycle.html，打开 `src/main.rs:12` 或 ~/a.txt。"), ["/home/a/pelican-bicycle.html", "src/main.rs", "~/a.txt"]);
