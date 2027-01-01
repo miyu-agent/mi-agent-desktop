@@ -256,7 +256,7 @@ impl App {
             Press::Again(l) => s.read(l, true),
             Press::Vendors => s.open(Sub::Vendors),
             Press::Tour => return self.guide_act(crate::guide::Press::Open, w),
-            Press::File(false) => { let p = crate::agent::home().join("config/config.toml"); if p.exists() { self.outside(p); } else { self.tell(tr!("{} 不存在", keep::short(&p.to_string_lossy()))); } }
+            Press::File(false) => self.mi_file(),
             Press::File(true) => {
                 let p = keep::settings();
                 if !p.exists() && let Err(e) = p.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&p, look::reference())) { self.tell(tr!("无法保存：{}", e)); return; }
@@ -281,6 +281,8 @@ impl App {
         // What's still being saved may go wrong, and what's new is only used once it's saved.
         if s.is_saving() { s.shut = true; } else { self.sets_end(); }
     }
+    /// Opens what mi reads its settings from.
+    pub(super) fn mi_file(&mut self) { let p = crate::agent::home().join("config/config.toml"); if p.exists() { self.outside(p); } else { self.tell(tr!("{} 不存在", keep::short(&p.to_string_lossy()))); } }
     fn sets_end(&mut self) {
         let Some(s) = self.sets.take() else { return };
         // Whatever only wanted to know something needn't go on.

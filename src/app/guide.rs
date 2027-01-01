@@ -22,7 +22,11 @@ const LISTED: &str = "wide";
 const LIST: f32 = 264.0;
 /// How mi is installed.
 const INSTALL: &str = "yay -S mi-agent";
+const UPDATE: &str = "yay -Syu mi-agent";
 const FIND: &str = zh!("按名称或编号搜索");
+/// Why a test went wrong, and what's said of the chosen model.
+const WHY: &str = "guide-why";
+const FACTS: &str = "guide-facts";
 /// Which model this is among those in sight.
 const MODEL: &str = "gm-";
 
@@ -30,14 +34,18 @@ impl App {
     pub(super) fn in_guide(&self) -> bool { matches!(self.dialog, Some(Dialog::Guide)) && self.guide.is_some() }
     pub(super) fn guide_line(&mut self) -> Option<&mut TextEdit> { let g = self.guide.as_mut()?; if g.is_testing() || g.ends { return None; } g.edits.get_mut(&g.typed?) }
     /// Text of several lines that's written in, wherever that is.
-    pub(super) fn long(&mut self) -> Option<&mut Area> { if self.in_guide() { let g = self.guide.as_mut()?; let at = g.typed?; g.areas.get_mut(&at) } else { self.sets_area() } }
-    /// Why it has to be there: there's no mi, or no model.
+    pub(super) fn long(&mut self) -> Option<&mut Area> { if self.in_guide() { let g = self.guide.as_mut().filter(|g| !g.works())?; let at = g.typed?; g.areas.get_mut(&at) } else { self.sets_area() } }
+    /// Text of several lines was written there.
+    pub(super) fn guide_wrote(&mut self) { if self.in_guide() && let Some(g) = &mut self.guide { g.wrote(); } }
+    /// Why it has to be there: there's no mi, or an old one, or no model. What mi couldn't read has to be put right first.
     fn guide_why(&self) -> Option<Step> {
-        if self.desk.missing { return Some(Step::Install); }
-        (self.desk.ready && !self.desk.unmoved && self.is_bare() && Guide::can(&self.desk.can)).then_some(Step::Model)
+        if self.desk.missing || self.desk.old { return Some(Step::Install); }
+        (self.desk.ready && !self.desk.unmoved && self.is_bare() && Guide::can(&self.desk.can) && self.desk.knows && self.desk.faults.is_empty()).then_some(Step::Model)
     }
-    /// What's been saved while it was tested may have models, and isn't all there is to do.
-    fn is_bare(&self) -> bool { self.desk.bare || self.desk.unset && self.guide_left == Some(true) }
+    /// There's no provider, or none of their models was chosen. Only the first can't be helped without the guide.
+    pub fn is_bare(&self) -> bool { self.desk.bare || self.desk.unset && Guide::can(&self.desk.can) }
+    /// Somebody else may have chosen one while nobody looked.
+    pub(super) fn guide_again(&mut self) { if self.guide.is_none() && self.sets.is_none() && self.desk.ready && self.is_bare() && self.is_home() && !self.desk.is_looking() { self.desk.look_again(); let (d, p) = self.at_home(); self.desk.begin(&d, &p); } }
     /// What's shown instead of a conversation has a button that leads here.
     pub fn is_guided(&self) -> bool { self.guide_why().is_some() }
 
@@ -45,7 +53,6 @@ impl App {
 
     /// What has to be there before it's laid out. It opens by itself once it's needed, but only if it wasn't closed.
     pub(super) fn guide_ready(&mut self) {
-        if self.desk.unset && self.guide_left.is_none() { self.guide_left = Some(self.saves && load().is_some_and(|v| v["again"] == false)); }
         let why = self.guide_why();
         if let Some(g) = &self.guide {
             if self.dialog.is_none() { self.dialog = Some(Dialog::Guide); }
@@ -53,7 +60,7 @@ impl App {
                 // mi is there by now, and maybe there's nothing more to do.
                 if why == Some(Step::Model) { self.guide = None; self.guide_open(); } else if why.is_none() && (self.desk.down.is_some() || self.desk.unmoved || self.desk.fresh.is_some()) { self.guide_hide(); }
             } else if self.desk.unmoved || self.desk.down.is_some() { self.guide_hide(); }
-        } else if !self.guide_off && why.is_some() && self.dialog.is_none() && self.sets.is_none() && self.is_home() && self.page == Page::Talk { self.guide_open(); }
+        } else if !self.guide_off && why.is_some() && !self.desk.is_looking() && self.dialog.is_none() && self.sets.is_none() && self.is_home() && self.page == Page::Talk { self.guide_open(); }
         let on = self.focused && self.in_guide() && self.menu.is_none();
         let Some(g) = &mut self.guide else { return };
         if std::mem::take(&mut g.moved) { self.guide_turn.put(g.way); self.guide_turn.go(0.0); g.way = 0.0; self.guide_first(); }
@@ -64,9 +71,13 @@ impl App {
         for (at, e) in &mut g.areas { e.edit.focused = on && !still && g.typed == Some(*at); }
     }
     fn guide_open(&mut self) {
-        let again = !self.is_bare() && !self.desk.missing;
-        let mut g = load().filter(|_| self.saves).and_then(|v| Guide::resume(&v, again)).unwrap_or_else(|| Guide::new(again));
-        if self.desk.missing { (g.step, g.view) = (Step::Install, View::List); } else { g.read(); }
+        let none = self.desk.missing || self.desk.old;
+        let again = !self.is_bare() && !none;
+        let left = load().filter(|_| self.saves).and_then(|v| Guide::resume(&v, again));
+        let on_disk = left.is_some();
+        let mut g = left.unwrap_or_else(|| Guide::new(again));
+        g.on_disk = on_disk;
+        if none { (g.step, g.view) = (Step::Install, View::List); } else { g.read(); }
         (self.menu, self.picker, self.over_side, self.panel.over, self.peek, self.peek_at) = (None, None, false, false, false, None);
         (self.guide, self.dialog, self.guide_off) = (Some(Box::new(g)), Some(Dialog::Guide), false);
         self.guide_ask();
@@ -74,10 +85,10 @@ impl App {
     /// What was written is there again the next time.
     pub(super) fn guide_keep(&mut self) {
         let Some(g) = self.guide.as_ref().filter(|g| self.saves && g.step != Step::Install && !g.done) else { return };
-        if !g.again { self.guide_left = Some(true); }
-        let what = g.draft();
-        if let Some(g) = &mut self.guide { g.touched = None; }
-        if let Err(e) = crate::guide::save(&what) { self.tell(tr!("无法保存：{}", e)); }
+        // Where nothing was changed there's nothing to go on with. Another window may have left something.
+        let (what, was) = (g.is_touched().then(|| g.draft()), g.on_disk);
+        if let Some(g) = &mut self.guide { (g.touched, g.on_disk) = (None, what.is_some()); }
+        match what { Some(v) => if let Err(e) = crate::guide::save(&v) { self.tell(tr!("无法保存：{}", e)); }, None => if was { crate::guide::forget(); } }
     }
     fn guide_hide(&mut self) {
         self.guide_stop();
@@ -88,7 +99,6 @@ impl App {
     /// All is written. What's said next is said in a new session that goes by it.
     fn guide_end(&mut self) {
         if self.saves { crate::guide::forget(); }
-        self.guide_left = Some(false);
         (self.guide, self.dialog, self.menu) = (None, None, None);
         self.desk.relearn();
         self.desk.renew();
@@ -119,12 +129,16 @@ impl App {
     pub(super) fn guide_act(&mut self, a: Press, w: &mut Window) {
         if a == Press::Open {
             if self.in_sets() { self.sets_close(); if self.in_sets() { return; } }
+            // By now there may be a model. If there's still none, it opens once that's known.
+            if self.desk.ready && self.is_bare() { self.guide_off = false; self.desk.look_again(); return self.go_home(None); }
             return self.guide_open();
         }
+        if a == Press::File { return self.mi_file(); }
         let Some(g) = &mut self.guide else { return };
         let was = (g.step, g.view);
         match a {
-            Press::Open => {}
+            Press::Open | Press::File => {}
+            Press::Shut if g.told => g.done = true,
             Press::Shut => { self.guide_off = true; return self.guide_hide(); }
             Press::Go(s) => if g.reaches(s) { g.go(s); },
             Press::Back => if !g.works() { g.back(); },
@@ -135,6 +149,7 @@ impl App {
             Press::Vendor(id) => if let Some(v) = (if g.view == View::More { g.catalogued() } else { g.listed() }).into_iter().find(|v| v.id == id) { g.choose(v); },
             Press::More => { g.turn(View::More, 1.0); g.read_catalog(false); }
             Press::Own => g.own(),
+            Press::Apis if g.works() => {}
             Press::Apis => {
                 let (rows, key) = (APIS.iter().enumerate().map(|(i, a)| Row::Do(menu::Entry { label: tr_api(a.1).into(), sign: None, key: String::new(), tick: Some(i == g.api), bad: false, off: false, cmd: Cmd::Guide(Press::Api(i)) })).collect(), "guide-api");
                 let wide = self.rect(key).map_or(0.0, |r| r[2]);
@@ -147,12 +162,12 @@ impl App {
             Press::Test => g.test(true),
             Press::Keep => g.test(false),
             Press::Stop => { self.guide_stop(); if let Some(g) = &mut self.guide { g.moved = true; } }
-            Press::Model(m) => g.chosen = Some(m),
+            Press::Model(m) => (g.chosen, g.shows) = (Some(m), true),
             Press::Preset(p) => g.pick = p,
-            Press::Features => g.turn(View::Features, 1.0),
+            Press::Features(p) => { g.looks = p; g.turn(View::Features, 1.0); }
             Press::Has(f) => if !g.off.remove(&f) { g.off.insert(f); },
             Press::Catalog => g.read_catalog(true),
-            Press::Copy => { w.copy_text(INSTALL); self.tell(tr("已复制")); }
+            Press::Copy => { w.copy_text(if self.desk.old { UPDATE } else { INSTALL }); self.tell(tr("已复制")); }
         }
         self.guide_ask();
         if self.guide.as_ref().is_some_and(|g| (g.step, g.view) != was) { self.guide_keep(); }
@@ -206,7 +221,7 @@ impl App {
     fn guide_step(&mut self, by: isize, tab: bool) {
         let mut v = self.guide_stops();
         // What's at the end of a line is passed over with the arrows.
-        if !tab { v.retain(|o| !matches!(o.0.as_str(), "guide-eye" | "guide-features")); }
+        if !tab { v.retain(|o| !matches!(o.0.as_str(), "guide-eye" | "guide-features" | "guide-features-usual")); }
         let Some(g) = &mut self.guide else { return };
         // Where one is can't be seen yet, so it's shown first.
         if !g.ring && g.focus.starts_with("gv-") && v.iter().any(|o| o.0 == g.focus) { (g.ring, g.seek) = (true, true); return; }
@@ -255,11 +270,12 @@ impl App {
             if g.next_model(if down { 1 } else { -1 }) { if g.typed.is_none() { g.focus = format!("{MODEL}{}", g.chosen.as_deref().unwrap_or_default()); } g.ring = true; return self.guide_see(); }
             return if g.typed.is_some() && !down { self.guide_step(-1, false) } else { if g.typed.take().is_some() && let Some(c) = &g.chosen { g.focus = format!("{MODEL}{c}"); } self.guide_step(if down { 1 } else { -1 }, false) };
         }
+        if g.typed == Some(At::Seek) && k == Key::Enter && g.found().is_empty() { return; }
         if lists && k == Key::Enter && g.is_ready() { g.ring = true; return self.guide_act(Press::Next, w); }
         if let Some(at) = g.typed {
             let area = g.areas.contains_key(&at);
             match k {
-                Key::Enter if area => { if let Some(a) = g.areas.get_mut(&at) { a.typed("\n"); } return; }
+                Key::Enter if area => { if let Some(a) = g.areas.get_mut(&at) { a.typed("\n"); } g.wrote(); return; }
                 Key::Enter => {
                     g.ring = true;
                     return match at {
@@ -286,7 +302,8 @@ impl App {
             Key::Down => self.guide_step(1, false),
             // The first is where one begins, and the last closes it all.
             Key::Home | Key::End => { let v = self.guide_stops(); let to = if k == Key::Home { 0 } else { v.len().saturating_sub(2) }; if let (Some(g), Some(o)) = (&mut self.guide, v.get(to)) { (g.focus, g.ring, g.seek) = (o.0.clone(), true, true); } }
-            Key::Text(t) if t == " " && g.focus == pick_key(Pick::Full) => self.guide_act(Press::Features, w),
+            Key::Text(t) if t == " " && g.focus == pick_key(Pick::Full) => self.guide_act(Press::Features(Pick::Full), w),
+            Key::Text(t) if t == " " && g.focus == pick_key(Pick::Usual) && g.usual_tree.is_some() => self.guide_act(Press::Features(Pick::Usual), w),
             Key::Enter | Key::Text(_) if k == Key::Enter || k == Key::Text(" ".into()) => {
                 let on = self.guide_stops().into_iter().find(|o| self.guide.as_ref().is_some_and(|g| g.focus == o.0));
                 if let Some(g) = &mut self.guide { g.ring = true; }
@@ -328,8 +345,10 @@ impl App {
             (Step::Preset, View::New) => self.guide_new(g),
             (Step::Preset, _) => self.guide_presets(g),
             (Step::Done, _) => {
-                let mut v = vec![self.guide_title(tr("完成"), &format!("{}  {} · {}  {}", tr("模型"), g.full().unwrap_or_default(), tr("预设"), g.picked())), self.guide_note(tr("对话时输入 / 打开命令列表，/help 查看全部按键"))];
-                v.extend(g.stuck.as_ref().map(|e| self.guide_bad(tr!("无法保存：{}", e))));
+                let mut v = vec![self.guide_title(tr("完成"), &format!("{}  {} · {}  {}", tr("模型"), if g.told { g.chat.clone() } else { g.full().unwrap_or_default() }, tr("预设"), g.picked())), self.guide_note(tr("对话时输入 / 打开命令列表，/help 查看全部按键"))];
+                v.extend(g.told.then(|| self.guide_note(&tr!("已在别处修改，未覆盖：{}", g.kept.iter().map(|k| tr(k)).collect::<Vec<_>>().join(tr("、"))))));
+                // mi says that itself of a file.
+                v.extend(g.stuck.as_ref().map(|e| self.guide_bad(not_saved(e))));
                 v
             }
         };
@@ -367,11 +386,12 @@ impl App {
     fn guide_bad(&self, s: impl Into<String>) -> El { text(s, self.look.t4, self.tone.bad).cut(Cut::Wrap(8)).line(self.look.t4 * 1.5).w_full() }
     fn guide_install(&self) -> Vec<El> {
         let (l, t) = (&self.look, &self.tone);
-        let mut v = vec![self.guide_title(tr("未找到 mi"), tr("桌面版通过 mi 与模型对话。请安装后重试。"))];
+        let old = self.desk.old;
+        let mut v = vec![if old { self.guide_title(tr("mi 版本过旧"), tr("桌面版需要较新的 mi。请更新后重试。")) } else { self.guide_title(tr("未找到 mi"), tr("桌面版通过 mi 与模型对话。请安装后重试。")) }];
         // There may be something else with its name.
-        v.extend(self.desk.down.as_deref().filter(|d| *d != tr!("未找到程序 {}", "mi")).map(|d| self.guide_bad(known(d))));
-        v.push(col().w_full().gap(6.0).child(self.guide_note(tr("Arch Linux：从 AUR 安装 mi-agent"))).child(row().w_full().h(44.0).pl(14.0).pr(8.0).gap(8.0).radius(l.r10).center_y().fill(t.code).child(text(INSTALL, l.t3, t.ink).mono().cut(Cut::End).grow(1.0)).child(self.button(Sign::Copy, 28.0, l.r6 + 2.0, 15.0, "guide-copy", tr("复制命令"), Do::Guide(Press::Copy)))));
-        v.push(self.guide_note(tr("已安装在其他位置时，在桌面版配置文件中用 agent 指定程序路径。")));
+        v.extend(self.desk.down.as_deref().filter(|d| !old && *d != tr!("未找到程序 {}", "mi")).map(|d| self.guide_bad(known(d))));
+        v.push(col().w_full().gap(6.0).child(self.guide_note(if old { tr("Arch Linux：更新 AUR 包 mi-agent") } else { tr("Arch Linux：从 AUR 安装 mi-agent") })).child(row().w_full().h(44.0).pl(14.0).pr(8.0).gap(8.0).radius(l.r10).center_y().fill(t.code).child(text(if old { UPDATE } else { INSTALL }, l.t3, t.ink).mono().cut(Cut::End).grow(1.0)).child(self.button(Sign::Copy, 28.0, l.r6 + 2.0, 15.0, "guide-copy", tr("复制命令"), Do::Guide(Press::Copy)))));
+        if !old { v.push(self.guide_note(tr("已安装在其他位置时，在桌面版配置文件中用 agent 指定程序路径。"))); }
         v
     }
     /// A line that leads to what can be written about one.
@@ -431,7 +451,8 @@ impl App {
         if g.has_api() {
             let on = self.menu.as_ref().is_some_and(|m| m.from == menu::From::Button("guide-api".into()));
             let name = tr_api(APIS[g.api.min(APIS.len() - 1)].1);
-            form = form.child(self.guide_line_of(tr("接口"), row().key("guide-api").label(name).w_full().h(l.h32).pl(12.0).pr(9.0).gap(7.0).radius(l.r10).center_y().fill(if on { t.used } else { t.soft }).hover(t.over).press(t.press).on_press(Do::Guide(Press::Apis)).child(self.t(name, t.ink).grow(1.0)).child(self.sign(Sign::Down, 13.0, t.faint))));
+            let e = row().key("guide-api").label(name).w_full().h(l.h32).pl(12.0).pr(9.0).gap(7.0).radius(l.r10).center_y().fill(if on { t.used } else { t.soft }).child(self.t(name, t.ink).grow(1.0)).child(self.sign(Sign::Down, 13.0, t.faint));
+            form = form.child(self.guide_line_of(tr("接口"), if g.is_testing() { e } else { e.hover(t.over).press(t.press).on_press(Do::Guide(Press::Apis)) }));
         }
         let hint = match now.map(|p| p.key.as_str()) {
             Some("secret") if now.is_some_and(|p| p.shared) => tr("使用系统共用配置里的密钥，填写后改用新的").into(),
@@ -442,17 +463,21 @@ impl App {
         form = form.child(self.guide_row(g, tr("密钥"), At::Key, &hint));
         if g.lost && now.is_none_or(|p| !matches!(p.key.as_str(), "secret" | "env")) { form = form.child(self.guide_under(self.guide_note(tr("上次填写的密钥未保存，请重新填写。")))); }
         if g.names { form = form.child(self.guide_row(g, tr("模型名称"), At::Model, tr("例如：model-name"))); }
+        let replaces = g.replaces();
+        let gone = || self.small(tr("已保存的密钥将被替换，无法恢复"), t.ink).cut(Cut::Wrap(6));
         let mut b = row().w_full().gap(8.0).pt(2.0).center_y();
         if g.is_testing() {
             b = b.child(row().h(l.h32).px(12.0).gap(7.0).radius(l.r10).center_y().fill(t.soft).child(self.spin(14.0)).child(self.t(tr("正在测试"), t.dim))).child(self.guide_button(tr("停止"), "guide-stop", false, Press::Stop));
         } else {
-            b = b.child(self.guide_button(if g.out == Out::No { tr("测试连接") } else { tr("重新测试") }, "guide-test", matches!(g.out, Out::No | Out::Failed(_)), Press::Test));
-            b = b.child(if failed || g.names && !matches!(g.out, Out::Good(_)) { self.guide_button(tr("仍然保存"), "guide-keep", false, Press::Keep) } else { self.small(if g.names { tr("发送一条消息，产生少量费用") } else { tr("获取模型列表，不产生费用") }, t.dim).cut(Cut::Wrap(2)).grow(1.0) });
+            b = b.child(self.guide_button(if replaces { tr("替换密钥并测试") } else if g.out == Out::No { tr("测试连接") } else { tr("重新测试") }, "guide-test", matches!(g.out, Out::No | Out::Failed(_)), Press::Test));
+            b = b.child(if failed || g.names && !matches!(g.out, Out::Good(_)) { self.guide_button(tr("仍然保存"), "guide-keep", false, Press::Keep) } else if replaces { gone().grow(1.0) } else { self.small(if g.names && !g.text(At::Model).is_empty() { tr("发送一条消息，产生少量费用") } else { tr("获取模型列表，不产生费用") }, t.dim).cut(Cut::Wrap(2)).grow(1.0) });
         }
         form = form.child(self.guide_under(b));
+        // Beside them there's only room for what's said where there's one button.
+        if replaces && failed && !g.is_testing() { form = form.child(self.guide_under(gone().w_full())); }
         match &g.out {
-            Out::Failed(why) if !why.is_empty() => form = form.child(self.guide_under(self.guide_bad(why.as_str()))),
-            Out::Failed(_) => form = form.child(self.guide_under(self.guide_bad(tr("未获取到模型列表")))),
+            Out::Failed(why) if !why.is_empty() => form = form.child(self.guide_under(self.guide_bad(why.as_str())).key(WHY)),
+            Out::Failed(_) => form = form.child(self.guide_under(self.guide_bad(tr("未获取到模型列表"))).key(WHY)),
             Out::Good(n) if !g.names => form = form.child(self.guide_under(row().w_full().gap(6.0).center_y().child(self.sign(Sign::Tick, 14.0, t.dim)).child(self.small(tr!("连接成功，找到 {} 个模型", n), t.dim).grow(1.0)))),
             Out::Good(_) => form = form.child(self.guide_under(row().w_full().gap(6.0).center_y().child(self.sign(Sign::Tick, 14.0, t.dim)).child(self.small(tr("模型可用"), t.dim).grow(1.0)))),
             _ => {}
@@ -477,7 +502,9 @@ impl App {
         let on = g.chosen.as_ref().map(|c| format!("{MODEL}{c}"));
         e = e.child(col().key("guide-models").w_full().h(LIST.min(v.len() as f32 * h).min(g.tall)).scroll(g.list.at).child(mark("guide-models", on.as_deref(), l.r10, t.pick)).child(el::el().w_full().h(from as f32 * h)).children(rows).child(el::el().w_full().h((v.len() - to) as f32 * h)));
         let about = facts(g);
-        if !about.is_empty() { e = e.child(self.guide_in(self.guide_note(&about))); }
+        if !about.is_empty() { e = e.child(self.guide_in(self.guide_note(&about)).key(FACTS)); }
+        // What can't be used can't for the same reason all over.
+        if g.models().iter().any(|m| !m.usable) && let Some(why) = g.now().and_then(|p| p.reason.as_deref()).filter(|r| !r.is_empty()) { e = e.child(self.guide_in(self.guide_bad(tr!("不可用：{}", known(why))))); }
         e
     }
     fn guide_presets(&self, g: &Guide) -> Vec<El> {
@@ -493,22 +520,23 @@ impl App {
         let usual = g.usual();
         let new = g.text(At::Called);
         let mut v = vec![];
-        if usual.0 != "full" { v.push(card(Pick::Usual, tr("保留现在的默认预设"), "", usual.1, None)); }
-        let look = g.tree.is_some().then(|| row().h(28.0).px(10.0).radius(l.r6 + 2.0).center_y().key("guide-features").label(tr("查看功能")).fill(t.soft).hover(t.over).press(t.press).on_press(Do::Guide(Press::Features)).child(self.small(tr("查看功能"), t.ink)));
-        v.push(card(Pick::Full, tr("使用默认预设"), tr("推荐"), tr("可使用工具、技能和记忆，能执行命令和修改文件"), look));
+                let look = |p: Pick, key: &str| row().h(28.0).px(10.0).radius(l.r6 + 2.0).center_y().key(key).label(tr("查看功能")).fill(t.soft).hover(t.over).press(t.press).on_press(Do::Guide(Press::Features(p))).child(self.small(tr("查看功能"), t.ink));
+        if usual.0 != "full" { v.push(card(Pick::Usual, tr("保留现在的默认预设"), "", usual.1, g.usual_tree.is_some().then(|| look(Pick::Usual, "guide-features-usual")))); }
+        v.push(card(Pick::Full, tr("使用默认预设"), tr("推荐"), tr("可使用工具、技能和记忆，能执行命令和修改文件"), g.tree.is_some().then(|| look(Pick::Full, "guide-features"))));
         v.push(card(Pick::New, tr("新建自定义预设"), "", if new.is_empty() { tr("填写名称并选择功能，建好以后设为默认预设") } else { new }, None));
         vec![self.guide_title(tr("选择预设"), tr("预设决定 AI 可以使用的功能，默认预设开启了全部功能。可以新建或编辑预设以专门应对不同的需求。")), col().w_full().gap(8.0).children(v)]
     }
     fn guide_features(&self, g: &Guide) -> Vec<El> {
         let (l, t) = (&self.look, &self.tone);
-        let mut v = vec![self.guide_top(tr("默认预设的功能"), tr("返回（Esc）"), "")];
-        v.extend(g.features().into_iter().map(|(name, all)| col().w_full().gap(4.0).child(self.small(name, t.faint)).child(text(all.iter().map(|f| f.1.as_str()).collect::<Vec<_>>().join(say::SEP), l.t3, t.ink).cut(Cut::Wrap(12)).line(l.t3 * 1.6).w_full())));
+        let name = tr!("{} 的功能", g.usual().1);
+        let mut v = vec![self.guide_top(if g.looks == Pick::Usual { &name } else { tr("默认预设的功能") }, tr("返回（Esc）"), "")];
+        v.extend(g.features(g.looks).into_iter().map(|(name, all)| col().w_full().gap(4.0).child(self.small(name, t.faint)).child(text(all.iter().map(|f| f.1.as_str()).collect::<Vec<_>>().join(say::SEP), l.t3, t.ink).cut(Cut::Wrap(12)).line(l.t3 * 1.6).w_full())));
         v
     }
     fn guide_new(&self, g: &Guide) -> Vec<El> {
         let (l, t) = (&self.look, &self.tone);
         let mut v = vec![self.guide_top(tr("新建自定义预设"), tr("返回（Esc）"), tr("填写名称并选择功能，建好以后设为默认预设")), self.guide_row(g, tr("名称"), At::Called, "")];
-        for (name, all) in g.features() {
+        for (name, all) in g.features(Pick::New) {
             let cell = |f: &(String, String)| { let (key, on) = (format!("gf-{}", f.0), !g.off.contains(&f.0)); row().label(&*f.1).hint(&*f.1).w(0.0).grow(1.0).h(l.h34).px(IN).gap(8.0).radius(l.r10).center_y().hover(t.over).on_press(Do::Guide(Press::Has(f.0.clone()))).child(text(&*f.1, l.t3, t.ink).cut(Cut::Middle).grow(1.0)).child(self.switch(&key, on)).key(key) };
             let rows = all.chunks(2).map(|c| row().w_full().gap(8.0).children(c.iter().map(cell)).children((c.len() < 2).then(|| el::el().w(0.0).grow(1.0))));
             v.push(col().w_full().gap(2.0).child(self.small(name, t.faint)).children(rows));
@@ -528,6 +556,8 @@ impl App {
         let (mut caret, mut again) = (None, self.guide_turn.moving().then_some(Duration::ZERO));
         let Some(page) = self.over.find(&|e| e.key == "guide-page") else { return (None, None) };
         let (w, clip) = (page.rect, p.clip);
+        // Where it's all laid out, which is by where the page was then.
+        let laid = g.scroll.at;
         g.scroll.fit(w[3], page.content);
         if g.scroll.glide() { again = Some(Duration::ZERO); }
         let cut = |r: [f32; 4]| [clip[0].max(r[0] * k), clip[1].max(r[1] * k), clip[2].min((r[0] + r[2]) * k), clip[3].min((r[1] + r[3]) * k)];
@@ -553,7 +583,22 @@ impl App {
             p.outline([r[0] * k, r[1] * k, r[2] * k, r[3] * k].map(f32::round), l.r10.min(r[3] / 2.0) * k, (1.6 * k).round().max(1.0), ring);
             p.clip = clip;
         }
-        if std::mem::take(&mut g.seek) && let Some(r) = page.find(&|e| e.key == g.focus).map(|e| e.rect) { let was = g.scroll.at; g.scroll.show(r[1] - w[1] + was, r[3], 28.0); if g.scroll.at != was { again = Some(Duration::ZERO); } }
+        if std::mem::take(&mut g.seek) && let Some(r) = page.find(&|e| e.key == g.focus).map(|e| e.rect) { let was = g.scroll.at; g.scroll.show(r[1] - w[1] + laid, r[3], 28.0); if g.scroll.at != was { again = Some(Duration::ZERO); } }
+        // The reason something went wrong is to be seen, and so is the chosen model with what's said of it, however low the window is.
+        if g.shows {
+            if g.lists() && again.is_some() { /* The list isn't as high as it will be. */ } else {
+                g.shows = false;
+                let (i, h) = (g.found().iter().position(|m| Some(&*m.id) == g.chosen.as_deref()), self.look.h32);
+                if let Some(i) = i { g.list.show(i as f32 * h, h, h); }
+                let at = |k: &str| page.find(&|e| e.key == k).map(|e| e.rect);
+                let (top, end) = if g.lists() { (at("guide-models").map(|r| r[1] + i.map_or(0.0, |i| i as f32 * h - g.list.at).clamp(0.0, r[3] - h)), at(FACTS).or(at("guide-models"))) } else { (at(WHY).map(|r| r[1]), at(WHY)) };
+                if let (Some(top), Some(r)) = (top, end) {
+                    let tall = r[1] + r[3] - top;
+                    g.scroll.show(top - w[1] + laid, if tall > w[3] - 32.0 { h } else { tall }, 12.0);
+                }
+                if g.scroll.glide() | g.list.glide() { again = Some(Duration::ZERO); }
+            }
+        }
         if let Some(t) = g.touched { let rest = REST.saturating_sub(t.elapsed()); again = Some(again.map_or(rest, |a| a.min(rest))); }
         (caret, again)
     }
@@ -568,6 +613,8 @@ fn close(s: &str) -> String {
     let v: Vec<char> = s.chars().collect();
     v.iter().enumerate().map(|(i, c)| if *c == ' ' && (i > 0 && wide(v.get(i - 1).copied()) || wide(v.get(i + 1).copied())) { '\u{a0}' } else { *c }).collect()
 }
+/// Of a file, mi says itself that it can't be written.
+fn not_saved(e: &str) -> String { let all = tr!("无法保存：{}", e); if e.starts_with(all[..all.len() - e.len()].trim_end_matches([':', ' ', '：'])) { e.into() } else { all } }
 /// What there is to know about the chosen model. What mi doesn't know isn't said.
 fn facts(g: &Guide) -> String {
     let Some(m) = g.chosen() else { return String::new() };
@@ -583,7 +630,7 @@ fn facts(g: &Guide) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
-    fn bare() -> App { let mut s = crate::app::app(); s.desk.can = json!({"models": 2, "presets": 3, "settings": 1}); (s.desk.bare, s.desk.unset) = (true, true); s }
+    fn bare() -> App { let mut s = crate::app::app(); s.desk.can = json!({"models": 2, "presets": 3, "settings": 1}); (s.desk.ready, s.desk.bare, s.desk.unset, s.desk.knows) = (true, true, true, true); s }
     fn opens(mut s: App) -> Option<Step> { s.guide_ready(); s.guide.as_ref().map(|g| g.step) }
     #[test]
     fn it_opens_if_there_is_no_model_or_no_mi() {
@@ -594,13 +641,13 @@ mod tests {
         let mut s = crate::app::app();
         s.desk.lacks("x".into());
         assert_eq!(opens(s), Some(Step::Install));
-        // A provider that was saved as it was tested has models, but it isn't at its end.
+        // There are models, but none was chosen.
         let mut s = bare();
-        (s.desk.bare, s.guide_left) = (false, Some(true));
+        s.desk.bare = false;
         assert_eq!(opens(s), Some(Step::Model));
-        let mut s = bare();
-        (s.desk.bare, s.guide_left) = (false, Some(false));
-        assert_eq!(opens(s), None);
+        let mut s = crate::app::app();
+        (s.desk.down, s.desk.old) = (Some("x".into()), true);
+        assert_eq!(opens(s), Some(Step::Install));
     }
     #[test]
     fn once_closed_it_opens_only_if_asked_for() {
@@ -612,6 +659,64 @@ mod tests {
         assert!(!s.in_guide() && s.is_guided());
         s.guide_open();
         assert!(s.in_guide());
+    }
+    #[test]
+    fn what_mi_could_not_read_comes_first() {
+        let mut s = bare();
+        s.desk.faults = vec!["已忽略 config.toml 第 1 行：格式错误".into()];
+        s.guide_ready();
+        assert!(s.guide.is_none() && !s.is_guided() && matches!(s.shows(), crate::view::Shows::Wrong));
+        // It isn't known yet.
+        let mut s = bare();
+        s.desk.knows = false;
+        s.guide_ready();
+        assert!(s.guide.is_none() && matches!(s.shows(), crate::view::Shows::Waits));
+    }
+    #[test]
+    fn text_of_several_lines_is_kept_as_well() {
+        let mut s = bare();
+        s.guide_ready();
+        let g = s.guide.as_mut().unwrap();
+        g.go(Step::Prompt); g.begin(At::Prompt); g.touched = None;
+        s.write("x", true);
+        assert!(s.guide.as_ref().unwrap().touched.is_some());
+    }
+    #[test]
+    fn it_is_said_once_that_something_was_not_saved() {
+        assert_eq!(["权限不足", "无法保存：权限不足", "无法保存 config.toml：权限不足"].map(not_saved), ["无法保存：权限不足", "无法保存：权限不足", "无法保存 config.toml：权限不足"].map(str::to_owned));
+    }
+    /// A new session is there or not, and mi says what it couldn't read.
+    fn begun(new: Result<Value, crate::acp::Fault>, list: Value) -> App {
+        let mut s = bare();
+        (s.desk.bare, s.desk.unset, s.desk.knows) = (false, false, false);
+        s.desk.begin("/", "");
+        s.desk.reply("session/new", new);
+        s.guide_ready();
+        // Not before that's known as well.
+        assert!(s.guide.is_none());
+        s.desk.reply("_litemiyu/settings/list", Ok(list));
+        s.guide_ready();
+        s
+    }
+    #[test]
+    fn it_opens_without_a_provider_and_without_a_model() {
+        let none = || Err(crate::acp::Fault { code: -32603, text: "未设置模型".into(), data: Value::Null });
+        let unset = |more: Value| { let mut all = vec![json!({"value": "", "name": "未设置模型"})]; if !more.is_null() { all.push(more); } Ok(json!({"sessionId": "n", "configOptions": [{"id": "model", "category": "model", "type": "select", "currentValue": "", "options": all}]})) };
+        let clean = || json!({"items": [], "broken": null, "ignored": []});
+        for new in [none(), unset(Value::Null), unset(json!({"value": "own/a", "name": "a"}))] { assert!(begun(new, clean()).in_guide()); }
+        for bad in [json!({"broken": "无法读取 config.toml（权限不足）", "ignored": []}), json!({"broken": null, "ignored": ["已忽略 config.toml 第 1 行"]})] {
+            let s = begun(unset(Value::Null), bad);
+            assert!(s.guide.is_none() && s.desk.faults.len() == 1 && matches!(s.shows(), crate::view::Shows::Wrong));
+        }
+    }
+    #[test]
+    fn a_model_from_elsewhere_ends_it() {
+        let mut s = bare();
+        s.guide_off = true;
+        s.guide_again();
+        assert!(s.desk.is_looking() && s.is_bare());
+        s.desk.reply("session/new", Ok(json!({"sessionId": "n", "configOptions": [{"id": "model", "category": "model", "type": "select", "currentValue": "own/a", "options": [{"value": "own/a", "name": "a"}]}]})));
+        assert!(!s.is_bare() && matches!(s.shows(), crate::view::Shows::Home));
     }
     #[test]
     fn lines_of_chinese_are_filled() {

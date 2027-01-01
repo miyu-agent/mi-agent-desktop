@@ -95,7 +95,7 @@ impl Session {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Preset { pub id: String, pub name: String }
 
-pub enum About { Hello, List, /** All of them again, for what this one is called without a title of its own. */ Called(String), /** Where, and with which preset. */ New(String, String), Load(String), More(String), Say(String, u32), /** Which session, what of it, and what that was before. */ Set(String, String, String), /** It's to be said in the middle of a turn there. */ Hand(String, u32), /** That's to be taken back. */ Back(String, u32), Undo(String), /** And what was typed for it, if that was. */ Rename(String, Option<String>), Delete(String), Presets, Preset(String, String), /** Only what went wrong matters. */ Aid, /** It says itself what came of it. */ Says, Stopped, Spoken(String), /** What goes on in this one in the background. */ Jobs(String), /** What one of those wrote. */ Output(String, String), /** This subagent is looked at. */ View(String), /** What's in the context of this one. */ Context(String), /** Something about settings, by its number. */ Config(u64), /** The window of this one was set, by what was typed. */ Window(String, String), /** It says itself what came of what was typed. */ Typed(String, String), Nothing }
+pub enum About { Hello, List, /** All of them again, for what this one is called without a title of its own. */ Called(String), /** Where, and with which preset. */ New(String, String), Load(String), More(String), Say(String, u32), /** Which session, what of it, and what that was before. */ Set(String, String, String), /** It's to be said in the middle of a turn there. */ Hand(String, u32), /** That's to be taken back. */ Back(String, u32), Undo(String), /** And what was typed for it, if that was. */ Rename(String, Option<String>), Delete(String), Presets, Preset(String, String), /** Only what went wrong matters. */ Aid, /** It says itself what came of it. */ Says, Stopped, Spoken(String), /** What goes on in this one in the background. */ Jobs(String), /** What one of those wrote. */ Output(String, String), /** This subagent is looked at. */ View(String), /** What's in the context of this one. */ Context(String), /** Something about settings, by its number. */ Config(u64), /** What couldn't be read of them. */ Faults, /** The window of this one was set, by what was typed. */ Window(String, String), /** It says itself what came of what was typed. */ Typed(String, String), Nothing }
 /// What whoever shows it should know.
 #[derive(Clone, PartialEq, Debug)]
 pub enum News { /** Say this for a moment. */ Tell(String), /** This session has ended a turn. */ Ended(String), /** Something was done in this one that may have changed files. */ Did(String), /** It has been opened, begun or loaded again: what was known of its turns means nothing now. */ Opened(String), /** This one has been deleted by the user, and whether it was looked at. */ Gone(String, bool), /** The same, but it only can't be found right now, and may come back. */ Lost(String, bool), /** There's no new session, though one was wanted. */ Unbegun, /** Its message is to be written again. */ Draft(String), /** Changing to this preset has a price, as is said here, with what can be done. */ Costs { session: String, preset: String, text: String }, /** What's in the context of this one, if that can be told. */ Context(String, Option<Value>), /** All sessions are known, and whether there are any. */ Listed(bool), /** What was typed in this session has been done, and what's to be said of that. Else why not. */ Ran { id: String, typed: String, said: Result<String, String> }, /** What came of what was asked about settings. */ Config(u64, Result<Value, Fault>), /** What was said in this one: which turn, when, and the beginning of it. */ Spoken(String, Vec<(i64, i64, String)>) }
@@ -104,11 +104,11 @@ pub struct Desk {
     #[cfg(test)] pub asks: Vec<(String, Value, Option<About>)>,
     /** The commands that mi hasn't answered yet: where they were typed, and what. */ typed: Vec<(String, String)>,
     link: Option<Link<About>>, pub sessions: Vec<Session>, pub presets: Vec<Preset>, pub usual: String, pub limit: Limit, /** It can tell what's in a context. */ tells: bool, /** It can take in what's said in the middle of a turn. */ pub says: bool, /** All that it can do, as it says itself. */ pub can: Value,
-    /** Why nothing works, if that's so. */ pub down: Option<String>, /** The program for it is still being looked for. */ seeks: bool, /** It wasn't found. */ pub missing: bool, /** What it calls itself. */ pub name: String, /** It worked, and then ended by itself. */ pub died: bool, pub ready: bool, pub listed: bool, /** There's no model yet. */ pub bare: bool, /** There are some, but none that new sessions have. */ pub unset: bool, /** What the user has is still in the folder from before, so nothing may be begun or written in the new one. */ pub unmoved: bool,
+    /** Why nothing works, if that's so. */ pub down: Option<String>, /** The program for it is still being looked for. */ seeks: bool, /** It wasn't found. */ pub missing: bool, /** It's from before anything can be asked that's asked here. */ pub old: bool, /** What mi couldn't read of its settings, and whether that's known by now. It's asked for once there's no model. */ pub faults: Vec<String>, pub knows: bool, looks: bool, /** What it calls itself. */ pub name: String, /** It worked, and then ended by itself. */ pub died: bool, pub ready: bool, pub listed: bool, /** There's no model yet. */ pub bare: bool, /** There are some, but none that new sessions have. */ pub unset: bool, /** What the user has is still in the folder from before, so nothing may be begun or written in the new one. */ pub unmoved: bool,
     /** A new session that nothing has been said in, and one that's on its way with the directory and preset it's for. */ pub fresh: Option<String>, coming: Option<(String, String)>, /** The one that's looked at. */ pub now: Option<String>,
     pub news: Vec<News>, /** What the AI can use besides mi's own tools, for every session that's opened. */ pub servers: Vec<Value>, turns: u32, told: Vec<String>, /** One that's to be looked at as soon as it has been loaded. */ pub next: Option<String>,
 }
-impl Default for Desk { fn default() -> Self { Desk { #[cfg(test)] asks: vec![], typed: vec![], servers: vec![], link: None, sessions: vec![], presets: vec![], usual: String::new(), limit: Limit::default(), tells: false, says: false, can: Value::Null, down: None, seeks: false, name: String::new(), died: false, missing: false, unset: false, ready: false, listed: false, bare: false, unmoved: false, fresh: None, coming: None, now: None, news: vec![], turns: 12, told: vec![], next: None } } }
+impl Default for Desk { fn default() -> Self { Desk { #[cfg(test)] asks: vec![], typed: vec![], servers: vec![], link: None, sessions: vec![], presets: vec![], usual: String::new(), limit: Limit::default(), tells: false, says: false, can: Value::Null, down: None, seeks: false, old: false, faults: vec![], knows: false, looks: false, name: String::new(), died: false, missing: false, unset: false, ready: false, listed: false, bare: false, unmoved: false, fresh: None, coming: None, now: None, news: vec![], turns: 12, told: vec![], next: None } } }
 
 /// Seconds since 1970 of a time written like `2026-12-29T06:36:14.889Z`.
 pub fn time(s: &str) -> i64 {
@@ -133,12 +133,13 @@ impl Desk {
     pub fn listed(&self) -> impl Iterator<Item = &Session> { self.sessions.iter().filter(|s| !s.fresh && s.agent.is_none()) }
 
     /// It's going to be started, once it's known which program that is. Until then nothing can be asked.
-    pub fn awaits(&mut self) { (self.link, self.down, self.died, self.ready, self.seeks, self.missing) = (None, None, false, false, true, false); }
+    pub fn awaits(&mut self) { (self.link, self.down, self.died, self.ready, self.seeks, self.missing) = (None, None, false, false, true, false); (self.old, self.knows, self.looks) = (false, false, false); }
     /// There's none.
     pub fn lacks(&mut self, why: String) { (self.down, self.seeks, self.missing) = (Some(why), false, true); }
     /// Starts mi, or starts it again.
     pub fn start(&mut self, program: &str, log: Option<std::fs::File>, turns: u32, wake: impl Fn() + Send + 'static) {
         (self.turns, self.down, self.died, self.ready, self.seeks, self.missing) = (turns, None, false, false, false, false);
+        (self.old, self.knows, self.looks) = (false, false, false);
         match Link::open(program, log, wake) {
             Ok(mut l) => { l.ask("initialize", json!({"protocolVersion": 1, "clientCapabilities": {"session": {"notices": {}, "compaction": {}}, "_meta": {"litemiyu": {}}}, "clientInfo": {"name": "mi-agent-desktop", "title": crate::own::SHOWN, "version": env!("CARGO_PKG_VERSION")}}), About::Hello); self.link = Some(l); }
             Err(e) => self.down = Some(e),
@@ -163,6 +164,12 @@ impl Desk {
     pub fn renew(&mut self) { self.coming = None; if let Some(f) = self.fresh.take() { self.drop(&f); } }
     /// There may be a model by now. A session that was begun without one doesn't know of that.
     pub fn retry(&mut self) { if self.bare || self.unset { self.renew(); (self.bare, self.unset) = (false, false); } }
+    /// The same, but until it's known better there's still none.
+    pub fn look_again(&mut self) { if self.bare || self.unset { self.renew(); } }
+    /// Whether there's a model may be another thing in a moment.
+    pub fn is_looking(&self) -> bool { self.coming.is_some() || self.looks }
+    /// Without a model, it matters whether that's since mi couldn't read what was written.
+    fn look_why(&mut self) { if self.can["settings"].is_u64() { self.looks = true; self.ask("_litemiyu/settings/list", json!({}), About::Faults); } else { (self.faults, self.knows) = (vec![], true); } }
     pub fn stop_all(&mut self, wait: Duration) { if let Some(mut l) = self.link.take() { l.close(wait); } }
     pub fn busy(&self) -> usize { self.sessions.iter().filter(|s| s.busy.is_some() || s.jobs > 0 || s.timer.is_some()).count() }
 
@@ -601,7 +608,7 @@ impl Desk {
                 self.says = can["say"].is_u64();
                 self.can = can.clone();
                 if let (Some(b), Some(s)) = (can["picture"]["maxBytes"].as_u64(), can["picture"]["maxSide"].as_u64()) { self.limit = Limit { bytes: b as usize, side: s as u32 }; }
-                if !can.is_object() { self.down = Some(zh!("mi 版本过旧，请更新后使用。").into()); self.ready = false; return; }
+                if !can.is_object() { self.down = Some(zh!("mi 版本过旧，请更新后使用。").into()); (self.ready, self.old) = (false, true); return; }
                 self.list();
                 self.ask("_litemiyu/presets/list", json!({}), About::Presets);
                 // What was looked at when the one before ended.
@@ -637,8 +644,14 @@ impl Desk {
                 self.sessions.insert(0, s);
                 self.fresh = Some(id.clone());
                 self.news.push(News::Opened(id));
+                if self.unset { self.look_why(); }
             }
-            (About::New(dir, p), Err(e)) => { if self.coming.as_ref().is_none_or(|c| (&c.0, &c.1) != (&dir, &p)) { return; } self.coming = None; self.news.push(News::Unbegun); if e.code == -32603 && !e.data.is_object() || e.data["class"] == "no_model" { self.bare = true; } else { self.news.push(News::Tell(e.text)); } }
+            (About::Faults, r) => {
+                let v = r.unwrap_or_default();
+                self.faults = v["broken"].as_str().into_iter().chain(v["ignored"].as_array().into_iter().flatten().filter_map(Value::as_str)).map(Into::into).collect();
+                (self.looks, self.knows) = (false, true);
+            }
+            (About::New(dir, p), Err(e)) => { if self.coming.as_ref().is_none_or(|c| (&c.0, &c.1) != (&dir, &p)) { return; } self.coming = None; self.news.push(News::Unbegun); if e.code == -32603 && !e.data.is_object() || e.data["class"] == "no_model" { self.bare = true; self.look_why(); } else { self.news.push(News::Tell(e.text)); } }
             (About::Load(id), Ok(v)) => {
                 let Some(s) = self.get_mut(&id) else { return };
                 options(s, &v["configOptions"]);

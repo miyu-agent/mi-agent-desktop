@@ -415,10 +415,12 @@ impl App {
             Page::All => o.child(self.all(w, s.h - HEAD)).children((!self.picked.is_empty()).then(|| row().w_full().center_x().px(24.0).pt(6.0).pb(14.0).child(row().w((w - 48.0).min(360.0)).child(self.several())))),
             Page::Projects => o.child(self.projects(w)),
             Page::Talk => match self.shows() {
+                Shows::Down(_) if self.desk.old => o.child(self.middle(w, tr("mi 版本过旧"), tr("安装或更新 mi 后即可开始对话。"), vec![self.main(tr("继续引导"), "guide", Do::Guide(crate::guide::Press::Open))])),
                 Shows::Down(_) if self.desk.missing => o.child(self.middle(w, tr("未找到 mi"), tr("安装或更新 mi 后即可开始对话。"), vec![self.main(tr("继续引导"), "guide", Do::Guide(crate::guide::Press::Open))])),
                 Shows::Down(why) => o.child(self.middle(w, tr("mi 未运行"), known(why), vec![self.main(tr("重新启动"), "restart", Do::Restart)])),
                 Shows::Unmoved => o.child(self.middle(w, tr("数据尚未迁移"), tr(UNMOVED), vec![self.main(tr("重试"), "retry", Do::Restart)])),
-                Shows::Bare if self.is_guided() => o.child(self.middle(w, tr("暂无可用模型"), tr("添加供应商和密钥后即可开始对话。"), vec![self.main(tr("继续引导"), "guide", Do::Guide(crate::guide::Press::Open))])),
+                Shows::Wrong => o.child(self.middle(w, tr("mi 配置文件有错误"), &self.desk.faults.iter().map(|f| known(f)).collect::<Vec<_>>().join("\n"), vec![self.main(tr("打开配置文件"), "file-lite", Do::Guide(crate::guide::Press::File)), self.plain(tr("重试"), None, "retry", Do::New(None))])),
+                Shows::Bare if self.is_guided() => { let (title, about) = if self.desk.bare { (tr("暂无可用模型"), tr("添加供应商和密钥后即可开始对话。")) } else { (tr("未设置模型"), tr("选择默认使用的模型后即可开始对话。")) }; o.child(self.middle(w, title, about, vec![self.main(tr("继续引导"), "guide", Do::Guide(crate::guide::Press::Open)), self.plain(tr("重试"), None, "retry", Do::New(None))])) }
                 Shows::Bare => o.child(self.middle(w, tr("暂无可用模型"), tr("添加供应商和密钥后即可开始对话。"), vec![self.main(tr("添加供应商"), "vendors", Do::Set(Press::Begin(Topic::Models))), self.plain(tr("重试"), None, "retry", Do::New(None))])),
                 Shows::Locked => o.child(self.middle(w, tr("会话已在其他窗口打开"), tr("一个会话只能在一处打开。请在终端或编辑器中关闭后重试。"), vec![self.main(tr("重试"), "retry", Do::Again)])),
                 Shows::Bad(why) => o.child(self.middle(w, tr("无法打开会话"), why, vec![self.main(tr("重试"), "retry", Do::Again)])),
@@ -601,13 +603,13 @@ const INSIDE: f32 = 14.0;
 const MOST: usize = 60;
 
 pub const UNMOVED: &str = zh!("会话和配置仍在 ~/.litemiyu，请先迁移到 ~/.mi-agent。");
-pub enum Shows<'a> { Down(&'a str), /** What the user has isn't where mi looks for it. */ Unmoved, Bare, Locked, Bad(&'a str), Waits, Home, Talk }
+pub enum Shows<'a> { Down(&'a str), /** What the user has isn't where mi looks for it. */ Unmoved, Bare, /** There's no model, and mi couldn't read all that's written. */ Wrong, Locked, Bad(&'a str), Waits, Home, Talk }
 impl App {
     pub fn shows(&self) -> Shows<'_> {
         if let Some(d) = self.desk.down.as_deref().filter(|_| self.desk.current().is_none_or(|s| s.turns.is_empty())) { return Shows::Down(d); }
         if self.desk.unmoved && self.desk.current().is_none_or(|s| s.fresh) { return Shows::Unmoved; }
         match self.desk.current() {
-            None => if self.desk.bare || self.is_guided() { Shows::Bare } else { Shows::Home },
+            None => if !self.is_bare() { Shows::Home } else if !self.desk.knows { Shows::Waits } else if !self.desk.faults.is_empty() { Shows::Wrong } else { Shows::Bare },
             Some(s) => match &s.stage { Stage::Locked => Shows::Locked, Stage::Bad(e) => Shows::Bad(e), Stage::Opens => Shows::Waits, Stage::Shut if s.turns.is_empty() => Shows::Waits, _ if s.fresh => Shows::Home, _ => Shows::Talk },
         }
     }
