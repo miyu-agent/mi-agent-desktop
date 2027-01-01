@@ -1,13 +1,15 @@
 [package]
 name = "mi-agent-desktop"
-version = "0.4.0"
+version = "0.0.1"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/miyu-agent/mi-agent-desktop"
 edition = "2024"
 description = "A window for mi"
 
 [dependencies]
 libc = "0.2"
-# The toolkit, and the commit it's taken from. `area` has to be in it.
-qingqi = { git = "https://github.com/Shorin-Linux/qingqi" }
+# The toolkit, and the commit it's taken from.
+qingqi = { git = "https://github.com/Shorin-Linux/qingqi", rev = "df052c299998038f2c151b9a2c37e265093515b9" }
 serde_json = "1"
 
 [profile.release]

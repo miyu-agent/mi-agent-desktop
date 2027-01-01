@@ -848,7 +848,7 @@ checksum = "a72072e202c19a5c1a4e4d1cf7aa3a81339cbca1bc005404cd82189db06ea52b"
 
 [[package]]
 name = "mi-agent-desktop-figures"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "libc",
  "merman",
@@ -1621,11 +1621,3 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
-
-[[patch.unused]]
-name = "qingqi"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "qingqi-core"
-version = "0.1.0"
