@@ -280,12 +280,12 @@ impl App {
             for (i, c) in self.files.chunks(((w / 190.0) as usize).max(1)).enumerate() { rows.push(row().w_full().px(8.0).pt(8.0).gap(6.0).children(c.iter().enumerate().map(|(j, f)| self.chip(&f.file, i * ((w / 190.0) as usize).max(1) + j)))); }
             b = b.children(rows);
         }
-        let model = s.or(self.desk.fresh.as_deref().and_then(|f| self.desk.get(f))).map(|s| (&s.model, &s.effort)).filter(|m| !m.0.now.is_empty());
+        let model = s.or(self.desk.fresh.as_deref().and_then(|f| self.desk.get(f))).map(|s| (&s.model, &s.effort)).filter(|m| m.0.all.iter().any(|o| !o.0.is_empty()) || !m.0.now.is_empty());
         // A subagent only takes words, and keeps its model.
         let own = s.is_none_or(|s| s.agent.is_none());
         let mut tools = row().w_full().h(l.h32 + 8.0).px(8.0).pb(8.0).gap(2.0).center_y().children(own.then(|| self.button(Sign::Plus, l.h32, l.r6, 17.0, "attach", tr("添加附件，导出会话"), Do::Attach)));
         if let Some((m, e)) = model.filter(|_| own) {
-            let name = m.all.iter().find(|o| o.0 == m.now).map_or(m.now.as_str(), |o| &o.1);
+            let name = if m.now.is_empty() { tr("未设置模型") } else { m.all.iter().find(|o| o.0 == m.now).map_or(m.now.as_str(), |o| &o.1) };
             let on = self.hot == "model" || self.menu.as_ref().is_some_and(|m| m.from == crate::menu::From::Button("model".into()));
             let c = if on { t.ink } else { t.dim };
             tools = tools.child(row().key("model").label(tr("模型和思考强度")).hint(tr("模型和思考强度")).h(l.h32).px(10.0).gap(7.0).radius(l.r6).center_y().fill(if on && self.hot != "model" { t.over } else { [0; 4] }).hover(t.over).on_press(Do::Model).child(text(name, l.t3, c).cut(Cut::Middle)).children(e.all.iter().find(|o| o.0 == e.now && o.0 != "default").filter(|_| w > 420.0).map(|o| self.t(o.1.as_str(), t.faint))).child(self.sign(Sign::Down, 13.0, t.faint)));
@@ -419,8 +419,8 @@ impl App {
                 Shows::Down(_) if self.desk.missing => o.child(self.middle(w, tr("未找到 mi"), tr("安装或更新 mi 后即可开始对话。"), vec![self.main(tr("继续引导"), "guide", Do::Guide(crate::guide::Press::Open))])),
                 Shows::Down(why) => o.child(self.middle(w, tr("mi 未运行"), known(why), vec![self.main(tr("重新启动"), "restart", Do::Restart)])),
                 Shows::Unmoved => o.child(self.middle(w, tr("数据尚未迁移"), tr(UNMOVED), vec![self.main(tr("重试"), "retry", Do::Restart)])),
-                Shows::Wrong => o.child(self.middle(w, tr("mi 配置文件有错误"), &self.desk.faults.iter().map(|f| known(f)).collect::<Vec<_>>().join("\n"), vec![self.main(tr("打开配置文件"), "file-lite", Do::Guide(crate::guide::Press::File)), self.plain(tr("重试"), None, "retry", Do::New(None))])),
-                Shows::Bare if self.is_guided() => { let (title, about) = if self.desk.bare { (tr("暂无可用模型"), tr("添加供应商和密钥后即可开始对话。")) } else { (tr("未设置模型"), tr("选择默认使用的模型后即可开始对话。")) }; o.child(self.middle(w, title, about, vec![self.main(tr("继续引导"), "guide", Do::Guide(crate::guide::Press::Open)), self.plain(tr("重试"), None, "retry", Do::New(None))])) }
+                Shows::Wrong => o.child(self.middle(w, tr("无法读取 mi 配置文件"), known(self.desk.broken.as_deref().unwrap_or_default()), vec![self.main(tr("打开配置文件"), "file-lite", Do::Guide(crate::guide::Press::File)), self.plain(tr("重试"), None, "retry", Do::New(None))])),
+                Shows::Bare if self.is_guided() => o.child(self.middle(w, tr("暂无可用模型"), tr("添加供应商和密钥后即可开始对话。"), vec![self.main(tr("继续引导"), "guide", Do::Guide(crate::guide::Press::Open)), self.plain(tr("重试"), None, "retry", Do::New(None))])),
                 Shows::Bare => o.child(self.middle(w, tr("暂无可用模型"), tr("添加供应商和密钥后即可开始对话。"), vec![self.main(tr("添加供应商"), "vendors", Do::Set(Press::Begin(Topic::Models))), self.plain(tr("重试"), None, "retry", Do::New(None))])),
                 Shows::Locked => o.child(self.middle(w, tr("会话已在其他窗口打开"), tr("一个会话只能在一处打开。请在终端或编辑器中关闭后重试。"), vec![self.main(tr("重试"), "retry", Do::Again)])),
                 Shows::Bad(why) => o.child(self.middle(w, tr("无法打开会话"), why, vec![self.main(tr("重试"), "retry", Do::Again)])),
@@ -603,13 +603,13 @@ const INSIDE: f32 = 14.0;
 const MOST: usize = 60;
 
 pub const UNMOVED: &str = zh!("会话和配置仍在 ~/.litemiyu，请先迁移到 ~/.mi-agent。");
-pub enum Shows<'a> { Down(&'a str), /** What the user has isn't where mi looks for it. */ Unmoved, Bare, /** There's no model, and mi couldn't read all that's written. */ Wrong, Locked, Bad(&'a str), Waits, Home, Talk }
+pub enum Shows<'a> { Down(&'a str), /** What the user has isn't where mi looks for it. */ Unmoved, Bare, /** There's no model, and mi couldn't read what's written. */ Wrong, Locked, Bad(&'a str), Waits, Home, Talk }
 impl App {
     pub fn shows(&self) -> Shows<'_> {
         if let Some(d) = self.desk.down.as_deref().filter(|_| self.desk.current().is_none_or(|s| s.turns.is_empty())) { return Shows::Down(d); }
         if self.desk.unmoved && self.desk.current().is_none_or(|s| s.fresh) { return Shows::Unmoved; }
         match self.desk.current() {
-            None => if !self.is_bare() { Shows::Home } else if !self.desk.knows { Shows::Waits } else if !self.desk.faults.is_empty() { Shows::Wrong } else { Shows::Bare },
+            None => if !self.is_bare() { Shows::Home } else if !self.desk.knows { Shows::Waits } else if self.desk.broken.is_some() { Shows::Wrong } else { Shows::Bare },
             Some(s) => match &s.stage { Stage::Locked => Shows::Locked, Stage::Bad(e) => Shows::Bad(e), Stage::Opens => Shows::Waits, Stage::Shut if s.turns.is_empty() => Shows::Waits, _ if s.fresh => Shows::Home, _ => Shows::Talk },
         }
     }

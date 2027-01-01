@@ -1,9 +1,8 @@
 //! The guide that's there as long as no model can be used: which steps there are, what's written in them, and what's asked of mi. They're those of the guide in mi's own window in the terminal, without what only matters there.
 //! It knows nothing of windows. Only a provider that's saved can be tested, so that and its key are saved then, and everything else once the guide is at its end. What the user changed is kept on disk in between, but never a key.
-//! Nothing else is ever written, and nothing that became another thing meanwhile: what mi had is remembered with every change, and read once more before that's written.
+//! Nothing is taken away unless the user says so. Nothing else is ever written, and nothing that became another thing meanwhile: what mi had is remembered with every change, and read once more before that's written.
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -35,7 +34,7 @@ const PICKS: [(Pick, &str); 3] = [(Pick::Usual, "usual"), (Pick::Full, "full"), 
 
 /// What a press does.
 #[derive(Clone, PartialEq, Debug)]
-pub enum Press { /** From the settings, or to go on with it. */ Open, Shut, Go(Step), Back, Next, Field(At), /** What's looked for there isn't any more. */ Clear(At), Vendor(String), More, Own, Apis, Api(usize), Eye, Test, /** Although that went wrong. */ Keep, Stop, Model(String), Preset(Pick), /** What one that's there can do. */ Features(Pick), /** The new preset has this, or not. */ Has(String), Catalog, Copy, /** mi's file with its settings, where it has to be put right. */ File }
+pub enum Press { /** From the settings, or to go on with it. */ Open, Shut, Go(Step), Back, Next, Field(At), /** What's looked for there isn't any more. */ Clear(At), Vendor(String), More, Own, Apis, Api(usize), Eye, Test, /** Although that went wrong. */ Keep, Stop, Model(String), Preset(Pick), /** What one that's there can do. */ Features(Pick), /** The new preset has this, or not. */ Has(String), Catalog, Copy, /** One that was added here and isn't used is taken away, with its key. */ Drop(String), /** mi's file with its settings, where it has to be put right. */ File }
 
 /// Those that are listed: number, name, and the variable that usually has the key, without `_API_KEY`.
 const LISTED: [(&str, &str, &str); 17] = [
@@ -54,7 +53,7 @@ pub struct Vendor { pub id: String, pub name: String, /** Variables that usually
 pub enum Out { No, Failed(String), /** It has so many models. */ Good(usize), /** It was saved all the same. */ Kept }
 /// What was asked.
 #[derive(Clone, PartialEq, Debug)]
-pub enum Ask { Providers, Presets, Tree, /** What the preset that new sessions have can do. */ UsualTree, Lite, Prompt, Catalog, /** One is to be saved: whether that's possible, what was there before is gone, it's saved, it answers, and what it has. */ Before, Gone, Save, Check, After, /** The model that was named answers. */ Say, /** It's at its end: what there is by now, one list after the other, and what was made before is still the same. Then one thing is written after the other. */ End(usize), Mine, Write }
+pub enum Ask { Providers, Presets, Tree, /** What the preset that new sessions have can do. */ UsualTree, Lite, Prompt, Catalog, /** One is to be saved: whether that's possible, it's saved, it answers, and what it has. */ Before, Save, Check, After, /** The model that was named answers. */ Say, /** It's at its end: what there is by now, one list after the other. Then one thing is written after the other. */ End(usize), Write, /** One is to be taken away: whether it's used by now, and it's gone. */ Unused, Dropped }
 /// What's read once more before anything is written.
 const NOW: [&str; 4] = ["_litemiyu/providers/list", "_litemiyu/presets/list", "_litemiyu/settings/list", "_litemiyu/prompt/get"];
 /// What was written about a provider before another one was looked at. Of a key, only that there was one.
@@ -65,8 +64,8 @@ enum Key { Typed(String), Env(String), None }
 
 pub struct Guide {
     /** It was opened from the settings, and there may be all of it already. */ pub again: bool, pub step: Step, /** The last one that was seen. */ pub far: Step, pub view: View,
-    pub vendor: Option<Vendor>, /** The model that was chosen, by its name at the provider. */ pub chosen: Option<String>, pub out: Out, pub api: usize, /** The address has to be written although the provider is known. */ pub places: bool, /** So has the name of the model. */ pub names: bool, pub eye: bool, /** It isn't saved as it's written. */ dirty: bool, /** A key was written the last time, and is gone. */ pub lost: bool, /** The one that was there, and is what's written by hand. */ twin: Option<String>,
-    pub pick: Pick, /** What was changed elsewhere meanwhile, and is left like that. */ pub kept: Vec<&'static str>, /** What the new one doesn't have. */ pub off: BTreeSet<String>, /** The new one is there by this name, and lacks these. */ created: Option<String>, lacks: BTreeSet<String>, /** Providers that weren't there before, and how mi had them last. 0 if that isn't known. */ made: Vec<(String, u64)>, prints: HashMap<String, u64>,
+    pub vendor: Option<Vendor>, /** The model that was chosen, by its name at the provider. */ pub chosen: Option<String>, pub out: Out, pub api: usize, /** The address has to be written although the provider is known. */ pub places: bool, /** So has the name of the model. */ pub names: bool, pub eye: bool, /** It isn't saved as it's written. */ dirty: bool, /** A key was written the last time, and is gone. */ pub lost: bool, /** The own one that's written here is there by this name since. */ bound: Option<String>,
+    pub pick: Pick, /** What was changed elsewhere meanwhile, and is left like that. */ pub kept: Vec<&'static str>, /** What the new one doesn't have. */ pub off: BTreeSet<String>, /** The new one is there by this name, and lacks these. */ created: Option<String>, lacks: BTreeSet<String>, /** Providers that were added here, and those of them that were since this was opened. */ made: Vec<String>, fresh: BTreeSet<String>, /** This one is being added, and being taken away. */ adds: Option<String>, drops: Option<String>,
     /** What mi had as this began: what's another thing by now was changed elsewhere. */ seen: HashMap<At, String>, was: Option<String>, had: Option<String>, /** What was written there without the user. */ given: HashMap<At, String>, given_api: usize, puts: HashMap<String, Put>,
     /** All is written, and what was left is still to be read. */ pub told: bool, /** What came of a test is to be seen, or the model that was chosen. */ pub shows: bool, /** Which preset is looked at. */ pub looks: Pick,
     /** When something was written that isn't kept yet, and whether what's kept is of this one. */ pub touched: Option<Instant>, pub on_disk: bool,
@@ -88,7 +87,7 @@ fn is_listed(id: &str) -> bool { LISTED.iter().any(|l| l.0 == id) }
 impl Guide {
     pub fn new(again: bool) -> Self {
         Guide {
-            again, step: Step::Model, far: Step::Model, view: View::List, vendor: None, chosen: None, out: Out::No, api: 0, places: false, names: false, eye: false, dirty: true, lost: false, twin: None, pick: Pick::Full, kept: vec![], off: BTreeSet::new(), created: None, lacks: BTreeSet::new(), made: vec![], prints: HashMap::new(), seen: HashMap::new(), was: None, had: None, given: HashMap::new(), given_api: 0, puts: HashMap::new(), told: false, shows: false, looks: Pick::Full,
+            again, step: Step::Model, far: Step::Model, view: View::List, vendor: None, chosen: None, out: Out::No, api: 0, places: false, names: false, eye: false, dirty: true, lost: false, bound: None, pick: Pick::Full, kept: vec![], off: BTreeSet::new(), created: None, lacks: BTreeSet::new(), made: vec![], fresh: BTreeSet::new(), adds: None, drops: None, seen: HashMap::new(), was: None, had: None, given: HashMap::new(), given_api: 0, puts: HashMap::new(), told: false, shows: false, looks: Pick::Full,
             touched: None, on_disk: false, tall: f32::MAX, edits: HashMap::new(), areas: HashMap::new(), typed: None, focus: String::new(), ring: false, seek: false, scroll: Scroll::default(), list: Scroll::default(), providers: None, chat: String::new(), hand: vec![], others: vec![], presets: None, tree: None, usual_tree: None, lite: None, prompt: None, catalog: None,
             wants: vec![], asked: HashMap::new(), bad: HashMap::new(), wrong: None, stuck: None, tests: None, todo: VecDeque::new(), ends: false, done: false, moved: true, way: 0.0, env: is_set,
         }
@@ -113,7 +112,7 @@ impl Guide {
         if self.wrong.as_ref().is_some_and(|w| w.0 == at) { self.wrong = None; }
         match at {
             At::Id | At::Url | At::Key => self.changed(),
-            At::Seek => { self.list.to(0.0); let first = self.found().iter().find(|m| m.usable).map(|m| m.id.to_string()); if self.chosen().is_none_or(|c| !self.found().iter().any(|m| m.id == c.id)) && first.is_some() { self.chosen = first; } }
+            At::Seek => { self.list.to(0.0); let first = self.found().iter().find(|m| m.usable).map(|m| m.id.to_string()); if self.chosen().is_none_or(|c| !self.found().iter().any(|m| m.id == c.id)) && first.is_some() && self.chat.is_empty() { self.chosen = first; } }
             // Another model wasn't tested.
             At::Model => if self.names && matches!(self.out, Out::Good(_) | Out::Kept) { (self.out, self.chosen) = (Out::No, None); },
             At::Find => self.scroll.to(0.0),
@@ -135,7 +134,7 @@ impl Guide {
     /// Those that mi has are there as well.
     pub fn has_key(&self, v: &Vendor) -> bool { self.found_key(v).is_some() || self.provider(&v.id).is_some_and(|p| matches!(p.key.as_str(), "secret" | "env")) }
     pub fn listed(&self) -> Vec<Vendor> {
-        let more = self.providers.iter().flatten().filter(|p| !p.shared && !is_listed(&p.id) && !self.hand.contains(&p.id)).map(|p| Vendor { id: p.id.clone(), name: p.name.clone(), env: vec![], own: false });
+        let more = self.providers.iter().flatten().filter(|p| !p.shared && !is_listed(&p.id)).map(|p| Vendor { id: p.id.clone(), name: p.name.clone(), env: vec![], own: false });
         self.sorted(LISTED.iter().map(Self::vendor_of).chain(more).collect())
     }
     /// All of the catalog by what's looked for.
@@ -156,16 +155,17 @@ impl Guide {
     pub fn id(&self) -> String { match &self.vendor { Some(v) if v.own => self.text(At::Id).into(), Some(v) => v.id.clone(), None => String::new() } }
     pub fn now(&self) -> Option<&Provider> { self.provider(&self.id()) }
     /// Whether its address is to be seen: it's the user's own, or from what several programs share.
-    pub fn is_placed(&self) -> bool { self.places || self.vendor.as_ref().is_some_and(|v| v.own) || !self.text(At::Url).is_empty() || self.now().is_some_and(|p| p.shared) }
-    pub fn has_api(&self) -> bool { self.places || self.vendor.as_ref().is_some_and(|v| v.own) }
+    pub fn is_placed(&self) -> bool { self.has_api() || !self.text(At::Url).is_empty() || self.now().is_some_and(|p| p.shared) }
+    pub fn has_api(&self) -> bool { self.places || self.vendor.as_ref().is_some_and(|v| v.own || self.hand.contains(&v.id) && self.provider(&v.id).is_some_and(|p| !p.shared)) }
     /// Goes to the page of one. What's written there is of this one only, and is there again once one is back.
     pub fn choose(&mut self, v: Vendor) {
         if self.vendor.as_ref() != Some(&v) {
-            if let Some(old) = self.vendor.take() {
+            // What was added is among the others from then on.
+            if let Some(old) = self.vendor.take().filter(|o| !o.own || self.bound.is_none()) {
                 let texts = [At::Id, At::Url, At::Model].iter().filter_map(|a| Some((*a, self.edits.get(a)?.text.clone()))).collect();
                 self.puts.insert(old.id, Put { texts, api: self.api, places: self.places, names: self.names, lost: self.lost || self.dirty && !self.text(At::Key).is_empty() });
             }
-            (self.out, self.chosen, self.places, self.names, self.eye, self.dirty, self.lost, self.wrong, self.twin, self.api) = (Out::No, None, false, false, false, true, false, None, None, 0);
+            (self.out, self.chosen, self.places, self.names, self.eye, self.dirty, self.lost, self.wrong, self.bound, self.api) = (Out::No, None, false, false, false, true, false, None, None, 0);
             for at in [At::Key, At::Model, At::Seek, At::Url, At::Id] { self.edits.remove(&at); }
             let old = self.puts.remove(&v.id);
             self.vendor = Some(v);
@@ -177,21 +177,42 @@ impl Guide {
         }
         self.turn(View::Form, 1.0);
     }
-    pub fn own(&mut self) { self.choose(Vendor { id: String::new(), name: String::new(), env: vec![], own: true }); }
+    /// Always another one than those that are there.
+    pub fn own(&mut self) { if self.bound.is_some() { self.choose(Vendor { id: String::new(), name: String::new(), env: vec![], own: false }); } self.choose(Vendor { id: String::new(), name: String::new(), env: vec![], own: true }); }
     /// Writes what's known of it already.
     fn fill(&mut self) {
-        (self.given, self.given_api) = (HashMap::new(), 0);
+        let was = std::mem::take(&mut self.given).remove(&At::Url);
         let Some(v) = &self.vendor else { return };
-        let p = if v.own { self.providers.iter().flatten().find(|p| !is_listed(&p.id) && self.hand.contains(&p.id)) } else { self.provider(&v.id).filter(|p| p.shared) };
-        let Some(p) = p.cloned() else { return };
-        if v.own { self.given.insert(At::Id, p.id.clone()); if self.text(At::Id).is_empty() { self.put(At::Id, &p.id); } if self.text(At::Id) == p.id { self.twin = Some(p.id.clone()); } }
-        self.given.insert(At::Url, p.url.clone());
-        self.given_api = APIS.iter().position(|a| a.0 == p.driver).unwrap_or(0);
-        if self.text(At::Url).is_empty() { self.put(At::Url, &p.url); self.api = self.given_api; }
+        let Some(p) = self.provider(&v.id).filter(|p| !v.own && (p.shared || self.hand.contains(&p.id))).cloned() else { return };
+        // It was changed before this was closed, and nobody else did since.
+        if was.as_ref() == Some(&p.url) && !self.text(At::Url).is_empty() { return self.is_known(&p); }
+        self.take_address(&p);
     }
-    /// A key that mi has is gone once what's written is saved.
-    pub fn replaces(&self) -> bool { let (k, id) = (self.text(At::Key), self.id()); self.dirty && !k.is_empty() && !k.starts_with('$') && !self.has_made(&id) && self.provider(&id).is_some_and(|p| p.key == "secret" && !p.shared) }
-    fn has_made(&self, id: &str) -> bool { self.made.iter().any(|m| m.0 == id) }
+    /// What mi has is what's written there now.
+    fn take_address(&mut self, p: &Provider) { self.put(At::Url, &p.url); self.api = api_of(p); self.is_known(p); }
+    fn is_known(&mut self, p: &Provider) { self.given.insert(At::Url, p.url.clone()); self.given_api = api_of(p); }
+    /// What mi has of this one. An own one that's only being written has nothing yet, even if there's another by that ID.
+    pub fn saved_one(&self) -> Option<&Provider> { self.now().filter(|_| self.bound.is_some() || self.vendor.as_ref().is_some_and(|v| !v.own)) }
+    /// The address is another one than mi has. What was written here a moment ago needn't be told of.
+    fn moves(&self) -> bool { self.is_placed() && self.saved_one().is_some_and(|p| !p.shared && !self.text(At::Url).is_empty() && self.text(At::Url) != p.url) }
+    /// What mi has that's gone once this is saved: what the button is called then, and what's said beside it.
+    pub fn notice(&self) -> Option<(&'static str, &'static str)> {
+        let (k, p) = (self.text(At::Key), self.saved_one().filter(|p| !p.shared && self.dirty && !self.fresh.contains(&p.id))?);
+        let key = !k.is_empty() && !k.starts_with('$') && p.key == "secret";
+        match (self.moves(), key) {
+            (true, true) => Some((tr("替换并测试"), tr("已保存的地址和密钥将被替换，无法恢复"))),
+            (true, false) => Some((tr("替换地址并测试"), if self.needs_key() { tr("已保存的地址将被替换，需要重新填写密钥") } else { tr("已保存的地址将被替换") })),
+            (false, true) => Some((tr("替换密钥并测试"), tr("已保存的密钥将被替换，无法恢复"))),
+            _ => None,
+        }
+    }
+    /// A key that mi has is for where it was written for. mi would send it to the new address as well.
+    pub fn needs_key(&self) -> bool { self.moves() && self.text(At::Key).is_empty() && self.saved_one().is_some_and(|p| matches!(p.key.as_str(), "secret" | "env")) }
+    /// Those that were added here, and that nothing goes by.
+    pub fn unused(&self) -> Vec<String> { self.made.iter().filter(|m| !self.uses(m) && !(**m == self.id() && self.is_other() && !self.is_left()) && self.provider(m).is_some_and(|p| !p.shared)).cloned().collect() }
+    fn uses(&self, m: &str) -> bool { self.others.iter().chain([&self.chat]).any(|o| o.split_once('/').is_some_and(|o| o.0 == m)) }
+    /// Takes one of them away, unless it's used by now.
+    pub fn take_away(&mut self, id: &str) { if self.works() { return; } self.bad.remove("drop"); self.drops = Some(id.into()); self.want(Ask::Unused, NOW[0], json!({})); }
 
     // ---------- What the user changed ----------
 
@@ -219,23 +240,28 @@ impl Guide {
     pub fn chosen(&self) -> Option<&Model> { let c = self.chosen.as_ref()?; self.now()?.models.iter().find(|m| *m.id == **c) }
     /// The model that's chosen, as mi has it.
     pub fn full(&self) -> Option<String> { Some(format!("{}/{}", self.id(), self.chosen.as_ref()?)) }
+    /// The first is only chosen by itself if there's no default yet: another one is only used if the user says so.
     fn select(&mut self) {
         let old = self.chat.strip_prefix(&format!("{}/", self.id())).map(str::to_owned);
         let has = |c: &String| self.models().iter().any(|m| m.usable && *m.id == **c);
-        self.chosen = self.chosen.clone().filter(has).or(old.filter(has)).or_else(|| self.models().iter().find(|m| m.usable).map(|m| m.id.to_string()));
+        self.chosen = self.chosen.clone().filter(has).or(old.filter(has)).or_else(|| self.models().iter().find(|m| m.usable && self.chat.is_empty()).map(|m| m.id.to_string()));
         (self.list, self.shows) = (Scroll::default(), true);
     }
     /// The one before or after that in what's listed. False at the end of it.
     pub fn next_model(&mut self, by: isize) -> bool {
         let v: Vec<&Model> = self.found().into_iter().filter(|m| m.usable).collect();
         let i = v.iter().position(|m| self.chosen.as_deref() == Some(&*m.id));
-        let to = i.map_or(0, |i| i as isize + by);
+        let to = i.map_or(if by < 0 { -1 } else { 0 }, |i| i as isize + by);
         let Some(m) = usize::try_from(to).ok().and_then(|i| v.get(i)) else { return false };
         (self.chosen, self.shows) = (Some(m.id.to_string()), true);
         true
     }
     /// All that there is to do in the step with the model is done.
-    pub fn is_ready(&self) -> bool { !self.works() && self.chosen.is_some() && matches!(self.out, Out::Good(_) | Out::Kept) && (self.chosen().is_some() || self.names) }
+    pub fn is_ready(&self) -> bool { !self.works() && (self.chosen.is_some() || self.stays()) && matches!(self.out, Out::Good(_) | Out::Kept) && (self.chosen().is_some() || self.names || self.stays()) }
+    /// There's a default already, and none was chosen here.
+    pub fn stays(&self) -> bool { self.chosen.is_none() && !self.chat.is_empty() && self.lists() }
+    /// The model that new sessions will have.
+    pub fn default(&self) -> String { if self.told || !self.is_other() { self.chat.clone() } else { self.full().unwrap_or_default() } }
 
     // ---------- What's asked ----------
 
@@ -243,7 +269,9 @@ impl Guide {
     pub fn since(&self, a: &Ask) -> Option<Instant> { self.asked.values().find(|q| q.0 == *a).map(|q| q.1) }
     fn waits(&self, a: &Ask) -> bool { self.since(a).is_some() || self.wants.iter().any(|w| w.0 == *a) }
     /// What can't be done beside anything else.
-    pub fn works(&self) -> bool { self.tests.is_some() || self.ends }
+    pub fn works(&self) -> bool { self.tests.is_some() || self.ends || self.drops.is_some() }
+    pub fn drops(&self) -> bool { self.drops.is_some() }
+    pub fn is_dropping(&self, id: &str) -> bool { self.drops.as_deref() == Some(id) }
     pub fn is_testing(&self) -> bool { self.tests.is_some() }
     /// Reads what isn't there yet.
     pub fn read(&mut self) {
@@ -263,13 +291,14 @@ impl Guide {
         let no = |at: At, t: &str| Some((at, t.to_owned()));
         if v.own {
             if !is_id(&id) { return no(At::Id, tr("编号只能包含小写字母、数字、- 和 _，以小写字母开头，最长 32 个字符")); }
-            if is_listed(&id) || self.twin.as_ref() != Some(&id) && !self.has_made(&id) && self.provider(&id).is_some_and(|p| !p.shared) { return Some((At::Id, tr!("编号 {} 已存在", id))); }
+            if is_listed(&id) || self.bound.as_ref() != Some(&id) && self.provider(&id).is_some() { return Some((At::Id, tr!("编号 {} 已存在", id))); }
         }
         if self.is_placed() {
             if url.is_empty() && self.has_api() { return no(At::Url, tr("请填写地址")); }
             if url.contains("${") { return Some((At::Url, tr!("请将地址中的 {} 换成实际的值", "${…}"))); }
             if !url.is_empty() && !(is_plain(url) && ["http://", "https://"].iter().any(|h| url.len() > h.len() && url.starts_with(h))) { return no(At::Url, tr("地址应以 http:// 或 https:// 开头，且只能包含英文字母、数字和英文符号")); }
         }
+        if self.needs_key() { return no(At::Key, tr("地址已更改，请重新填写密钥")); }
         if let Some(k) = key.strip_prefix('$') {
             if !is_variable(k) { return no(At::Key, tr("变量名只能包含字母、数字和下划线，不能以数字开头")); }
             if !(self.env)(k) { return Some((At::Key, tr!("未设置环境变量 {}，无法读取密钥", k))); }
@@ -288,8 +317,24 @@ impl Guide {
         self.tests = Some(tests);
         self.want(Ask::Before, "_litemiyu/providers/list", json!({}));
     }
-    /// It's known what's there, and by that how to save this one.
+    /// It's known what's there now. If that's another thing than was seen before, it isn't written over: that's shown first.
+    fn before_save(&mut self, v: &Value) {
+        let told = self.notice();
+        self.take_providers(v);
+        // Nobody knew whether that was still saved.
+        if let Some(id) = self.adds.take() && self.bound.is_none() && self.vendor.as_ref().is_some_and(|v| v.own) && self.id() == id && self.provider(&id).is_some_and(|p| p.url == self.text(At::Url)) { self.bound = Some(id); }
+        if !self.dirty && self.now().is_some() { return self.save(); }
+        let moved = self.has_api().then(|| self.now().cloned()).flatten().filter(|p| !p.shared && self.given.get(&At::Url).is_some_and(|g| *g != p.url || self.given_api != api_of(p)));
+        if let Some(p) = moved { self.take_address(&p); (self.tests, self.wrong) = (None, Some((At::Url, tr("已在别处修改，现已更新，请检查后重试").into()))); return self.begin(At::Url); }
+        self.wrong = self.check();
+        if let Some((at, _)) = self.wrong { self.tests = None; return self.begin(at); }
+        if self.notice() != told && self.notice().is_some() { self.tests = None; return; }
+        self.save();
+    }
+    /// By what there is, it's known how to save this one.
     fn save(&mut self) {
+        // It's only tested once more.
+        if !self.dirty && self.now().is_some() { return self.saved(None); }
         let Some(v) = self.vendor.clone() else { return };
         let (id, key, had) = (self.id(), self.key(), self.now().cloned());
         let env = self.found_key(&v);
@@ -303,7 +348,7 @@ impl Guide {
         };
         let place = self.has_api().then_some((url.as_str(), driver));
         let Some(p) = had else {
-            if !self.has_made(&id) { self.made.push((id.clone(), 0)); }
+            self.adds = Some(id.clone());
             let o = add(key, place);
             return self.want(Ask::Save, "_litemiyu/providers/add", o);
         };
@@ -311,7 +356,7 @@ impl Guide {
         let lacks = matches!(p.key.as_str(), "" | "missing") || p.key == "none" && !v.own;
         match key {
             Key::Typed(k) => {
-                if p.shared && !self.has_made(&id) { self.made.push((id.clone(), 0)); }
+                if p.shared { self.adds = Some(id.clone()); }
                 let mut o = json!({"id": id, "key": k});
                 if other { o["baseUrl"] = url.into(); if self.has_api() { o["driver"] = driver.into(); } }
                 self.want(Ask::Save, "_litemiyu/providers/update", o);
@@ -320,13 +365,9 @@ impl Guide {
             key @ (Key::Env(_) | Key::None) if matches!(key, Key::Env(_)) || lacks && env.is_some() => {
                 let at = if url.is_empty() { p.url.clone() } else { url.clone() };
                 if p.shared {
-                    if !self.has_made(&id) { self.made.push((id.clone(), 0)); }
+                    self.adds = Some(id.clone());
                     let o = add(key, Some((&at, if self.has_api() { driver } else { &p.driver })));
                     self.want(Ask::Save, "_litemiyu/providers/add", o);
-                } else if self.has_made(&id) {
-                    let o = add(key, self.is_placed().then_some((&*at, if self.has_api() { driver } else { &p.driver })));
-                    self.todo = [("_litemiyu/providers/add", o)].into();
-                    self.want(Ask::Gone, "_litemiyu/providers/remove", json!({"id": id, "forgetKey": true}));
                 } else {
                     self.failing(tr("此供应商已保存，不能在这里改用环境变量，请在设置中删除后重新添加").into());
                 }
@@ -369,7 +410,7 @@ impl Guide {
     }
     /// What's tested isn't any more: these needn't be answered.
     pub fn stop(&mut self) -> Vec<u64> {
-        let on = |a: &Ask| matches!(a, Ask::Before | Ask::Gone | Ask::Save | Ask::Check | Ask::After | Ask::Say);
+        let on = |a: &Ask| matches!(a, Ask::Before | Ask::Save | Ask::Check | Ask::After | Ask::Say);
         let v: Vec<u64> = self.asked.iter().filter(|q| on(&q.1.0)).map(|q| *q.0).collect();
         self.asked.retain(|_, q| !on(&q.0));
         self.wants.retain(|w| !on(&w.0));
@@ -421,7 +462,7 @@ impl Guide {
         if self.told { return; }
         match (self.step, self.view) {
             (_, View::More | View::Features) => self.turn(View::List, -1.0),
-            (Step::Model, View::Form) => { let more = self.vendor.as_ref().is_some_and(|v| !v.own && !is_listed(&v.id)) && self.catalog.is_some(); self.turn(if more { View::More } else { View::List }, -1.0); }
+            (Step::Model, View::Form) => { let more = self.vendor.as_ref().is_some_and(|v| !v.own && !is_listed(&v.id) && self.catalog.iter().flat_map(|c| [&c["featured"], &c["all"]]).flat_map(|l| l.as_array().into_iter().flatten()).any(|c| c["id"] == *v.id)); self.turn(if more { View::More } else { View::List }, -1.0); }
             (Step::Preset, View::New) => self.turn(View::List, -1.0),
             (Step::Install | Step::Model, _) => {}
             (to, _) => self.go(ALL[ALL.iter().position(|s| *s == to).unwrap_or(1) - 1]),
@@ -457,7 +498,7 @@ impl Guide {
     /// What mi has of it right now.
     fn current(&self, at: At) -> String { if at == At::Prompt { self.prompt.as_ref().map_or(String::new(), |p| p.0.clone()) } else { Self::PROFILE.iter().find(|p| p.0 == at).map_or(String::new(), |p| self.value(p.1)) } }
     /// What isn't yet as it's to be, and what's left since somebody else changed it. The model is last: as long as there's none, this isn't at its end, and is gone on with the next time.
-    fn plan(&self, mine: bool) -> (VecDeque<(&'static str, Value)>, Vec<&'static str>) {
+    fn plan(&self) -> (VecDeque<(&'static str, Value)>, Vec<&'static str>) {
         let (mut v, mut kept) = (VecDeque::new(), vec![]);
         for (at, name) in Self::CHANGED {
             let (t, now) = (self.text(at), self.current(at));
@@ -482,17 +523,14 @@ impl Guide {
         }
         let usual = self.usual().0;
         if let Some(to) = to.filter(|t| *t != usual && self.is_picked()) { if self.had.as_deref() == Some(usual) { v.push_back(("_litemiyu/settings/set", json!({"key": "sessions.default", "value": to}))); } else { kept.push(zh!("默认预设")); } }
-        if let Some(c) = self.created.as_ref().filter(|_| mine && self.pick == Pick::Full) { v.push_back(("_litemiyu/presets/delete", json!({"preset": c, "how": "now"}))); }
         let (id, Some(model), Some(full)) = (self.id(), &self.chosen, self.full()) else { return (v, kept) };
-        let uses = |m: &str| self.others.iter().chain([&self.chat]).any(|o| o.split_once('/').is_some_and(|o| o.0 == m));
-        for (m, print) in &self.made { if *m != id && !uses(m) && self.prints.get(m) == Some(print) && self.provider(m).is_some_and(|p| !p.shared) { v.push_back(("_litemiyu/providers/remove", json!({"id": m, "forgetKey": true}))); } }
         if full == self.chat || !self.is_other() { return (v, kept); }
         if self.is_left() { kept.push(zh!("默认模型")); return (v, kept); }
         if self.chosen().is_none() { v.push_back(("_litemiyu/models/add", json!({"provider": id, "model": model}))); }
         v.push_back(("_litemiyu/models/default", json!({"chat": full})));
         (v, kept)
     }
-    fn begin_writing(&mut self, mine: bool) { (self.todo, self.kept) = self.plan(mine); self.write_on(); }
+    fn begin_writing(&mut self) { (self.todo, self.kept) = self.plan(); self.write_on(); }
     fn write_on(&mut self) { match self.todo.front().cloned() { Some((m, v)) => self.want(Ask::Write, m, v), None => (self.done, self.told, self.ends, self.moved) = (self.kept.is_empty(), !self.kept.is_empty(), false, true) } }
     fn is_stuck(&mut self, why: String) { self.todo.clear(); (self.ends, self.stuck) = (false, Some(why)); }
 
@@ -500,8 +538,6 @@ impl Guide {
 
     fn take_providers(&mut self, v: &Value) {
         let first = self.providers.is_none();
-        self.prints = v["providers"].as_array().into_iter().flatten().map(|p| (said(&p["id"]), print(p))).collect();
-        self.known();
         self.providers = Some(v["providers"].as_array().into_iter().flatten().map(Provider::of).collect());
         self.chat = said(&v["chat"]);
         self.others = ["vision", "flagship", "normal", "lite"].iter().map(|k| said(&v[*k])).filter(|m| !m.is_empty()).collect();
@@ -518,11 +554,13 @@ impl Guide {
         }
         if self.step > Step::Model && !self.is_ready() && !self.ends { self.go(Step::Model); self.way = 0.0; }
     }
-    /// Those that nothing was known of are as they are now.
-    fn known(&mut self) { for (m, print) in &mut self.made { if *print == 0 { *print = self.prints.get(m).copied().unwrap_or(0); } } }
-    /// It was this guide that changed it just now.
-    fn mark(&mut self) { let id = self.id(); for m in &mut self.made { if m.0 == id { m.1 = 0; } } self.known(); }
-    fn put_provider(&mut self, v: &Value) { self.prints.insert(said(&v["id"]), print(v)); let p = Provider::of(v); if v["catalog"].is_null() && !self.hand.contains(&p.id) { self.hand.push(p.id.clone()); } let l = self.providers.get_or_insert_default(); match l.iter_mut().find(|o| o.id == p.id) { Some(o) => *o = p, None => l.push(p) } }
+    /// What was written is there now.
+    fn added(&mut self) {
+        let Some(p) = self.now().cloned() else { return };
+        if let Some(id) = self.adds.take() { if self.vendor.as_ref().is_some_and(|v| v.own) { self.bound = Some(id.clone()); } self.fresh.insert(id.clone()); if !self.made.contains(&id) { self.made.push(id); } }
+        if self.has_api() { self.is_known(&p); }
+    }
+    fn put_provider(&mut self, v: &Value) { let p = Provider::of(v); if v["catalog"].is_null() && !self.hand.contains(&p.id) { self.hand.push(p.id.clone()); } let l = self.providers.get_or_insert_default(); match l.iter_mut().find(|o| o.id == p.id) { Some(o) => *o = p, None => l.push(p) } }
     /// Nobody can be asked.
     pub fn unasked(&mut self, a: Ask) { self.failed(a, tr("mi 未运行，无法读取设置。").into(), &Value::Null); }
     /// The first time, what mi has is written there, unless there's something already.
@@ -532,9 +570,10 @@ impl Guide {
             Ask::Providers | Ask::Presets | Ask::Lite | Ask::Prompt | Ask::Tree | Ask::UsualTree => { self.bad.insert("lists", why); }
             Ask::Catalog => { self.bad.insert("catalog", why); }
             // The catalog has an address with a part that's different for everybody.
-            Ask::Save if data["field"] == "baseUrl" && !self.has_api() => { self.tests = None; self.places = true; self.made.retain(|m| m.0 != self.vendor.as_ref().map_or("", |v| &v.id)); self.wrong = Some((At::Url, why)); self.begin(At::Url); }
-            Ask::Before | Ask::Gone | Ask::Save | Ask::Check | Ask::After | Ask::Say => self.failing(why),
-            Ask::End(_) | Ask::Mine | Ask::Write => self.is_stuck(why),
+            Ask::Save if data["field"] == "baseUrl" && !self.has_api() => { self.tests = None; self.places = true; self.adds = None; self.wrong = Some((At::Url, why)); self.begin(At::Url); }
+            Ask::Before | Ask::Save | Ask::Check | Ask::After | Ask::Say => self.failing(why),
+            Ask::End(_) | Ask::Write => self.is_stuck(why),
+            Ask::Unused | Ask::Dropped => { self.drops = None; self.bad.insert("drop", why); }
         }
     }
     /// Takes the answer to what was asked. False if nobody waits for it.
@@ -555,22 +594,20 @@ impl Guide {
             Ask::Lite => { self.lite = Some(v); for (at, _) in Self::PROFILE { self.came(at); } }
             Ask::Prompt => { self.prompt = Some((s(&v["text"]).to_owned(), v["builtin"] == true)); self.came(At::Prompt); }
             Ask::Catalog => { if let Some(e) = v["error"].as_str() { self.bad.insert("catalog", e.into()); } self.catalog = Some(v); self.moved |= self.view == View::More; }
-            Ask::Before => { self.take_providers(&v); let now = &self.prints; self.made.retain(|m| now.get(&m.0) == Some(&m.1)); self.save(); }
-            Ask::Gone => if let Some((m, v)) = self.todo.pop_front() { self.want(Ask::Save, m, v); },
-            Ask::Save => { self.put_provider(&v); self.mark(); self.saved(Some(v["modelsError"].as_str().map(Into::into))); }
+            Ask::Before => self.before_save(&v),
+            Ask::Save => { self.put_provider(&v); self.added(); self.saved(Some(v["modelsError"].as_str().map(Into::into))); }
             Ask::Check => if v["ok"] == false { self.fails(s(&v["detail"]).into()); } else { self.want(Ask::After, "_litemiyu/providers/list", json!({})); },
-            Ask::After => { self.take_providers(&v); self.mark(); if self.models().is_empty() { self.fails(String::new()); } else { self.works_well(); } }
-            Ask::Say => if v["ok"] == false { self.fails(s(&v["detail"]).into()); } else { self.tests = None; self.mark(); self.chosen = Some(self.text(At::Model).into()); self.out = Out::Good(self.models().len()); self.go(Step::Prompt); },
+            Ask::After => { self.take_providers(&v); if self.models().is_empty() { self.fails(String::new()); } else { self.works_well(); } }
+            Ask::Say => if v["ok"] == false { self.fails(s(&v["detail"]).into()); } else { self.tests = None; self.chosen = Some(self.text(At::Model).into()); self.out = Out::Good(self.models().len()); self.go(Step::Prompt); },
             Ask::End(n) => {
                 match n { 0 => self.take_providers(&v), 1 => self.presets = Some(v), 2 => self.lite = Some(v), _ => self.prompt = Some((s(&v["text"]).to_owned(), v["builtin"] == true)) }
                 if let Some(m) = NOW.get(n + 1) { self.want(Ask::End(n + 1), m, json!({})); return true; }
                 // Where a model was chosen elsewhere, this one isn't needed.
-                if self.now().is_none() && !self.is_left() { self.is_stuck(tr!("{} 不存在", self.id())); return true; }
-                // What was made before something went wrong isn't wanted any more.
-                let old = self.created.clone().filter(|c| self.pick == Pick::Full && self.preset_list().any(|p| p["id"] == **c));
-                match old { Some(c) => self.want(Ask::Mine, "_litemiyu/presets/tree", json!({"preset": c})), None => self.begin_writing(false) }
+                if self.is_other() && self.now().is_none() && !self.is_left() { self.is_stuck(tr!("{} 不存在", self.id())); return true; }
+                self.begin_writing();
             }
-            Ask::Mine => { let lacks: BTreeSet<String> = v["features"].as_array().into_iter().flatten().filter(|f| f["on"] == false).map(|f| said(&f["id"])).collect(); let same = lacks == self.lacks; self.begin_writing(same); }
+            Ask::Unused => { self.take_providers(&v); match self.drops.clone().filter(|d| self.unused().contains(d)) { Some(d) => self.want(Ask::Dropped, "_litemiyu/providers/remove", json!({"id": d, "forgetKey": true})), None => self.drops = None } }
+            Ask::Dropped => if let Some(d) = self.drops.take() { self.made.retain(|m| *m != d); self.fresh.remove(&d); if let Some(l) = &mut self.providers { l.retain(|p| p.id != d); } }
             Ask::Write => { self.wrote_one(&v); self.write_on(); }
         }
         true
@@ -593,10 +630,8 @@ impl Guide {
                 if p["preset"] == self.usual().0 { if let Some(o) = &mut self.presets { o["default"] = p["name"].clone(); } if p["preset"] == self.had.as_deref().unwrap_or_default() { self.had = Some(new.clone()); } }
                 self.created = Some(new);
             }
-            "delete" => self.created = None,
             "default" => self.chat = said(&p["chat"]),
             "add" => self.put_provider(v),
-            "remove" => self.made.retain(|m| p["id"] != *m.0),
             _ => {}
         }
     }
@@ -608,11 +643,12 @@ impl Guide {
         let text = |at: At| self.areas.get(&at).map(|a| a.text()).or(self.edits.get(&at).map(|e| e.text.as_str()));
         let texts: serde_json::Map<String, Value> = TEXTS.iter().filter_map(|(at, k)| {
             let t = text(*at).unwrap_or_default();
+            if *at == At::Url && self.given.get(at).is_some_and(|g| g == t) { return None; }
             let v = if !Self::CHANGED.iter().any(|c| c.0 == *at) { t.into() } else if self.seen.contains_key(at) && !self.is_edited(*at) { return None } else { json!({"now": t, "was": self.seen.get(at)}) };
             Some(((*k).to_owned(), v))
         }).collect();
         json!({
-            "again": self.again, "step": ALL.iter().position(|s| *s == self.step.max(Step::Model)), "far": ALL.iter().position(|s| *s == self.far), "form": self.view == View::Form, "vendor": self.vendor.as_ref().map(|v| json!({"id": v.id, "name": v.name, "env": v.env, "own": v.own})),
+            "again": self.again, "step": ALL.iter().position(|s| *s == self.step.max(Step::Model)), "far": ALL.iter().position(|s| *s == self.far), "form": self.view == View::Form, "vendor": self.vendor.as_ref().map(|v| match &self.bound { Some(id) => json!({"id": id, "name": id, "env": [], "own": false}), None => json!({"id": v.id, "name": v.name, "env": v.env, "own": v.own}) }), "address": self.given.get(&At::Url),
             "chosen": self.chosen, "was": self.was.as_ref().filter(|_| self.chosen.is_some()), "out": match self.out { Out::Good(_) => "good", Out::Kept => "kept", _ => "" }, "api": self.api, "places": self.places, "names": self.names, "unsaved-key": self.lost || self.dirty && !self.text(At::Key).is_empty(),
             "preset": self.is_picked().then(|| PICKS.iter().find(|p| p.0 == self.pick).map(|p| p.1)), "usual": self.had.as_ref().filter(|_| self.is_picked()), "off": self.off, "created": self.created, "lacks": self.lacks, "made": self.made, "text": texts,
         })
@@ -622,7 +658,7 @@ impl Guide {
         if v["again"].as_bool()? != again { return None; }
         let step = |k: &str| v[k].as_u64().and_then(|n| ALL.get(n as usize)).copied().unwrap_or(Step::Model).max(Step::Model);
         let words = |v: &Value| v.as_array().into_iter().flatten().map(|o| s(o).to_owned()).collect::<Vec<_>>();
-        let mut g = Guide { step: step("step"), far: step("far"), chosen: v["chosen"].as_str().map(Into::into), api: v["api"].as_u64().unwrap_or(0) as usize % APIS.len(), places: v["places"] == true, names: v["names"] == true, lost: v["unsaved-key"] == true, off: words(&v["off"]).into_iter().collect(), made: serde_json::from_value(v["made"].clone()).unwrap_or_default(), created: v["created"].as_str().map(Into::into), lacks: words(&v["lacks"]).into_iter().collect(), was: v["was"].as_str().map(Into::into), had: v["usual"].as_str().map(Into::into), ..Guide::new(again) };
+        let mut g = Guide { step: step("step"), far: step("far"), chosen: v["chosen"].as_str().map(Into::into), api: v["api"].as_u64().unwrap_or(0) as usize % APIS.len(), places: v["places"] == true, names: v["names"] == true, lost: v["unsaved-key"] == true, off: words(&v["off"]).into_iter().collect(), made: words(&v["made"]), created: v["created"].as_str().map(Into::into), lacks: words(&v["lacks"]).into_iter().collect(), was: v["was"].as_str().map(Into::into), had: v["usual"].as_str().map(Into::into), ..Guide::new(again) };
         g.out = match s(&v["out"]) { "good" => Out::Good(0), "kept" => Out::Kept, _ => Out::No };
         g.vendor = v["vendor"]["id"].as_str().map(|id| Vendor { id: id.into(), name: s(&v["vendor"]["name"]).into(), env: words(&v["vendor"]["env"]), own: v["vendor"]["own"] == true });
         g.pick = PICKS.iter().find(|p| v["preset"] == p.1).map_or(Pick::Full, |p| p.0);
@@ -630,12 +666,12 @@ impl Guide {
             let t = &v["text"][k];
             if Self::CHANGED.iter().any(|c| c.0 == *at) { let Some(now) = t["now"].as_str() else { continue }; g.put(*at, now); if let Some(was) = t["was"].as_str() { g.seen.insert(*at, was.into()); } } else if let Some(t) = t.as_str().filter(|t| !t.is_empty()) { g.put(*at, t); }
         }
+        if let Some(t) = v["address"].as_str() { g.given.insert(At::Url, t.into()); }
         if g.step == Step::Model && v["form"] == true && g.vendor.is_some() { g.view = View::Form; }
         Some(g)
     }
 }
-/// What mi has of a provider, as a number. What it says only as one is saved is left out.
-fn print(v: &Value) -> u64 { let mut v = v.clone(); if let Some(o) = v.as_object_mut() { o.remove("modelsError"); } let mut h = DefaultHasher::new(); v.to_string().hash(&mut h); h.finish() }
+fn api_of(p: &Provider) -> usize { APIS.iter().position(|a| a.0 == p.driver).unwrap_or(0) }
 /// What's written and kept, and by which name. A key isn't among them.
 const TEXTS: &[(At, &str)] = &[(At::Id, "id"), (At::Url, "url"), (At::Model, "model"), (At::Prompt, "prompt"), (At::User, "name"), (At::Reply, "reply"), (At::About, "about"), (At::Called, "preset")];
 
@@ -833,9 +869,9 @@ mod tests {
         assert_eq!(mi.did[0].1, json!({"catalog": "openai", "keyEnv": "OPENAI_API_KEY"}));
         g.choose(of("deepseek")); g.put(At::Key, "$MINE"); g.test(true); mi.goes(&mut g);
         assert_eq!(mi.did[1].1, json!({"catalog": "deepseek", "keyEnv": "MINE"}));
-        // What was added here before is added anew, since only that can have a variable.
+        // What's there can't have another one, and it isn't taken away for that.
         g.put(At::Key, "$OPENAI_API_KEY"); g.begin(At::Key); g.wrote(); g.test(true); mi.goes(&mut g);
-        assert_eq!(mi.names()[2..], ["providers/remove", "providers/add"]);
+        assert!(mi.did.len() == 2 && matches!(g.out, Out::Failed(_)));
     }
     #[test]
     fn a_shared_address_is_there_already_and_stays() {
@@ -890,17 +926,6 @@ mod tests {
         assert_eq!((g.step, g.picked()), (Step::Done, "只看".into()));
         g.next(); mi.goes(&mut g);
         assert_eq!(mi.did[2..], [("presets/create".into(), json!({"name": "只看", "base": "full"})), ("presets/set".into(), json!({"preset": "只看", "feature": "shell", "on": false})), ("settings/set".into(), json!({"key": "sessions.default", "value": "只看"})), ("models/default".into(), json!({"chat": "openai/b"}))]);
-    }
-    #[test]
-    fn what_was_only_tried_is_taken_away_again() {
-        let mut mi = Mi::new();
-        mi.has("old", json!({"name": "Old", "how": "secret"}));
-        let mut g = guide(&mut mi);
-        for id in ["openai", "deepseek"] { g.choose(of(id)); g.put(At::Key, KEY); g.test(true); mi.goes(&mut g); }
-        for _ in 0..5 { g.next(); }
-        mi.goes(&mut g);
-        assert!(g.done);
-        assert_eq!(mi.has.iter().map(|h| &*h.0).collect::<Vec<_>>(), ["old", "deepseek"]);
     }
     #[test]
     fn it_goes_on_where_it_was_left_but_without_the_key() {
@@ -1078,18 +1103,18 @@ mod tests {
         let mut g = opened(&mut mi, None);
         let v = g.listed()[0].clone();
         g.choose(v);
-        assert!(!g.replaces());
+        assert!(!g.notice().is_some());
         types(&mut g, At::Key, KEY);
-        assert!(g.replaces());
+        assert!(g.notice().is_some());
         // Left empty, nothing is done to it.
         types(&mut g, At::Key, ""); g.test(true); mi.goes(&mut g);
-        assert!(!g.replaces() && mi.did.is_empty());
+        assert!(!g.notice().is_some() && mi.did.is_empty());
         types(&mut g, At::Key, KEY); g.test(true); mi.goes(&mut g);
-        assert!(!g.replaces() && mi.names() == ["providers/update"]);
+        assert!(!g.notice().is_some() && mi.names() == ["providers/update"]);
         // One of this guide itself was written a moment ago.
         let mut g = with_key(&mut Mi::new(), "openai");
         types(&mut g, At::Key, "sk-2");
-        assert!(!g.replaces());
+        assert!(!g.notice().is_some());
     }
     #[test]
     fn a_key_is_hidden_again_once_its_page_is_left() {
@@ -1172,17 +1197,138 @@ mod tests {
 
     // ---------- Providers that were tried ----------
 
+    fn ids(mi: &Mi) -> Vec<&str> { mi.has.iter().map(|h| &*h.0).collect() }
     #[test]
-    fn one_that_was_changed_since_is_not_taken_away() {
-        let mut mi = groq();
-        let mut g = opened(&mut mi, None);
+    fn what_was_only_tried_stays_until_it_is_said_otherwise() {
+        let mut mi = Mi::new();
+        mi.has("old", json!({"name": "Old", "how": "secret"}));
+        let mut g = guide(&mut mi);
         for id in ["openai", "deepseek", "zai"] { g.choose(of(id)); g.put(At::Key, KEY); g.test(true); mi.goes(&mut g); }
-        // It's still known after it was closed which ones are its own.
+        assert_eq!(g.unused(), ["openai", "deepseek"]);
+        // It's known after it was closed as well.
         let d = g.draft();
-        mi.has.iter_mut().find(|h| h.0 == "openai").unwrap().1["baseUrl"] = "http://changed/v1".into();
         let mut g = opened(&mut mi, Some(&d));
+        for _ in 0..4 { g.next(); }
+        assert_eq!((g.step, g.unused()), (Step::Done, vec!["openai".to_owned(), "deepseek".to_owned()]));
+        g.take_away("openai"); mi.goes(&mut g);
+        assert_eq!((g.step, g.unused(), ids(&mi)), (Step::Done, vec!["deepseek".to_owned()], vec!["old", "deepseek", "zai"]));
+        assert_eq!(mi.did.last().unwrap(), &("providers/remove".into(), json!({"id": "openai", "forgetKey": true})));
+        g.next(); mi.goes(&mut g);
+        assert!(g.done && ids(&mi) == ["old", "deepseek", "zai"]);
+    }
+    #[test]
+    fn what_is_used_elsewhere_by_now_is_not_taken_away() {
+        let mut mi = Mi::new();
+        let mut g = with_key(&mut mi, "openai");
+        g.choose(of("deepseek")); g.put(At::Key, KEY); g.test(true); mi.goes(&mut g);
+        mi.chat = "openai/b".into();
+        g.take_away("openai"); mi.goes(&mut g);
+        assert_eq!((ids(&mi), g.unused()), (vec!["openai", "deepseek"], vec!["deepseek".to_owned()]));
+    }
+    #[test]
+    fn what_was_not_added_here_is_not_listed() {
+        let mut mi = Mi { no: "providers/add", ..Mi::new() };
+        let mut g = with_key(&mut mi, "openai");
+        assert!(matches!(g.out, Out::Failed(_)));
+        mi.no = "";
+        // Somebody adds the same one in the meantime.
+        mi.has("openai", json!({"name": "OpenAI", "how": "secret"}));
+        g.choose(of("deepseek")); g.put(At::Key, KEY); g.test(true); mi.goes(&mut g);
+        assert!(g.may_go() && g.unused().is_empty());
         ends(&mut mi, &mut g);
-        assert!(g.done);
-        assert_eq!(mi.has.iter().map(|h| &*h.0).collect::<Vec<_>>(), ["groq", "openai", "zai"]);
+        assert!(g.done && ids(&mi) == ["openai", "deepseek"] && !mi.names().contains(&"providers/remove"));
+    }
+    #[test]
+    fn a_key_that_was_added_elsewhere_meanwhile_is_not_replaced_unsaid() {
+        let mut mi = Mi::new();
+        let mut g = guide(&mut mi);
+        g.choose(of("openai")); types(&mut g, At::Key, KEY);
+        mi.has("openai", json!({"name": "OpenAI", "how": "secret"}));
+        assert!(g.notice().is_none());
+        g.test(true); mi.goes(&mut g);
+        assert!(mi.did.is_empty() && g.notice().is_some() && !g.works());
+        g.test(true); mi.goes(&mut g);
+        assert_eq!(mi.names(), ["providers/update"]);
+        // Tested once more, nothing is written.
+        g.test(true); mi.goes(&mut g);
+        assert_eq!(mi.did.len(), 1);
+    }
+
+    // ---------- The model ----------
+
+    #[test]
+    fn a_default_that_is_there_is_only_changed_by_hand() {
+        for chat in ["@lite", "other/x"] {
+            let mut mi = Mi { chat: chat.into(), ..groq() };
+            let mut g = opened(&mut mi, None);
+            tested(&mut mi, &mut g, "groq");
+            assert!(g.chosen.is_none() && !g.is_touched());
+            ends(&mut mi, &mut g);
+            assert!(g.done && mi.did.is_empty() && mi.chat == chat);
+            // By hand, it is.
+            let mut g = opened(&mut mi, None);
+            tested(&mut mi, &mut g, "groq");
+            g.next_model(1);
+            ends(&mut mi, &mut g);
+            assert!(g.done && mi.chat == "groq/b");
+        }
+    }
+
+    // ---------- Own ones ----------
+
+    fn relay() -> Mi { let mut mi = Mi { chat: "relay/b".into(), ..Mi::new() }; mi.has("relay", json!({"name": "中转站", "custom": true, "baseUrl": "http://old/v1", "how": "secret"})); mi }
+    #[test]
+    fn an_own_one_is_always_a_new_one() {
+        let mut mi = relay();
+        let mut g = opened(&mut mi, None);
+        g.own();
+        assert_eq!((g.text(At::Id), g.text(At::Url)), ("", ""));
+        types(&mut g, At::Id, "relay"); types(&mut g, At::Url, "http://new/v1");
+        assert!(g.notice().is_none() && g.saved_one().is_none());
+        g.test(true); mi.goes(&mut g);
+        assert!(g.wrong.as_ref().is_some_and(|w| w.0 == At::Id) && mi.did.is_empty());
+        // One that's been added since is no other case.
+        types(&mut g, At::Id, "two");
+        mi.has("two", json!({"name": "two", "custom": true, "baseUrl": "http://theirs/v1", "how": "secret"}));
+        g.test(true); mi.goes(&mut g);
+        assert!(g.wrong.as_ref().is_some_and(|w| w.0 == At::Id) && mi.did.is_empty() && !g.works());
+        // What was added here can be put right here.
+        types(&mut g, At::Id, "three"); types(&mut g, At::Key, KEY); g.test(true); mi.goes(&mut g);
+        assert!(g.may_go(), "{:?}", g.wrong);
+        types(&mut g, At::Url, "http://newer/v1"); g.test(true); mi.goes(&mut g);
+        assert_eq!((mi.names(), g.may_go()), (vec!["providers/add", "providers/update"], true));
+        // Then it's among the others, and the next one is new again.
+        g.back(); g.own();
+        assert!(g.text(At::Id).is_empty() && g.text(At::Url).is_empty() && g.listed().iter().any(|v| v.id == "three"));
+    }
+    #[test]
+    fn the_old_key_does_not_go_to_a_new_address() {
+        let mut mi = relay();
+        let mut g = opened(&mut mi, None);
+        let v = g.listed().into_iter().find(|v| v.id == "relay").unwrap();
+        // It isn't among those of the catalog, even if that was read.
+        g.catalog = Some(json!({"all": [{"id": "groq"}]}));
+        g.choose(v.clone()); g.back();
+        assert!(g.view == View::List);
+        g.choose(v);
+        assert!(g.is_placed() && g.text(At::Url) == "http://old/v1" && g.notice().is_none() && !g.is_touched());
+        types(&mut g, At::Url, "http://new/v1");
+        assert!(g.notice().is_some_and(|n| n.1.contains("地址")));
+        for tests in [true, false] { g.test(tests); mi.goes(&mut g); assert!(g.wrong.as_ref().is_some_and(|w| w.0 == At::Key) && mi.did.is_empty()); }
+        types(&mut g, At::Key, KEY); g.test(true); mi.goes(&mut g);
+        assert_eq!(mi.did, [("providers/update".into(), json!({"id": "relay", "key": KEY, "baseUrl": "http://new/v1", "driver": "openai-chat"}))]);
+    }
+    #[test]
+    fn an_address_that_was_changed_elsewhere_is_not_written_over() {
+        let mut mi = relay();
+        let mut g = opened(&mut mi, None);
+        let v = g.listed().into_iter().find(|v| v.id == "relay").unwrap();
+        g.choose(v); types(&mut g, At::Url, "http://new/v1"); types(&mut g, At::Key, KEY);
+        let d = g.draft();
+        mi.has[0].1["baseUrl"] = "http://theirs/v1".into();
+        g.test(true); mi.goes(&mut g);
+        assert!(mi.did.is_empty() && g.text(At::Url) == "http://theirs/v1" && !g.works());
+        let g = opened(&mut mi, Some(&d));
+        assert_eq!(g.text(At::Url), "http://theirs/v1");
     }
 }

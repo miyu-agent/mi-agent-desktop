@@ -40,10 +40,16 @@ impl App {
     /// Why it has to be there: there's no mi, or an old one, or no model. What mi couldn't read has to be put right first.
     fn guide_why(&self) -> Option<Step> {
         if self.desk.missing || self.desk.old { return Some(Step::Install); }
-        (self.desk.ready && !self.desk.unmoved && self.is_bare() && Guide::can(&self.desk.can) && self.desk.knows && self.desk.faults.is_empty()).then_some(Step::Model)
+        (self.desk.ready && !self.desk.unmoved && self.is_bare() && Guide::can(&self.desk.can) && self.desk.knows && self.desk.broken.is_none()).then_some(Step::Model)
     }
-    /// There's no provider, or none of their models was chosen. Only the first can't be helped without the guide.
-    pub fn is_bare(&self) -> bool { self.desk.bare || self.desk.unset && Guide::can(&self.desk.can) }
+    /// There's no model that could be used. If only none was chosen yet, that's done where a message is written.
+    pub fn is_bare(&self) -> bool { self.desk.bare }
+    /// There are models, and the guide was closed before one was chosen: then it goes on where it was.
+    fn is_half_way(&mut self) -> bool {
+        if self.desk.bare || !self.desk.unset || !self.desk.ready || !Guide::can(&self.desk.can) { return false; }
+        let saves = self.saves;
+        *self.guide_left.get_or_insert_with(|| saves && load().is_some_and(|v| Guide::resume(&v, false).is_some()))
+    }
     /// Somebody else may have chosen one while nobody looked.
     pub(super) fn guide_again(&mut self) { if self.guide.is_none() && self.sets.is_none() && self.desk.ready && self.is_bare() && self.is_home() && !self.desk.is_looking() { self.desk.look_again(); let (d, p) = self.at_home(); self.desk.begin(&d, &p); } }
     /// What's shown instead of a conversation has a button that leads here.
@@ -60,7 +66,7 @@ impl App {
                 // mi is there by now, and maybe there's nothing more to do.
                 if why == Some(Step::Model) { self.guide = None; self.guide_open(); } else if why.is_none() && (self.desk.down.is_some() || self.desk.unmoved || self.desk.fresh.is_some()) { self.guide_hide(); }
             } else if self.desk.unmoved || self.desk.down.is_some() { self.guide_hide(); }
-        } else if !self.guide_off && why.is_some() && !self.desk.is_looking() && self.dialog.is_none() && self.sets.is_none() && self.is_home() && self.page == Page::Talk { self.guide_open(); }
+        } else if !self.guide_off && !self.desk.is_looking() && self.dialog.is_none() && self.sets.is_none() && self.is_home() && self.page == Page::Talk && (why.is_some() || self.is_half_way()) { self.guide_open(); }
         let on = self.focused && self.in_guide() && self.menu.is_none();
         let Some(g) = &mut self.guide else { return };
         if std::mem::take(&mut g.moved) { self.guide_turn.put(g.way); self.guide_turn.go(0.0); g.way = 0.0; self.guide_first(); }
@@ -72,7 +78,7 @@ impl App {
     }
     fn guide_open(&mut self) {
         let none = self.desk.missing || self.desk.old;
-        let again = !self.is_bare() && !none;
+        let again = !self.is_bare() && !none && !self.is_half_way();
         let left = load().filter(|_| self.saves).and_then(|v| Guide::resume(&v, again));
         let on_disk = left.is_some();
         let mut g = left.unwrap_or_else(|| Guide::new(again));
@@ -93,7 +99,7 @@ impl App {
     fn guide_hide(&mut self) {
         self.guide_stop();
         self.guide_keep();
-        (self.guide, self.dialog, self.menu, self.focus) = (None, None, None, Focus::Say);
+        (self.guide, self.dialog, self.menu, self.focus, self.guide_left) = (None, None, None, Focus::Say, None);
     }
     fn guide_stop(&mut self) { if let Some(g) = &mut self.guide { for n in g.stop() { self.desk.never_mind(n); } } }
     /// All is written. What's said next is said in a new session that goes by it.
@@ -115,11 +121,14 @@ impl App {
     pub(super) fn guide_came(&mut self, n: u64, r: &mut Option<Result<Value, crate::acp::Fault>>) {
         let Some(g) = &mut self.guide else { return };
         if !g.asked.contains_key(&n) { return; }
-        let (was, Some(r)) = (g.step, r.take()) else { return };
+        let (was, drops, Some(r)) = (g.step, g.drops(), r.take()) else { return };
         g.take(n, r);
+        // The button for it is gone with it.
+        let gone = drops && !g.drops();
         let keeps = g.step != was || g.moved;
         // What's first may be another one now.
-        if !g.ring && g.typed.is_none() && g.view == View::List && !keeps { self.guide_first(); }
+        if gone { self.guide_first(); self.guide_keep(); }
+        else if !g.ring && g.typed.is_none() && g.view == View::List && !keeps { self.guide_first(); }
         self.guide_ask();
         if keeps { self.guide_keep(); }
     }
@@ -139,7 +148,11 @@ impl App {
         match a {
             Press::Open | Press::File => {}
             Press::Shut if g.told => g.done = true,
-            Press::Shut => { self.guide_off = true; return self.guide_hide(); }
+            Press::Shut => {
+                self.guide_off = true; self.guide_hide();
+                // One that was tried may be used by now.
+                return self.guide_again();
+            }
             Press::Go(s) => if g.reaches(s) { g.go(s); },
             Press::Back => if !g.works() { g.back(); },
             Press::Next if g.step == Step::Install => return self.launch(),
@@ -162,6 +175,7 @@ impl App {
             Press::Test => g.test(true),
             Press::Keep => g.test(false),
             Press::Stop => { self.guide_stop(); if let Some(g) = &mut self.guide { g.moved = true; } }
+            Press::Drop(id) => g.take_away(&id),
             Press::Model(m) => (g.chosen, g.shows) = (Some(m), true),
             Press::Preset(p) => g.pick = p,
             Press::Features(p) => { g.looks = p; g.turn(View::Features, 1.0); }
@@ -334,7 +348,7 @@ impl App {
         let body = match (g.step, g.view) {
             (Step::Install, _) => self.guide_install(),
             (_, View::More) => self.guide_more(g),
-            (Step::Model, View::Form) => self.guide_form(g),
+            (Step::Model, View::Form) => self.guide_form(g, w),
             (Step::Model, _) => self.guide_vendors(g),
             (Step::Prompt, _) => vec![self.guide_title(tr("AI 提示词"), tr("提示词是每次对话开头交给 AI 的一段话，AI 会按照其中的要求工作。你可以写下希望 AI 遵守的规则，也可以跳过这一步。")), self.guide_area(g, At::Prompt, 190.0)],
             (Step::User, _) => vec![
@@ -345,15 +359,27 @@ impl App {
             (Step::Preset, View::New) => self.guide_new(g),
             (Step::Preset, _) => self.guide_presets(g),
             (Step::Done, _) => {
-                let mut v = vec![self.guide_title(tr("完成"), &format!("{}  {} · {}  {}", tr("模型"), if g.told { g.chat.clone() } else { g.full().unwrap_or_default() }, tr("预设"), g.picked())), self.guide_note(tr("对话时输入 / 打开命令列表，/help 查看全部按键"))];
+                let mut v = vec![self.guide_title(tr("完成"), &format!("{}  {} · {}  {}", tr("模型"), shown(&g.default()), tr("预设"), g.picked())), self.guide_note(tr("对话时输入 / 打开命令列表，/help 查看全部按键"))];
                 v.extend(g.told.then(|| self.guide_note(&tr!("已在别处修改，未覆盖：{}", g.kept.iter().map(|k| tr(k)).collect::<Vec<_>>().join(tr("、"))))));
+                let unused = g.unused();
+                if !unused.is_empty() {
+                    let mut e = col().w_full().gap(6.0);
+                    for id in &unused {
+                        let b = if g.is_dropping(id) { row().h(l.h32).px(12.0).gap(7.0).radius(l.r10).center_y().fill(t.soft).child(self.spin(14.0)).child(self.t(tr("正在删除"), t.dim)) } else { self.guide_button(tr("删除"), &format!("gd-{id}"), false, Press::Drop(id.clone())) };
+                        e = e.child(row().w_full().gap(8.0).center_y().child(text(tr!("未使用的供应商：{}", id), l.t3, t.ink).cut(Cut::Wrap(2)).grow(1.0)).child(b));
+                    }
+                    v.push(e.child(self.guide_note(tr("删除供应商时，已保存的密钥会一起删除，无法恢复。"))));
+                }
+                v.extend(g.bad.get("drop").map(|e| self.guide_bad(tr!("无法删除：{}", e))));
                 // mi says that itself of a file.
                 v.extend(g.stuck.as_ref().map(|e| self.guide_bad(not_saved(e))));
                 v
             }
         };
+        // mi goes on without these lines, and they may be why something's missing here.
+        let ignored = (g.step != Step::Install && !self.desk.ignored.is_empty()).then(|| self.guide_bad(self.desk.ignored.iter().map(|f| known(f)).collect::<Vec<_>>().join("\n")));
         let lists = g.bad.get("lists").filter(|_| g.step != Step::Install && g.view != View::More).map(|e| self.guide_bad(e.as_str()));
-        let page = col().key("guide-page").w_full().grow(1.0).pl(out - IN + aside).pr(out - IN - aside).pt(22.0).pb(12.0).gap(14.0).scroll(g.scroll.at).children(body.into_iter().chain(lists).map(|e| if e.key == LISTED { e } else { self.guide_in(e) }));
+        let page = col().key("guide-page").w_full().grow(1.0).pl(out - IN + aside).pr(out - IN - aside).pt(22.0).pb(12.0).gap(14.0).scroll(g.scroll.at).children(ignored.into_iter().chain(body).chain(lists).map(|e| if e.key == LISTED { e } else { self.guide_in(e) }));
         let all = col().w(w + 2.0 * out).h(sh.h).pt(44.0).pb(22.0).child(row().w_full().px(out).gap(8.0).children(steps)).child(page).child(self.guide_foot(g, out));
         col().key("dialog").size(sh.w, sh.h).center_x().fill(t.view).on_press(Do::Nothing).child(all).child(row().pin(None, Some(12.0), Some(12.0), None).child(self.button(Sign::Close, l.h32, l.r10, 14.0, "guide-shut", if g.has_back() && g.step != Step::Install { tr("稍后继续") } else { tr("稍后继续（Esc）") }, Do::Guide(Press::Shut))))
     }
@@ -439,10 +465,10 @@ impl App {
         let e = row().h(l.h32).px(12.0).radius(l.r10).center_y().key(key).label(label).on_press(Do::Guide(act));
         if main { e.fill(t.accent).hover(a(t.on, 0.08)).press(a(t.on, 0.15)).child(self.t(label, t.on)) } else { e.fill(t.soft).hover(t.over).press(t.press).child(self.t(label, t.ink)) }
     }
-    fn guide_form(&self, g: &Guide) -> Vec<El> {
+    fn guide_form(&self, g: &Guide, w: f32) -> Vec<El> {
         let (l, t) = (&self.look, &self.tone);
         let Some(v) = &g.vendor else { return vec![] };
-        let (now, env, failed) = (g.now(), g.found_key(v), matches!(g.out, Out::Failed(_)));
+        let (now, env, failed) = (g.saved_one(), g.found_key(v), matches!(g.out, Out::Failed(_)));
         let about = if g.names { tr("请填写模型名称。测试会发送一条消息，产生少量费用。") } else if failed { tr("测试未通过，请修改后重新测试，或者直接保存。") } else if v.own { tr("填写供应商的编号、地址和接口。如果不需要密钥，可以留空。") } else if g.is_placed() { if g.places { &tr!("填写地址和密钥后测试连接。地址中的 {} 需要换成实际的值。", "${…}") } else { tr("填写密钥后测试连接。也可填写 $变量名，从环境变量中读取。") } } else if env.is_some() { tr("已在环境变量中找到密钥。") } else { tr("填写密钥后测试连接。也可填写 $变量名，从环境变量中读取。") };
         let title = if v.own { tr("自定义供应商") } else { known(&v.name) };
         let mut form = col().w_full().gap(8.0);
@@ -455,6 +481,7 @@ impl App {
             form = form.child(self.guide_line_of(tr("接口"), if g.is_testing() { e } else { e.hover(t.over).press(t.press).on_press(Do::Guide(Press::Apis)) }));
         }
         let hint = match now.map(|p| p.key.as_str()) {
+            _ if g.needs_key() => tr("地址已更改，请重新填写密钥").into(),
             Some("secret") if now.is_some_and(|p| p.shared) => tr("使用系统共用配置里的密钥，填写后改用新的").into(),
             Some("secret") => tr("已保存，留空则不更改").into(),
             Some("env") => tr("来自环境变量，填写后改用新的").into(),
@@ -463,18 +490,19 @@ impl App {
         form = form.child(self.guide_row(g, tr("密钥"), At::Key, &hint));
         if g.lost && now.is_none_or(|p| !matches!(p.key.as_str(), "secret" | "env")) { form = form.child(self.guide_under(self.guide_note(tr("上次填写的密钥未保存，请重新填写。")))); }
         if g.names { form = form.child(self.guide_row(g, tr("模型名称"), At::Model, tr("例如：model-name"))); }
-        let replaces = g.replaces();
-        let gone = || self.small(tr("已保存的密钥将被替换，无法恢复"), t.ink).cut(Cut::Wrap(6));
+        let notice = g.notice();
+        let narrow = w < 440.0;
+        let gone = || self.small(notice.map_or("", |n| n.1), t.ink).cut(Cut::Wrap(6));
         let mut b = row().w_full().gap(8.0).pt(2.0).center_y();
         if g.is_testing() {
             b = b.child(row().h(l.h32).px(12.0).gap(7.0).radius(l.r10).center_y().fill(t.soft).child(self.spin(14.0)).child(self.t(tr("正在测试"), t.dim))).child(self.guide_button(tr("停止"), "guide-stop", false, Press::Stop));
         } else {
-            b = b.child(self.guide_button(if replaces { tr("替换密钥并测试") } else if g.out == Out::No { tr("测试连接") } else { tr("重新测试") }, "guide-test", matches!(g.out, Out::No | Out::Failed(_)), Press::Test));
-            b = b.child(if failed || g.names && !matches!(g.out, Out::Good(_)) { self.guide_button(tr("仍然保存"), "guide-keep", false, Press::Keep) } else if replaces { gone().grow(1.0) } else { self.small(if g.names && !g.text(At::Model).is_empty() { tr("发送一条消息，产生少量费用") } else { tr("获取模型列表，不产生费用") }, t.dim).cut(Cut::Wrap(2)).grow(1.0) });
+            b = b.child(self.guide_button(if let Some((name, _)) = notice { name } else if g.out == Out::No { tr("测试连接") } else { tr("重新测试") }, "guide-test", matches!(g.out, Out::No | Out::Failed(_)), Press::Test));
+            b = b.child(if failed || g.names && !matches!(g.out, Out::Good(_)) { self.guide_button(tr("仍然保存"), "guide-keep", false, Press::Keep) } else if notice.is_some() { if narrow { el::el() } else { gone().grow(1.0) } } else { self.small(if g.names && !g.text(At::Model).is_empty() { tr("发送一条消息，产生少量费用") } else { tr("获取模型列表，不产生费用") }, t.dim).cut(Cut::Wrap(4)).grow(1.0) });
         }
         form = form.child(self.guide_under(b));
-        // Beside them there's only room for what's said where there's one button.
-        if replaces && failed && !g.is_testing() { form = form.child(self.guide_under(gone().w_full())); }
+        // Beside them there's only room for what's said where there's one button, and where it's wide.
+        if notice.is_some() && (failed || narrow) && !g.is_testing() { form = form.child(self.guide_under(gone().w_full())); }
         match &g.out {
             Out::Failed(why) if !why.is_empty() => form = form.child(self.guide_under(self.guide_bad(why.as_str())).key(WHY)),
             Out::Failed(_) => form = form.child(self.guide_under(self.guide_bad(tr("未获取到模型列表"))).key(WHY)),
@@ -492,6 +520,7 @@ impl App {
         let mut e = col().key(LISTED).w_full().gap(6.0).child(self.guide_in(self.guide_note(tr("选择 AI 默认使用的模型。以后可以用 /model 更换。"))));
         if g.is_long() { e = e.child(self.guide_in(self.guide_field(g, At::Seek, tr("搜索模型"), Some(Sign::Find)))); }
         if v.is_empty() { return e.child(self.guide_in(self.guide_note(tr("没有匹配的模型")))); }
+        if g.stays() { e = e.child(self.guide_in(self.guide_note(&tr!("现在的默认模型是 {}，不选择则不更改。", shown(&g.chat))))); }
         let from = ((g.list.at / h) as usize).min(v.len());
         let to = (from + (LIST / h) as usize + 2).min(v.len());
         let rows = v[from..to].iter().map(|m| {
@@ -606,6 +635,8 @@ impl App {
 /// Written down when nothing more came for that long.
 const REST: Duration = Duration::from_secs(1);
 fn pick_key(p: Pick) -> &'static str { match p { Pick::Usual => "gp-usual", Pick::Full => "gp-full", Pick::New => "gp-new" } }
+/// A tier is called what it's called where a model is chosen.
+fn shown(m: &str) -> String { crate::settings::TIERS.iter().find(|t| t.0 == m).map_or_else(|| m.into(), |t| format!("@{}", tr(t.1))) }
 fn tr_api(s: &'static str) -> &'static str { tr(s) }
 /// Lines rather end at a space. In Chinese there are few, around words of another script only, so a line would be left half empty: those don't count.
 fn close(s: &str) -> String {
@@ -641,10 +672,8 @@ mod tests {
         let mut s = crate::app::app();
         s.desk.lacks("x".into());
         assert_eq!(opens(s), Some(Step::Install));
-        // There are models, but none was chosen.
-        let mut s = bare();
-        s.desk.bare = false;
-        assert_eq!(opens(s), Some(Step::Model));
+        // There are models, but none was chosen. It only goes on if it was closed half way.
+        for left in [false, true] { let mut s = bare(); (s.desk.bare, s.guide_left) = (false, Some(left)); assert_eq!(opens(s), left.then_some(Step::Model)); }
         let mut s = crate::app::app();
         (s.desk.down, s.desk.old) = (Some("x".into()), true);
         assert_eq!(opens(s), Some(Step::Install));
@@ -663,7 +692,7 @@ mod tests {
     #[test]
     fn what_mi_could_not_read_comes_first() {
         let mut s = bare();
-        s.desk.faults = vec!["已忽略 config.toml 第 1 行：格式错误".into()];
+        s.desk.broken = Some("无法读取 config.toml：权限不足".into());
         s.guide_ready();
         assert!(s.guide.is_none() && !s.is_guided() && matches!(s.shows(), crate::view::Shows::Wrong));
         // It isn't known yet.
@@ -703,11 +732,26 @@ mod tests {
         let none = || Err(crate::acp::Fault { code: -32603, text: "未设置模型".into(), data: Value::Null });
         let unset = |more: Value| { let mut all = vec![json!({"value": "", "name": "未设置模型"})]; if !more.is_null() { all.push(more); } Ok(json!({"sessionId": "n", "configOptions": [{"id": "model", "category": "model", "type": "select", "currentValue": "", "options": all}]})) };
         let clean = || json!({"items": [], "broken": null, "ignored": []});
-        for new in [none(), unset(Value::Null), unset(json!({"value": "own/a", "name": "a"}))] { assert!(begun(new, clean()).in_guide()); }
-        for bad in [json!({"broken": "无法读取 config.toml（权限不足）", "ignored": []}), json!({"broken": null, "ignored": ["已忽略 config.toml 第 1 行"]})] {
-            let s = begun(unset(Value::Null), bad);
-            assert!(s.guide.is_none() && s.desk.faults.len() == 1 && matches!(s.shows(), crate::view::Shows::Wrong));
-        }
+        for new in [none(), unset(Value::Null)] { assert!(begun(new, clean()).in_guide()); }
+        // A line that's wrong is said, and all of it only if none can be read.
+        assert!(begun(unset(Value::Null), json!({"broken": null, "ignored": ["已忽略 config.toml 第 1 行"]})).in_guide());
+        let s = begun(unset(Value::Null), json!({"broken": "无法读取 config.toml（权限不足）", "ignored": []}));
+        assert!(s.guide.is_none() && matches!(s.shows(), crate::view::Shows::Wrong));
+        // With a model that can be used, it can be chosen where it's written.
+        let s = begun(unset(json!({"value": "own/a", "name": "a"})), clean());
+        assert!(s.guide.is_none() && !s.is_guided() && matches!(s.shows(), crate::view::Shows::Home));
+        assert_eq!([shown("@lite"), shown("own/a")], ["@轻量", "own/a"]);
+    }
+    #[test]
+    fn once_closed_it_is_seen_whether_there_is_a_model_by_now() {
+        let mut s = bare();
+        s.guide_ready();
+        s.guide_off = true; s.guide_hide(); s.guide_again();
+        assert!(s.desk.is_looking());
+        s.desk.reply("session/new", Ok(json!({"sessionId": "n", "configOptions": [{"id": "model", "category": "model", "type": "select", "currentValue": "", "options": [{"value": "", "name": "-"}, {"value": "own/a", "name": "a"}]}]})));
+        s.desk.reply("_litemiyu/settings/list", Ok(json!({"broken": null, "ignored": []})));
+        s.guide_ready();
+        assert!(s.guide.is_none() && matches!(s.shows(), crate::view::Shows::Home));
     }
     #[test]
     fn a_model_from_elsewhere_ends_it() {

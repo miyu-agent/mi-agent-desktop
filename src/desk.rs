@@ -104,11 +104,11 @@ pub struct Desk {
     #[cfg(test)] pub asks: Vec<(String, Value, Option<About>)>,
     /** The commands that mi hasn't answered yet: where they were typed, and what. */ typed: Vec<(String, String)>,
     link: Option<Link<About>>, pub sessions: Vec<Session>, pub presets: Vec<Preset>, pub usual: String, pub limit: Limit, /** It can tell what's in a context. */ tells: bool, /** It can take in what's said in the middle of a turn. */ pub says: bool, /** All that it can do, as it says itself. */ pub can: Value,
-    /** Why nothing works, if that's so. */ pub down: Option<String>, /** The program for it is still being looked for. */ seeks: bool, /** It wasn't found. */ pub missing: bool, /** It's from before anything can be asked that's asked here. */ pub old: bool, /** What mi couldn't read of its settings, and whether that's known by now. It's asked for once there's no model. */ pub faults: Vec<String>, pub knows: bool, looks: bool, /** What it calls itself. */ pub name: String, /** It worked, and then ended by itself. */ pub died: bool, pub ready: bool, pub listed: bool, /** There's no model yet. */ pub bare: bool, /** There are some, but none that new sessions have. */ pub unset: bool, /** What the user has is still in the folder from before, so nothing may be begun or written in the new one. */ pub unmoved: bool,
+    /** Why nothing works, if that's so. */ pub down: Option<String>, /** The program for it is still being looked for. */ seeks: bool, /** It wasn't found. */ pub missing: bool, /** It's from before anything can be asked that's asked here. */ pub old: bool, /** What mi couldn't read of its settings, and whether that's known by now. It's asked for once there's no model. */ pub broken: Option<String>, /** Lines of it that were passed over. */ pub ignored: Vec<String>, pub knows: bool, looks: bool, /** What it calls itself. */ pub name: String, /** It worked, and then ended by itself. */ pub died: bool, pub ready: bool, pub listed: bool, /** There's no model yet. */ pub bare: bool, /** There are some, but none that new sessions have. */ pub unset: bool, /** What the user has is still in the folder from before, so nothing may be begun or written in the new one. */ pub unmoved: bool,
     /** A new session that nothing has been said in, and one that's on its way with the directory and preset it's for. */ pub fresh: Option<String>, coming: Option<(String, String)>, /** The one that's looked at. */ pub now: Option<String>,
     pub news: Vec<News>, /** What the AI can use besides mi's own tools, for every session that's opened. */ pub servers: Vec<Value>, turns: u32, told: Vec<String>, /** One that's to be looked at as soon as it has been loaded. */ pub next: Option<String>,
 }
-impl Default for Desk { fn default() -> Self { Desk { #[cfg(test)] asks: vec![], typed: vec![], servers: vec![], link: None, sessions: vec![], presets: vec![], usual: String::new(), limit: Limit::default(), tells: false, says: false, can: Value::Null, down: None, seeks: false, old: false, faults: vec![], knows: false, looks: false, name: String::new(), died: false, missing: false, unset: false, ready: false, listed: false, bare: false, unmoved: false, fresh: None, coming: None, now: None, news: vec![], turns: 12, told: vec![], next: None } } }
+impl Default for Desk { fn default() -> Self { Desk { #[cfg(test)] asks: vec![], typed: vec![], servers: vec![], link: None, sessions: vec![], presets: vec![], usual: String::new(), limit: Limit::default(), tells: false, says: false, can: Value::Null, down: None, seeks: false, old: false, broken: None, ignored: vec![], knows: false, looks: false, name: String::new(), died: false, missing: false, unset: false, ready: false, listed: false, bare: false, unmoved: false, fresh: None, coming: None, now: None, news: vec![], turns: 12, told: vec![], next: None } } }
 
 /// Seconds since 1970 of a time written like `2026-12-29T06:36:14.889Z`.
 pub fn time(s: &str) -> i64 {
@@ -169,7 +169,7 @@ impl Desk {
     /// Whether there's a model may be another thing in a moment.
     pub fn is_looking(&self) -> bool { self.coming.is_some() || self.looks }
     /// Without a model, it matters whether that's since mi couldn't read what was written.
-    fn look_why(&mut self) { if self.can["settings"].is_u64() { self.looks = true; self.ask("_litemiyu/settings/list", json!({}), About::Faults); } else { (self.faults, self.knows) = (vec![], true); } }
+    fn look_why(&mut self) { if self.can["settings"].is_u64() { self.looks = true; self.ask("_litemiyu/settings/list", json!({}), About::Faults); } else { (self.broken, self.ignored, self.knows) = (None, vec![], true); } }
     pub fn stop_all(&mut self, wait: Duration) { if let Some(mut l) = self.link.take() { l.close(wait); } }
     pub fn busy(&self) -> usize { self.sessions.iter().filter(|s| s.busy.is_some() || s.jobs > 0 || s.timer.is_some()).count() }
 
@@ -648,7 +648,8 @@ impl Desk {
             }
             (About::Faults, r) => {
                 let v = r.unwrap_or_default();
-                self.faults = v["broken"].as_str().into_iter().chain(v["ignored"].as_array().into_iter().flatten().filter_map(Value::as_str)).map(Into::into).collect();
+                self.broken = v["broken"].as_str().map(Into::into);
+                self.ignored = v["ignored"].as_array().into_iter().flatten().filter_map(Value::as_str).map(Into::into).collect();
                 (self.looks, self.knows) = (false, true);
             }
             (About::New(dir, p), Err(e)) => { if self.coming.as_ref().is_none_or(|c| (&c.0, &c.1) != (&dir, &p)) { return; } self.coming = None; self.news.push(News::Unbegun); if e.code == -32603 && !e.data.is_object() || e.data["class"] == "no_model" { self.bare = true; self.look_why(); } else { self.news.push(News::Tell(e.text)); } }
