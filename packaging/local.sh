@@ -12,7 +12,7 @@ sed -e 's/^pkgname=.*/pkgname=mi-agent-desktop/' -e '/^source=/c source=("$_pkgn
     -e "s/RUSTUP_TOOLCHAIN=stable/RUSTUP_TOOLCHAIN=$rust SMALL=$SMALL/" "$repo/packaging/aur/mi-agent-desktop-git/PKGBUILD" > "$work/PKGBUILD"
 if [ -n "${QINGQI:-}" ]; then
     q=$(realpath "$QINGQI")
-    sed -i -e "/^prepare()/,/^}/s|^  local at|  mkdir -p .cargo; printf '[patch.\"https://github.com/Shorin-Linux/qingqi\"]\\\\nqingqi = { path = \"$q/crates/ui\" }\\\\nqingqi-core = { path = \"$q/crates/core\" }\\\\n' > .cargo/config.toml; cargo fetch\\n  local at|" "$work/PKGBUILD"
+    sed -i -e "/^prepare()/,/^}/s|^  local at|  printf '\\n[patch.\"https://github.com/Shorin-Linux/qingqi\"]\\\\nqingqi = { path = \"$q/crates/ui\" }\\\\nqingqi-core = { path = \"$q/crates/core\" }\\\\n' >> Cargo.toml; cargo fetch\\n  local at|" "$work/PKGBUILD"
 fi
 if [ "${TEST:-1}" != 0 ]; then
     cat >> "$work/PKGBUILD" <<'P'
