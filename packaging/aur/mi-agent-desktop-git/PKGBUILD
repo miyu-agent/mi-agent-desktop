@@ -1,0 +1,52 @@
+# Maintainer: SHORiN-KiWATA <fcl709@outlook.com>
+_pkgname=mi-agent-desktop
+pkgname=mi-agent-desktop-git
+pkgver=0.0.1.r1.g0000000
+pkgrel=1
+pkgdesc='Native desktop app for the mi AI agent: opens instantly, light and fast'
+arch=('x86_64')
+url='https://github.com/miyu-agent/mi-agent-desktop'
+license=('AGPL-3.0-or-later')
+depends=('glibc' 'libgcc' 'wayland' 'fontconfig' 'freetype2' 'harfbuzz' 'libxkbcommon' 'hicolor-icon-theme')
+makedepends=('cargo' 'git' 'lld')
+optdepends=('mi-agent: required to talk to models, unless mi is in ~/.local/bin'
+            'git: show what each turn changed, and the Git page'
+            'vulkan-driver: draw with the GPU'
+            'google-chrome: web pages beside the conversation'
+            'chromium: the same'
+            'libjpeg-turbo: show those pages'
+            'xdg-desktop-portal: choose files and folders'
+            'xdg-utils: open links and folders'
+            'librsvg: show SVG pictures, formulas and diagrams'
+            'gdk-pixbuf2: show other pictures'
+            'curl: titles and icons of links, and pictures on the web'
+            'imagemagick: attach pictures that are too large, or of a kind models cannot read'
+            'ttf-nerd-fonts-symbols: the same icons for steps as in the terminal')
+provides=("$_pkgname=$pkgver" "litemiyu-desktop=$pkgver")
+conflicts=("$_pkgname" 'litemiyu-desktop')
+source=("git+$url.git")
+sha256sums=('SKIP')
+options=('!debug' '!lto')
+
+pkgver() {
+  cd "$_pkgname"
+  printf '%s.r%s.g%s' "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)" "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+}
+
+prepare() {
+  cd "$_pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  local at
+  for at in . figures web; do (cd "$at" && cargo fetch --locked --target "$CARCH-unknown-linux-gnu"); done
+}
+
+build() {
+  cd "$_pkgname"
+  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR="$PWD/target" CARGO_NET_OFFLINE=true
+  packaging/build.sh
+}
+
+package() {
+  cd "$_pkgname"
+  CARGO_TARGET_DIR="$PWD/target" packaging/install.sh "$pkgdir"
+}

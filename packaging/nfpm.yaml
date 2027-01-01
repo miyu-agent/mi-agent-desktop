@@ -1,0 +1,51 @@
+# deb、rpm 和 Arch 的包，由 packaging/release.sh pack 使用。文件来自 packaging/install.sh，每个系统只有依赖的名字不同。
+name: mi-agent-desktop
+arch: amd64
+platform: linux
+version: ${VERSION}
+release: "1"
+section: utils
+maintainer: SHORiN-KiWATA <fcl709@outlook.com>
+vendor: miyu-agent
+description: |-
+  Native desktop app for the mi AI agent
+  It opens instantly and is light and fast. Needs mi and a Wayland session.
+homepage: https://github.com/miyu-agent/mi-agent-desktop
+license: AGPL-3.0-or-later
+# What it was called before.
+provides: [litemiyu-desktop]
+conflicts: [litemiyu-desktop]
+replaces: [litemiyu-desktop]
+contents:
+  - { src: "${ROOT}/", dst: /, type: tree }
+deb:
+  compression: xz
+rpm:
+  compression: zstd
+overrides:
+  deb:
+    depends: [libc6 (>= 2.35), libgcc-s1, libwayland-client0, libfontconfig1, libfreetype6, libharfbuzz0b, libxkbcommon0, hicolor-icon-theme]
+    recommends: [git, curl, librsvg2-2, libgdk-pixbuf-2.0-0, libturbojpeg0 | libturbojpeg, xdg-desktop-portal, xdg-utils, mesa-vulkan-drivers]
+    suggests: [mi-agent, google-chrome-stable | chromium, imagemagick]
+  rpm:
+    # 写库的名字而不是包的名字，Fedora 和 openSUSE 都认得。
+    depends: ["libc.so.6(GLIBC_2.35)(64bit)", "libgcc_s.so.1()(64bit)", "libwayland-client.so.0()(64bit)", "libfontconfig.so.1()(64bit)", "libfreetype.so.6()(64bit)", "libharfbuzz.so.0()(64bit)", "libxkbcommon.so.0()(64bit)", hicolor-icon-theme]
+    recommends: [git, curl, "librsvg-2.so.2()(64bit)", "libgdk_pixbuf-2.0.so.0()(64bit)", "libturbojpeg.so.0()(64bit)", xdg-desktop-portal, xdg-utils]
+    suggests: [mi-agent, chromium, ImageMagick]
+  archlinux:
+    depends: [glibc, libgcc, wayland, fontconfig, freetype2, harfbuzz, libxkbcommon, hicolor-icon-theme]
+    suggests:
+      - "mi-agent: required to talk to models, unless mi is in ~/.local/bin"
+      - "git: show what each turn changed, and the Git page"
+      - "vulkan-driver: draw with the GPU"
+      - "google-chrome: web pages beside the conversation"
+      - "chromium: the same"
+      - "libjpeg-turbo: show those pages"
+      - "xdg-desktop-portal: choose files and folders"
+      - "xdg-utils: open links and folders"
+      - "librsvg: show SVG pictures, formulas and diagrams"
+      - "gdk-pixbuf2: show other pictures"
+      - "curl: titles and icons of links, and pictures on the web"
+      - "imagemagick: attach pictures that are too large, or of a kind models cannot read"
+archlinux:
+  packager: SHORiN-KiWATA <fcl709@outlook.com>
