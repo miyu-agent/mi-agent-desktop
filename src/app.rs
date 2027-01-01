@@ -44,6 +44,7 @@ use crate::view::{BESIDE, El, FIELD, Shows, across};
 use crate::settings::Settings;
 use crate::words::{self, tr, zh};
 
+mod guide;
 mod hunt;
 pub use hunt::names;
 mod settings;
@@ -56,9 +57,9 @@ pub enum Page { Talk, All, Projects }
 pub enum Focus { Say, Find, /** What a commit is to say. */ Words, /** The files that aren't committed. */ Git, /** What goes on in the background. */ Tree, /** The files that turns have changed. */ Shelf, /** The browser page. */ Web }
 /// What a press does.
 #[derive(Clone, PartialEq, Debug)]
-pub enum Do { Nothing, Side, Veil, /** The edge of what's at the left, or at the right. */ Grip(bool), Look, New(Option<String>), Page(Page), /** Looks for a session, and goes to one that was found. */ Hunt, Found(String), Open(String), More(String), Project(String), AddProject, Say, Attach, Model, Send, Stop, Unsay(usize), Unfile(usize), Where, Preset, Usage, Bottom, Jump(u32), Filter(u8), Find, Name, No, Yes, Entry(usize), /** One in the menu beside that. */ Under(usize), Restart, Again, Timer, Unedit, Show(PathBuf), /** Opens it with the program that's for it. */ Outside(PathBuf), PinAll, DeleteAll, PickNone, /** What's looked for in a menu is written there. */ Seek, /** Text in a menu that can be selected. */ Read, /** One of the list of what was typed. */ Said(usize), Unpick, /** What's at the right. */ Panel, Tab(Tab), /** What goes on in the background, wherever that's shown. */ Tasks, /** The output of a command. */ Peek(String), /** The conversation of a subagent, or the one it's from. */ Into(String), Halt(String), /** Shows what's below a row of the tree or in a folder of the list, or doesn't any more. */ Limb(String), Whole(String), Take(String), Shut, /** The branches there are. */ Branch, /** Something on the page about the repository. */ Git(crate::changes::Go), /** How one has changed. */ See(Of), AllChanges, Words, WriteWords, Init, /** Shows how a file has changed, or what's in it, and what a turn did, or all of them. */ Flip, /** What was looked at before, and after that. */ Back, Forth, /** A file of those listed. */ Past(usize), /** What all turns of the session did. */ Every, /** Every part of the context as it's sent, from this one on, or from the largest of a sort. */ Raw(usize), RawSort(Sort), /** In that window: another part, only one kind of them, one of the texts of a call, and what's shown to the clipboard. */ RawAt(usize), RawOnly(u8), RawPart(Option<ctx::Of>), RawCopy, /** A command, as if it had been typed. */ Order(&'static str), /** Something in the window for settings. */ Set(crate::settings::Press), /** Something on the browser page. */ Web(crate::webview::Act) }
+pub enum Do { /** Something in the guide. */ Guide(crate::guide::Press), Nothing, Side, Veil, /** The edge of what's at the left, or at the right. */ Grip(bool), Look, New(Option<String>), Page(Page), /** Looks for a session, and goes to one that was found. */ Hunt, Found(String), Open(String), More(String), Project(String), AddProject, Say, Attach, Model, Send, Stop, Unsay(usize), Unfile(usize), Where, Preset, Usage, Bottom, Jump(u32), Filter(u8), Find, Name, No, Yes, Entry(usize), /** One in the menu beside that. */ Under(usize), Restart, Again, Timer, Unedit, Show(PathBuf), /** Opens it with the program that's for it. */ Outside(PathBuf), PinAll, DeleteAll, PickNone, /** What's looked for in a menu is written there. */ Seek, /** Text in a menu that can be selected. */ Read, /** One of the list of what was typed. */ Said(usize), Unpick, /** What's at the right. */ Panel, Tab(Tab), /** What goes on in the background, wherever that's shown. */ Tasks, /** The output of a command. */ Peek(String), /** The conversation of a subagent, or the one it's from. */ Into(String), Halt(String), /** Shows what's below a row of the tree or in a folder of the list, or doesn't any more. */ Limb(String), Whole(String), Take(String), Shut, /** The branches there are. */ Branch, /** Something on the page about the repository. */ Git(crate::changes::Go), /** How one has changed. */ See(Of), AllChanges, Words, WriteWords, Init, /** Shows how a file has changed, or what's in it, and what a turn did, or all of them. */ Flip, /** What was looked at before, and after that. */ Back, Forth, /** A file of those listed. */ Past(usize), /** What all turns of the session did. */ Every, /** Every part of the context as it's sent, from this one on, or from the largest of a sort. */ Raw(usize), RawSort(Sort), /** In that window: another part, only one kind of them, one of the texts of a call, and what's shown to the clipboard. */ RawAt(usize), RawOnly(u8), RawPart(Option<ctx::Of>), RawCopy, /** A command, as if it had been typed. */ Order(&'static str), /** Something in the window for settings. */ Set(crate::settings::Press), /** Something on the browser page. */ Web(crate::webview::Act) }
 #[derive(Clone, PartialEq, Debug)]
-pub enum Dialog { Undo { id: String, turn: i64, turns: usize }, Redo { id: String, key: u32, turns: usize }, Delete(String), DeleteAll(Vec<String>), Rename(String), Costs { id: String, preset: String, text: String }, /** So many sessions are at work where the files will be others. */ Switch(Op, usize, Site), /** Something that git is only to do once it's been said what that means. It may be said to go without asking from then on. */ Git { title: String, about: String, yes: &'static str, bad: bool, always: bool, then: Op, /** Where it was asked about. */ at: Site }, /** A new branch from this commit. */ BranchAt(String, Site), /** Changes of so many files are to be put aside, and what else there is to say. */ Stash(usize, Option<String>, Site), /** What git had to say. */ Said(String), /** So many sessions are at work, or git still is. */ Quit(usize), Picture(PathBuf), /** Commands and keys. */ Help, /** Every part of the context. */ Raw, Settings, /** Sessions are looked for. */ Hunt }
+pub enum Dialog { Undo { id: String, turn: i64, turns: usize }, Redo { id: String, key: u32, turns: usize }, Delete(String), DeleteAll(Vec<String>), Rename(String), Costs { id: String, preset: String, text: String }, /** So many sessions are at work where the files will be others. */ Switch(Op, usize, Site), /** Something that git is only to do once it's been said what that means. It may be said to go without asking from then on. */ Git { title: String, about: String, yes: &'static str, bad: bool, always: bool, then: Op, /** Where it was asked about. */ at: Site }, /** A new branch from this commit. */ BranchAt(String, Site), /** Changes of so many files are to be put aside, and what else there is to say. */ Stash(usize, Option<String>, Site), /** What git had to say. */ Said(String), /** So many sessions are at work, or git still is. */ Quit(usize), Picture(PathBuf), /** Commands and keys. */ Help, /** Every part of the context. */ Raw, Settings, /** The first steps. */ Guide, /** Sessions are looked for. */ Hunt }
 /// A message that's written anew: whose it is, and what was in the field before.
 pub struct Edit { id: String, turn: i64, pub key: u32, before: Note }
 /// What left the field, and where its text began, in points. The turn that it has become, which it hasn't yet while there's no session for it.
@@ -95,12 +96,12 @@ pub struct App {
     /** What was typed before: the list of it, and what the arrows bring back. */ pub picker: Option<Picker>, recall: Option<Recall>, /** This turn is to be gone to once it's there. */ seeks: Option<(String, i64)>, /** This session is to be saved as a document once all of it is there. */ exports: Option<String>, /** What the clipboard is to get, and whether the window is to close. */ clip: Option<Formats>, quits: bool, /** The window for settings is to open. */ opens_sets: bool, pub help: Scroll,
     /** What's known of the repository that's worked in. */ pub git: Git, /** Looks for sessions. */ pub hunt: hunt::Hunt, /** What the next commit is to say, and what was begun for other folders. */ pub words: Area, pub begun_words: HashMap<String, crate::changes::Begun>, pub words_of: String, /** Something was done where the repository is, so it has to be looked at by then. */ stale: Option<Instant>, /** What was chosen with the keys on a page. */ pub at_row: Option<String>, /** What was in the field as it was cleared, the last first, and what was put aside. */ cleared: Vec<String>, aside: Option<Note>,
     /** What was there as the turns began that go on, by session. */ watch: HashMap<String, (u32, turns::Start)>, /** So often something was asked for at the right: only the last one counts. And whether the list there may be another by now, with what it's being read for. */ pub asks: u32, made: usize, listing: Option<(String, usize)>,
-    /** What's in the context, as long as that's looked at, and what it was asked for. */ pub ctx: Option<Context>, /** The window for settings, as long as it's open. */ pub sets: Option<Box<Settings>>, ctx_key: Option<(String, u64, usize, bool)>, pub raw: Raw,
+    /** What's in the context, as long as that's looked at, and what it was asked for. */ pub ctx: Option<Context>, /** The window for settings, as long as it's open. */ pub sets: Option<Box<Settings>>, /** The first steps, as long as they're there, whether they were put off, whether they were left before their end, and how far the next one is from its place. */ pub guide: Option<Box<crate::guide::Guide>>, guide_off: bool, guide_left: Option<bool>, guide_turn: Bend, ctx_key: Option<(String, u64, usize, bool)>, pub raw: Raw,
     /** What the portal knows our window by. */ handle: String,
     /** What was last saved. */ saved: Keep, /** How long drawing it took. */ cost: Duration, /** Which program mi is, once that was started, and how often it was. */ program: String, launches: u32, waker: Waker, to: mpsc::Sender<Msg>, from: mpsc::Receiver<Msg>, saves: bool, /** Where mi goes when the window does. */ left: Left,
 }
 type Left = std::rc::Rc<std::cell::RefCell<Option<Desk>>>;
-impl Drop for App { fn drop(&mut self) { *self.left.borrow_mut() = Some(std::mem::take(&mut self.desk)); } }
+impl Drop for App { fn drop(&mut self) { self.guide_keep(); *self.left.borrow_mut() = Some(std::mem::take(&mut self.desk)); } }
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Kind { Text, Uris, Picture }
 
@@ -152,7 +153,7 @@ impl App {
             page: Page::Talk, focus: Focus::Say, over_side: false, slide: Way::new(keep.side as u8 as f32, SLIDE), peek: false, peek_at: None, peek_off: false, pins: Bend::new(1.0, SLIDE), area: Area::default(), files: vec![], home: Note::default(), find: TextEdit::default(), name: TextEdit::default(), filter: 0,
             flow: Flow::default(), list: Scroll::default(), pages: Scroll::default(), hot: String::new(), picked: vec![], anchor: None, menu: None, menus: 0, dialog: None, toast: None, dropping: false,
             first: None, preset: String::new(), since: Instant::now(), begun: Instant::now(), escape: None, panel: Panel::new(keep.panel), in_leaf: false, mid: qingqi::el::el(), mid_marks: Marks::default(), base: qingqi::el::el(), over: qingqi::el::el(), shown: None, shown_by: None, strays: None, popped: None, repop: false, hint: Hint::default(), mouse: None, held: None, queue: vec![], drawn: Instant::now(), size: (0.0, 0.0), focused: true, reads: HashMap::new(), adds: vec![], sends: false, listed: Instant::now(),
-            opens: HashMap::new(), drawer: Bend::new(0.0, 0.26), dialog_in: Bend::new(0.0, 0.14), rail_in: Bend::new(0.0, 0.16), stops: Bend::new(0.0, 0.18), sends_now: Bend::new(0.0, 0.14), marks: Default::default(), lands: None, leaves: None, edit: None, fade: Fade::default(), menu_at: Instant::now(),
+            opens: HashMap::new(), drawer: Bend::new(0.0, 0.26), dialog_in: Bend::new(0.0, 0.14), guide: None, guide_off: false, guide_left: None, guide_turn: Bend::new(0.0, 0.2), rail_in: Bend::new(0.0, 0.16), stops: Bend::new(0.0, 0.18), sends_now: Bend::new(0.0, 0.14), marks: Default::default(), lands: None, leaves: None, edit: None, fade: Fade::default(), menu_at: Instant::now(),
             head: Default::default(), heeds: None, head_of: None, turns: Cell::new(false), comes: Cell::new(false), picker: None, recall: None, seeks: None, exports: None, clip: None, quits: false, opens_sets: false, git: Git::new(start.then(|| waker.clone())), hunt: hunt::Hunt::new(start.then(|| waker.clone())), words: Area::default(), begun_words: HashMap::new(), words_of: String::new(), stale: None, at_row: None, cleared: vec![], aside: None, watch: HashMap::new(), asks: 0, made: 0, listing: None, ctx: None, sets: None, ctx_key: None, raw: Raw::default(), handle: String::new(), help: Scroll::default(), saved: keep.clone(), cost: Duration::ZERO, program: String::new(), launches: 0, waker, to, from, saves: start, left,
         };
         s.git.wide = s.keep.every;
@@ -454,7 +455,7 @@ impl App {
             "new" => {
                 if !rest.is_empty() { match self.desk.presets.iter().find(|p| same(&p.name) || same(&p.id)) { Some(p) => self.preset = p.id.clone(), None => { self.tell(tr!("预设 {} 不存在", rest)); return Ran::Yes; } } }
                 let dir = self.desk.current().map(|s| s.dir.clone());
-                self.desk.bare = false;
+                self.desk.retry();
                 self.go_home(dir);
             }
             "sessions" => { (self.page, self.focus) = (Page::All, Focus::Find); self.pages.to(0.0); self.find = TextEdit::new(rest); self.desk.list(); }
@@ -552,7 +553,7 @@ impl App {
             match n {
                 News::Tell(t) => self.tell(t),
                 News::Ran { id, typed, said } => { self.desk.settled(&id, &typed); if said.is_ok() { self.untype(&id, &typed); } self.tell(match said { Ok(t) | Err(t) => t }); }
-                News::Config(n, r) => self.sets_came(n, r),
+                News::Config(n, r) => { let mut r = Some(r); self.guide_came(n, &mut r); if let Some(r) = r { self.sets_came(n, r); } }
                 News::Did(id) => self.stirred(&id),
                 News::Ended(id) if { self.announce(&id); false } => {}
                 News::Ended(id) if now(self, &id) && { self.heads(true); false } => {}
@@ -703,7 +704,7 @@ impl App {
                 self.save();
                 self.tone = look::tone(&self.theme, self.keep.shade.unwrap_or(self.set.shade));
             }
-            Do::New(d) => { self.desk.bare = false; self.go_home(d); }
+            Do::New(d) => { self.desk.retry(); self.go_home(d); }
             Do::Hunt => self.hunt_begin(),
             Do::Found(id) => self.hunt_go(id),
             Do::Page(p) => { self.desk.next = None; self.picker = None; (self.page, self.over_side) = (p, false); self.at_row = None; self.pages.to(0.0); if p == Page::All { self.focus = Focus::Find; self.find.set_selection(0, usize::MAX); } self.desk.list(); }
@@ -763,6 +764,7 @@ impl App {
             Do::Name => {}
             Do::No => if self.in_sets() { self.sets_close(); } else { self.dialog = None; },
             Do::Set(a) => self.sets_act(a, w),
+            Do::Guide(a) => self.guide_act(a, w),
             Do::Yes => self.yes(w),
             Do::Entry(i) => {
                 if self.menu.as_ref().is_some_and(|m| m.foot_at() == Some(i)) { return self.sub_menu(false, w); }
@@ -775,7 +777,7 @@ impl App {
         }
     }
     fn yes(&mut self, w: &mut Window) {
-        if !matches!(self.dialog, Some(Dialog::Quit(_) | Dialog::Picture(_) | Dialog::Help | Dialog::Raw | Dialog::Settings | Dialog::Hunt)) { self.revive(); }
+        if !matches!(self.dialog, Some(Dialog::Quit(_) | Dialog::Picture(_) | Dialog::Help | Dialog::Raw | Dialog::Settings | Dialog::Guide | Dialog::Hunt)) { self.revive(); }
         match self.dialog.take() {
             Some(Dialog::Undo { id, turn, .. }) => self.desk.undo(&id, turn),
             Some(Dialog::Redo { id, key, .. }) => { self.desk.again(&id, key); self.flow.follow(false); }
@@ -790,7 +792,7 @@ impl App {
             Some(Dialog::BranchAt(id, at)) => { let b = self.name.text.trim().to_owned(); if b.is_empty() { self.dialog = Some(Dialog::BranchAt(id, at)); } else { self.go_to(at, Op::BranchAt(b, id)); } }
             Some(Dialog::Stash(n, said, at)) => self.put_aside(n, said.is_some(), at),
             Some(Dialog::Said(_)) => {}
-            Some(Dialog::Picture(_) | Dialog::Help | Dialog::Raw | Dialog::Settings | Dialog::Hunt) | None => {}
+            Some(Dialog::Picture(_) | Dialog::Help | Dialog::Raw | Dialog::Settings | Dialog::Guide | Dialog::Hunt) | None => {}
         }
     }
     fn cmd(&mut self, c: Cmd, w: &mut Window) {
@@ -828,6 +830,7 @@ impl App {
             Cmd::Say(s) => if let Some(id) = self.desk.now.clone() { self.desk.say(&id, Note { text: s.into(), files: vec![] }); self.flow.follow(true); },
             Cmd::Files => self.pick(Pick::Files, w),
             Cmd::Set(a) => self.sets_act(a, w),
+            Cmd::Guide(a) => self.guide_act(a, w),
             Cmd::Export => { self.command("/export"); }
             Cmd::Switch(b) => if self.git.repo().is_none_or(|r| r.branch != b) { self.go_from(Op::Switch(b)); },
             Cmd::NewBranch(b) => self.go_from(Op::Branch(b)),
@@ -881,7 +884,7 @@ impl App {
     pub fn write(&mut self, s: &str, typed: bool) {
         self.recall = None;
         if let Some(e) = self.line() { let s: String = s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect(); e.insert(&s); self.wrote(); return; }
-        if let Some(a) = self.sets_area() { if typed { a.typed(s); } else { a.insert(s); } return; }
+        if let Some(a) = self.long() { if typed { a.typed(s); } else { a.insert(s); } return; }
         if self.dialog.is_some() { return; }
         if self.in_words() { if typed { self.words.typed(s); } else { self.words.insert(s); } return; }
         self.over_side = false;
@@ -889,12 +892,13 @@ impl App {
         self.wrote();
     }
     /// The single line that's written in, if it's one.
-    fn line(&mut self) -> Option<&mut TextEdit> { if self.menu.as_ref().is_some_and(|m| m.find.is_some()) { self.menu.as_mut().unwrap().find.as_mut() } else if self.picker.is_some() { self.picker.as_mut().map(|p| &mut p.find) } else if matches!(self.dialog, Some(Dialog::Rename(_) | Dialog::BranchAt(..) | Dialog::Stash(..))) { Some(&mut self.name) } else if self.is_hunting() { Some(&mut self.hunt.find) } else if self.in_sets() { self.sets_line() } else if self.dialog.is_none() && self.focus == Focus::Find && self.page == Page::All { Some(&mut self.find) } else if self.in_web() { self.web.line() } else { None } }
+    fn line(&mut self) -> Option<&mut TextEdit> { if self.menu.as_ref().is_some_and(|m| m.find.is_some()) { self.menu.as_mut().unwrap().find.as_mut() } else if self.picker.is_some() { self.picker.as_mut().map(|p| &mut p.find) } else if matches!(self.dialog, Some(Dialog::Rename(_) | Dialog::BranchAt(..) | Dialog::Stash(..))) { Some(&mut self.name) } else if self.is_hunting() { Some(&mut self.hunt.find) } else if self.in_guide() { self.guide_line() } else if self.in_sets() { self.sets_line() } else if self.dialog.is_none() && self.focus == Focus::Find && self.page == Page::All { Some(&mut self.find) } else if self.in_web() { self.web.line() } else { None } }
     fn has_field(&self) -> bool { self.page == Page::Talk && matches!(self.shows(), Shows::Home | Shows::Talk) && self.dialog.is_none() && self.picker.is_none() }
     /// Text has changed. A command that's begun is completed from a menu.
     fn wrote(&mut self) {
         self.escape = None;
         if self.menu.as_ref().is_some_and(|m| m.find.is_some()) { self.repop = true; return self.filter_menu(); }
+        if self.in_guide() { if let Some(g) = &mut self.guide { g.wrote(); } return; }
         if self.in_sets() { return self.sets_wrote(); }
         if self.is_hunting() { return self.hunt_wrote(); }
         if let Some(p) = &mut self.picker { return p.filter(); }
@@ -1000,6 +1004,7 @@ impl App {
             }
             return;
         }
+        if self.in_guide() { return self.guide_key(k, m, p, w); }
         if self.in_sets() { return self.sets_key(k, m, p, w); }
         if self.is_hunting() { return self.hunt_key(k, m, w); }
         if let Some(Dialog::Raw) = self.dialog { return self.raw_key(k, m, w); }
@@ -1048,6 +1053,8 @@ impl App {
             match e.press(&k, m) { Did::Copy(s) | Did::Cut(s) => w.copy_text(&s), Did::Paste => return self.paste(w), _ => {} }
             return self.wrote();
         }
+        // All there is to do on these pages is to go on with the guide.
+        if k == Key::Enter && self.dialog.is_none() && self.page != Page::All && (self.is_guided() || self.desk.missing) { return self.guide_act(crate::guide::Press::Open, w); }
         if !self.has_field() { return; }
         self.focus = Focus::Say;
         if k == Key::Enter && !m.shift && !m.alt { return if m.ctrl { self.hurry() } else { self.send() }; }
@@ -1548,7 +1555,7 @@ impl App {
         } else {
             let on = self.on_web(x, y);
             let e = self.hit(x, y);
-            let c = if on { self.web_cursor() } else { match e.map(|e| (e.key.as_str(), e.action.as_ref())) { Some((_, Some(Do::Grip(_)))) => Cursor::ColResize, Some((_, Some(Do::Git(crate::changes::Go::Split)))) => Cursor::RowResize, Some((_, Some(Do::Words))) => Cursor::Text, Some(("raw-text", _)) => Cursor::Text, Some((k, Some(Do::Say))) => if k == "say" { Cursor::Text } else { Cursor::Default }, Some((_, Some(Do::Find | Do::Name | Do::Set(crate::settings::Press::Field(_)) | Do::Web(crate::webview::Act::Address | crate::webview::Act::Reply)))) => Cursor::Text, Some((_, Some(Do::Set(crate::settings::Press::Several(_))))) => Cursor::Default, None | Some((_, None | Some(Do::Nothing | Do::Veil | Do::No | Do::Unpick))) if e.is_none_or(|e| e.key != "no") => Cursor::Default, _ => Cursor::Pointer } };
+            let c = if on { self.web_cursor() } else { match e.map(|e| (e.key.as_str(), e.action.as_ref())) { Some((_, Some(Do::Grip(_)))) => Cursor::ColResize, Some((_, Some(Do::Git(crate::changes::Go::Split)))) => Cursor::RowResize, Some((_, Some(Do::Words))) => Cursor::Text, Some(("raw-text", _)) => Cursor::Text, Some((k, Some(Do::Say))) => if k == "say" { Cursor::Text } else { Cursor::Default }, Some((_, Some(Do::Find | Do::Name | Do::Set(crate::settings::Press::Field(_)) | Do::Guide(crate::guide::Press::Field(_)) | Do::Web(crate::webview::Act::Address | crate::webview::Act::Reply)))) => Cursor::Text, Some((_, Some(Do::Set(crate::settings::Press::Several(_))))) => Cursor::Default, None | Some((_, None | Some(Do::Nothing | Do::Veil | Do::No | Do::Unpick))) if e.is_none_or(|e| e.key != "no") => Cursor::Default, _ => Cursor::Pointer } };
             (e.map(|e| e.key.clone()).unwrap_or_default(), c, e.and_then(About::of))
         };
         w.set_cursor(cursor);
@@ -1595,6 +1602,7 @@ impl App {
         if w.grip(self.on_top(x, y), b, x, y, clicks) { self.flow.clear(); return; }
         let Some((key, act)) = self.hit(x, y).map(|e| (e.key.clone(), e.action.clone())) else { self.flow.clear(); return };
         self.flow.clear();
+        if self.in_guide() && self.guide_down(&key, act.as_ref(), (x, y), clicks, extend) { return; }
         if self.in_sets() && self.sets_down(&key, act.as_ref(), (x, y), clicks, extend) { return; }
         match act {
             Some(Do::Git(crate::changes::Go::Split)) => { if clicks > 1 { self.keep.log = None; self.save(); } else { self.held = Some(Held::Split(y - self.split_at())); } }
@@ -1671,8 +1679,8 @@ impl App {
             for i in std::mem::take(&mut self.queue) { match i {
                 In::Key(k, m) => self.key(k, m, p, w),
                 In::Write(t) => self.write(&t, true),
-                In::Down { x, y, clicks, extend } => match self.held { Some(Held::Leaf) => self.panel.flow.down(p, (x, y), clicks, extend), Some(Held::Flow) | None if self.flow.has(x, y) => self.flow.down(p, (x, y), clicks, extend), Some(Held::Field) => self.area.down(p, x, y, clicks, extend), Some(Held::Words) => self.words.down(p, x, y, clicks, extend), Some(Held::Read) => if let Some((a, x, y)) = self.menu_text(x, y) { a.down(p, x, y, clicks, extend); w.redraw_popups(); }, Some(Held::SetArea) => if let Some(a) = self.sets_area() { a.down(p, x, y, clicks, extend); }, _ => {} },
-                In::Drag(x, y) => match self.held { Some(Held::Leaf) => { self.panel.flow.motion(p, x, y); } Some(Held::Flow) => { self.flow.motion(p, x, y); } Some(Held::Field) => self.area.drag(p, x, y), Some(Held::Words) => self.words.drag(p, x, y), Some(Held::Read) => if let Some((a, x, y)) = self.menu_text(x, y) { a.drag(p, x, y); w.redraw_popups(); }, Some(Held::SetArea) => if let Some(a) = self.sets_area() { a.drag(p, x, y); }, _ => {} },
+                In::Down { x, y, clicks, extend } => match self.held { Some(Held::Leaf) => self.panel.flow.down(p, (x, y), clicks, extend), Some(Held::Flow) | None if self.flow.has(x, y) => self.flow.down(p, (x, y), clicks, extend), Some(Held::Field) => self.area.down(p, x, y, clicks, extend), Some(Held::Words) => self.words.down(p, x, y, clicks, extend), Some(Held::Read) => if let Some((a, x, y)) = self.menu_text(x, y) { a.down(p, x, y, clicks, extend); w.redraw_popups(); }, Some(Held::SetArea) => if let Some(a) = self.long() { a.down(p, x, y, clicks, extend); }, _ => {} },
+                In::Drag(x, y) => match self.held { Some(Held::Leaf) => { self.panel.flow.motion(p, x, y); } Some(Held::Flow) => { self.flow.motion(p, x, y); } Some(Held::Field) => self.area.drag(p, x, y), Some(Held::Words) => self.words.drag(p, x, y), Some(Held::Read) => if let Some((a, x, y)) = self.menu_text(x, y) { a.drag(p, x, y); w.redraw_popups(); }, Some(Held::SetArea) => if let Some(a) = self.long() { a.drag(p, x, y); }, _ => {} },
                 In::Up(x, y) if self.held == Some(Held::Leaf) => { self.held = None; if let Some((_, a)) = self.panel.flow.up(x, y) { self.pressed_leaf(a, w); } }
                 In::Up(x, y) => { self.held = None; if let Some((t, a)) = self.flow.up(x, y) { self.pressed(t, a, w); } }
             } }
@@ -1811,7 +1819,7 @@ impl Program for App {
                 match self.held {
                     Some(Held::Flow | Held::Field | Held::Leaf | Held::Words | Held::SetArea | Held::Read) => { self.queue.push(In::Drag(x, y)); return w.redraw(); }
                     Some(Held::Raw) => { self.raw.page.drag(x, y); return w.redraw(); }
-                    Some(Held::Set) => { self.sets_drag(x); return w.redraw_briefly(); }
+                    Some(Held::Set) => { if self.in_guide() { self.guide_drag(x); } else { self.sets_drag(x); } return w.redraw_briefly(); }
                     Some(Held::List(g)) => { if let Some(r) = self.rect("list") { self.list.drag(y - r[1], g); } return w.redraw(); }
                     Some(Held::Pages(g)) => { if let Some(r) = self.rect("page") { self.pages.drag(y - r[1], g); } return w.redraw(); }
                     Some(Held::Bar(of, g)) => { if let Some(r) = self.rect(of) { self.scroll_of(of).drag(y - r[1], g); } return w.redraw(); }
@@ -1859,6 +1867,7 @@ impl Program for App {
                 if over && let Some(a) = self.menu.as_mut().and_then(|m| m.text.as_mut()) { a.scroll.wheel(dy, wheel, end); return w.redraw(); }
                 if let Some(m) = &mut self.menu { let by = m.sub.as_mut().filter(|s| self.shown_by.as_ref().is_some_and(|(id, r, _)| *id == s.id && x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3])); by.map_or(&mut m.scroll, |s| &mut s.scroll).wheel(dy, wheel, end); return w.redraw(); }
                 if self.is_hunting() { self.hunt.scroll.wheel(dy, wheel, end); return w.redraw(); }
+                if self.in_guide() { self.guide_wheel((x, y), dy, wheel, end); return w.redraw(); }
                 if self.in_sets() { self.sets_wheel((x, y), dy, wheel, end); return w.redraw(); }
                 if matches!(self.dialog, Some(Dialog::Help)) { self.help.wheel(dy, wheel, end); return w.redraw(); }
                 if let Some(Dialog::Raw) = self.dialog { self.raw_wheel(x, dy, wheel, end); return w.redraw(); }
@@ -1868,9 +1877,9 @@ impl Program for App {
                 if on(self.rect("leaf")) { self.panel.flow.wheel(dy, wheel, end); } else if on(self.rect("tasks")) { self.panel.scroll.wheel(dy, wheel, end); } else if on(self.rect("shelf")) { self.panel.scroll.wheel(dy, wheel, end); } else if on(self.rect("files")) { self.panel.bench.files.wheel(dy, wheel, end); } else if on(self.rect("log")) { self.panel.bench.log.wheel(dy, wheel, end); } else if on(self.rect("words")) { self.words.scroll.wheel(dy, wheel, end); } else if on(self.rect("panel")) { return; } else if on(self.rect("list")) { self.list.wheel(dy, wheel, end); } else if on(self.rect("say")) && self.area.scroll.most() > 0.0 { self.area.scroll.wheel(dy, wheel, end); } else if self.page != Page::Talk { self.pages.wheel(dy, wheel, end); } else { self.flow.wheel(dy, wheel, end); }
                 return w.redraw();
             }
-            Event::Preedit(t) => { if self.desk.next.is_some() { return; } if let Some(e) = self.line() { e.preedit = t; if self.menu.is_some() { w.redraw_popups(); } } else if let Some(a) = self.sets_area() { a.compose(t); } else if self.in_words() { self.words.compose(t); } else if self.has_field() { if !t.is_empty() { self.focus = Focus::Say; } self.area.compose(t); } else { return; } }
+            Event::Preedit(t) => { if self.desk.next.is_some() { return; } if let Some(e) = self.line() { e.preedit = t; if self.menu.is_some() { w.redraw_popups(); } } else if let Some(a) = self.long() { a.compose(t); } else if self.in_words() { self.words.compose(t); } else if self.has_field() { if !t.is_empty() { self.focus = Focus::Say; } self.area.compose(t); } else { return; } }
             Event::Commit(t) => if self.desk.next.is_some() { self.queue.push(In::Write(t)); } else { self.write(&t, true); },
-            Event::Erase(a, b) => { if let Some(e) = self.line() { let c = e.sel.1; e.set_selection(c.saturating_sub(a), c + b); e.insert(""); } else if let Some(s) = self.sets_area() { s.erase_around(a, b); return w.redraw(); } else if self.in_words() { self.words.erase_around(a, b); return w.redraw(); } else { self.area.erase_around(a, b); } self.wrote(); }
+            Event::Erase(a, b) => { if let Some(e) = self.line() { let c = e.sel.1; e.set_selection(c.saturating_sub(a), c + b); e.insert(""); } else if let Some(s) = self.long() { s.erase_around(a, b); return w.redraw(); } else if self.in_words() { self.words.erase_around(a, b); return w.redraw(); } else { self.area.erase_around(a, b); } self.wrote(); }
             Event::Data(n, d) => { let Some(k) = self.reads.remove(&n) else { return }; if let Some(d) = d { self.pasted(k, d); } self.sent_late(); }
             Event::DragOver(..) => { if self.dropping || !self.has_field() { return; } self.dropping = true; }
             Event::DragLeave => self.dropping = false,
@@ -2006,6 +2015,7 @@ impl Program for App {
         if let Some(r) = room && let Some(n) = &mut self.picker { n.find.focused = self.focused && self.dialog.is_none(); n.place(r, self.look.h32, self.look.h38); glides |= n.scroll.glide(); }
         let top = p.quads.len();
         self.sets_ready();
+        self.guide_ready();
         glides |= self.hunt_ready();
         self.raw_ready(p);
         let mut over = self.over(&shape, talk);
@@ -2016,9 +2026,7 @@ impl Program for App {
         moves |= self.marks.1.place(&mut over, dt, 0.14 * self.set.nums.motion);
         over.paint(p, k, if self.menu.is_some() && !self.has_slash() { "" } else { &self.hot }, self.held.is_some());
         self.over = over;
-        let (c, again) = self.sets_drawn(p, top);
-        caret = caret.or(c);
-        if let Some(d) = again { sooner(d); }
+        for (c, again) in [self.sets_drawn(p, top), self.guide_drawn(p, top)] { caret = caret.or(c); if let Some(d) = again { sooner(d); } }
         for (key, s) in [("said", self.picker.as_ref().map(|n| &n.scroll)), ("help", Some(&self.help)), ("hunt-list", Some(&self.hunt.scroll))] { if let Some(s) = s && let Some(e) = self.over.find(&|e| e.key == key) { menu::fade(&mut p.quads[top..], e.rect.map(|v| v * k), (s.at > 0.5, s.at < s.most() - 0.5), k); } }
         if let Some((h, all)) = self.over.find(&|e| e.key == "help" && e.scroll.is_some()).map(|e| (e.rect[3], e.content)) { self.help.fit(h, all); glides |= self.help.glide(); }
         let (moved, again) = self.raw_draw(p, top);
@@ -2119,7 +2127,7 @@ impl App {
         if self.lands.is_some() && matches!(self.shows(), Shows::Talk) && let Some((_, l)) = &mut self.lands { if l.end() == 0.0 { l.go(1.0); } else if !l.moving() { self.lands = None; } }
         if self.lands.is_some() && self.leaves.as_ref().is_none_or(|l| l.key.is_none() && self.first.is_none()) && self.lands.as_ref().is_some_and(|l| l.1.end() == 0.0) { self.lands = None; }
         let mut any = self.lands.is_some();
-        for b in self.opens.values_mut().chain([&mut self.drawer, &mut self.pins, &mut self.panel.slide, &mut self.panel.drawer, &mut self.panel.kind, &mut self.stops, &mut self.sends_now, &mut self.dialog_in, &mut self.rail_in]).chain(self.lands.as_mut().map(|l| &mut l.1)) { b.step(if m > 0.0 { dt / m } else { 1.0 }); any |= b.moving(); }
+        for b in self.opens.values_mut().chain([&mut self.drawer, &mut self.pins, &mut self.panel.slide, &mut self.panel.drawer, &mut self.panel.kind, &mut self.stops, &mut self.sends_now, &mut self.dialog_in, &mut self.guide_turn, &mut self.rail_in]).chain(self.lands.as_mut().map(|l| &mut l.1)) { b.step(if m > 0.0 { dt / m } else { 1.0 }); any |= b.moving(); }
         any
     }
     /// All that isn't on top or in the conversation, in its place.

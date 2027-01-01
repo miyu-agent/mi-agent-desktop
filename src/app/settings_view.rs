@@ -175,8 +175,8 @@ impl App {
         e
     }
     /// How wide those names are.
-    fn set_names(&self) -> f32 { (if words::now() == Tongue::Zh { NAME } else { NAME + 30.0 }) * (self.look.t3 / 14.0).max(1.0) }
-    fn switch(&self, key: &str, on: bool) -> El {
+    pub(super) fn set_names(&self) -> f32 { (if words::now() == Tongue::Zh { NAME } else { NAME + 30.0 }) * (self.look.t3 / 14.0).max(1.0) }
+    pub(super) fn switch(&self, key: &str, on: bool) -> El {
         let t = &self.tone;
         // The knob is as pale as the theme has it, or as dark.
         let knob = if on { t.on } else if self.is_dark() { [0xe6, 0xe6, 0xe6, 255] } else { [255; 4] };

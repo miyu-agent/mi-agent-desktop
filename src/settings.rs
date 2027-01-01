@@ -36,7 +36,7 @@ impl At { /** What it's called in the window. */ pub fn key(&self) -> String { f
 
 /// What a press does.
 #[derive(Clone, PartialEq, Debug)]
-pub enum Press { /** Opens the window. */ Begin(Topic), Turn(Topic), Open(Sub), /** The same, in place of what was looked at. */ Show(Sub), /** A new preset that begins like this one. */ Copy(String), Back, /** Writes in it. */ Field(At), Save(At), /** What was written there is forgotten. */ Leave(At), Put(At, Value), /** It's as if nobody had set it. */ Usual(At), /** One of several that are beside each other. The keys do something with it, and presses don't. */ Several(At), /** One of a list. */ Pick(At), Add, /** This provider is asked, or one of its models. */ Test(String, Option<String>), Refresh(String), Remove(Gone), Sure, Unsure, /** Everything in this preset, or nothing. */ Every(String), Again(List), Vendors, /** The file with this program's settings, or mi's. */ File(bool) }
+pub enum Press { /** Opens the window. */ Begin(Topic), Turn(Topic), Open(Sub), /** The same, in place of what was looked at. */ Show(Sub), /** A new preset that begins like this one. */ Copy(String), Back, /** Writes in it. */ Field(At), Save(At), /** What was written there is forgotten. */ Leave(At), Put(At, Value), /** It's as if nobody had set it. */ Usual(At), /** One of several that are beside each other. The keys do something with it, and presses don't. */ Several(At), /** One of a list. */ Pick(At), Add, /** This provider is asked, or one of its models. */ Test(String, Option<String>), Refresh(String), Remove(Gone), Sure, Unsure, /** Everything in this preset, or nothing. */ Every(String), Again(List), Vendors, /** The file with this program's settings, or mi's. */ File(bool), /** The first steps once more. */ Tour }
 /// What's to be deleted.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Gone { Provider(String), Model(String, String), Preset(String) }
@@ -120,7 +120,7 @@ pub struct Model { pub id: Box<str>, pub name: Box<str>, pub usable: bool, pub i
 #[derive(Clone, PartialEq, Debug)]
 pub struct Provider { pub id: String, pub name: String, pub shared: bool, pub driver: String, pub url: String, pub key: String, /** Why it can't be used, if that's so. */ pub reason: Option<String>, pub models: Vec<Model>, /** Its models couldn't be fetched just now. */ pub error: Option<String> }
 impl Provider {
-    fn of(v: &Value) -> Self {
+    pub fn of(v: &Value) -> Self {
         let s = |k: &str| str(&v[k]).to_owned();
         let models = v["models"].as_array().into_iter().flatten().map(|m| Model {
             id: str(&m["id"]).into(), name: str(&m["name"]).into(), usable: m["selectable"] != false, images: m["images"] == true, custom: m["custom"] == true, efforts: m["efforts"].as_array().into_iter().flatten().map(|e| str(e).into()).collect(),

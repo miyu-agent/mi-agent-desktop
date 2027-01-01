@@ -23,7 +23,7 @@ fn ground() -> String {
 }
 
 /// Has what's in here go on beyond its ends, and leaves what's beside it alone.
-fn fade_in(v: &mut [qingqi::paint::Quad], r: [f32; 4], s: &qingqi::scroll::Scroll, k: f32) {
+pub(super) fn fade_in(v: &mut [qingqi::paint::Quad], r: [f32; 4], s: &qingqi::scroll::Scroll, k: f32) {
     let beside: Vec<(usize, u8)> = v.iter().enumerate().filter(|(_, q)| q.rect[0] + q.rect[2] <= r[0] || q.rect[0] >= r[0] + r[2]).map(|(i, q)| (i, q.color[3])).collect();
     menu::fade(v, r, (s.at > 0.5, s.at < s.most() - 0.5), k);
     for (i, a) in beside { v[i].color[3] = a; }
@@ -255,6 +255,7 @@ impl App {
             Press::Every(p) => s.every(p),
             Press::Again(l) => s.read(l, true),
             Press::Vendors => s.open(Sub::Vendors),
+            Press::Tour => return self.guide_act(crate::guide::Press::Open, w),
             Press::File(false) => { let p = crate::agent::home().join("config/config.toml"); if p.exists() { self.outside(p); } else { self.tell(tr!("{} 不存在", keep::short(&p.to_string_lossy()))); } }
             Press::File(true) => {
                 let p = keep::settings();

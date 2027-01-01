@@ -97,6 +97,8 @@ impl App {
                 // Groups with the same name are one, wherever they come from.
                 let mut names: Vec<String> = vec![];
                 for l in &v { if !names.contains(&l.group) { names.push(l.group.clone()); } }
+                // Here all of it can be asked only if mi can be at all.
+                if crate::guide::Guide::can(&set.can) { let i = v.iter().take_while(|l| l.group.is_empty()).count(); let e = self.set_button(tr("重新打开引导"), "guide-again", Press::Tour); v.insert(i, Line { group: String::new(), words: tr("首次引导").into(), el: self.set_row(set, (tr("首次引导"), tr("重新设置供应商、提示词、用户身份和预设，已有内容保留"), ""), None, None, e, w) }); }
                 v.sort_by_key(|l| names.iter().position(|n| *n == l.group));
                 // A heading for one switch, and another one for the next, would be more than there is.
                 let both = [Topic::Tools, Topic::Skills].iter().all(|p| set.is_lone(*p));

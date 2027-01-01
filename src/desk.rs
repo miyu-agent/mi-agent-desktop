@@ -104,11 +104,11 @@ pub struct Desk {
     #[cfg(test)] pub asks: Vec<(String, Value, Option<About>)>,
     /** The commands that mi hasn't answered yet: where they were typed, and what. */ typed: Vec<(String, String)>,
     link: Option<Link<About>>, pub sessions: Vec<Session>, pub presets: Vec<Preset>, pub usual: String, pub limit: Limit, /** It can tell what's in a context. */ tells: bool, /** It can take in what's said in the middle of a turn. */ pub says: bool, /** All that it can do, as it says itself. */ pub can: Value,
-    /** Why nothing works, if that's so. */ pub down: Option<String>, /** The program for it is still being looked for. */ seeks: bool, /** What it calls itself. */ pub name: String, /** It worked, and then ended by itself. */ pub died: bool, pub ready: bool, pub listed: bool, /** There's no model yet. */ pub bare: bool, /** What the user has is still in the folder from before, so nothing may be begun or written in the new one. */ pub unmoved: bool,
+    /** Why nothing works, if that's so. */ pub down: Option<String>, /** The program for it is still being looked for. */ seeks: bool, /** It wasn't found. */ pub missing: bool, /** What it calls itself. */ pub name: String, /** It worked, and then ended by itself. */ pub died: bool, pub ready: bool, pub listed: bool, /** There's no model yet. */ pub bare: bool, /** There are some, but none that new sessions have. */ pub unset: bool, /** What the user has is still in the folder from before, so nothing may be begun or written in the new one. */ pub unmoved: bool,
     /** A new session that nothing has been said in, and one that's on its way with the directory and preset it's for. */ pub fresh: Option<String>, coming: Option<(String, String)>, /** The one that's looked at. */ pub now: Option<String>,
     pub news: Vec<News>, /** What the AI can use besides mi's own tools, for every session that's opened. */ pub servers: Vec<Value>, turns: u32, told: Vec<String>, /** One that's to be looked at as soon as it has been loaded. */ pub next: Option<String>,
 }
-impl Default for Desk { fn default() -> Self { Desk { #[cfg(test)] asks: vec![], typed: vec![], servers: vec![], link: None, sessions: vec![], presets: vec![], usual: String::new(), limit: Limit::default(), tells: false, says: false, can: Value::Null, down: None, seeks: false, name: String::new(), died: false, ready: false, listed: false, bare: false, unmoved: false, fresh: None, coming: None, now: None, news: vec![], turns: 12, told: vec![], next: None } } }
+impl Default for Desk { fn default() -> Self { Desk { #[cfg(test)] asks: vec![], typed: vec![], servers: vec![], link: None, sessions: vec![], presets: vec![], usual: String::new(), limit: Limit::default(), tells: false, says: false, can: Value::Null, down: None, seeks: false, name: String::new(), died: false, missing: false, unset: false, ready: false, listed: false, bare: false, unmoved: false, fresh: None, coming: None, now: None, news: vec![], turns: 12, told: vec![], next: None } } }
 
 /// Seconds since 1970 of a time written like `2026-12-29T06:36:14.889Z`.
 pub fn time(s: &str) -> i64 {
@@ -133,12 +133,12 @@ impl Desk {
     pub fn listed(&self) -> impl Iterator<Item = &Session> { self.sessions.iter().filter(|s| !s.fresh && s.agent.is_none()) }
 
     /// It's going to be started, once it's known which program that is. Until then nothing can be asked.
-    pub fn awaits(&mut self) { (self.link, self.down, self.died, self.ready, self.seeks) = (None, None, false, false, true); }
+    pub fn awaits(&mut self) { (self.link, self.down, self.died, self.ready, self.seeks, self.missing) = (None, None, false, false, true, false); }
     /// There's none.
-    pub fn lacks(&mut self, why: String) { (self.down, self.seeks) = (Some(why), false); }
+    pub fn lacks(&mut self, why: String) { (self.down, self.seeks, self.missing) = (Some(why), false, true); }
     /// Starts mi, or starts it again.
     pub fn start(&mut self, program: &str, log: Option<std::fs::File>, turns: u32, wake: impl Fn() + Send + 'static) {
-        (self.turns, self.down, self.died, self.ready, self.seeks) = (turns, None, false, false, false);
+        (self.turns, self.down, self.died, self.ready, self.seeks, self.missing) = (turns, None, false, false, false, false);
         match Link::open(program, log, wake) {
             Ok(mut l) => { l.ask("initialize", json!({"protocolVersion": 1, "clientCapabilities": {"session": {"notices": {}, "compaction": {}}, "_meta": {"litemiyu": {}}}, "clientInfo": {"name": "mi-agent-desktop", "title": crate::own::SHOWN, "version": env!("CARGO_PKG_VERSION")}}), About::Hello); self.link = Some(l); }
             Err(e) => self.down = Some(e),
@@ -161,6 +161,8 @@ impl Desk {
     pub fn relearn(&mut self) { self.ask("_litemiyu/presets/list", json!({}), About::Presets); }
     /// The session that nothing has been said in is of before that.
     pub fn renew(&mut self) { self.coming = None; if let Some(f) = self.fresh.take() { self.drop(&f); } }
+    /// There may be a model by now. A session that was begun without one doesn't know of that.
+    pub fn retry(&mut self) { if self.bare || self.unset { self.renew(); (self.bare, self.unset) = (false, false); } }
     pub fn stop_all(&mut self, wait: Duration) { if let Some(mut l) = self.link.take() { l.close(wait); } }
     pub fn busy(&self) -> usize { self.sessions.iter().filter(|s| s.busy.is_some() || s.jobs > 0 || s.timer.is_some()).count() }
 
@@ -626,9 +628,11 @@ impl Desk {
                 // Another one is wanted by now.
                 if self.coming.as_ref().is_none_or(|c| (&c.0, &c.1) != (&dir, &p)) { return self.ask("session/close", json!({"sessionId": id}), About::Nothing); }
                 self.coming = None;
-                self.bare = false;
                 let mut s = Session { id: id.clone(), dir, stage: Stage::Open, at: unix(), fresh: true, ..Session::default() };
                 options(&mut s, &v["configOptions"]);
+                // mi begins one all the same, and nothing can be said in it.
+                self.unset = s.model.now.is_empty() && !s.model.all.is_empty();
+                self.bare = self.unset && s.model.all.iter().all(|m| m.0.is_empty());
                 preset(&mut s, &own(&v)["preset"]);
                 self.sessions.insert(0, s);
                 self.fresh = Some(id.clone());

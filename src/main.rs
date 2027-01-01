@@ -15,6 +15,7 @@ mod files;
 mod flow;
 mod git;
 mod graph;
+mod guide;
 mod head;
 mod keep;
 mod lanes;

@@ -415,8 +415,10 @@ impl App {
             Page::All => o.child(self.all(w, s.h - HEAD)).children((!self.picked.is_empty()).then(|| row().w_full().center_x().px(24.0).pt(6.0).pb(14.0).child(row().w((w - 48.0).min(360.0)).child(self.several())))),
             Page::Projects => o.child(self.projects(w)),
             Page::Talk => match self.shows() {
+                Shows::Down(_) if self.desk.missing => o.child(self.middle(w, tr("未找到 mi"), tr("安装或更新 mi 后即可开始对话。"), vec![self.main(tr("继续引导"), "guide", Do::Guide(crate::guide::Press::Open))])),
                 Shows::Down(why) => o.child(self.middle(w, tr("mi 未运行"), known(why), vec![self.main(tr("重新启动"), "restart", Do::Restart)])),
                 Shows::Unmoved => o.child(self.middle(w, tr("数据尚未迁移"), tr(UNMOVED), vec![self.main(tr("重试"), "retry", Do::Restart)])),
+                Shows::Bare if self.is_guided() => o.child(self.middle(w, tr("暂无可用模型"), tr("添加供应商和密钥后即可开始对话。"), vec![self.main(tr("继续引导"), "guide", Do::Guide(crate::guide::Press::Open))])),
                 Shows::Bare => o.child(self.middle(w, tr("暂无可用模型"), tr("添加供应商和密钥后即可开始对话。"), vec![self.main(tr("添加供应商"), "vendors", Do::Set(Press::Begin(Topic::Models))), self.plain(tr("重试"), None, "retry", Do::New(None))])),
                 Shows::Locked => o.child(self.middle(w, tr("会话已在其他窗口打开"), tr("一个会话只能在一处打开。请在终端或编辑器中关闭后重试。"), vec![self.main(tr("重试"), "retry", Do::Again)])),
                 Shows::Bad(why) => o.child(self.middle(w, tr("无法打开会话"), why, vec![self.main(tr("重试"), "retry", Do::Again)])),
@@ -561,7 +563,7 @@ impl App {
             Dialog::DeleteAll(v) => (tr!("删除这 {} 个会话？", v.len()), tr("这些会话及其子代理的会话将从硬盘中删除，无法恢复。项目文件不受影响。").into(), tr("删除"), true),
             Dialog::Rename(_) => (tr("重命名").into(), String::new(), tr("重命名"), false),
             Dialog::Costs { text, .. } => (tr("切换预设").into(), text.clone(), tr("切换"), false),
-            Dialog::Picture(_) | Dialog::Help | Dialog::Raw | Dialog::Settings | Dialog::Hunt => Default::default(),
+            Dialog::Picture(_) | Dialog::Help | Dialog::Raw | Dialog::Settings | Dialog::Guide | Dialog::Hunt => Default::default(),
             Dialog::Switch(op, n, _) => (if matches!(op, Op::Branch(_) | Op::BranchAt(..)) { tr("新建并切换分支？") } else { tr("切换分支？") }.into(), tr!("{} 个会话正在此仓库中工作，切换后使用的文件会随之改变。", n), tr("切换"), false),
             Dialog::BranchAt(id, _) => (tr("新建分支").into(), tr!("从提交 {} 新建，完成后切换到新分支。", &id[..id.len().min(7)]), tr("新建"), false),
             Dialog::Stash(n, more, _) => (tr("贮藏全部更改").into(), [Some(tr!("{} 个文件的更改将移入贮藏，包括新文件，工作目录恢复为上次提交的内容。", n)), more.clone()].into_iter().flatten().collect::<Vec<_>>().join("\n"), tr("贮藏"), more.is_some()),
@@ -578,6 +580,7 @@ impl App {
         if let Dialog::Help = d { return self.help(s); }
         if let Dialog::Raw = d { return self.raw(s); }
         if let Dialog::Settings = d { return self.settings(s); }
+        if let Dialog::Guide = d { return self.guide_view(s); }
         if let Dialog::Hunt = d { return self.hunt_view(s); }
         let mut e = col().key("dialog").w(w).padding(22.0).radius(l.r16).fill(t.menu).border(t.edge).shadow(t.lift(40.0)).on_press(Do::Nothing).child(text(title, l.t2, t.ink).bold().cut(Cut::Wrap(3)).w_full());
         if !about.is_empty() { e = e.child(text(about, l.t3, t.dim).cut(Cut::Wrap(12)).line(l.t3 * 1.5).w_full().pt(8.0)); }
@@ -604,7 +607,7 @@ impl App {
         if let Some(d) = self.desk.down.as_deref().filter(|_| self.desk.current().is_none_or(|s| s.turns.is_empty())) { return Shows::Down(d); }
         if self.desk.unmoved && self.desk.current().is_none_or(|s| s.fresh) { return Shows::Unmoved; }
         match self.desk.current() {
-            None => if self.desk.bare { Shows::Bare } else { Shows::Home },
+            None => if self.desk.bare || self.is_guided() { Shows::Bare } else { Shows::Home },
             Some(s) => match &s.stage { Stage::Locked => Shows::Locked, Stage::Bad(e) => Shows::Bad(e), Stage::Opens => Shows::Waits, Stage::Shut if s.turns.is_empty() => Shows::Waits, _ if s.fresh => Shows::Home, _ => Shows::Talk },
         }
     }
