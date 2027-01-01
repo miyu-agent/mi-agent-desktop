@@ -4,15 +4,16 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use qingqi::el::{self, Cut, col, row, text};
+use qingqi::el::{self, Cut, col, row};
 use qingqi::font::Style;
-use qingqi::paint::{Painter, Quad};
+use qingqi::paint::{Painter, Pixels, Quad};
 
 use crate::app::{App, Do, Focus};
 use crate::keep::short;
 use crate::flow::Flow;
-use crate::leaf::{Go, Holds, Leaf, Rows, Step, Whence, join};
+use crate::leaf::{Go, Holds, Leaf, Rows, Step, Whence, ends, join};
 use crate::look::{Look, Tone};
+use crate::pics::{Seen, Shot};
 use crate::panel::{Panel, Tab};
 use crate::signs::Sign;
 use crate::view::{El, HEAD};
@@ -73,8 +74,12 @@ impl Whence { fn is(&self, o: &Whence) -> bool { (&self.session, self.turn, self
 
 /// What the list beside what's open goes by: its rows, how far it's scrolled, the row of what's open, the one the keys are at, where it is, and how it's to look.
 type Of = (Rc<Rows>, f32, Option<String>, Option<String>, [f32; 4], f32, Look, Tone);
+/// A picture in it: the file, what was in that and how large it's shown, and what it looked like.
+pub struct Pic { pub file: PathBuf, pub shot: Option<(Rc<Shot>, f32, f32)>, pub face: Option<Face> }
+/// What's shown of a picture, how clear it is, and whether it can't be shown at all.
+type Face = (Option<Rc<Pixels>>, f32, bool);
 /// That list as it was laid out, and as it was painted: with this under the pointer, which may be pressed, and out of atlases that were still the same then.
-pub struct Side { of: Of, e: El, lit: (String, bool), epoch: u32, quads: Vec<Quad> }
+pub struct Side { of: Of, e: El, lit: (String, bool), epoch: u32, quads: Vec<Quad>, pics: Vec<Pic> }
 impl Panel {
     pub fn now(&self) -> Option<&Open> { let id = self.on?; self.tabs.iter().find(|o| o.id == id) }
     fn now_at(&self) -> Option<usize> { let id = self.on?; self.tabs.iter().position(|o| o.id == id) }
@@ -213,6 +218,17 @@ impl App {
     pub fn has_side(&self) -> bool { self.panel.on.is_some() && self.panel_end() >= BESIDE && self.has_list() }
     /// The list as it was drawn last, if it's still there.
     pub fn side_list(&self) -> Option<&El> { self.side.as_ref().filter(|_| self.panel.tab == Tab::File && self.has_out() && self.has_side()).map(|s| &s.e) }
+    pub fn face(&self, (o, w, h): &(Rc<Shot>, f32, f32)) -> Face {
+        match self.pics.see(o, *w, *h, self.look.r6 * self.k) { Seen::Here(p, f, _) => (Some(p), f, false), Seen::Waits(p) => (p, 0.0, false), Seen::Bad => (None, 0.0, true) }
+    }
+    /// It looks as it did: nothing has come, got clearer or changed since. Asking for it also keeps it.
+    fn is_same(&self, p: &Pic) -> bool {
+        match (self.pics.of(&p.file), &p.shot) {
+            (None, None) => true,
+            (Some(o), Some(s)) if o.id == s.0.id => p.face.as_ref().is_some_and(|a| { let b = self.face(s); a.0.as_ref().map(|p| p.id) == b.0.as_ref().map(|p| p.id) && (a.1, a.2) == (b.1, b.2) }),
+            _ => false,
+        }
+    }
     /// It's only laid out and painted once more when something about it has changed, as that's most of the work of a frame.
     pub fn side_drawn(&mut self, p: &mut Painter) {
         let rows = self.listed().filter(|_| self.has_side()).map(|p| self.rows(p, SIDE));
@@ -221,9 +237,17 @@ impl App {
         let lit = (if self.menu.is_some() { String::new() } else { self.hot.clone() }, self.held.is_some());
         let of: Of = (rows, self.panel.scroll.at, self.row_on().map(Into::into), at, r, self.k, self.look, self.tone);
         let same = |a: &Of| Rc::ptr_eq(&a.0, &of.0) && (a.1, &a.2, &a.3, a.4, a.5, &a.6, &a.7) == (of.1, &of.2, &of.3, of.4, of.5, &of.6, &of.7);
-        let old = self.side.take().filter(|s| !of.0.has_pictures() && same(&s.of));
-        if let Some(s) = old.as_ref().filter(|s| s.lit == lit && s.epoch == p.epoch) { p.quads.extend_from_slice(&s.quads); self.side = old; return; }
-        let e = old.map_or_else(|| { let mut e = self.list(col().w(SIDE).h_full(), SIDE, r[3]); e.layout(p, self.k, r); e }, |s| s.e);
+        let old = self.side.take().filter(|s| same(&s.of) && s.pics.iter().all(|p| self.is_same(p)));
+        if let Some(s) = old.as_ref().filter(|s| s.lit == lit && s.epoch == p.epoch) {
+            // The painter has to be told of pictures that have a texture of their own.
+            let n = p.quads.len();
+            for i in s.pics.iter().filter_map(|i| i.face.as_ref()?.0.as_ref()) { p.picture(i, [0.0, 0.0, i.w as f32, i.h as f32], [255; 4]); }
+            p.quads.truncate(n);
+            p.quads.extend_from_slice(&s.quads);
+            self.side = old;
+            return;
+        }
+        let (e, pics) = old.map_or_else(|| { let mut e = self.list(col().w(SIDE).h_full(), SIDE, r[3]); e.layout(p, self.k, r); (e, self.panel.pics.take()) }, |s| (s.e, s.pics));
         let from = p.quads.len();
         e.paint(p, self.k, &lit.0, lit.1);
         if let Some((r, all)) = e.find(&|e| e.key == "shelf").map(|e| (e.rect, e.content)) {
@@ -233,7 +257,7 @@ impl App {
         }
         // What there was no room for in the atlas is missing in this one.
         let epoch = if p.ran_out() { p.epoch.wrapping_sub(1) } else { p.epoch };
-        self.side = Some(Side { of, e, lit, epoch, quads: p.quads[from..].to_vec() });
+        self.side = Some(Side { of, e, lit, epoch, quads: p.quads[from..].to_vec(), pics });
     }
     /// It comes out of a button.
     fn has_drop(&self) -> bool { self.panel.on.is_some() && self.panel_end() < BESIDE && self.has_list() && self.panel.tab == Tab::File && self.has_out() }
@@ -259,9 +283,9 @@ impl App {
         let one = |o: &Open| {
             let (key, shut, on) = (format!("leaf-t-{}", o.id), format!("leaf-x-{}", o.id), n.on == Some(o.id));
             let ink = if on { t.ink } else { t.dim };
-            let name = if o.kept { text(&*o.name, l.t3, ink).cut(Cut::Middle) } else { el::el().key("leaf-slant").h(l.h32) };
+            let name = if o.kept { ends(&*o.name, l.t3, ink, Cut::Middle) } else { el::el().key("leaf-slant").h(l.h32) };
             // The rest of it is for the folder.
-            let said = row().grow(1.0).gap(6.0).center_y().child(name.w(o.named)).children((!o.dir.is_empty()).then(|| text(&*o.dir, l.t4, t.dim).cut(if o.go.file().is_some() { Cut::Path } else { Cut::End })));
+            let said = row().grow(1.0).gap(6.0).center_y().child(name.w(o.named)).children((!o.dir.is_empty()).then(|| ends(&*o.dir, l.t4, t.dim, if o.go.file().is_some() { Cut::Path } else { Cut::End })));
             row().size(o.wide, l.h32).pl(10.0).pr(4.0).gap(4.0).radius((l.r10 - 2.0).max(0.0)).center_y().key(&*key).label(&*o.name).hint(&*o.said).fill(if on { t.pick } else { [0; 4] }).hover(if on { [0; 4] } else { t.over }).on_press(Do::Sheet(o.id)).child(said)
                 .child(row().size(20.0, 20.0).radius(6.0).center().key(shut).label(tr("关闭标签页")).hover(t.over).on_press(Do::Shed(o.id)).child(self.sign(Sign::Close, 12.0, t.dim)))
         };
@@ -306,9 +330,11 @@ impl App {
         let st = Style { size: (self.look.t3 * k * 64.0) as i32, bold: false, mono: false };
         let Some(s) = el::fit(p, &o.name, st, r[2] * k, Cut::Middle).pop() else { return };
         let (i, own) = self.signs.slant(p, &s, st);
-        let clip = std::mem::replace(&mut p.clip, [c[0] * k, c[1] * k, (c[0] + c[2]) * k, (c[1] + c[3]) * k].map(f32::round));
+        // It leans out of its room a little, and no further.
+        let edge = crate::signs::EDGE as f32;
+        let clip = std::mem::replace(&mut p.clip, [(c[0] * k).max(r[0] * k - edge), c[1] * k, ((c[0] + c[2]) * k).min((r[0] + r[2]) * k + edge), (c[1] + c[3]) * k].map(f32::round));
         let (x, y, ink) = ((r[0] * k).round(), ((r[1] + r[3] / 2.0) * k - p.fonts.line(st).1 / 2.0).round(), if self.panel.on == Some(o.id) { self.tone.ink } else { self.tone.dim });
-        p.picture(&i, [x - crate::signs::EDGE as f32, y, i.w as f32, i.h as f32], ink);
+        p.picture(&i, [x - edge, y, i.w as f32, i.h as f32], ink);
         for mut q in own { (q.rect[0], q.rect[1], q.color[3]) = (q.rect[0] + x, q.rect[1] + y, ink[3]); p.push(q); }
         p.clip = clip;
     }
@@ -354,6 +380,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::leaf::Past;
     use crate::app::app;
     use crate::desk::{Session, Stage};
     use crate::paths::Spot;
@@ -583,7 +610,66 @@ mod tests {
         let (r, c) = (s.rect("leaf-slant").unwrap(), s.rect("leaf-tabs").unwrap());
         let faces: Vec<_> = v.iter().filter(|q| q.0 == Kind::Picture).collect();
         assert_eq!((v.len(), faces.len()), (3, 2));
-        assert!(faces.iter().all(|q| q.1[0] >= r[0] && q.1[0] + q.1[2] <= r[0] + r[2] + 2.0 && q.1[1] >= r[1] && q.1[1] + q.1[3] <= r[1] + r[3] && q.2[0] == c[0]), "{faces:?} {r:?}");
+        assert!(faces.iter().all(|q| q.1[0] >= r[0] && q.1[0] + q.1[2] <= r[0] + r[2] + 2.0 && q.1[1] >= r[1] && q.1[1] + q.1[3] <= r[1] + r[3] && q.2[0] >= c[0]), "{faces:?} {r:?}");
+    }
+    #[test]
+    fn the_list_is_only_drawn_again_when_something_in_it_changes() {
+        let d = std::env::temp_dir().join(format!("lmd-side-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (a, b) = (d.join("a.png"), d.join("b.rs"));
+        // As much of one as says how large it is.
+        let png = |w: u32| { let mut v = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec(); v.extend(w.to_be_bytes()); v.extend(60u32.to_be_bytes()); v.extend([8, 2, 0, 0, 0]); v };
+        std::fs::write(&a, png(80)).unwrap();
+        let (mut s, mut p) = (at(1000.0), Painter::new("sans"));
+        s.pics = crate::pics::Pics::new(None);
+        s.panel.past = Some((("a".into(), 0), Some(Past::of(&[&made(&[a.to_str().unwrap(), b.to_str().unwrap()])], &[], Whence::default(), &d)), String::new()));
+        s.panel.look(leaf(file(b.to_str().unwrap())), Step::New(LIST));
+        // Whether it was laid out again, and what was painted.
+        let mut draw = |s: &mut App| {
+            p.begin(2252.0, 900.0);
+            s.put(row().size(1000.0, 800.0).child(el::el().key("leaf-side").w(SIDE).h_full()), &mut p, [0.0, 0.0, 1000.0, 800.0]);
+            s.panel.pics.borrow_mut().push(Pic { file: PathBuf::new(), shot: None, face: None });
+            let n = p.quads.len(); s.side_drawn(&mut p); s.pics.drawn();
+            let new = s.panel.pics.borrow().is_empty(); s.panel.pics.borrow_mut().clear();
+            (new, p.quads[n..].to_vec())
+        };
+        let is = |v: &[Quad]| v.iter().filter(|q| q.kind == qingqi::paint::Kind::Apart).map(|q| q.apart).collect::<Vec<_>>();
+        qingqi::design::set_motion(false);
+        assert!(draw(&mut s).0);
+        // It hasn't come yet, and then it has.
+        let (new, v) = draw(&mut s);
+        assert_eq!((new, is(&v)), (false, vec![]));
+        s.pics.come();
+        let (new, v) = draw(&mut s);
+        assert_eq!((new, is(&v).len()), (true, 1));
+        for _ in 0..20 { let (new, w) = draw(&mut s); assert!(!new && w == v); }
+        // What's in sight isn't let go of. What was is asked for again.
+        s.pics.rest();
+        assert!(!draw(&mut s).0);
+        s.pics = crate::pics::Pics::new(None);
+        let (new, w) = draw(&mut s);
+        assert_eq!((new, is(&w)), (true, vec![]));
+        s.pics.come();
+        assert!(draw(&mut s).0 && !draw(&mut s).0);
+        // There's another one in the file, and then none.
+        std::fs::write(&a, png(90)).unwrap();
+        assert!(draw(&mut s).0 && !draw(&mut s).0);
+        std::fs::remove_file(&a).unwrap();
+        assert!(draw(&mut s).0 && !draw(&mut s).0);
+        // As it gets clear every frame is another one.
+        std::fs::write(&a, png(70)).unwrap();
+        draw(&mut s);
+        qingqi::design::set_motion(true);
+        s.pics.come();
+        assert!(draw(&mut s).0 && draw(&mut s).0);
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(draw(&mut s).0 && !draw(&mut s).0);
+        // So is it in other colours, or at another size.
+        s.tone.ink = [1, 2, 3, 255];
+        assert!(draw(&mut s).0 && !draw(&mut s).0);
+        s.look.t3 += 1.0;
+        assert!(draw(&mut s).0 && !draw(&mut s).0);
+        std::fs::remove_dir_all(d).ok();
     }
     /// The right is so wide, in a session that has changed files.
     fn at(wide: f32) -> App {

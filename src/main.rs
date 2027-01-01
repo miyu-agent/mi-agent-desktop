@@ -5,6 +5,7 @@ mod bend;
 #[allow(dead_code)] // Until links are drawn with them.
 mod cards;
 mod changes;
+mod clock;
 mod ctx;
 mod raw;
 mod desk;

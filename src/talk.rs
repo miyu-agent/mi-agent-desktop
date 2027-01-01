@@ -4,6 +4,7 @@ use std::time::Instant;
 
 use serde_json::Value;
 
+use crate::clock;
 use crate::say::{SEP, count};
 use crate::words::{self, known, tr, zh};
 
@@ -118,7 +119,7 @@ impl Turn {
     }
 }
 impl Step {
-    fn end(&mut self, to: State) { if let Some(t) = self.since.take() && self.took.is_none() { self.took = Some(t.elapsed().as_secs_f32()); } self.state = to; }
+    fn end(&mut self, to: State) { if let Some(t) = self.since.take() && self.took.is_none() { self.took = Some(clock::now().saturating_duration_since(t).as_secs_f32()); } self.state = to; }
     /// What it's called. mi writes that itself, but for two kinds.
     pub fn name(&self) -> &str { if self.kind == Kind::Wait || self.kind == Kind::Command && !self.told { known(&self.title) } else { &self.title } }
     pub fn is_on(&self) -> bool { matches!(self.state, State::Prepares | State::Runs) }
@@ -153,7 +154,7 @@ fn words(v: &Value) -> String { v.as_array().into_iter().flatten().filter_map(|c
 /// The line below a turn, just as mi says it: when, with which model, for how long, what it took and how fast it was.
 fn end(t: &Value) -> End { End { cut: false, line: t["parts"].as_array().into_iter().flatten().map(str).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(SEP), took: Some(["input", "cacheRead", "output"].map(|k| t[k].as_u64().unwrap_or(0))).filter(|v| v[0] + v[2] > 0) } }
 /// Milliseconds since 1970.
-pub fn now() -> f64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64() * 1e3) }
+pub fn now() -> f64 { clock::date() }
 /// The lines about what started a turn.
 pub fn causes(v: &Value) -> Vec<String> { v.as_array().into_iter().flatten().map(|c| { let (l, t) = (str(&c["line"]), str(&c["title"]).trim()); if l.is_empty() { t.to_owned() } else if c["kind"] == "timer" && !t.is_empty() && !l.contains(t) { format!("{l}\n{t}") } else { l.to_owned() } }).filter(|s| !s.is_empty()).collect() }
 /// What went wrong, in short, and the rest of what's known. mi has a colon between them.
@@ -213,7 +214,7 @@ pub fn take(turns: &mut Vec<Turn>, u: &Value, live: bool) -> bool {
             let s = text();
             let v = t.steps();
             if let Some(l) = v.last_mut().filter(|l| l.kind == Kind::Think && l.state == State::Runs) { l.text += &s; }
-            else if !s.trim().is_empty() { v.push(Step { id: String::new(), kind: Kind::Think, title: String::new(), told: false, about: String::new(), command: String::new(), text: s.trim_start().into(), pics: vec![], state: State::Runs, since: live.then(Instant::now), took: None, open: false, job: String::new(), back: false }); }
+            else if !s.trim().is_empty() { v.push(Step { id: String::new(), kind: Kind::Think, title: String::new(), told: false, about: String::new(), command: String::new(), text: s.trim_start().into(), pics: vec![], state: State::Runs, since: live.then(clock::now), took: None, open: false, job: String::new(), back: false }); }
             if !live && let Some(m) = ours["tookMs"].as_f64() && let Some(l) = v.last_mut() { l.took = Some(m as f32 / 1e3); }
         }
         "agent_message_chunk" => {
@@ -250,7 +251,7 @@ pub fn take(turns: &mut Vec<Turn>, u: &Value, live: bool) -> bool {
             if !out.is_empty() { s.text = out; }
             match str(&u["status"]) {
                 "pending" => s.state = State::Prepares,
-                "in_progress" => { s.state = State::Runs; if live && s.since.is_none() { s.since = Some(Instant::now()); } }
+                "in_progress" => { s.state = State::Runs; if live && s.since.is_none() { s.since = Some(clock::now()); } }
                 "completed" => { s.took = ran.or(s.took); s.end(State::Done); if s.kind == Kind::Command && let Some((j, _)) = s.text.strip_prefix("Started ").and_then(|r| r.split_once(" in the background")) && j.len() < 12 && j.starts_with('j') { s.job = j.into(); } }
                 // It says no more about one that was stopped than what the model is told. That's no error.
                 "failed" => { let cut = u["stopped"] == true || !live && s.text.starts_with("The user interrupted the turn "); if cut { s.text.clear(); } s.took = ran.or(s.took); s.end(if cut { State::Cut } else { State::Failed }); }
@@ -374,11 +375,12 @@ mod tests {
             {"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"想"},"_meta":{"litemiyu":{"startedAt":5000,"endedAt":25000,"tookMs":20000,"turn":1}}}"#, false);
         assert_eq!((took(&v[0]), steps(&v[0], 0)[1].state), (24.0, State::Cut));
         // The wait for the first word after a command isn't one of them.
+        let clock = clock::held::Clock::hold();
         let mut v = all(r#"
             {"sessionUpdate":"tool_call","toolCallId":"a","title":"x","kind":"execute","status":"in_progress"}
             {"sessionUpdate":"tool_call_update","toolCallId":"a","status":"completed"}"#, true);
-        std::thread::sleep(std::time::Duration::from_millis(60));
+        clock.pass(std::time::Duration::from_millis(60));
         take(&mut v, &serde_json::json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "好"}}), true);
-        assert!(took(&v[0]) < 0.05, "{}", took(&v[0]));
+        assert_eq!(took(&v[0]), 0.0);
     }
 }

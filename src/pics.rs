@@ -277,6 +277,9 @@ impl Pics {
         for (u, p) in n.net { self.nets.borrow_mut().insert(u, p.map_or(Net::Bad, Net::Here)); }
         (any, net, cards)
     }
+    /// All that was asked for is there.
+    #[cfg(test)]
+    pub fn come(&self) { let v = self.asked.borrow().iter().map(|(id, (k, _))| Got { id: *id, w: k.1, h: k.2, full: (k.1, k.2), mask: false, data: vec![255; (k.1 * k.2 * 4) as usize] }).collect(); self.news.lock().unwrap().got = v; self.take(); }
     /// A frame has been drawn: what wasn't in it is only kept for a while.
     pub fn drawn(&self) {
         let now = self.frame.get();

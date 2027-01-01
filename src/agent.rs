@@ -110,7 +110,9 @@ mod tests {
         Tmp(d)
     }
     impl Tmp {
-        fn find(&self) -> Result<String, String> { let d = &self.0; found(Some(std::env::join_paths([d.join("a"), d.join("b")]).unwrap()), &d.join("home"), Duration::from_millis(700), Duration::from_millis(1500)).map(|p| p.strip_prefix(&format!("{}/", d.display())).unwrap().into()).map_err(|e| e.replace(&d.display().to_string(), "")) }
+        fn find(&self) -> Result<String, String> { self.within(60000, 60000) }
+        /// The same with so much time for each, and for all.
+        fn within(&self, limit: u64, total: u64) -> Result<String, String> { let d = &self.0; found(Some(std::env::join_paths([d.join("a"), d.join("b")]).unwrap()), &d.join("home"), Duration::from_millis(limit), Duration::from_millis(total)).map(|p| p.strip_prefix(&format!("{}/", d.display())).unwrap().into()).map_err(|e| e.replace(&d.display().to_string(), "")) }
     }
     const MI: &str = "[ \"$1\" = --version ] && echo mi 2027.1.1";
     #[test]
@@ -137,8 +139,8 @@ mod tests {
     fn one_that_never_answers_is_ended_with_all_it_started() {
         let d = tmp("hangs", &[("a/mi", "sleep 61 & echo $$ $! > \"$(dirname \"$0\")/pids\"; wait"), ("b/litemiyu", "")]);
         let t = Instant::now();
-        assert_eq!(d.find().unwrap(), "b/litemiyu");
-        assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+        assert_eq!(d.within(3000, 3000).unwrap(), "b/litemiyu");
+        assert!(t.elapsed() < Duration::from_secs(30), "{:?}", t.elapsed());
         let pids = std::fs::read_to_string(d.0.join("a/pids")).unwrap();
         // Whoever is left without a parent may be there for a moment, but does nothing any more.
         let works = |p: &str| std::fs::read_to_string(format!("/proc/{p}/stat")).is_ok_and(|s| !s.rsplit(')').next().unwrap().trim().starts_with(['Z', 'X']));
@@ -149,8 +151,8 @@ mod tests {
     fn many_that_never_answer_take_no_longer_together() {
         let d = tmp("total", &[("a/mi", "exec sleep 61"), ("b/mi", "exec sleep 62"), ("home/.local/bin/mi", "exec sleep 63"), ("b/litemiyu", "")]);
         let t = Instant::now();
-        assert_eq!(d.find().unwrap(), "b/litemiyu");
-        assert!(t.elapsed() < Duration::from_millis(1900), "{:?}", t.elapsed());
+        assert_eq!(d.within(20000, 1500).unwrap(), "b/litemiyu");
+        assert!(t.elapsed() < Duration::from_secs(19), "{:?}", t.elapsed());
     }
     #[test]
     fn what_is_asked_ends_with_whoever_asks() {

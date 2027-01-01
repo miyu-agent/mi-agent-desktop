@@ -12,6 +12,7 @@ use qingqi::scroll::Scroll;
 use qingqi::window::Cursor;
 
 use crate::bend::{Bend, STEP, ease};
+use crate::clock::now;
 use crate::look::{Look, Set, Tone, a};
 use crate::md::{BACK, NOTE};
 use crate::page::{self, Act, Body, Chunk, Fold, Put, Way};
@@ -245,10 +246,10 @@ impl Flow {
         }
     }
     /// What a press closes, once no other one can follow it.
-    pub fn late(&mut self) -> Option<(u32, Act)> { let l = self.soon.take_if(|s| s.0 <= Instant::now()).map(|s| (s.1, s.2)); if l.is_some() { self.count = 0; } l }
+    pub fn late(&mut self) -> Option<(u32, Act)> { let l = self.soon.take_if(|s| s.0 <= now()).map(|s| (s.1, s.2)); if l.is_some() { self.count = 0; } l }
     /// The pointer goes away from what was pressed, so nothing follows. True if that does something.
     pub fn leaves(&mut self, x: f32, y: f32) -> bool {
-        let now = Instant::now();
+        let now = now();
         let far = self.from.is_none_or(|f| (f.0 - x).abs().max((f.1 - y).abs()) >= 5.0);
         self.held.is_none() && far && self.soon.as_mut().is_some_and(|s| std::mem::replace(&mut s.0, now) > now)
     }
@@ -903,9 +904,9 @@ impl Flow {
         if self.on_bar(x, y) { let g = self.scroll.grab(y - self.rect[1]); self.held = Some(Held::Bar(g)); self.drag_bar(y, g); return; }
         let pane = self.seen.iter().find_map(|s| s.chunk.puts.iter().find_map(|q| if let Put::Pane { at, id, .. } = q { let q = s.on(*at); (px >= q[0] + q[2] && px < q[0] + q[2] + 11.0 * self.k && py >= q[1] && py < q[1] + q[3]).then_some((*id, q)) } else { None }));
         if let Some((id, q)) = pane && let Some(o) = self.panes.get_mut(&id) && o.handle().is_some() { let y = (py - q[1]) / self.k; let g = o.grab(y); o.drag(y, g); self.held = Some(Held::Pane(id, g + q[1] / self.k)); return; }
-        self.since_down = Instant::now();
+        self.since_down = now();
         // Several belong together if they're here, one soon after the other. The first one may have been on something else that was here, which it closed.
-        let since = self.pressed.filter(|(_, p)| clicks > 1 && (p.0 - x).abs().max((p.1 - y).abs()) < 8.0).map(|(t, _)| t.elapsed()).filter(|t| *t < AGAIN);
+        let since = self.pressed.filter(|(_, p)| clicks > 1 && (p.0 - x).abs().max((p.1 - y).abs()) < 8.0).map(|(t, _)| self.since_down.saturating_duration_since(t)).filter(|t| *t < AGAIN);
         let quick = since.is_some_and(|t| t < self.twice);
         // Whoever presses twice out of habit means what the first press did, and not what's there now.
         if !extend && let Some(d) = &self.did && since.is_some_and(|t| t < d.2) && self.hit(px, py).is_none_or(|(s, h)| (s.turn, &h.act) != (d.0, &d.1) || h.body != Body::No) { return; }
@@ -985,7 +986,7 @@ impl Flow {
                 self.sel = None;
                 let (turn, act) = act?;
                 let late = self.since_down + self.twice;
-                if waits && late > Instant::now() { self.soon = Some((late, turn, act)); return None; }
+                if waits && late > now() { self.soon = Some((late, turn, act)); return None; }
                 self.did = Some(self.does(turn, &act));
                 Some((turn, act))
             }
@@ -1138,6 +1139,7 @@ fn shown(u: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clock::held::Clock;
     use crate::look::{Shade, look, tone};
     use crate::talk::{End, File, Kind, State, Step};
 
@@ -1450,6 +1452,7 @@ mod tests {
     fn wide(p: &mut Place, t: &mut [Turn], o: bool) { if let Part::Steps { v, .. } = &mut t[0].parts[0] { v[0].open = o; } t[0].touch(); p.flow.opened(t[0].key, Act::Step(0, 0), o); p.draw(t); }
     #[test]
     fn a_preview_is_opened_by_one_press_or_by_two() {
+        let clock = Clock::hold();
         let mut q = Painter::new("sans-serif");
         let press = |p: &mut Place, q: &mut Painter, (x, y): (f32, f32), n: u32| { p.flow.down(q, (x, y), n, false); p.flow.up(x, y) };
         let rest = |p: &mut Place, t: &[Turn]| for _ in 0..300 { p.draw(t); if !p.flow.moves() { break; } std::thread::sleep(Duration::from_millis(5)); };
@@ -1470,16 +1473,18 @@ mod tests {
         p.draw(&t);
         assert_eq!(press(&mut p, &mut q, at, 1), act(&t));
         wide(&mut p, &mut t, true);
-        std::thread::sleep(Duration::from_millis(200));
+        clock.pass(Duration::from_millis(200));
         assert_eq!((press(&mut p, &mut q, at, 2), p.flow.soon.is_none()), (None, true));
         // Later it's one like any other: that closes it, once it's sure to be alone. It's still counted together with the first.
         let (mut p, mut t, at) = shut();
         assert_eq!(press(&mut p, &mut q, at, 1), act(&t));
         p.look.n.twice = 40.0;
         wide(&mut p, &mut t, true);
-        std::thread::sleep(SECOND);
+        clock.pass(SECOND);
         assert_eq!((press(&mut p, &mut q, at, 2), p.flow.late()), (None, None));
-        std::thread::sleep(Duration::from_millis(45));
+        clock.pass(Duration::from_millis(39));
+        assert_eq!(p.flow.late(), None);
+        clock.pass(Duration::from_millis(1));
         assert_eq!(p.flow.late(), act(&t));
         // And the next one opens it again.
         wide(&mut p, &mut t, false);
@@ -1502,17 +1507,18 @@ mod tests {
         assert_eq!(press(&mut p, &mut q, at, 2), None);
         let s = p.copy(&t);
         assert!(is_word(&s) && p.flow.soon.is_none(), "{s:?}");
-        std::thread::sleep(Duration::from_millis(310));
+        clock.pass(Duration::from_millis(310));
         assert_eq!((press(&mut p, &mut q, at, 3), p.flow.late()), (None, None));
         assert!(p.copy(&t).split(' ').count() >= 20);
         // Held for longer than that it's closed as soon as it's let go.
         let (mut p, t, at) = thinks();
         p.flow.down(&mut q, at, 1, false);
-        std::thread::sleep(p.flow.twice);
+        clock.pass(p.flow.twice);
         assert_eq!(p.flow.up(at.0, at.1), act(&t));
     }
     #[test]
     fn what_closes_is_opened_by_the_next_press() {
+        let _clock = Clock::hold();
         let mut q = Painter::new("sans-serif");
         let press = |p: &mut Place, q: &mut Painter, (x, y): (f32, f32), n: u32| { p.flow.down(q, (x, y), n, false); p.flow.up(x, y) };
         // It's still there for the most part, and that isn't what counts.
@@ -1779,6 +1785,7 @@ mod tests {
     }
     #[test]
     fn steps_open_and_text_is_taken() {
+        let clock = Clock::hold();
         let mut p = Place::new();
         let mut t = vec![turn(0, "只有一段话")];
         p.calm(&t);
@@ -1794,7 +1801,7 @@ mod tests {
         let y = p.flow.seen.iter().find(|s| s.chunk.fold == Fold::Body(0)).unwrap().y + 16.0;
         let step = |n| Some((t[0].key, Act::Step(0, n)));
         // It's closed as soon as no other press can follow.
-        let wait = || std::thread::sleep(Duration::from_millis(165));
+        let wait = || clock.pass(Duration::from_millis(165));
         assert_eq!((click(&mut p, 80.0, y), p.flow.late()), (None, None));
         wait();
         assert_eq!((p.flow.late(), p.flow.late()), (step(0), None));

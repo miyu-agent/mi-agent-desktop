@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use qingqi::el::{self, Cut, col, row, text};
+use qingqi::el::{self, Color, Cut, col, row, text};
 use qingqi::keys::{Key, Mods};
 use qingqi::window::Window;
 
@@ -21,7 +21,7 @@ use crate::paths::{Spot, aims, among, likely};
 use crate::say::SEP;
 use crate::search::{Told, outline};
 use crate::signs::Sign;
-use crate::tabs::SIDE;
+use crate::tabs::{Pic, SIDE};
 use crate::talk::{From, Part, Turn};
 use crate::turns::{self, Left, Made};
 use crate::view::{El, moment};
@@ -128,7 +128,7 @@ pub struct Past { pub whence: Whence, pub made: Arc<Made>, gone: Vec<String>, di
 struct Dir { name: String, files: Range<usize> }
 impl Past {
     /// `v` is what's put together, and `before` what the turns before that did.
-    fn of(v: &[&Made], before: &[&Made], whence: Whence, dir: &Path) -> Past {
+    pub fn of(v: &[&Made], before: &[&Made], whence: Whence, dir: &Path) -> Past {
         let Left { mut made, mut gone, vague } = turns::sum(v, &turns::stores());
         // What an earlier turn had made and this one has cleared away came and went as well.
         let temp = turns::passing(before.iter().copied(), &made);
@@ -274,9 +274,13 @@ fn lines(p: &Past, flip: &BTreeSet<String>, across: usize) -> Vec<Line> {
 }
 /// The list as it's drawn, which stays so until other files have changed, a folder is opened or closed, or there's another width for it: its rows, how wide the numbers are, what they come to, and how high all rows are.
 pub struct Rows { of: (Arc<Made>, BTreeSet<String>, usize, f32), v: Vec<Line>, cols: f32, sum: Option<(u32, u32)>, high: f32 }
-impl Rows {
-    /// Some of it are pictures, which come slowly and may change.
-    pub fn has_pictures(&self) -> bool { self.v.iter().any(|l| matches!(l, Line::Pics(..))) }
+/// A name that's cut: one written from right to left may come out wider than it was cut for, and ends where its room does.
+pub fn ends(s: impl Into<String>, size: f32, c: Color, cut: Cut) -> El {
+    let s = s.into();
+    let back = s.chars().any(|c| matches!(c, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{feff}' | '\u{10800}'..='\u{10fff}' | '\u{1e800}'..='\u{1efff}'));
+    let e = text(s, size, c).cut(cut);
+    // What is put around that is still beside it.
+    if back { row().child(col().scroll(0.0).child(e)) } else { e }
 }
 impl Line {
     /// What there is in it to go to.
@@ -329,9 +333,8 @@ impl App {
         let Some(f) = &self.panel.leaf else { return e };
         let (place, told) = (self.place_of(f), self.told_of(f));
         // What's said of it has its room first, and the folders of its path are left out before its name is.
-        // Names written from right to left may come out wider than they were cut for: that ends where the rest begins.
         let room = self.panel.told.min(if place.is_empty() { f32::MAX } else { (w * 0.4).max(0.0) });
-        let said = if place.is_empty() { text(told, l.t4, t.dim).cut(Cut::End) } else { row().child(row().pr(room).child(col().scroll(0.0).child(text(place, l.t4, t.dim).cut(Cut::Path)))).children((room > 0.0).then(|| text(told, l.t4, t.dim).cut(Cut::End).w(room).pin(None, Some(0.0), Some(0.0), None))) };
+        let said = if place.is_empty() { text(told, l.t4, t.dim).cut(Cut::End) } else { row().child(ends(place, l.t4, t.dim, Cut::Path).pr(room)).children((room > 0.0).then(|| text(told, l.t4, t.dim).cut(Cut::End).w(room).pin(None, Some(0.0), Some(0.0), None))) };
         // Both ways to look at it, if there's something to be seen in each.
         let ways = match &f.go {
             Go::File { of: Some((m, i, _)), .. } if m.items[*i].change.as_ref().is_some_and(crate::sides::One::shows) => Some(self.either([("way-diff", tr("Diff"), false, Do::Flip), ("way-file", tr("内容"), true, Do::Flip)])),
@@ -359,6 +362,7 @@ impl App {
             // Of turns that nothing is known about it can't be said that they changed nothing.
             return e.child(if lost.is_empty() { self.nothing(tr("暂无改动"), None) } else { col().w_full().grow(1.0).center().child(row().key("past-lost").on_press(Do::Nothing).hint(lost.as_str()).px(10.0).py(6.0).child(self.small(tr("无改动记录"), self.tone.faint))) })
         };
+        self.panel.pics.borrow_mut().clear();
         let head = HEADING;
         let n = self.rows(p, w);
         let e = e.child(self.about_all(p, n.sum, lost, w).h(head));
@@ -424,7 +428,7 @@ impl App {
             Line::Pics(..) => e,
             Line::Dir(d, open) => {
                 let lines = p.made.items[d.files.clone()].iter().filter_map(|i| i.change.as_ref()?.lines).reduce(|a, b| (a.0 + b.0, a.1 + b.1));
-                e.label(&*d.name).hover(t.over).on_press(Do::Limb(key)).child(turn(*open)).child(row().grow(1.0).gap(8.0).center_y().child(text(d.name.as_str(), l.t3, t.dim).cut(Cut::Path)).children((d.files.len() > 1).then(|| self.small(d.files.len().to_string(), t.faint)))).children((!open).then(|| self.counted(lines, c))).child(el::el().w(8.0 + LETTER))
+                e.label(&*d.name).hover(t.over).on_press(Do::Limb(key)).child(turn(*open)).child(row().grow(1.0).gap(8.0).center_y().child(ends(d.name.as_str(), l.t3, t.dim, Cut::Path)).children((d.files.len() > 1).then(|| self.small(d.files.len().to_string(), t.faint)))).children((!open).then(|| self.counted(lines, c))).child(el::el().w(8.0 + LETTER))
             }
             Line::Temp(open) => e.label(tr("展开")).hover(t.over).on_press(Do::Limb(key)).child(turn(*open)).child(self.small(tr!("已清理的临时文件 {} 个", p.gone.len()), t.dim).grow(1.0)),
             Line::Gone(i) => e.child(el::el().w(STEP)).child(text(p.gone[*i].as_str(), l.t4, t.faint).cut(Cut::Path).grow(1.0)),
@@ -436,11 +440,11 @@ impl App {
                 if *deep { e = e.child(el::el().w(STEP)); }
                 // What it was called is only said as far as it was another name, or in another folder.
                 let was = change.filter(|c| c.how == How::Moved).and_then(|c| c.was.as_deref()).map(|w| { let (a, b) = (Path::new(w), Path::new(&change.unwrap().path)); if a.parent() == b.parent() { name(a) } else { w.to_owned() } });
-                let mut said = row().pl(8.0).pr(10.0).grow(1.0).gap(8.0).center_y().child(text(&*n, l.t3, ink).cut(Cut::Middle));
+                let mut said = row().pl(8.0).pr(10.0).grow(1.0).gap(8.0).center_y().child(ends(&*n, l.t3, ink, Cut::Middle));
                 // Where there's no room for it, the pointer has it said.
                 if let Some(o) = &was && w <= 300.0 { e = e.hint(format!("← {o}")); }
-                if let Some(w) = was.as_ref().filter(|_| w > 300.0) { said = said.child(text(format!("← {w}"), l.t4, t.dim).cut(Cut::Path)); }
-                if let Some(d) = dir { said = said.child(text(d.name.as_str(), l.t4, t.dim).cut(Cut::Path)); }
+                if let Some(w) = was.as_ref().filter(|_| w > 300.0) { said = said.child(ends(format!("← {w}"), l.t4, t.dim, Cut::Path)); }
+                if let Some(d) = dir { said = said.child(ends(d.name.as_str(), l.t4, t.dim, Cut::Path)); }
                 e = e.label(&*n).hover(t.over).on_press(Do::Past(*i)).child(self.logo(&f.path.to_string_lossy(), 16.0)).child(said).child(el::el().w(if w < SIDE { 0.0 } else { 10.0 }));
                 let how = row().pl(8.0).child(match change { Some(c) => row().size(LETTER, HIGH).center().key(format!("how-{}", f.path.display())).hint(c.how.word()).on_press(Do::Past(*i)).child(text(c.how.letter(), l.t4, ink_of(c.how, t)).mono()), None => row().w(LETTER) });
                 e.child(match (change.and_then(|c| c.lines), f.size) { (None, Some(n)) => row().w(c).child(el::el().grow(1.0)).child(self.small(crate::paths::size(n), t.dim)), (n, _) => self.counted(n, c) }).child(how)
@@ -458,8 +462,12 @@ impl App {
             let f = &p.made.items[*i];
             let (n, key) = (name(&f.path), format!("see-{}", f.path.display()));
             let said = join([n.clone(), f.change.as_ref().map(|c| c.how.word().to_owned()).unwrap_or_default(), f.size.map(crate::paths::size).unwrap_or_default()]);
-            let seen = match self.pics.of(&f.path) { Some(o) => { let (a, b) = o.fit(one * self.k, PIC * self.k); self.shot(&o, a, b, l.r6) } None => self.sign(Sign::Pic, 18.0, t.faint) };
-            col().w(one).gap(2.0).child(at(&key, row().key(&*key).label(&*n).hint(said).w(one).h(PIC).center().radius(l.r6).fill(t.code).hover(t.over).on_press(Do::Past(*i)).child(seen))).child({ let on = self.row_on() == Some(&*key); row().w(one).center_x().radius(4.0).fill(if on { t.pick } else { [0; 4] }).child(text(n, l.t4, if on { t.ink } else { t.dim }).cut(Cut::Middle)) })
+            let shot = self.pics.of(&f.path).map(|o| { let (a, b) = o.fit(one * self.k, PIC * self.k); (o, a, b) });
+            // Before it's drawn, so that it isn't taken for clearer than it was.
+            let face = shot.as_ref().map(|s| self.face(s));
+            let seen = match &shot { Some((o, a, b)) => self.shot(o, *a, *b, l.r6), None => self.sign(Sign::Pic, 18.0, t.faint) };
+            self.panel.pics.borrow_mut().push(Pic { file: f.path.clone(), shot, face });
+            col().w(one).gap(2.0).child(at(&key, row().key(&*key).label(&*n).hint(said).w(one).h(PIC).center().radius(l.r6).fill(t.code).hover(t.over).on_press(Do::Past(*i)).child(seen))).child({ let on = self.row_on() == Some(&*key); row().w(one).center_x().radius(4.0).fill(if on { t.pick } else { [0; 4] }).child(ends(n, l.t4, if on { t.ink } else { t.dim }, Cut::Middle)) })
         }))
     }
 

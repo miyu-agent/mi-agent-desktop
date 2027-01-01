@@ -3,6 +3,7 @@
 //!
 //! The AI comes to it through a socket. That's there from the start, so that it can open the page itself, but only waits until somebody does come.
 
+use crate::clock::now;
 use crate::words::tr;
 use std::io::{BufRead, BufReader, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -219,7 +220,7 @@ impl Web {
     pub fn expect(&mut self, w: f32, h: f32, k: f32) { self.fit = [w, h, k]; }
     /// How much room the page has, in points, and how many pixels one has. Every other size has the page laid out anew, so it's told once that stays, and now and then while it goes on changing. While it `moves` by itself it's soon where it goes, and only that is told.
     pub fn fit(&mut self, w: f32, h: f32, k: f32, moves: bool) {
-        let (to, now) = ([w, h, k], Instant::now());
+        let (to, now) = ([w, h, k], now());
         if self.fit == to || w < 1.0 || h < 1.0 { self.fits = None; return; }
         if moves { self.fits = Some((to, now, now)); return; }
         let since = self.fits.map_or(now, |f| f.2);
@@ -229,7 +230,7 @@ impl Web {
     /// It isn't in sight, and no size is to be told.
     pub fn unfit(&mut self) { self.fits = None; }
     /// When a size is to be told that wasn't yet.
-    pub fn due(&self) -> Option<Duration> { self.fits.map(|(_, at, since)| (at + STAYS).min(since + GOES_ON).saturating_duration_since(Instant::now())) }
+    pub fn due(&self) -> Option<Duration> { self.fits.map(|(_, at, since)| (at + STAYS).min(since + GOES_ON).saturating_duration_since(now())) }
     pub fn see(&mut self, on: bool) { if self.sees != on { self.sees = on; self.tell("see", json!({ "on": on })); } }
     pub fn shade(&mut self, dark: bool) { if self.dark != dark { self.dark = dark; self.tell("dark", json!({ "on": dark })); } }
     /// The last frame is on the screen, so there may be another one.
@@ -304,6 +305,7 @@ fn downloads() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clock::held::Clock;
     fn web() -> Web { let mut w = Web::new(None, How::default()); w.link = Some(Link { to: channel().0, from: channel().1, map: Map::new().unwrap() }); w }
     #[test]
     fn where_it_is_says_what_words_are_looked_for_with() {
@@ -325,22 +327,21 @@ mod tests {
     }
     #[test]
     fn a_size_is_told_once_it_stays() {
+        let clock = Clock::hold();
         let mut w = web();
         let (to, told) = channel();
         w.link.as_mut().unwrap().to = to;
         let sizes = || told.try_iter().map(|s| serde_json::from_str::<Value>(&s).unwrap()["w"].as_f64().unwrap() as u32).collect::<Vec<u32>>();
         for i in 0..5 { w.fit(500.0 + i as f32, 400.0, 1.0, false); assert!(w.due().is_some_and(|d| d <= STAYS)); }
         assert!(sizes().is_empty());
-        std::thread::sleep(STAYS);
+        clock.pass(STAYS);
         w.fit(504.0, 400.0, 1.0, false);
         assert_eq!((sizes(), w.due()), (vec![504], None));
         // It never stays, and is told now and then. Where it was before, there's nothing to tell.
-        let from = Instant::now();
-        let mut i = 0.0;
-        while from.elapsed() < GOES_ON * 2 + STAYS { i += 1.0; w.fit(600.0 + i, 400.0, 1.0, false); std::thread::sleep(Duration::from_millis(10)); }
+        for i in 1..=88 { w.fit(600.0 + i as f32, 400.0, 1.0, false); clock.pass(Duration::from_millis(10)); }
         assert_eq!(sizes().len(), 2);
         // On its way from one place to another it's not told at all.
-        for i in 0..12 { w.fit(300.0 + (i / 6) as f32, 400.0, 1.0, true); std::thread::sleep(Duration::from_millis(20)); }
+        for i in 0..12 { w.fit(300.0 + (i / 6) as f32, 400.0, 1.0, true); clock.pass(Duration::from_millis(20)); }
         assert!(sizes().is_empty());
         w.fit(700.5, 400.0, 1.0, false); w.unfit();
         assert_eq!(w.due(), None);
