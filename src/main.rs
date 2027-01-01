@@ -71,7 +71,7 @@ fn main() {
     let family = theme.font.clone();
     let desk = std::rc::Rc::new(std::cell::RefCell::new(None));
     let kept = desk.clone();
-    let r = qingqi::window::run(own::NAME, "mi", None, (1180, 760), (420, 360), &family, move |w| app::App::new(theme, w.waker(), true, kept));
+    let r = qingqi::window::run(own::NAME, own::SHOWN, None, (1180, 760), (420, 360), &family, move |w| app::App::new(theme, w.waker(), true, kept));
     // The window is gone by now. What's still at work ends by itself, and is kept.
     if let Some(d) = desk.borrow_mut().take() { app::finish(d); }
     if let Err(e) = r { eprintln!("mi-agent-desktop: {e}"); std::process::exit(1); }

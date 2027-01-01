@@ -140,7 +140,7 @@ impl Desk {
     pub fn start(&mut self, program: &str, log: Option<std::fs::File>, turns: u32, wake: impl Fn() + Send + 'static) {
         (self.turns, self.down, self.died, self.ready, self.seeks) = (turns, None, false, false, false);
         match Link::open(program, log, wake) {
-            Ok(mut l) => { l.ask("initialize", json!({"protocolVersion": 1, "clientCapabilities": {"session": {"notices": {}, "compaction": {}}, "_meta": {"litemiyu": {}}}, "clientInfo": {"name": "mi-agent-desktop", "title": tr("mi 桌面版"), "version": env!("CARGO_PKG_VERSION")}}), About::Hello); self.link = Some(l); }
+            Ok(mut l) => { l.ask("initialize", json!({"protocolVersion": 1, "clientCapabilities": {"session": {"notices": {}, "compaction": {}}, "_meta": {"litemiyu": {}}}, "clientInfo": {"name": "mi-agent-desktop", "title": crate::own::SHOWN, "version": env!("CARGO_PKG_VERSION")}}), About::Hello); self.link = Some(l); }
             Err(e) => self.down = Some(e),
         }
     }

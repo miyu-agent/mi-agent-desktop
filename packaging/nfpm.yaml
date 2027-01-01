@@ -8,7 +8,7 @@ section: utils
 maintainer: SHORiN-KiWATA <fcl709@outlook.com>
 vendor: miyu-agent
 description: |-
-  Native desktop app for the mi AI agent
+  mi agent: the native desktop app for mi
   It opens instantly and is light and fast. Needs mi and a Wayland session.
 homepage: https://github.com/miyu-agent/mi-agent-desktop
 license: AGPL-3.0-or-later

@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="data/icons/256.png" width="128" alt="mi logo">
+  <img src="data/icons/256.png" width="128" alt="mi agent logo">
 </p>
 
-# mi desktop
+# mi agent
 
 [简体中文](README.md) | English
 
@@ -20,13 +20,13 @@ The [user guide](docs/使用.md) is in Chinese only. The app itself is in Englis
 
 ## Installation
 
-mi desktop runs on x86_64 Linux in a Wayland session. Install mi first:
+mi agent runs on x86_64 Linux in a Wayland session. Install mi first:
 
 ```bash
 curl -fsSL https://shorin.xyz/misetup | sh
 ```
 
-Then install the desktop app in one of these ways. Except for the AUR, download the file from the [releases page](https://github.com/miyu-agent/mi-agent-desktop/releases/latest).
+Then install mi agent in one of these ways. Except for the AUR, download the file from the [releases page](https://github.com/miyu-agent/mi-agent-desktop/releases/latest).
 
 **Arch Linux**, from the AUR:
 
@@ -55,7 +55,7 @@ chmod +x mi-agent-desktop-*-x86_64.AppImage
 
 > If the AppImage says that FUSE is missing, install `fuse3`, or add `--appimage-extract-and-run` to the command.
 
-Open `mi` from the application menu, or run `mi-agent-desktop`.
+Open `mi agent` from the application menu, or run `mi-agent-desktop`.
 
 ## Sponsor
 

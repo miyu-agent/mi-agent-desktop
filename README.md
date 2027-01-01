@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="data/icons/256.png" width="128" alt="mi logo">
+  <img src="data/icons/256.png" width="128" alt="mi agent logo">
 </p>
 
-# mi 桌面版
+# mi agent
 
 简体中文 | [English](README.en.md)
 
@@ -26,7 +26,7 @@
 curl -fsSL https://shorin.xyz/misetup | sh
 ```
 
-然后选择一种方式安装桌面版。除了 AUR，其他的都从[发行版页面](https://github.com/miyu-agent/mi-agent-desktop/releases/latest)下载。
+然后选择一种方式安装 mi agent。除了 AUR，其他的都从[发行版页面](https://github.com/miyu-agent/mi-agent-desktop/releases/latest)下载。
 
 **Arch Linux**，从 AUR 安装：
 
@@ -55,7 +55,7 @@ chmod +x mi-agent-desktop-*-x86_64.AppImage
 
 > 如果 AppImage 提示缺少 FUSE，请安装 `fuse3`，或者在命令后面加上 `--appimage-extract-and-run`。
 
-安装以后从程序菜单打开 `mi`，或者运行 `mi-agent-desktop`。
+安装以后从程序菜单打开 `mi agent`，或者运行 `mi-agent-desktop`。
 
 ## 赞助
 

@@ -171,7 +171,7 @@ pub fn write(p: &std::path::Path, name: &str, value: Option<&str>) -> std::io::R
 }
 /// The file with every setting in it, each as it is without one. `data/settings.conf` is this.
 pub fn reference() -> String {
-    let mut s = String::from(tr("# mi 桌面版的设置。复制到 ~/.config/mi-agent-desktop/settings.conf，去掉要改的那一行开头的 #。\n# 窗口再次得到焦点时生效。没写或写错的项使用下面的默认值。长度的单位是逻辑像素。\n"));
+    let mut s = String::from(tr("# mi agent 的设置。复制到 ~/.config/mi-agent-desktop/settings.conf，去掉要改的那一行开头的 #。\n# 窗口再次得到焦点时生效。没写或写错的项使用下面的默认值。长度的单位是逻辑像素。\n"));
     for (k, v, about) in WORDS { s += &format!("\n# {}\n#{k} = {v}\n", tr(about)); }
     for k in KEYS { s += &tr!("\n# {}，{} 到 {}\n#{} = {}\n", tr(k.about), k.least, k.most, k.name, k.usual); }
     s

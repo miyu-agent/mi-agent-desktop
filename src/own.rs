@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 use crate::words::tr;
 
 pub const NAME: &str = "mi-agent-desktop";
+/// What people see it called. `mi` is the program in the terminal.
+pub const SHOWN: &str = "mi agent";
 pub const WAS: &str = "litemiyu-desktop";
 /// So long another window that does the same is waited for.
 const LIMIT: Duration = Duration::from_secs(1);

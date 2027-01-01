@@ -4,7 +4,7 @@ version = "0.0.1"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/miyu-agent/mi-agent-desktop"
 edition = "2024"
-description = "A window for mi"
+description = "mi agent: the native desktop app for mi"
 
 [dependencies]
 libc = "0.2"

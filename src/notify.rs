@@ -25,7 +25,7 @@ pub fn serve() {
 fn plain(s: &str) -> String { s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;") }
 fn show(title: &str, about: &str) -> Option<()> {
     type P = *mut c_void;
-    let (title, about) = (CString::new(if title.is_empty() { "mi" } else { title }).ok()?, CString::new(plain(about)).ok()?);
+    let (title, about) = (CString::new(if title.is_empty() { crate::own::SHOWN } else { title }).ok()?, CString::new(plain(about)).ok()?);
     let text = |s: &'static CStr| s.as_ptr();
     // SAFETY: the types are those of sd-bus.h, and what comes after them is what they say.
     unsafe {
@@ -37,7 +37,7 @@ fn show(title: &str, about: &str) -> Option<()> {
         let mut bus = null_mut();
         if open(&mut bus) < 0 { return None; }
         let r = call(bus, text(c"org.freedesktop.Notifications"), text(c"/org/freedesktop/Notifications"), text(c"org.freedesktop.Notifications"), text(c"Notify"), null_mut(), null_mut(), text(c"susssasa{sv}i"),
-            text(c"mi"), 0u32, text(c"mi-agent-desktop"), title.as_ptr(), about.as_ptr(), 0u32, 1u32, text(c"desktop-entry"), text(c"s"), text(c"mi-agent-desktop"), -1i32);
+            text(c"mi agent"), 0u32, text(c"mi-agent-desktop"), title.as_ptr(), about.as_ptr(), 0u32, 1u32, text(c"desktop-entry"), text(c"s"), text(c"mi-agent-desktop"), -1i32);
         (r >= 0).then_some(())
     }
 }

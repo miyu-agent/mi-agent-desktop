@@ -837,7 +837,6 @@ english! {
     "反复推敲" => "Going over it again",
     "还在琢磨" => "Still mulling",
     // desk
-    "mi 桌面版" => "mi Desktop",
     "会话未打开，无法重命名" => "The session isn't open and can't be renamed",
     "mi 已退出，未完成的回答已中断。" => "mi has exited, and unfinished replies were interrupted.",
     "mi 版本过旧，请更新后使用。" => "This mi is too old for the desktop app. Update it first.",
@@ -1106,7 +1105,7 @@ english! {
     "第 {} 行：{} 不能为空" => "line {}: {} must not be empty",
     "第 {} 行：设置项 {} 不存在" => "line {}: {} is not a known setting",
     "第 {} 行：{} 应为 {} 到 {}" => "line {}: {} must be {} to {}",
-    "# mi 桌面版的设置。复制到 ~/.config/mi-agent-desktop/settings.conf，去掉要改的那一行开头的 #。\n# 窗口再次得到焦点时生效。没写或写错的项使用下面的默认值。长度的单位是逻辑像素。\n" => "# Settings of mi Desktop. Copy to ~/.config/mi-agent-desktop/settings.conf and remove the # before a line to change it.\n# Takes effect when the window is focused again. What's missing or wrong has the default below. Lengths are in logical pixels.\n",
+    "# mi agent 的设置。复制到 ~/.config/mi-agent-desktop/settings.conf，去掉要改的那一行开头的 #。\n# 窗口再次得到焦点时生效。没写或写错的项使用下面的默认值。长度的单位是逻辑像素。\n" => "# Settings of mi agent. Copy to ~/.config/mi-agent-desktop/settings.conf and remove the # before a line to change it.\n# Takes effect when the window is focused again. What's missing or wrong has the default below. Lengths are in logical pixels.\n",
     "\n# {}，{} 到 {}\n#{} = {}\n" => "\n# {}, {} to {}\n#{} = {}\n",
     // web, webview
     "Git" => "Git",

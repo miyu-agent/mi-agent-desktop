@@ -18,9 +18,9 @@ debian | appimage-debian | ubuntu)
     wm=labwc; [ "$KIND" = ubuntu ] || wm=sway
     rm -f /etc/dpkg/dpkg.cfg.d/excludes; apt-get update -q
     look() { apt-get install -qy --no-install-recommends $wm grim python3 fonts-noto-cjk "$@"; } ;;
-fedora) look() { dnf install -yq labwc grim python3 google-noto-sans-cjk-fonts "$@"; } ;;
-opensuse) look() { zypper -nq install --no-recommends labwc grim python3 google-noto-sans-sc-fonts "$@"; } ;;
-arch | appimage-arch) pacman -Syu --noconfirm > /dev/null; look() { pacman -S --noconfirm --needed labwc grim python noto-fonts-cjk "$@"; } ;;
+fedora) look() { dnf install -yq labwc xorg-x11-server-Xwayland grim python3 google-noto-sans-cjk-fonts "$@"; } ;;
+opensuse) look() { zypper -nq install --no-recommends labwc xwayland grim python3 google-noto-sans-sc-fonts "$@"; } ;;
+arch | appimage-arch) pacman -Syu --noconfirm > /dev/null; look() { pacman -S --noconfirm --needed labwc xorg-xwayland grim python noto-fonts-cjk "$@"; } ;;
 esac
 case $KIND in
 debian | ubuntu) apt-get install -qy "$f.deb"; own() { dpkg -L $n; }; sure() { [ -z "$(dpkg -V $n)" ]; }; del() { apt-get purge -qy $n; } ;;

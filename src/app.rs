@@ -2050,7 +2050,7 @@ impl Program for App {
         if !self.queue.is_empty() || self.slide.moving() || moves { sooner(Duration::ZERO); }
         self.drawn = Instant::now();
         self.cost = self.drawn - from;
-        w.set_title(&match self.desk.current().filter(|s| !s.title.is_empty() && self.page == Page::Talk) { Some(s) => format!("{} · mi", s.title), None => "mi".into() });
+        w.set_title(&match self.desk.current().filter(|s| !s.title.is_empty() && self.page == Page::Talk) { Some(s) => format!("{} · {}", s.title, crate::own::SHOWN), None => crate::own::SHOWN.into() });
         if glides { w.redraw(); } else { match next { Some(Duration::ZERO) => if self.flow.moves() || self.panel.flow.moves() || self.panel.slide.moving() || self.panel.kind.moving() || self.panel.drawer.moving() || self.slide.moving() || self.lands.is_some() || self.drawer.moving() { w.redraw() } else { w.redraw_briefly() }, Some(d) => w.redraw_briefly_in(d), None => {} } }
     }
 
